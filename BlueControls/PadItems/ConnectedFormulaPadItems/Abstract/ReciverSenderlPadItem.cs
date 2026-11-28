@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
+using System.IO;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 
@@ -43,7 +44,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             if (field == value) { return; }
 
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputColorId, value));
         }
     } = -1;
 
@@ -86,9 +87,9 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             _tableOutputName = value?.KeyName ?? string.Empty;
             _tableOutputHintPath = (value as TableFile)?.Filename ?? string.Empty;
             _tableOutputTried = true;
-            OnPropertyChanged();
             OnDoUpdateSideOptionMenu();
-            OnPropertyChangedExt("outputtable", _tableOutputName);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath));
         }
     }
 
@@ -110,8 +111,8 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
         // Befindet sich die umgebende Page im Parse-/Initialisierungs-Modus
         // (IsEventsSuppressed), wird dieses Item gerade aus einem Speicherstand
-        // geladen. Die unten folgenden Initialisierungs-Aufrufe (OutputColorId,
-        // OnPropertyChanged) duerfen dann keine Versionserhoehung ausloesen -
+        // geladen. Der unten folgende Initialisierungs-Aufruf (OutputColorId)
+        // darf dann keine Versionserhoehung ausloesen -
         // sonst wuerde das die Version bei jedem Roundtrip (altes Format <->
         // JSON) kuenstlich hochzaehlen. Siehe IHasVersion.RaiseVersion.
         // Im interaktiven Fall (Drag & Drop im Editor) ist die Page nicht
@@ -125,7 +126,6 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
                 OutputColorId = -1;
                 OutputColorId = GetFreeColorId();
             }
-            OnPropertyChanged();
         } finally {
             if (suppress) { EndInit(); }
         }
@@ -189,41 +189,6 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        if (TableOutput is TableFile tf) {
-            _tableOutputHintPath = tf.Filename;
-        }
-
-        var json = base.ParseableJson();
-
-        if (TableInputMustMatchOutputTable && TableInput is { IsDisposed: false } tb) {
-            json.Set("outputtable", tb.KeyName);
-        } else {
-            json.Set("outputtable", _tableOutputName);
-        }
-
-        json.Set("outputtablehintpath", _tableOutputHintPath);
-
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            var name = json.GetString("outputtable");
-            if (!string.IsNullOrEmpty(name)) {
-                _tableOutputName = name;
-                _tableOutputTried = false;
-            }
-
-            _tableOutputHintPath = json.GetString("outputtablehintpath", _tableOutputHintPath);
-
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "table":
@@ -242,6 +207,64 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         }
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Ausgangs-Tabelle und deren Dateipfad.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt.
+        if (TableOutput is TableFile tbf) {
+            _tableOutputHintPath = tbf.Filename;
+        }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName);
+        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((ReciverSenderPadItemFragmentType)record.LeafType) {
+            case ReciverSenderPadItemFragmentType.OutputTable:
+                _tableOutputName = record.StringContent;
+                _tableOutputTried = false;
+                break;
+
+            case ReciverSenderPadItemFragmentType.OutputTableHintPath:
+                _tableOutputHintPath = record.StringContent;
+                break;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Ausgangs-Tabellen-Angaben feldweise aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not ReciverSenderPadItem src) { return "Quelltyp ungültig"; }
+
+        _tableOutputName = src._tableOutputName;
+        _tableOutputHintPath = src._tableOutputHintPath;
+        _tableOutputTried = false;
+
+        return string.Empty;
+    }
+
+    #endregion
 
     internal int GetFreeColorId() {
         if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return -1; }

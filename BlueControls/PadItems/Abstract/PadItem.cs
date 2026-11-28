@@ -2,16 +2,14 @@
 
 using BlueControls.Controls;
 using BlueControls.EventArgs;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.Runtime.CompilerServices;
+using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
 
 /// <summary>
 /// Basis für alle Elemente, die auf einer Seite platziert werden können.
 /// </summary>
-public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, IComparable, ISimpleEditor, IJsonParseable {
+public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, IComparable, ISimpleEditor, IFragmentStoreable {
 
     #region Fields
 
@@ -46,7 +44,8 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
             JointMiddle = new PointM(nameof(JointMiddle), 0, 0);
 
-            MovablePoint.CollectionChanged += Point_CollectionChanged;
+            MovablePoint = new(this);
+            this.Register(MovablePoint);
         } finally { EndInit(); }
     }
 
@@ -59,6 +58,12 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     public event EventHandler? ParentChanged;
 
     public event EventHandler? ParentChanging;
+
+    /// <summary>
+    /// Bubbling-Event für Fragment-Änderungen; Container reichen Änderungen
+    /// ihrer Kinder per ChildFragmentChanged mit Navigationssatz zum Root weiter.
+    /// </summary>
+    public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
     #endregion
 
@@ -73,8 +78,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("print", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Print, field));
         }
     } = true;
 
@@ -104,8 +108,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("enabled", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Enabled, field));
         }
     } = true;
 
@@ -119,15 +122,14 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("key", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.KeyName, field));
         }
     }
 
     /// <summary>
     /// Die verschiebbaren Punkte des Objekts. Ihre Position wird mitgespeichert.
     /// </summary>
-    public ObservableCollection<PointM> MovablePoint { get; } = [];
+    public PointMCollection MovablePoint { get; }
 
     public virtual bool MoveXByMouse => true;
     public virtual bool MoveYByMouse => true;
@@ -137,8 +139,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("page", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Page, field));
         }
     } = string.Empty;
 
@@ -170,8 +171,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("quickinfo", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.QuickInfo, field));
         }
     } = string.Empty;
 
@@ -185,11 +185,193 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     public List<string> Tags { get; } = [];
     protected abstract int SaveOrder { get; }
 
+    /// <summary>
+    /// Reihenfolge des Elements auf der Seite (Z-Order); klein = hinten.
+    /// Die enthaltende Sammlung vergibt die Werte mit Lücken.
+    /// </summary>
+    public long ZOrder {
+        get;
+        set {
+            if (IsDisposed) { return; }
+            if (field == value) { return; }
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.ZOrder, field));
+        }
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Stabiler Typ-Bezeichner für ItemAdd-Köpfe und den Typ-Satz des Standard-Kopfes;
+    /// die ClassId (z. B. „TEXT“) bleibt über Namensänderungen hinweg lesbar und ist
+    /// über NewByTypeName auflösbar.
+    /// </summary>
+    public virtual string TypeName => MyClassId;
+
+    /// <summary>
+    /// Unterdrückt Fragment- und Änderungs-Events über den Zähler der Basis (BeginInit/EndInit),
+    /// damit Parse- und Fragment-Unterdrückung zusammenlaufen.
+    /// </summary>
+    void IFragmentStoreable.SuppressEvents() => BeginInit();
+
+    /// <summary>
+    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
+    /// </summary>
+    void IFragmentStoreable.ResumeEvents() => EndInit();
+
+    /// <summary>
+    /// Löst das FragmentChanged-Event aus; unterdrückt im Suppress-Zustand und nach dem Verwerfen.
+    /// Der Bereichs-Cache fällt dabei stets weg — auch beim Laden, damit nach einem Parse
+    /// kein veralteter CanvasUsedArea steht.
+    /// </summary>
+    public virtual void OnFragmentChanged(FragmentChangedEventArgs e) {
+        _canvasUsedArea = default;
+        if (IsDisposed || IsEventsSuppressed) { return; }
+        FragmentChanged?.Invoke(this, e);
+    }
+
+    /// <summary>
+    /// Reicht eine Kind-Änderung an die übergeordneten Stufen weiter; Änderungen der
+    /// Punkte bekommen den Points-Segmenteintrag vorangestellt, den Item-Nav-Satz
+    /// mit dem Punkt-Schlüssel stellt die Sammlung selbst.
+    /// </summary>
+    public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+
+        // Nur MovablePoint ist als Fragment-Kind verdrahtet; den Item-Nav-Satz
+        // mit dem Punkt-Schlüssel stellt die Sammlung selbst.
+        OnFragmentChanged(e.WithNavigation(PadItemFragmentType.Points, string.Empty));
+    }
+
+    /// <summary>
+    /// Schreibt die Grunddaten des Elements; Unterklassen rufen diese Methode auf
+    /// und ergänzen ihre eigenen Daten. Je Feld ein Blatt-Satz, die Punkte als
+    /// Sub*-Sätze mit dem Punkt-Schlüssel.
+    /// </summary>
+    public virtual bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = true;
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.KeyName, KeyName);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.Enabled, Enabled);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.Print, Bei_Export_sichtbar);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.QuickInfo, QuickInfo);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.Page, Page);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.Tags, Tags);
+        allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.ZOrder, ZOrder);
+
+        foreach (var thisPoint in MovablePoint) {
+            allok &= FragmentRecord.Append(stream, depth, PadItemFragmentType.Points, thisPoint.KeyName, thisPoint);
+        }
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Lädt die Grunddaten des Elements; den Points-Segmenteintrag reicht die Basis
+    /// an die Punkt-Sammlung weiter, Unterklassen verarbeiten zuerst ihre eigenen
+    /// Daten und reichen übrige Sätze an diese Basis weiter.
+    /// </summary>
+    public virtual bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((PadItemFragmentType)record.LeafType) {
+            case PadItemFragmentType.KeyName:
+                KeyName = record.StringContent;
+                break;
+
+            case PadItemFragmentType.Enabled:
+                Enabled = record.BoolContent;
+                break;
+
+            case PadItemFragmentType.Print:
+                Bei_Export_sichtbar = record.BoolContent;
+                break;
+
+            case PadItemFragmentType.QuickInfo:
+                QuickInfo = record.StringContent;
+                break;
+
+            case PadItemFragmentType.Page:
+                Page = record.StringContent;
+                break;
+
+            case PadItemFragmentType.Tags:
+                Tags.Clear();
+                Tags.AddRange(record.ListContent);
+                break;
+
+            case PadItemFragmentType.ZOrder:
+                ZOrder = record.LongContent;
+                break;
+
+            case PadItemFragmentType.Points:
+                if (record.StringContent is { Length: > 0 } pointKey) {
+                    if (MovablePoint.GetByKey(pointKey) is not { } point) {
+                        // Punkt unbekannt: den Block dennoch konsumieren, damit der
+                        // Stream vor dem nächsten Satz der eigenen Ebene steht.
+                        SkipBlock(stream, record.Depth);
+                        return true;
+                    }
+
+                    return point.Deserialize(stream, record.Depth + 1);
+                }
+
+                // Journal-Nav ohne Punkt-Schlüssel: die Folge-Sätze gehören der
+                // Punkt-Sammlung (ItemPath/ItemAdd/ItemRemove der Punkte).
+                return MovablePoint.Deserialize(stream, record.Depth + 1);
+
+            default:
+                // Unbekannter Blatt-Typ — Satz überspringen
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Grunddaten aus der Quelle; die Property-Setter melden die
+    /// Änderungen selbst. Punkte werden schlüsselweise abgeglichen.
+    /// </summary>
+    public virtual string Update(IFragmentStoreable source) {
+        if (source is not PadItem sp || sp.MyClassId != MyClassId) { return "Quelltyp ungültig"; }
+
+        KeyName = sp.KeyName;
+        Enabled = sp.Enabled;
+        Bei_Export_sichtbar = sp.Bei_Export_sichtbar;
+        QuickInfo = sp.QuickInfo;
+        Page = sp.Page;
+        ZOrder = sp.ZOrder;
+        Tags.Clear();
+        Tags.AddRange(sp.Tags);
+
+        foreach (var thisPoint in sp.MovablePoint) {
+            if (MovablePoint.GetByKey(thisPoint.KeyName) is not { } point) { continue; }
+            point.Update(thisPoint);
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Konsumiert alle Sätze tiefer als die angegebene Ebene; der Stream bleibt
+    /// vor dem nächsten Satz der eigenen Ebene stehen.
+    /// </summary>
+    protected static void SkipBlock(Stream stream, int depth) {
+        while (true) {
+            var pos = stream.Position;
+
+            if (FragmentRecord.TryReadNext(stream) is not { } skip) { stream.Position = pos; break; }
+
+            if (skip.Depth <= depth) { stream.Position = pos; break; }
+        }
+    }
+
     #endregion
 
     #region Methods
 
-    public static void DrawPoints(Graphics gr, ObservableCollection<PointM> points, float zoom, float offsetX, float offsetY, Design design, States state, bool showName) {
+    public static void DrawPoints(Graphics gr, IEnumerable<PointM> points, float zoom, float offsetX, float offsetY, Design design, States state, bool showName) {
         foreach (var p in points) {
             p.Draw(gr, zoom, offsetX, offsetY, design, state);
 
@@ -296,14 +478,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         return result;
     }
 
-    public override IJsonParseable? GetSubItemByKey(string containerName, string key) {
-        if (string.Equals(containerName, "Points", StringComparison.OrdinalIgnoreCase)) {
-            return MovablePoint.GetByKey(key);
-        }
-
-        return null;
-    }
-
     /// <summary>
     /// Setzt die Startposition, damit ein neues Element mittig im Editor erscheint.
     /// </summary>
@@ -319,11 +493,10 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             t.Move(x, y, isMouse);
         }
         // JointPoint werden bewegt, wenn der JointParentPoint angesprochen wird
-
-        OnPropertyChanged();
     }
 
     //}
+
     public override List<string> ParseableItems() {
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
@@ -331,6 +504,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         result.ParseableAdd("Enabled", Enabled);
         result.ParseableAdd("Print", Bei_Export_sichtbar);
         result.ParseableAdd("QuickInfo", QuickInfo);
+        result.ParseableAdd("ZOrder", ZOrder);
         //result.ParseableAdd("ZoomPadding", _zoomPadding);
 
         foreach (var thisPoint in MovablePoint) {
@@ -340,66 +514,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         result.ParseableAdd("Tags", Tags, false);
 
         return result;
-    }
-
-    /// <summary>
-    /// Schreibt die Grunddaten des Elements zum Speichern.
-    /// Unterklassen rufen diese Methode auf und ergänzen ihre eigenen Daten.
-    /// </summary>
-    public virtual JsonObject ParseableJson() {
-        var json = new JsonObject();
-        json.Set("type", MyClassId);
-        json.Set("key", KeyName);
-        json.Set("enabled", Enabled);
-        json.Set("print", Bei_Export_sichtbar);
-        json.Set("quickinfo", QuickInfo);
-        json.Set("page", Page);
-
-        json.SetArrayIfNotEmpty("points", MovablePoint);
-        json.SetArrayIfNotEmpty("tags", Tags);
-
-        return json;
-    }
-
-    public virtual void ParseFinishedJson(JsonObject parsed) { }
-
-    /// <summary>
-    /// Lädt die Grunddaten des Elements.
-    /// Unterklassen lesen zuerst ihre eigenen Daten und rufen am Ende diese Methode auf.
-    /// </summary>
-    public virtual void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            // "type": Klassenkennung, nur formal - der Dispatcher hat sie bereits
-            // zum Konstruieren der richtigen Klasse genutzt.
-            KeyName = json.GetString("key", KeyName);
-            Enabled = json.GetBool("enabled", Enabled);
-            Bei_Export_sichtbar = json.GetBool("print", Bei_Export_sichtbar);
-            QuickInfo = json.GetString("quickinfo", QuickInfo);
-            Page = json.GetString("page", Page);
-
-            if (json["points"] is JsonArray pts) {
-                foreach (var item in pts) {
-                    if (item is not JsonObject po) { continue; }
-                    var name = po.GetString("key");
-                    if (string.IsNullOrEmpty(name)) { continue; }
-
-                    foreach (var thisPoint in MovablePoint) {
-                        if (string.Equals(thisPoint.KeyName, name, StringComparison.Ordinal)) {
-                            thisPoint.ParseJson(po);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (json["tags"] is JsonArray tags) {
-                Tags.Clear();
-                Tags.AddRange(tags.ToStringList());
-            }
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -462,6 +576,10 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
                 Page = value.FromNonCritical();
                 return true;
 
+            case "zorder":
+                ZOrder = LongParse(value);
+                return true;
+
             case "tags":
                 Tags.Clear();
                 Tags.AddRange(value.SplitBy("|").FromNonCritical());
@@ -474,9 +592,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     //    ParseFinished(parsestring);
     //}
     public virtual void PointMoved(object? sender, MoveEventArgs e) {
-        if (sender is not PointM) { return; }
-
-        OnPropertyChanged("Point");
+        // Bewusst leer: die Punkte melden ihre Änderungen selbst per FragmentChanged.
     }
 
     public abstract string ReadableText();
@@ -518,6 +634,11 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     protected abstract RectangleF CalculateCanvasUsedArea();
 
+    /// <summary>
+    /// Verwirft den zwischengespeicherten Bereich; die nächste Abfrage von CanvasUsedArea berechnet ihn neu.
+    /// </summary>
+    protected void ResetCanvasUsedArea() => _canvasUsedArea = default;
+
     protected void CalculateJointMiddle(PointM firstPoint, PointM secondPoint) {
         _jointReferenceFirst ??= firstPoint;
         _jointReferenceSecond ??= secondPoint;
@@ -543,13 +664,10 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             DoUpdateSideOptionMenu = null;
             ParentChanged = null;
             ParentChanging = null;
-
-            MovablePoint.CollectionChanged -= Point_CollectionChanged;
+            FragmentChanged = null;
 
             JointMiddle.Dispose();
-            foreach (var p in MovablePoint) { p.Dispose(); }
-
-            MovablePoint.RemoveAll();
+            MovablePoint.Dispose();
         }
     }
 
@@ -568,43 +686,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     protected virtual void OnParentChanging() {
         if (IsDisposed || IsEventsSuppressed) { return; }
         ParentChanging?.Invoke(this, System.EventArgs.Empty);
-    }
-
-    /// <summary>
-    /// Setzt zwischengespeicherte Angaben zurück und meldet die Änderung.
-    /// Das Zurücksetzen passiert auch beim Laden, die Meldung dort jedoch nicht.
-    /// </summary>
-    protected override void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        _canvasUsedArea = default;
-        if (IsDisposed || IsEventsSuppressed) { return; }
-        base.OnPropertyChanged(propertyName);
-    }
-
-    private void Point_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) {
-        if (e.NewItems is not null) {
-            foreach (var thisit in e.NewItems) {
-                if (thisit is PointM p) {
-                    p.Moved += PointMoved;
-                    p.PropertyChangedExt += SubPoint_PropertyChangedExt;
-                }
-            }
-        }
-
-        if (e.OldItems is not null) {
-            foreach (var thisit in e.OldItems) {
-                if (thisit is PointM p) {
-                    p.Moved -= PointMoved;
-                    p.PropertyChangedExt -= SubPoint_PropertyChangedExt;
-                }
-            }
-        }
-
-        OnPropertyChanged("JointPoint");
-    }
-
-    private void SubPoint_PropertyChangedExt(object? sender, JsonPathChangedEventArgs e) {
-        if (sender is not PointM p) { return; }
-        OnPropertyChangedExt($"Points[{p.KeyName}].{e.RelativePath}", e.Partial);
     }
 
     #endregion

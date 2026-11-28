@@ -6,6 +6,7 @@ using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.Classes;
 using BlueScript.Interfaces;
 using BlueScript.ScriptVariables;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -56,8 +57,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("additionalInfoColumnKey", value);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.AdditionalColumn, field));
         }
     } = string.Empty;
 
@@ -75,8 +75,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("entityId", value);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.EntityId, field));
         }
     } = string.Empty;
 
@@ -92,7 +91,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.LastFailedReason, field));
         }
     } = string.Empty;
 
@@ -105,7 +104,6 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
         }
     }
 
@@ -133,8 +131,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("originIdColumnKey", value);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.OriginColumn, field));
         }
     } = string.Empty;
 
@@ -149,8 +146,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("script", value);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.Script, field));
         }
     } = string.Empty;
 
@@ -282,33 +278,6 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("entityid", EntityID);
-        json.Set("originidcolumnkey", OriginIDColumnKey);
-        json.Set("additionalinfocolumnkey", AdditionalInfoColumnKey);
-        json.Set("scriptmenu", Script);
-        json.Set("lastfailedreason", LastFailedReason);
-        json.SetArrayIfNotEmpty("lastsavedvariables", LastSavedVariables?.SortByKeyName() ?? []);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            EntityID = json.GetString("entityid", EntityID);
-            OriginIDColumnKey = json.GetString("originidcolumnkey", OriginIDColumnKey);
-            AdditionalInfoColumnKey = json.GetString("additionalinfocolumnkey", AdditionalInfoColumnKey);
-            Script = json.GetString("scriptmenu", Script);
-            LastFailedReason = json.GetString("lastfailedreason", LastFailedReason);
-            LastSavedVariables = json.GetList<ScriptVariable>("lastsavedvariables", true);
-
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "entityid":
@@ -392,6 +361,100 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
         // testmode wird bewusst ignoriert: Der Editor-Test läuft immer im Testmodus, damit Stop funktioniert.
         return RowAdder.ExecuteScript(script, false, "Testmodus", EntityID, row, true);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die RowAdder-Daten; die Variablen des letzten Fehlers als Sammlungs-Block.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.EntityId, EntityID);
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.OriginColumn, OriginIDColumnKey);
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.AdditionalColumn, AdditionalInfoColumnKey);
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.Script, Script);
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.LastFailedReason, LastFailedReason);
+
+        if (LastSavedVariables is { Count: > 0 } savedVariables) {
+            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, savedVariables);
+        }
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; der ItemList-Satz übernimmt die Variablen-Liste,
+    /// übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        if (record.IsTag) {
+            switch (record.TagType) {
+                case FragmentTagType.ItemList:
+                    // Konstruktoren erzeugen Variablen schreibgeschützt — zum Einlesen freigeben
+                    if (FragmentStoreableExtension.DeserializeList<ScriptVariable>(stream, record.Depth, first => {
+                        if (ParseableItem.NewByTypeName<ScriptVariable>(first.TypeContent) is not { } newVar) { return null; }
+
+                        newVar.ReadOnly = false;
+                        newVar.KeyName = first.KeyNameContent;
+                        return newVar;
+                    }) is not { } items) { return false; }
+
+                    LastSavedVariables = items.ToList();
+                    return true;
+
+                default:
+                    // Unbekannte (künftige) Tags überspringen.
+                    return true;
+            }
+        }
+
+        switch ((RowAdderPadItemFragmentType)record.LeafType) {
+            case RowAdderPadItemFragmentType.EntityId:
+                EntityID = record.StringContent;
+                return true;
+
+            case RowAdderPadItemFragmentType.OriginColumn:
+                OriginIDColumnKey = record.StringContent;
+                return true;
+
+            case RowAdderPadItemFragmentType.AdditionalColumn:
+                AdditionalInfoColumnKey = record.StringContent;
+                return true;
+
+            case RowAdderPadItemFragmentType.Script:
+                Script = record.StringContent;
+                return true;
+
+            case RowAdderPadItemFragmentType.LastFailedReason:
+                LastFailedReason = record.StringContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die RowAdder-Daten aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not RowAdderPadItem src) { return "Quelltyp ungültig"; }
+
+        EntityID = src.EntityID;
+        OriginIDColumnKey = src.OriginIDColumnKey;
+        AdditionalInfoColumnKey = src.AdditionalInfoColumnKey;
+        Script = src.Script;
+        LastFailedReason = src.LastFailedReason;
+        LastSavedVariables = src.LastSavedVariables;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

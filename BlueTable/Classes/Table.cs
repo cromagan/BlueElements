@@ -150,7 +150,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public event EventHandler? Disposed;
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen im Sub-Baum (Pendant zu PropertyChangedExt).
+    /// Bubbling-Event für Fragment-Änderungen im Sub-Baum (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -285,8 +285,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         get => _createDate;
         set {
             if (_createDate == value) { return; }
-            if (ChangeData(TableDataType.CreateDateUTC, null, _createDate, value) is { Length: > 0 }) { return; }
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.CreateDateUTC, value));
+            if (ChangeData(TableDataType.ContentCreateDateUTC, null, _createDate, value) is { Length: > 0 }) { return; }
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreateDateUTC, value));
         }
     }
 
@@ -295,8 +295,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         set {
             value = value.Trim();
             if (_creator == value) { return; }
-            if (ChangeData(TableDataType.Creator, null, _creator, value) is { Length: > 0 }) { return; }
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Creator, value));
+            if (ChangeData(TableDataType.ContentCreator, null, _creator, value) is { Length: > 0 }) { return; }
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreator, value));
         }
     }
 
@@ -2919,11 +2919,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             case TableDataType.Werbung:
                 break;
 
-            case TableDataType.Creator:
+            case TableDataType.ContentCreator:
                 _creator = value;
                 break;
 
-            case TableDataType.CreateDateUTC:
+            case TableDataType.ContentCreateDateUTC:
                 _createDate = value;
                 break;
 
@@ -3385,9 +3385,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         GlobalShowPass = 15,
 
-        Creator = 16,
+        ContentCreator = 16,
 
-        CreateDateUTC = 17,
+        ContentCreateDateUTC = 17,
 
         Caption = 18,
 
@@ -3480,8 +3480,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterMachine, TemporaryTableMasterMachine);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterId, TemporaryTableMasterId);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.GlobalShowPass, GlobalShowPass);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Creator, Creator);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.CreateDateUTC, CreateDate);
+        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreator, Creator);
+        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreateDateUTC, CreateDate);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Caption, Caption);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Tags, Tags);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.DictionaryWords, DictionaryWords.SortedDistinctList());
@@ -3592,11 +3592,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 _globalShowPass = record.StringContent;
                 break;
 
-            case TableFragmentType.Creator:
+            case TableFragmentType.ContentCreator:
                 _creator = record.StringContent;
                 break;
 
-            case TableFragmentType.CreateDateUTC:
+            case TableFragmentType.ContentCreateDateUTC:
                 _createDate = record.StringContent;
                 break;
 

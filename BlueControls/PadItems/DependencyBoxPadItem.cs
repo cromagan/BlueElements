@@ -52,6 +52,13 @@ public sealed class DependencyBoxPadItem : PadItem {
 
     #endregion
 
+    #region IFragmentStoreable
+
+    // Kein ClassId-Register: rein visueller Graph-Knoten, Typ-Name direkt.
+    public override string TypeName => GetType().Name;
+
+    #endregion
+
     #region Methods
 
     public override void InitialPosition(int x, int y, int width, int height) {

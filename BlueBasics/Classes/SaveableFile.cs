@@ -1121,14 +1121,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private List<byte> GenerateContentToSave(List<FragmentRecord> undos) {
         using var ms = new MemoryStream();
 
-        _ = FragmentRecord.Append(ms, 0, FragmentTagType.CreateUser, _createUser is { Length: > 0 } u ? u : UserName);
-        _ = FragmentRecord.Append(ms, 0, FragmentTagType.CreateTimeUtc, _createTimeUtc > DateTime.MinValue ? _createTimeUtc : DateTime.UtcNow);
+        _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateUser, _createUser is { Length: > 0 } u ? u : UserName);
+        _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateTimeUtc, _createTimeUtc > DateTime.MinValue ? _createTimeUtc : DateTime.UtcNow);
 
         return Owner.Serialize(ms, 0, Owner.TypeName, undos) ? [.. ms.ToArray()] : [];
     }
 
     /// <summary>
-    /// Liest Erzeuger-Stempel (CreateUser, CreateTimeUtc) und Format-Version aus
+    /// Liest Erzeuger-Stempel (FileCreateUser, FileCreateTimeUtc) und Format-Version aus
     /// den Kopf-Sätzen des Streams und setzt die Stream-Position danach zurück,
     /// damit der Inhalt unverändert weitergelesen werden kann. Liefert false bei
     /// einer abweichenden Format-Version; ohne Versions-Satz (Fragment-Journal-
@@ -1144,10 +1144,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             if (!record.IsFileTag) { break; }
 
             switch (record.TagType) {
-                case FragmentTagType.CreateUser:
+                case FragmentTagType.FileCreateUser:
                     createUser = record.StringContent;
                     break;
-                case FragmentTagType.CreateTimeUtc:
+                case FragmentTagType.FileCreateTimeUtc:
                     createTimeUtc = record.DateTimeContent;
                     break;
                 case FragmentTagType.SerializerVersion:
@@ -1776,7 +1776,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 if (first.Depth > 0 || first.IsFileTag) {
                     // Kopf-Benutzer merken; Blockreste ohne Eintrag bzw. übrige Kopf-Sätze überspringen.
                     // Abweichende Format-Version: die ganze Datei übergehen.
-                    if (first.IsFileTag && first.TagType == FragmentTagType.SaveUser) { headUser = first.StringContent; }
+                    if (first.IsFileTag && first.TagType == FragmentTagType.FileSaveUser) { headUser = first.StringContent; }
 
                     if (first.IsFileTag && first.TagType == FragmentTagType.SerializerVersion
                         && !string.Equals(first.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) { return; }
@@ -2075,11 +2075,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         _ = FragmentRecord.Append(writer, 0, FragmentTagType.SerializerVersion, FragmentRecord.SerializerVersionCurrent);
         _ = FragmentRecord.Append(writer, 0, FragmentTagType.Type, Owner.TypeName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.CreateUser, UserName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.CreateTimeUtc, nowUtc);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.SaveUser, UserName);
+        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateUser, UserName);
+        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateTimeUtc, nowUtc);
+        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveUser, UserName);
         _ = FragmentRecord.Append(writer, 0, FragmentTagType.Machine, Environment.MachineName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.SaveTimeUtc, nowUtc);
+        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveTimeUtc, nowUtc);
     }
 
     /// <summary>

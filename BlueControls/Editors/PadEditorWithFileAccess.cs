@@ -43,7 +43,22 @@ public partial class PadEditorWithFileAccess : PadEditor {
     public void LoadFile(string fileName) {
         CheckSave();
         Pad.Enabled = true;
-        Pad.Items = new CollectionPadItem(fileName);
+
+        // Die Datei-Verwaltung läuft über die ConnectedFormula; die erste Seite
+        // wird direkt bearbeitet — Änderungen laufen über das Fragment-Journal der Datei.
+        var cf = ConnectedFormula.Get(fileName);
+
+        if (cf?.Saveable is null) {
+            // Legacy-Datei ohne Konvertierung: nur lesen, keine Bearbeitung.
+            Pad.Items = null;
+            _lastFileName = string.Empty;
+            Pad.ZoomFit();
+            _ = MessageBox.Show("Die Datei liegt im Legacy-Format vor und wird nur gelesen.\r\nZum Bearbeiten im Formular-Editor öffnen und konvertieren.", ImageCode.Warnung, "Nur Lesen", "OK");
+            return;
+        }
+
+        Pad.Items = cf.Pages is { Count: > 0 } pages ? pages[0] : null;
+
         btnLastFiles.AddFileName(fileName, fileName.FileNameWithSuffix());
         _lastFileName = fileName;
         Pad.ZoomFit();
@@ -100,7 +115,7 @@ public partial class PadEditorWithFileAccess : PadEditor {
     private void btnNeu_Click(object sender, System.EventArgs e) {
         CheckSave();
         _lastFileName = string.Empty;
-        Pad?.Items?.Clear();
+        Pad?.Items = null;
         Pad?.ZoomFit();
     }
 
@@ -131,36 +146,32 @@ public partial class PadEditorWithFileAccess : PadEditor {
 
     private void CheckSave() {
         if (string.IsNullOrWhiteSpace(_lastFileName)) { return; }
-        if (Pad?.Items is not { IsSaved: false }) { return; }
 
-        Pad.Items.IsSaved = true;
+        var cf = ConnectedFormula.Get(_lastFileName);
+
+        if (cf?.Saveable is not { SaveRequired: true }) { return; }
 
         if (MessageBox.Show("Die Änderungen sind nicht gespeichert.\r\nJetzt speichern?", ImageCode.Diskette, "Speichern", "Verwerfen") != 0) { return; }
 
-        var t = Pad.Items.ParseableItems().FinishParseable();
-        SaveLayoutToDisk(_lastFileName, t);
-    }
-
-    /// <summary>
-    /// Schreibt den Layout-Inhalt auf die Festplatte und invalidiert den
-    /// zugehörigen ConnectedFormula-Cache-Eintrag. Ohne
-    /// Invalidierung würde ein sofortiges Wiederöffnen des Editors die
-    /// veralteten gecachten Bytes liefern (Stale-Cache-Bug).
-    /// </summary>
-    private static void SaveLayoutToDisk(string fileName, string content) {
-        WriteAllText(fileName, content, Win1252, false);
-        ConnectedFormula.Get(fileName)?.Invalidate();
+        _ = cf.Save();
+        cf.Saveable?.WaitDiskOperationFinished();
     }
 
     private void LoadTab_FileOk(object sender, CancelEventArgs e) => LoadFile(LoadTab.FileName);
 
     private void SaveTab_FileOk(object sender, CancelEventArgs e) {
-        if (Pad?.Items is null) { return; }
+        if (Pad?.Items?.GetConnectedFormula() is not { IsDisposed: false } cf) { return; }
 
-        var t = Pad.Items.ParseableItems().FinishParseable();
-        SaveLayoutToDisk(SaveTab.FileName, t);
-        btnLastFiles.AddFileName(SaveTab.FileName, string.Empty);
-        _lastFileName = SaveTab.FileName;
+        if (string.Equals(cf.Filename, SaveTab.FileName, StringComparison.OrdinalIgnoreCase)) {
+            _ = cf.Save();
+        } else {
+            _ = cf.SaveAs(SaveTab.FileName);
+        }
+
+        cf.Saveable?.WaitDiskOperationFinished();
+
+        btnLastFiles.AddFileName(cf.Filename, string.Empty);
+        _lastFileName = cf.Filename;
     }
 
     #endregion

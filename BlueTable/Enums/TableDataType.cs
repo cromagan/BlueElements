@@ -50,9 +50,9 @@ public enum TableDataType : byte {
     TemporaryTableMasterId = 8, //TotalSperrer = 8
 
     //TotalSperrDatum = 9
-    Creator = 10,
+    ContentCreator = 10,
 
-    CreateDateUTC = 11,
+    ContentCreateDateUTC = 11,
 
     //Vorschaubild = 12
     Caption = 13,

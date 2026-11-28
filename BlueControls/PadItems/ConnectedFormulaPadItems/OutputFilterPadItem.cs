@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.ScriptVariables;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -39,7 +40,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.AutoNext, field));
         }
     }
 
@@ -54,7 +55,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Caption, (int)field));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -74,7 +75,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Column, field));
             OnDoUpdateSideOptionMenu();
         }
     } = string.Empty;
@@ -88,7 +89,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Snap, (int)field));
         }
     } = SnapFilterMode.Wenn_Vorhanden;
 
@@ -108,7 +109,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultText, (int)field));
         }
     } = FlexiFilterDefaultFilter.Textteil;
 
@@ -124,7 +125,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultEmpty, (int)field));
         }
     } = FlexiFilterDefaultOutput.Alles_Anzeigen;
 
@@ -198,35 +199,6 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("columnkey", ColumnKey);
-        json.Set("caption", (int)CaptionPosition);
-        json.Set("defaultemptyfilter", (int)Standard_bei_keiner_Eingabe);
-        json.Set("defaulttextfilter", (int)Filterart_bei_Texteingabe);
-        json.Set("snapfilter", (int)Einschnappen);
-        json.Set("autonext", AutoNext);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            ColumnKey = json.GetString("columnkey", ColumnKey);
-            CaptionPosition = json.GetEnum("caption", CaptionPosition);
-            Standard_bei_keiner_Eingabe = json.GetEnum("defaultemptyfilter", Standard_bei_keiner_Eingabe);
-            Filterart_bei_Texteingabe = json.GetEnum("defaulttextfilter", Filterart_bei_Texteingabe);
-            AutoNext = json.GetBool("autonext", AutoNext);
-
-            Einschnappen = json.GetEnum("snapfilter", Einschnappen);
-
-
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "id":
@@ -294,6 +266,78 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Filter-Einstellungen des Auswahlfeldes.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.Column, ColumnKey);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.Caption, (int)CaptionPosition);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.DefaultEmpty, (int)Standard_bei_keiner_Eingabe);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.DefaultText, (int)Filterart_bei_Texteingabe);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.Snap, (int)Einschnappen);
+        allok &= FragmentRecord.Append(stream, depth, OutputFilterPadItemFragmentType.AutoNext, AutoNext);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((OutputFilterPadItemFragmentType)record.LeafType) {
+            case OutputFilterPadItemFragmentType.Column:
+                ColumnKey = record.StringContent;
+                return true;
+
+            case OutputFilterPadItemFragmentType.Caption:
+                CaptionPosition = (CaptionPosition)record.IntContent;
+                return true;
+
+            case OutputFilterPadItemFragmentType.DefaultEmpty:
+                Standard_bei_keiner_Eingabe = (FlexiFilterDefaultOutput)record.IntContent;
+                return true;
+
+            case OutputFilterPadItemFragmentType.DefaultText:
+                Filterart_bei_Texteingabe = (FlexiFilterDefaultFilter)record.IntContent;
+                return true;
+
+            case OutputFilterPadItemFragmentType.Snap:
+                Einschnappen = (SnapFilterMode)record.IntContent;
+                return true;
+
+            case OutputFilterPadItemFragmentType.AutoNext:
+                AutoNext = record.BoolContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Filter-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not OutputFilterPadItem src) { return "Quelltyp ungültig"; }
+
+        ColumnKey = src.ColumnKey;
+        CaptionPosition = src.CaptionPosition;
+        Standard_bei_keiner_Eingabe = src.Standard_bei_keiner_Eingabe;
+        Filterart_bei_Texteingabe = src.Filterart_bei_Texteingabe;
+        Einschnappen = src.Einschnappen;
+        AutoNext = src.AutoNext;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

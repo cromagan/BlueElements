@@ -48,24 +48,25 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
 
     /// <summary>
     /// Speichert alle offenen Dateien auf die Festplatte — Fire-and-Forget:
-    /// Stößt das Speichern der BlockableFile-Instanzen und der Tabellen im
-    /// Hintergrund an und kehrt sofort zurück. Warten ist nur beim Beenden und
+    /// Stößt das Speichern der Formulare (SaveableFile-Journale) und der Tabellen
+    /// im Hintergrund an und kehrt sofort zurück. Warten ist nur beim Beenden und
     /// an kritischen Punkten nötig — dafür SaveAllFilesAndWait().
     /// </summary>
     public static void SaveAllFiles() {
-        BlockableFile.SaveAll(false, ConnectedFormula.AllInstances());
+        ConnectedFormula.SaveAll();
         Table.SaveAll();
     }
 
     /// <summary>
     /// Wie SaveAllFiles(), wartet aber auf alle angestoßenen Tabellen- und
-    /// BlockableFile-Speichervorgänge — für das Beenden und kritische Punkte.
+    /// Formular-Speichervorgänge — für das Beenden und kritische Punkte.
     /// </summary>
     public static void SaveAllFilesAndWait() {
-        BlockableFile.SaveAll(false, ConnectedFormula.AllInstances());
+        ConnectedFormula.SaveAll();
         Table.SaveAll();
+
+        ConnectedFormula.WaitAllSaved();
         Table.WaitAllSaved();
-        BlockableFile.SaveAll(true, ConnectedFormula.AllInstances());
     }
 
     public static void SaveEnd(Form? lastForm) {
@@ -75,10 +76,6 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
         Develop.EndLog("SaveEnd: Vor SaveAllFilesAndWait()");
         SaveAllFilesAndWait();
         Develop.EndLog("SaveEnd: Nach SaveAllFilesAndWait()");
-
-        Develop.EndLog("SaveEnd: Vor BlockableFile.RevokeWriteAccessAll()");
-        BlockableFile.RevokeWriteAccessAll();
-        Develop.EndLog("SaveEnd: Nach BlockableFile.RevokeWriteAccessAll()");
 
         List<Table> allTables = [.. Table.AllInstances()];
         Develop.EndLog($"SaveEnd: Freeze-Schleife über {allTables.Count} Tabelle(n)");
@@ -102,14 +99,11 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
         }
 
         Develop.EndLog("SaveEnd: Vor ConnectedFormula.DisposeAll()");
-        BlockableFile.DisposeAll(ConnectedFormula.AllInstances());
+        ConnectedFormula.DisposeAll();
+
         Develop.EndLog("SaveEnd: Vor Chunk.DisposeAll()");
         Chunk.DisposeAll();
         Develop.EndLog("SaveEnd: Nach Chunk.DisposeAll()");
-
-        Develop.EndLog("SaveEnd: Vor BlockableFile.StopPolling()");
-        BlockableFile.StopPolling();
-        Develop.EndLog("SaveEnd: Nach BlockableFile.StopPolling()");
 
         Develop.EndLog("SaveEnd: === ENDE ===");
     }

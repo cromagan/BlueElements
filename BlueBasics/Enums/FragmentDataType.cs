@@ -74,7 +74,22 @@ public enum FragmentDataType : byte {
     /// <summary>
     /// Content als 4 Little-Endian-Bytes (uint).
     /// </summary>
-    UInt = 16
+    UInt = 16,
 
-    // 17 - 230 frei für künftige Typen
+    /// <summary>
+    /// Bild; Content als PNG-Bytes, leerer Content steht für null.
+    /// </summary>
+    Bitmap = 17,
+
+    /// <summary>
+    /// Padding; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
+    /// </summary>
+    Padding = 18,
+
+    /// <summary>
+    /// SizeF; Content als 8 Little-Endian-Bytes (Width, Height).
+    /// </summary>
+    SizeF = 19
+
+    // 20 - 230 frei für künftige Typen
 }

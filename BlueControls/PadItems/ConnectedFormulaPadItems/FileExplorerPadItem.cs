@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -35,7 +36,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.CreateDir, field));
         }
     }
 
@@ -49,7 +50,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Filter, field));
         }
     } = string.Empty;
 
@@ -65,7 +66,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.DeleteEmptyDir, field));
         }
     }
 
@@ -80,7 +81,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.PathMin, field));
         }
     } = string.Empty;
 
@@ -97,7 +98,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Path, field));
         }
     } = string.Empty;
 
@@ -145,30 +146,6 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
         result.ParseableAdd("CreateDir", Bei_Bedarf_erzeugen);
         result.ParseableAdd("DeleteDir", Leere_Ordner_löschen);
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("path", Pfad);
-        json.Set("pathmin", Mindest_Pfad);
-        json.Set("filter", Filter);
-        json.Set("createdir", Bei_Bedarf_erzeugen);
-        json.Set("deleteemptydir", Leere_Ordner_löschen);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Pfad = json.GetString("path", Pfad);
-            Mindest_Pfad = json.GetString("pathmin", Mindest_Pfad);
-            Filter = json.GetString("filter", Filter);
-            Bei_Bedarf_erzeugen = json.GetBool("createdir", Bei_Bedarf_erzeugen);
-            Leere_Ordner_löschen = json.GetBool("deleteemptydir", Leere_Ordner_löschen);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -222,6 +199,72 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Ordner-Einstellungen des Datei-Browsers.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, FileExplorerPadItemFragmentType.Path, Pfad);
+        allok &= FragmentRecord.Append(stream, depth, FileExplorerPadItemFragmentType.PathMin, Mindest_Pfad);
+        allok &= FragmentRecord.Append(stream, depth, FileExplorerPadItemFragmentType.Filter, Filter);
+        allok &= FragmentRecord.Append(stream, depth, FileExplorerPadItemFragmentType.CreateDir, Bei_Bedarf_erzeugen);
+        allok &= FragmentRecord.Append(stream, depth, FileExplorerPadItemFragmentType.DeleteEmptyDir, Leere_Ordner_löschen);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((FileExplorerPadItemFragmentType)record.LeafType) {
+            case FileExplorerPadItemFragmentType.Path:
+                Pfad = record.StringContent;
+                return true;
+
+            case FileExplorerPadItemFragmentType.PathMin:
+                Mindest_Pfad = record.StringContent;
+                return true;
+
+            case FileExplorerPadItemFragmentType.Filter:
+                Filter = record.StringContent;
+                return true;
+
+            case FileExplorerPadItemFragmentType.CreateDir:
+                Bei_Bedarf_erzeugen = record.BoolContent;
+                return true;
+
+            case FileExplorerPadItemFragmentType.DeleteEmptyDir:
+                Leere_Ordner_löschen = record.BoolContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Ordner-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not FileExplorerPadItem src) { return "Quelltyp ungültig"; }
+
+        Pfad = src.Pfad;
+        Mindest_Pfad = src.Mindest_Pfad;
+        Filter = src.Filter;
+        Bei_Bedarf_erzeugen = src.Bei_Bedarf_erzeugen;
+        Leere_Ordner_löschen = src.Leere_Ordner_löschen;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

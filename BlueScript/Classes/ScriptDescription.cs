@@ -134,7 +134,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu OnPropertyChangedExt).
+    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 

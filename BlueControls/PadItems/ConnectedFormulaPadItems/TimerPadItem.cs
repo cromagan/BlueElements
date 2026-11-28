@@ -5,6 +5,7 @@ using BlueControls.PadItems.Abstract;
 using BlueScript.Classes;
 using BlueScript.Interfaces;
 using BlueScript.ScriptVariables;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -43,7 +44,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Disableable, field));
         }
     }
 
@@ -58,7 +59,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (field == value) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.MinIdle, field));
         }
     }
 
@@ -71,7 +72,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Script, field));
         }
     } = string.Empty;
 
@@ -86,7 +87,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (field == value) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Seconds, field));
         }
     } = 5;
 
@@ -99,7 +100,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Active, field));
         }
     } = true;
 
@@ -112,7 +113,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Text, field));
         }
     } = string.Empty;
 
@@ -241,7 +242,6 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
     public override List<string> ParseableItems() {
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
-        result.ParseableAdd("Version", Version);
         result.ParseableAdd("Script", Script);
         result.ParseableAdd("Seconds", Sekunden);
         result.ParseableAdd("MinIdle", MindestInaktivitaet);
@@ -249,34 +249,6 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         result.ParseableAdd("Disableable", Deaktivierbar);
         result.ParseableAdd("Text", Text);
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("version", Version);
-        json.Set("script", Script);
-        json.Set("seconds", Sekunden);
-        json.Set("minidle", MindestInaktivitaet);
-        json.Set("active", StandardAktiviert);
-        json.Set("disableable", Deaktivierbar);
-        json.Set("text", Text);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Version = json.GetInt("version", Version);
-            Script = json.GetString("script", Script);
-            Sekunden = json.GetInt("seconds", Sekunden);
-            MindestInaktivitaet = json.GetInt("minidle", MindestInaktivitaet);
-            StandardAktiviert = json.GetBool("active", StandardAktiviert);
-            Deaktivierbar = json.GetBool("disableable", Deaktivierbar);
-            Text = json.GetString("text", Text);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -311,6 +283,78 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         }
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und die Timer-Einstellungen.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.Script, Script);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.Seconds, Sekunden);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.MinIdle, MindestInaktivitaet);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.Active, StandardAktiviert);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.Disableable, Deaktivierbar);
+        allok &= FragmentRecord.Append(stream, depth, TimerPadItemFragmentType.Text, Text);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Timer-Sätze; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((TimerPadItemFragmentType)record.LeafType) {
+            case TimerPadItemFragmentType.Script:
+                Script = record.StringContent;
+                return true;
+
+            case TimerPadItemFragmentType.Seconds:
+                Sekunden = record.IntContent;
+                return true;
+
+            case TimerPadItemFragmentType.MinIdle:
+                MindestInaktivitaet = record.IntContent;
+                return true;
+
+            case TimerPadItemFragmentType.Active:
+                StandardAktiviert = record.BoolContent;
+                return true;
+
+            case TimerPadItemFragmentType.Disableable:
+                Deaktivierbar = record.BoolContent;
+                return true;
+
+            case TimerPadItemFragmentType.Text:
+                Text = record.StringContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Timer-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not TimerPadItem tp) { return "Quelltyp ungültig"; }
+
+        Script = tp.Script;
+        Sekunden = tp.Sekunden;
+        MindestInaktivitaet = tp.MindestInaktivitaet;
+        StandardAktiviert = tp.StandardAktiviert;
+        Deaktivierbar = tp.Deaktivierbar;
+        Text = tp.Text;
+        return string.Empty;
+    }
+
+    #endregion
 
     public override string ReadableText() => "Timer";
 

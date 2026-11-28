@@ -22,7 +22,7 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
 
     private const string IfHead = @"\b(if\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))";
 
-    private const string DisposableTypes = "Table|RowItem|ColumnItem|GenericControl|RowCollection|ColumnCollection|FilterCollection|ColumnViewCollection|CellCollection|ColumnViewItem|ConnectedFormula|AbstractPadItem|AbstractListItem|BlueFont|ExtText|PointM|ExtChar|ScriptDescription|FlexiStrategyBase|CachedFile|BlockableFile|PictureView|QuickPicSelector|Row|Column|Filter";
+    private const string DisposableTypes = "Table|RowItem|ColumnItem|GenericControl|RowCollection|ColumnCollection|FilterCollection|ColumnViewCollection|CellCollection|ColumnViewItem|ConnectedFormula|AbstractPadItem|AbstractListItem|BlueFont|ExtText|PointM|ExtChar|ScriptDescription|FlexiStrategyBase|CachedFile|SaveableFile|PictureView|QuickPicSelector|Row|Column|Filter";
 
     /// <summary>
     /// ToLower/ToUpper-Aufruf in beliebiger Schreibweise.

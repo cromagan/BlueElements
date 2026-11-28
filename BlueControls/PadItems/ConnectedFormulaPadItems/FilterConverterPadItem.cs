@@ -4,6 +4,7 @@ using BlueControls.Controls;
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.ControlStrategies;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -40,7 +41,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.ErrorText, field));
         }
     } = string.Empty;
 
@@ -65,7 +66,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Filter, (int)field));
         }
     } = FilterTypeRowInputItem.Ist_schreibungsneutral;
 
@@ -79,7 +80,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Column, field));
         }
     } = string.Empty;
 
@@ -93,7 +94,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Value, field));
         }
     } = string.Empty;
 
@@ -192,28 +193,6 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("value", Filter_Wert);
-        json.Set("outputcolumn", Filter_Spalte);
-        json.Set("filter", (int)Filter);
-        json.Set("errortext", Fehler_Text);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Filter_Wert = json.GetString("value", Filter_Wert);
-            Filter_Spalte = json.GetString("outputcolumn", Filter_Spalte);
-            Filter = json.GetEnum("filter", Filter);
-            Fehler_Text = json.GetString("errortext", Fehler_Text);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "id":
@@ -263,6 +242,66 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Filter-Bedingung des Elementes.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.Value, Filter_Wert);
+        allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.Column, Filter_Spalte);
+        allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.Filter, (int)Filter);
+        allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.ErrorText, Fehler_Text);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((FilterConverterPadItemFragmentType)record.LeafType) {
+            case FilterConverterPadItemFragmentType.Value:
+                Filter_Wert = record.StringContent;
+                return true;
+
+            case FilterConverterPadItemFragmentType.Column:
+                Filter_Spalte = record.StringContent;
+                return true;
+
+            case FilterConverterPadItemFragmentType.Filter:
+                Filter = (FilterTypeRowInputItem)record.IntContent;
+                return true;
+
+            case FilterConverterPadItemFragmentType.ErrorText:
+                Fehler_Text = record.StringContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Filter-Bedingung aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not FilterConverterPadItem src) { return "Quelltyp ungültig"; }
+
+        Filter_Wert = src.Filter_Wert;
+        Filter_Spalte = src.Filter_Spalte;
+        Filter = src.Filter;
+        Fehler_Text = src.Fehler_Text;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

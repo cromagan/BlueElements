@@ -505,7 +505,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         DebugPrint_InvokeRequired(InvokeRequired, true);
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
 
-        using var x = new ConnectedFormulaEditor(tb.FormulaFileName(), null);
+        using var x = new ConnectedFormulaEditor(tb.FormulaFileName());
 
         if (x.IsClosed || x.IsDisposed) { return; }
 

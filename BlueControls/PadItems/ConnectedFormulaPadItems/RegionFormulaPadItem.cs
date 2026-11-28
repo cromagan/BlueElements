@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -17,7 +18,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
 
     public RegionFormulaPadItem() : this(string.Empty, null) { }
 
-    public RegionFormulaPadItem(string keyName, ConnectedFormula? cformula) : base(keyName, cformula) => ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
+    public RegionFormulaPadItem(string keyName, ConnectedFormula? cformula) : base(keyName, cformula) { }
 
     #endregion
 
@@ -36,7 +37,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Detachable, field));
         }
     }
 
@@ -51,7 +52,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Child, field));
         }
     } = string.Empty;
 
@@ -68,7 +69,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.BorderStyle, (int)field));
         }
     } = GroupBoxStyle.Normal;
 
@@ -105,7 +106,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
     }
 
     public override List<GenericControl> GetProperties(int widthOfControl) {
-        var cl = ParentFormula?.AllKnownChilds(ParentFormula.NotAllowedChilds);
+        var cl = ParentFormula?.AllKnownChilds([]);
 
         List<GenericControl> result =
             [.. base.GetProperties(widthOfControl),
@@ -123,46 +124,16 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
 
-        result.ParseableAdd("Parent", ParentFile);
         result.ParseableAdd("Child", Child);
         result.ParseableAdd("BorderStyle", RahmenStil);
         result.ParseableAdd("Detachable", Ausklappbar);
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("parent", ParentFile);
-        json.Set("child", Child);
-        json.Set("borderstyle", (int)RahmenStil);
-        json.Set("detachable", Ausklappbar);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            var parent = json.GetString("parent");
-            if (parent is { Length: > 0 }) {
-                ParentFile = parent;
-                ParentFormula = ConnectedFormula.Get(parent);
-                ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
-            }
-            Child = json.GetString("child", Child);
-            RahmenStil = json.GetEnum("borderstyle", RahmenStil);
-            Ausklappbar = json.GetBool("detachable", Ausklappbar);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
+            // Alte Dateien enthalten den Satz; die Eltern-Formel wird zur Laufzeit verdrahtet
             case "parent":
-                ParentFile = value.FromNonCritical();
-                ParentFormula = ConnectedFormula.Get(ParentFile);
-                ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
                 return true;
 
             case "child":
@@ -183,6 +154,63 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
         return base.ParseThis(key, value);
     }
 
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Kind-Formular, Rahmenstil und Ausklapp-Verhalten.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, RegionFormulaPadItemFragmentType.Child, Child);
+        allok &= FragmentRecord.Append(stream, depth, RegionFormulaPadItemFragmentType.BorderStyle, (int)RahmenStil);
+        allok &= FragmentRecord.Append(stream, depth, RegionFormulaPadItemFragmentType.Detachable, Ausklappbar);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((RegionFormulaPadItemFragmentType)record.LeafType) {
+            case RegionFormulaPadItemFragmentType.Child:
+                Child = record.StringContent;
+                break;
+
+            case RegionFormulaPadItemFragmentType.BorderStyle:
+                RahmenStil = (GroupBoxStyle)record.IntContent;
+                break;
+
+            case RegionFormulaPadItemFragmentType.Detachable:
+                Ausklappbar = record.BoolContent;
+                break;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Anzeige-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not RegionFormulaPadItem src) { return "Quelltyp ungültig"; }
+
+        Child = src.Child;
+        RahmenStil = src.RahmenStil;
+        Ausklappbar = src.Ausklappbar;
+
+        return string.Empty;
+    }
+
+    #endregion
+
     public override string ReadableText() {
         const string txt = "Unterformular: ";
 
@@ -191,30 +219,12 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
 
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Groupbox);
 
-    protected override void Dispose(bool disposing) {
-        if (disposing) {
-            ParentFormula?.PropertyChanged -= ParentFormula_PropertyChanged;
-        }
-        base.Dispose(disposing);
-    }
-
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
         DrawColorScheme(gr, positionControl, zoom, null, false, false, false);
 
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
 
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
-    }
-
-    private void ParentFormula_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        if (IsDisposed) { return; }
-        if (ParentFormula is null) { return; }
-
-        if (ParentFormula.NotAllowedChilds.Contains(Child)) {
-            Child = string.Empty;
-        }
-
-        //OnPropertyChanged(string propertyname);
     }
 
     #endregion

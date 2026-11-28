@@ -6,7 +6,6 @@ using BlueControls.Editoren;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
-using System.Collections.ObjectModel;
 using System.Windows.Forms;
 using static BlueBasics.ClassesStatic.IO;
 
@@ -16,7 +15,7 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
     #region Constructors
 
-    public ConnectedFormulaEditor(string? filename, ReadOnlyCollection<string>? notAllowedchilds) {
+    public ConnectedFormulaEditor(string? filename) {
         InitializeComponent();
 
         btnFeldHinzu.SetFormulaButtonInfo(new EditFieldPadItem());
@@ -41,13 +40,13 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
         btnBenutzerFilterWahl.SetFormulaButtonInfo(new OutputFilterPadItem());
 
-        FormulaSet(filename, notAllowedchilds);
+        FormulaSet(filename);
 
         //MultiUserFile.SaveAll(false);
         //Table.ForceSaveAll();
     }
 
-    public ConnectedFormulaEditor() : this(string.Empty, null) { }
+    public ConnectedFormulaEditor() : this(string.Empty) { }
 
     #endregion
 
@@ -65,9 +64,6 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             if (field is not null) {
                 field.Editing -= _cFormula_Editing;
                 field.Invalidated -= Formula_Invalidated;
-                field.BlockStatusChanged -= Formula_BlockStatusChanged;
-
-                field.RevokeWriteAccess();
             }
 
             field = value;
@@ -75,7 +71,6 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             if (field is not null) {
                 field.Editing += _cFormula_Editing;
                 field.Invalidated += Formula_Invalidated;
-                field.BlockStatusChanged += Formula_BlockStatusChanged;
             }
 
             UpdateFromFormula();
@@ -90,9 +85,9 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             if (IsDisposed) { return; }
             field = value;
             if (value is ConnectedFormula cf) {
-                FormulaSet(cf, null);
+                FormulaSet(cf);
             } else {
-                FormulaSet(null as ConnectedFormula, null);
+                FormulaSet(null as ConnectedFormula);
             }
         }
     }
@@ -125,14 +120,14 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            FormulaSet(null as ConnectedFormula, null);
+            FormulaSet(null as ConnectedFormula);
             components?.Dispose();
         }
         base.Dispose(disposing);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        FormulaSet(null as ConnectedFormula, null);
+        FormulaSet(null as ConnectedFormula);
         base.OnFormClosing(e);
     }
 
@@ -243,7 +238,7 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
     private void btnLetzteDateien_ItemClicked(object sender, ListItemEventArgs e) {
         FormManager.SaveAllFiles();
-        FormulaSet(e.Item.KeyName, null);
+        FormulaSet(e.Item.KeyName);
     }
 
     private void btnNeuDB_SaveAs_Click(object sender, System.EventArgs e) {
@@ -262,8 +257,8 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
             if (FileExists(SaveTab.FileName)) { DeleteFile(SaveTab.FileName, true); }
 
-            Formula.SaveAs(SaveTab.FileName);
-            FormulaSet(SaveTab.FileName, null);
+            _ = Formula.SaveAs(SaveTab.FileName);
+            FormulaSet(SaveTab.FileName);
             return;
         }
 
@@ -275,31 +270,15 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
             if (FileExists(SaveTab.FileName)) { DeleteFile(SaveTab.FileName, true); }
 
-            var newCf = ConnectedFormula.Get(SaveTab.FileName);
-            if (newCf is null) { return; }
+            if (ConnectedFormula.Get(SaveTab.FileName) is null) { return; }
 
-            newCf.SaveAs(SaveTab.FileName);
-            FormulaSet(SaveTab.FileName, null);
+            FormulaSet(SaveTab.FileName);
         }
     }
 
     private void btnOeffnen_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
         LoadTab.ShowDialog();
-    }
-
-    private void btnOeffnenBeta_Click(object sender, System.EventArgs e) {
-        const string path = @"D:\01_Data\test.json";
-        if (!FileExists(path)) { return; }
-
-        var cf = ConnectedFormula.Get(path);
-        if (cf is null) { return; }
-
-        var json = ReadAllText(path, Win1252);
-        using var doc = JsonDocument.Parse(json);
-        cf.ParseJson(doc.RootElement);
-
-        FormulaSet(cf, null);
     }
 
     private void btnPfeileAusblenden_CheckedChanged(object sender, System.EventArgs e) => btnVorschauModus.Checked = btnPfeileAusblenden.Checked;
@@ -324,13 +303,6 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     private void btnSpeichern_Click(object sender, System.EventArgs e) => FormManager.SaveAllFiles();
-
-    private void btnSpeichernBeta_Click(object sender, System.EventArgs e) {
-        if (Formula is not { IsDisposed: false } cf) { return; }
-
-        var json = cf.ParseableJson().ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-        System.IO.File.WriteAllText(@"D:\01_Data\test.json", json, Win1252);
-    }
 
     private void btnTabControlAdd_Click(object sender, System.EventArgs e) {
         if (Formula is null) { return; }
@@ -400,24 +372,16 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     /// <summary>
-    /// Reagiert auf BlockableFile.BlockStatusChanged (Polling-Thread):
-    /// Status auf dem UI-Thread neu auswerten und Lock ggf. übernehmen.
-    /// </summary>
-    private void Formula_BlockStatusChanged(object? sender, System.EventArgs e) {
-        if (IsHandleCreated) { BeginInvoke(new Action(OnBlockStatusChanged)); }
-    }
-
-    /// <summary>
-    /// Reagiert auf BlockableFile.Invalidated (Polling-Thread):
-    /// Im schreibgeschützten Modus die Datei neu anzeigen, damit Änderungen
-    /// anderer Benutzer sichtbar werden.
+    /// Reagiert auf ConnectedFormula.Invalidated (Hintergrund der Datei-Verwaltung):
+    /// Bearbeitbarkeits-Prüfung auffrischen und im schreibgeschützten Modus die
+    /// Datei neu anzeigen, damit Änderungen anderer Benutzer sichtbar werden.
     /// </summary>
     private void Formula_Invalidated(object? sender, System.EventArgs e) {
         if (IsHandleCreated) { BeginInvoke(new Action(OnInvalidated)); }
     }
 
-    private bool FormulaSet(string? filename, IReadOnlyCollection<string>? notAllowedchilds) {
-        FormulaSet(null as ConnectedFormula, notAllowedchilds);
+    private bool FormulaSet(string? filename) {
+        FormulaSet(null as ConnectedFormula);
 
         if (!IsAdministrator()) { return false; }
 
@@ -431,12 +395,12 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         var tmpFormula = ConnectedFormula.Get(filename);
         if (tmpFormula is null) { return false; }
 
-        FormulaSet(tmpFormula, notAllowedchilds);
+        FormulaSet(tmpFormula);
 
         return true;
     }
 
-    private void FormulaSet(ConnectedFormula? formular, IReadOnlyCollection<string>? notAllowedchilds) => Formula = formular;//if (notAllowedchilds is not null && Formula is not null && editable) {//    var l = new List<string>();//    l.AddRange(Formula.NotAllowedChilds);//    l.AddRange(notAllowedchilds);//    Formula.NotAllowedChilds = l.AsReadOnly();//}
+    private void FormulaSet(ConnectedFormula? formular) => Formula = formular;
 
     private void grpFileExplorer_Click(object sender, System.EventArgs e) {
         var x = new FileExplorerPadItem();
@@ -444,7 +408,7 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         AddCentered(x);
     }
 
-    private void LoadTab_FileOk(object sender, CancelEventArgs e) => FormulaSet(LoadTab.FileName, null);
+    private void LoadTab_FileOk(object sender, CancelEventArgs e) => FormulaSet(LoadTab.FileName);
 
     private void lstPages_AddClicked(object sender, AddItemEventArgs e) {
         // Auto-Erstellung eines TextItem unterbinden - die Page wird hier angelegt.
@@ -473,21 +437,14 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         }
     }
 
-    private void OnBlockStatusChanged() {
+    private void OnInvalidated() {
         if (Ending || IsDisposed || Disposing) { return; }
         if (Formula is not { IsDisposed: false } cf) { return; }
 
-        // Sperrstatus neu ermitteln; ist die Datei frei, wird der Schreibzugriff
-        // hier übernommen (NotEditableReason wird leer).
-        NotEditableReason = cf.AcquireWriteAccess();
-    }
+        // Die Bearbeitbarkeits-Prüfung wird auffrischen: Freeze, Lade-Zustand
+        // und Schreibrechte der Datei-Verwaltung entscheiden.
+        NotEditableReason = cf.IsNowEditable();
 
-    private void OnInvalidated() {
-        if (Ending || IsDisposed || Disposing) { return; }
-        if (Formula is not { IsDisposed: false }) { return; }
-
-        // Nur im schreibgeschützten Modus neu laden. Im editierbaren Modus hält
-        // der Editor den Schreibzugriff und wird vom Polling nicht invalidiert.
         if (string.IsNullOrEmpty(NotEditableReason)) { return; }
 
         ShowPage(Pad?.Items?.Caption);
@@ -537,10 +494,10 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
         ShowPage(null);
 
-        // ConnectedFormula ist eine BlockableFile: Schreibzugriff versuchen.
-        // Gelingt es nicht (Sperre durch einen anderen Benutzer), wird das
-        // Formular trotzdem geladen - nur schreibgeschützt.
-        NotEditableReason = Formula.AcquireWriteAccess();
+        // Die dateirelevanten Prüfungen der Datei-Verwaltung entscheiden: ist die
+        // Datei gesperrt oder nur lesbar (z. B. Legacy), wird das Formular
+        // trotzdem geladen - nur schreibgeschützt.
+        NotEditableReason = Formula.IsNowEditable();
     }
 
     #endregion

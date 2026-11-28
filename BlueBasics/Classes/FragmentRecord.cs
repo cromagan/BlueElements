@@ -12,8 +12,9 @@ namespace BlueBasics.Classes;
 /// tragen ihren Tag als valueId, gefolgt vom Content-Typ.
 /// ListSet-Sätze tragen im Content je Eintrag 2 Längenbytes und den Inhalt.
 /// Werte-Typen liegen kompakt vor: Int 4 Bytes, Float 4 Bytes, Double 8 Bytes, Long 8 Bytes,
-/// DateTime 8 Tick-Bytes, Color 4 ARGB-Bytes, Decimal 16 Bytes, UInt 4 Bytes (Little-Endian); Text-Typen
-/// nutzen UTF-8 (String, Json) bzw. Latin1 (Bool).
+/// DateTime 8 Tick-Bytes, Color 4 ARGB-Bytes, SizeF 8 Bytes (Width, Height), Padding 16 Bytes
+/// (Left, Top, Right, Bottom), Decimal 16 Bytes, UInt 4 Bytes (Little-Endian); Text-Typen
+/// nutzen UTF-8 (String, Json) bzw. Latin1 (Bool); Bitmap liegt als PNG-Bytes vor.
 /// Die Pfad-Navigation wird nicht gespeichert: Jeder Satz trägt nur seine Tiefe;
 /// Sub*-Sätze (Empfänger-Typ des Containers, Content = Key) eröffnen den Block des
 /// Kind-Objekts eine Ebene tiefer. Ein Block endet am ersten Satz geringerer Tiefe
@@ -269,6 +270,28 @@ public sealed class FragmentRecord {
     }
 
     /// <summary>
+    /// Content als Padding (Pendant zur Append-Überladung).
+    /// </summary>
+    public System.Windows.Forms.Padding PaddingContent {
+        get {
+            CheckDataType(FragmentDataType.Padding);
+            return ByteContent is { Length: 16 } bytes
+                ? new System.Windows.Forms.Padding(ToInt(bytes), ToInt(bytes[4..]), ToInt(bytes[8..]), ToInt(bytes[12..]))
+                : System.Windows.Forms.Padding.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Content als SizeF (Pendant zur Append-Überladung).
+    /// </summary>
+    public SizeF SizeFContent {
+        get {
+            CheckDataType(FragmentDataType.SizeF);
+            return ByteContent is { Length: 8 } bytes ? new SizeF(ToFloat(bytes), ToFloat(bytes[4..])) : SizeF.Empty;
+        }
+    }
+
+    /// <summary>
     /// Content als String-Liste: ListSet-Content je Eintrag (2 Längenbytes,
     /// UTF-8-Inhalt) dekodiert, ohne Sortierung oder Abschneiden; String-Sätze
     /// liefern ihre CR-getrennten Teile.
@@ -313,6 +336,17 @@ public sealed class FragmentRecord {
             } catch {
                 return null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Content als Bitmap (Pendant zur Append-Überladung).
+    /// Leerer oder defekter Content liefert null.
+    /// </summary>
+    public Bitmap? BitmapContent {
+        get {
+            CheckDataType(FragmentDataType.Bitmap);
+            return BytesToBitmap(ByteContent);
         }
     }
 
@@ -389,8 +423,17 @@ public sealed class FragmentRecord {
                 case FragmentDataType.Color:
                     return ColorContent.IsEmpty ? string.Empty : ColorContent.ToHtmlCode();
 
+                case FragmentDataType.Padding:
+                    return PaddingContent.ToParseable();
+
+                case FragmentDataType.SizeF:
+                    return SizeFContent.Width.ToString1_5() + " x " + SizeFContent.Height.ToString1_5();
+
                 case FragmentDataType.Json:
                     return JsonContent?.ToJsonString() ?? string.Empty;
+
+                case FragmentDataType.Bitmap:
+                    return BitmapContent is { } bmp ? bmp.Width + " x " + bmp.Height + " Pixel" : string.Empty;
 
                 case FragmentDataType.ListSet:
                     return string.Join("\r", ListContent);
@@ -482,6 +525,18 @@ public sealed class FragmentRecord {
     public static bool Append(Stream stream, int depth, Enum leafType, decimal content) => AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Decimal, DecimalBytes(content), null);
 
     /// <summary>
+    /// Padding; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
+    /// </summary>
+    public static bool Append(Stream stream, int depth, Enum leafType, System.Windows.Forms.Padding content) =>
+        AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Padding, [.. IntBytes(content.Left), .. IntBytes(content.Top), .. IntBytes(content.Right), .. IntBytes(content.Bottom)], null);
+
+    /// <summary>
+    /// SizeF; Content als 8 Little-Endian-Bytes (Width, Height).
+    /// </summary>
+    public static bool Append(Stream stream, int depth, Enum leafType, SizeF content) =>
+        AppendData(stream, depth, EnumByte(leafType), FragmentDataType.SizeF, [.. FloatBytes(content.Width), .. FloatBytes(content.Height)], null);
+
+    /// <summary>
     /// Schreibt eine String-Liste als ListSet-Satz: je Eintrag 2 Längenbytes
     /// und Inhalt. Kein Join, kein Sort, kein Trim.
     /// </summary>
@@ -495,6 +550,16 @@ public sealed class FragmentRecord {
         var contentBytes = Encoding.UTF8.GetBytes(content.ToJsonString());
 
         return AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Json, contentBytes, null);
+    }
+
+    /// <summary>
+    /// Schreibt ein Bitmap als Daten-Satz (FragmentDataType.Bitmap, Content als PNG-Bytes).
+    /// null schreibt keinen Satz und gilt als erfolgreich.
+    /// </summary>
+    public static bool Append(Stream stream, int depth, Enum leafType, Bitmap? content) {
+        if (content is not { } bmp) { return true; }
+
+        return BitmapBytes(bmp, ImageFormat.Png) is { } bytes && AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Bitmap, bytes, null);
     }
 
     /// <summary>

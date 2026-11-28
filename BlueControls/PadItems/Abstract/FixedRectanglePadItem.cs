@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.EventArgs;
+using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
 
@@ -83,7 +84,6 @@ public abstract class FixedRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (Math.Abs(Breite - value) < DefaultTolerance) { return; }
             CanvasSize = _canvassize with { Width = MmToPixel(value, CollectionPadItem.Dpi) };
-            OnPropertyChanged();
         }
     }
 
@@ -96,7 +96,7 @@ public abstract class FixedRectanglePadItem : PadItem {
             if (Math.Abs(_canvassize.Width - value.Width) < DefaultTolerance && Math.Abs(_canvassize.Height - value.Height) < DefaultTolerance) { return; }
             _canvassize = value;
             PointMoved(_pLo, new MoveEventArgs(false));
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FixedRectanglePadItemFragmentType.CanvasSize, _canvassize));
         }
     }
 
@@ -109,7 +109,6 @@ public abstract class FixedRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (Math.Abs(Höhe - value) < DefaultTolerance) { return; }
             CanvasSize = _canvassize with { Height = MmToPixel(value, CollectionPadItem.Dpi) };
-            OnPropertyChanged();
         }
     }
 
@@ -141,27 +140,10 @@ public abstract class FixedRectanglePadItem : PadItem {
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("size", _canvassize);
-        return json;
-    }
-
     public override bool ParseFinished() {
         var t = base.ParseFinished();
         SizeChanged();
         return t;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            _canvassize = json.GetSizeF("size", _canvassize);
-            base.ParseJson(json);
-            SizeChanged();
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -173,6 +155,50 @@ public abstract class FixedRectanglePadItem : PadItem {
 
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und die feste Größe in Pixeln.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, FixedRectanglePadItemFragmentType.CanvasSize, _canvassize);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; die Größe wird direkt übernommen, die
+    /// Punkte kommen als eigene Sub*-Sätze. Übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((FixedRectanglePadItemFragmentType)record.LeafType) {
+            case FixedRectanglePadItemFragmentType.CanvasSize:
+                _canvassize = record.SizeFContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die feste Größe aus der Quelle; die Punkte-Angleichung läuft
+    /// über die Basis.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not FixedRectanglePadItem frp) { return "Quelltyp ungültig"; }
+
+        CanvasSize = frp.CanvasSize;
+        return string.Empty;
+    }
+
+    #endregion
 
     public override void PointMoved(object? sender, MoveEventArgs e) {
         if (sender is not PointM point) { return; }

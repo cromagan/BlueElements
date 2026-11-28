@@ -587,27 +587,19 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         base.OnSizeChanged(e);
     }
 
-    private void _Items_ItemAdded(object? sender, System.EventArgs e) {
+    private void _Items_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
-        OnPropertyChanged(nameof(Items));
-        Invalidate_MaxBounds();
-        if (Fitting) { ZoomFit(); }
-        Invalidate();
-    }
 
-    private void _Items_ItemRemoved(object? sender, System.EventArgs e) {
-        if (IsDisposed) { return; }
-        OnPropertyChanged(nameof(Items));
-        Invalidate_MaxBounds();
-        if (Fitting) { ZoomFit(); }
-        Unselect();
-        Invalidate();
-        OnItemRemoved();
-    }
+        // Struktur-Änderungen der Elemente kommen als ItemAdd/ItemRemove-Journal-Sätze.
+        if ((FragmentTagType)e.TypeSelector is FragmentTagType.ItemAdd or FragmentTagType.ItemRemove) {
+            OnPropertyChanged(nameof(Items));
+        }
 
-    private void _Items_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        if (IsDisposed) { return; }
-        if (e.PropertyName is not null) { OnPropertyChanged(e.PropertyName); }
+        if ((FragmentTagType)e.TypeSelector == FragmentTagType.ItemRemove) {
+            Unselect();
+            OnItemRemoved();
+        }
+
         Invalidate_MaxBounds();
         // Beim Ziehen eines Elements über den Rand wächst der CanvasUsedArea
         // (UsedAreaOfItems). Würde hier ZoomFit() aufgerufen, verkleinert das
@@ -802,9 +794,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     private void RegisterEvents() {
         if (_items is not null) {
-            _items.ItemRemoved += _Items_ItemRemoved;
-            _items.ItemAdded += _Items_ItemAdded;
-            _items.PropertyChanged += _Items_PropertyChanged;
+            _items.FragmentChanged += _Items_FragmentChanged;
         }
     }
 
@@ -841,9 +831,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     private void UnRegisterEvents() {
         if (_items is not null) {
-            _items.ItemRemoved -= _Items_ItemRemoved;
-            _items.ItemAdded -= _Items_ItemAdded;
-            _items.PropertyChanged -= _Items_PropertyChanged;
+            _items.FragmentChanged -= _Items_FragmentChanged;
         }
     }
 

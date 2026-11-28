@@ -27,12 +27,6 @@ public class UndoItem : IParseable {
 
     #endregion
 
-    #region Events
-
-    public event EventHandler<JsonPathChangedEventArgs>? PropertyChangedExt;
-
-    #endregion
-
     #region Properties
 
     public string CellKey => CellCollection.KeyOfCell(ColName, RowKey);

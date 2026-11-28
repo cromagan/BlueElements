@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.PadItems.Abstract;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -42,7 +43,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BackColor, field));
         }
     }
 
@@ -54,7 +55,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderWidth, field));
         }
     }
 
@@ -66,7 +67,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderColor, field));
         }
     }
 
@@ -81,7 +82,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Style, (int)field));
         }
     } = PadStyles.Standard;
 
@@ -93,7 +94,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Contour, (int)field));
         }
     }
 
@@ -124,30 +125,6 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         result.ParseableAdd("BorderWidth", Randdicke);
         result.ParseableAdd("Style", Style);
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("contour", (int)Symbol);
-        json.Set("backcolor", Hintergrundfarbe.ToArgb());
-        json.Set("bordercolor", Randfarbe.ToArgb());
-        json.Set("borderwidth", Randdicke);
-        json.Set("style", (int)Style);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Symbol = json.GetEnum("contour", Symbol);
-            Hintergrundfarbe = Color.FromArgb(json.GetInt("backcolor", Hintergrundfarbe.ToArgb()));
-            Randfarbe = Color.FromArgb(json.GetInt("bordercolor", Randfarbe.ToArgb()));
-            Randdicke = json.GetFloat("borderwidth", Randdicke);
-            Style = json.GetEnum("style", Style);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -227,6 +204,72 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged -= Icpi_StyleChanged;
         }
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Geometrie und Symbol-Eigenschaften.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, SymbolPadItemFragmentType.Contour, (int)Symbol);
+        allok &= FragmentRecord.Append(stream, depth, SymbolPadItemFragmentType.BackColor, Hintergrundfarbe);
+        allok &= FragmentRecord.Append(stream, depth, SymbolPadItemFragmentType.BorderColor, Randfarbe);
+        allok &= FragmentRecord.Append(stream, depth, SymbolPadItemFragmentType.BorderWidth, Randdicke);
+        allok &= FragmentRecord.Append(stream, depth, SymbolPadItemFragmentType.Style, (int)Style);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Symbol-Eigenschaften; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((SymbolPadItemFragmentType)record.LeafType) {
+            case SymbolPadItemFragmentType.Contour:
+                Symbol = (Contour)record.IntContent;
+                return true;
+
+            case SymbolPadItemFragmentType.BackColor:
+                Hintergrundfarbe = record.ColorContent;
+                return true;
+
+            case SymbolPadItemFragmentType.BorderColor:
+                Randfarbe = record.ColorContent;
+                return true;
+
+            case SymbolPadItemFragmentType.BorderWidth:
+                Randdicke = record.FloatContent;
+                return true;
+
+            case SymbolPadItemFragmentType.Style:
+                Style = (PadStyles)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Symbol-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not SymbolPadItem src) { return "Quelltyp ungültig"; }
+
+        Symbol = src.Symbol;
+        Hintergrundfarbe = src.Hintergrundfarbe;
+        Randfarbe = src.Randfarbe;
+        Randdicke = src.Randdicke;
+        Style = src.Style;
+        return string.Empty;
     }
 
     #endregion

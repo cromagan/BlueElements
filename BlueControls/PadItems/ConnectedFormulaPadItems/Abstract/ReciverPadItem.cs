@@ -5,6 +5,7 @@ using BlueControls.Controls.ConnectedFormula;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular.Abstract;
@@ -23,7 +24,6 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     private readonly List<string> _getFilterFromKeys = [];
     private ReadOnlyCollection<ReciverSenderPadItem>? _getFilterFrom;
     private List<int> _inputColorId = [];
-    protected string ParentFile { get; set; } = string.Empty;
 
     #endregion
 
@@ -87,8 +87,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             _getFilterFromKeys.AddRange(value);
 
             CalculateInputColorIds();
-            OnPropertyChanged();
-            OnPropertyChangedExt("getfilterfromkeys", _getFilterFromKeys);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys));
             OnDoUpdateSideOptionMenu();
         }
     }
@@ -129,8 +128,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             ConnectedFormula.Invalidate_VisibleFor_AllUsed();
 
             field = tmp.AsReadOnly();
-            OnPropertyChanged();
-            OnPropertyChangedExt("visiblefor", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.VisibleFor, field));
         }
     } = new([]);
 
@@ -144,8 +142,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("xlock", (int)field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.XLock, (int)field));
 
             if (field != XPosition.frei) {
                 PointMoved(Plo, new MoveEventArgs(false));
@@ -339,8 +336,6 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
 
-        result.ParseableAdd("Version", Version);
-
         if (MustBeInDrawingArea) {
             result.ParseableAdd("VisibleFor", VisibleFor, false);
         }
@@ -351,43 +346,6 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         //result.ParseableAdd("GetValueFromKey", _getValueFromkey ?? string.Empty);
 
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("version", Version);
-        json.Set("xlock", (int)X_Position);
-        json.SetArrayIfNotEmpty("getfilterfromkeys", _getFilterFromKeys);
-
-        if (MustBeInDrawingArea) {
-            json.SetArrayIfNotEmpty("visiblefor", VisibleFor);
-        }
-
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Version = json.GetInt("version", Version);
-            X_Position = json.GetEnum("xlock", X_Position);
-
-            if (json["getfilterfromkeys"] is JsonArray gff) {
-                _getFilterFromKeys.Clear();
-                _getFilterFromKeys.AddRange(gff.ToStringList());
-                _getFilterFrom = null;
-            }
-
-            if (MustBeInDrawingArea && json["visiblefor"] is JsonArray vf) {
-                var l = vf.ToStringList();
-                if (l.Count == 0) { l.Add(Everybody); }
-                VisibleFor = Table.RepairUserGroups(l).AsReadOnly();
-            }
-
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -424,17 +382,76 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         return base.ParseThis(key, value);
     }
 
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, X-Position, Sichtbarkeit und Eingangs-Schlüssel.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.XLock, (int)X_Position);
+        allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.VisibleFor, VisibleFor);
+
+        if (_getFilterFromKeys.Count > 0) {
+            allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys);
+        }
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((ReciverPadItemFragmentType)record.LeafType) {
+            case ReciverPadItemFragmentType.XLock:
+                X_Position = (XPosition)record.IntContent;
+                break;
+
+            case ReciverPadItemFragmentType.VisibleFor:
+                VisibleFor = record.ListContent.ToList().AsReadOnly();
+                break;
+
+            case ReciverPadItemFragmentType.GetFilterFromKeys:
+                _getFilterFromKeys.Clear();
+                _getFilterFromKeys.AddRange(record.ListContent);
+                _getFilterFrom = null;
+                break;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Empfangs-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not ReciverPadItem src) { return "Quelltyp ungültig"; }
+
+        X_Position = src.X_Position;
+        VisibleFor = src.VisibleFor;
+        _getFilterFromKeys.Clear();
+        _getFilterFromKeys.AddRange(src._getFilterFromKeys);
+        _getFilterFrom = null;
+
+        return string.Empty;
+    }
+
+    #endregion
+
     /// <summary>
     /// Liefert die Formulardateien (.cfo), auf die dieses Element verweist.
-    /// Basis ist die Eltern-Datei; abgeleitete Klassen ergänzen eigene Referenzen.
+    /// Die Basis hat keine eigenen Referenzen; abgeleitete Klassen liefern eigene.
     /// </summary>
-    internal virtual List<string> ReferencedFormulaFiles() {
-        List<string> result = [];
-        if (ParentFile.EndsWith(".cfo", StringComparison.OrdinalIgnoreCase)) {
-            result.Add(ParentFile);
-        }
-        return result;
-    }
+    internal virtual List<string> ReferencedFormulaFiles() => [];
 
     public override void PointMoved(object? sender, MoveEventArgs e) {
         if (X_Position == XPosition.frei ||
@@ -634,9 +651,11 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         return null;
     }
 
-    protected override void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        if (IsDisposed) { return; }
-        base.OnPropertyChanged(propertyName);
+    /// <summary>
+    /// Löst nach jeder Fragment-Änderung die Versions-Erhöhung aus.
+    /// </summary>
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
+        base.OnFragmentChanged(e);
         this.RaiseVersion();
     }
 

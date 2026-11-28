@@ -4,6 +4,7 @@ using BlueControls.Controls;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using static BlueBasics.ClassesStatic.Geometry;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -72,7 +73,7 @@ public class LinePadItem : PadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Connection, (int)field));
         }
     }
 
@@ -87,7 +88,7 @@ public class LinePadItem : PadItem, IStyleableOne {
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Style, (int)field));
         }
     } = PadStyles.Standard;
 
@@ -157,24 +158,6 @@ public class LinePadItem : PadItem, IStyleableOne {
         result.ParseableAdd("Connection", Linien_Verhalten);
         result.ParseableAdd("Style", Style);
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("connection", (int)Linien_Verhalten);
-        json.Set("style", (int)Style);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Linien_Verhalten = json.GetEnum("connection", Linien_Verhalten);
-            Style = json.GetEnum("style", Style);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -248,7 +231,7 @@ public class LinePadItem : PadItem, IStyleableOne {
         this.InvalidateFont();
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged += Icpi_StyleChanged;
-            icpi.PropertyChanged += Icpi_PropertyChanged;
+            icpi.FragmentChanged += Icpi_FragmentChanged;
         }
     }
 
@@ -343,7 +326,7 @@ public class LinePadItem : PadItem, IStyleableOne {
         }
     }
 
-    private void Icpi_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
+    private void Icpi_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
         // Umgebung (z. B. Boxen) hat sich geändert: Route verwerfen, damit sie beim nächsten Zeichnen neu berechnet wird.
         if (Linien_Verhalten == ConnectorStyle.Direct) { return; }
         _tempPoints = null;
@@ -386,7 +369,7 @@ public class LinePadItem : PadItem, IStyleableOne {
     private void UnRegisterEvents() {
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged -= Icpi_StyleChanged;
-            icpi.PropertyChanged -= Icpi_PropertyChanged;
+            icpi.FragmentChanged -= Icpi_FragmentChanged;
         }
     }
 
@@ -545,6 +528,54 @@ public class LinePadItem : PadItem, IStyleableOne {
             !LinesIntersect(p1, p2, rechteck.PointOf(Alignment.Bottom_Left), rechteck.PointOf(Alignment.Bottom_Right), true).IsEmpty ||
             !LinesIntersect(p1, p2, rechteck.PointOf(Alignment.Top_Left), rechteck.PointOf(Alignment.Bottom_Left), true).IsEmpty ||
             !LinesIntersect(p1, p2, rechteck.PointOf(Alignment.Top_Right), rechteck.PointOf(Alignment.Bottom_Right), true).IsEmpty;
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und Linien-Eigenschaften.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, LinePadItemFragmentType.Connection, (int)Linien_Verhalten);
+        allok &= FragmentRecord.Append(stream, depth, LinePadItemFragmentType.Style, (int)Style);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Linien-Eigenschaften; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((LinePadItemFragmentType)record.LeafType) {
+            case LinePadItemFragmentType.Connection:
+                Linien_Verhalten = (ConnectorStyle)record.IntContent;
+                return true;
+
+            case LinePadItemFragmentType.Style:
+                Style = (PadStyles)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Linien-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not LinePadItem src) { return "Quelltyp ungültig"; }
+
+        Linien_Verhalten = src.Linien_Verhalten;
+        Style = src.Style;
+        return string.Empty;
     }
 
     #endregion

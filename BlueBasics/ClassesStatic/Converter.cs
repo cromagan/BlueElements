@@ -8,30 +8,42 @@ public static class Converter {
 
     public static Bitmap? Base64ToBitmap(string base64) {
         try {
-            var bytes = Convert.FromBase64String(base64);
-            using var memory = new System.IO.MemoryStream(bytes);
-            // Erstellt eine Kopie im Speicher, damit der Stream geschlossen werden kann
-            using var tempBmp = new Bitmap(memory);
-            var bmp = new Bitmap(tempBmp);
-
-            return bmp;
+            return BytesToBitmap(Convert.FromBase64String(base64));
         } catch {
             return null;
         }
     }
 
-    public static string BitmapToBase64(Bitmap? bmp, ImageFormat bFormat) {
-        if (bmp is null) { return string.Empty; }
+    public static Bitmap? BytesToBitmap(byte[]? bytes) {
+        if (bytes is not { Length: > 0 }) { return null; }
+
+        try {
+            using var memory = new System.IO.MemoryStream(bytes);
+            // Erstellt eine Kopie im Speicher, damit der Stream geschlossen werden kann
+            using var tempBmp = new Bitmap(memory);
+
+            return new Bitmap(tempBmp);
+        } catch {
+            return null;
+        }
+    }
+
+    public static byte[]? BitmapBytes(Bitmap? bmp, ImageFormat bFormat) {
+        if (bmp is null) { return null; }
         if (bmp.PixelFormat != PixelFormat.Format32bppPArgb) { bmp = Bitmap_ChangePixelFormat(bmp); }
-        if (bmp is null) { return string.Empty; }
+        if (bmp is null) { return null; }
+
         try {
             using var memory = new System.IO.MemoryStream();
             bmp.Save(memory, bFormat);
-            return Convert.ToBase64String(memory.ToArray());
+
+            return memory.ToArray();
         } catch {
-            return string.Empty;
+            return null;
         }
     }
+
+    public static string BitmapToBase64(Bitmap? bmp, ImageFormat bFormat) => BitmapBytes(bmp, bFormat) is { } bytes ? Convert.ToBase64String(bytes) : string.Empty;
 
     public static Color ColorParse(string input) {
         if (string.IsNullOrEmpty(input)) { return Color.Transparent; }

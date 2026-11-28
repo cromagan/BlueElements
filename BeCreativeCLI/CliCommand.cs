@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using BlueTable.EventArgs;
@@ -45,9 +46,7 @@ public abstract class CliCommand : IHasKeyName {
     /// <summary>
     /// true = interner Befehl; wird in der Hilfe nicht gelistet und nur im besonderen Fall ausgeführt.
     /// </summary>
-    public virtual bool Hidden => false;
-
-    string IHasKeyName.KeyName => Command.ToUpperInvariant();
+    public virtual bool Hidden => false;    string IHasKeyName.KeyName => Command.ToUpperInvariant();
 
     /// <summary>
     /// Optionen mit Wert, die dieser Befehl kennt. Alle übrigen "--"-Optionen
@@ -236,7 +235,7 @@ public abstract class CliCommand : IHasKeyName {
     /// <summary>
     /// Liest den Benutzer aus dem Kopf der Fragment-Datei: Text-Fragmente
     /// (TableFragments) führen ihn in der Kopfzeile "- User &lt;name&gt;",
-    /// binäre Fragmente (SaveableFile-Journale) im Satz 233 (SaveUser).
+    /// binäre Fragmente (SaveableFile-Journale) im Satz 233 (FileSaveUser).
     /// </summary>
     protected static bool FragmentIsMine(string filename, Table tbl, string user) {
         try {
@@ -253,7 +252,7 @@ public abstract class CliCommand : IHasKeyName {
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
             while (FragmentRecord.TryReadNext(stream) is { } record) {
-                if (record.IsFileTag && record.TagType == FragmentTagType.SaveUser) { return string.Equals(record.StringContent, user, StringComparison.OrdinalIgnoreCase); }
+                if (record.IsFileTag && record.TagType == FragmentTagType.FileSaveUser) { return string.Equals(record.StringContent, user, StringComparison.OrdinalIgnoreCase); }
 
                 // Kopf-Ende: Erster Daten-Satz
                 if (!record.IsFileTag) { return false; }
@@ -638,6 +637,95 @@ public abstract class CliCommand : IHasKeyName {
 
         row.InvalidateCheckData();
         return row.CheckRow();
+    }
+
+    /// <summary>
+    /// Gibt eine Diff-Analyse zweier Byte-Folgen aus: Längendifferenz, erste
+    /// Abweichung mit Kontext (Text und Hex) und Anzahl unterschiedlicher Bytes.
+    /// </summary>
+    protected static void GenerateDiffReport(byte[] original, byte[] roundtrip) {
+        Out(string.Empty);
+        Out("--- Diff-Analyse ---");
+        Out("Längendifferenz (Roundtrip - Original): " + (roundtrip.Length - original.Length) + " Bytes");
+
+        var minLen = Math.Min(original.Length, roundtrip.Length);
+        var firstDiff = -1;
+
+        for (var i = 0; i < minLen; i++) {
+            if (original[i] != roundtrip[i]) {
+                firstDiff = i;
+                break;
+            }
+        }
+
+        if (firstDiff < 0) {
+            // Alle gemeinsamen Bytes sind identisch - der Unterschied liegt in der Länge
+            if (original.Length < roundtrip.Length) {
+                var extra = roundtrip[original.Length..];
+                Out("Inhalt ist im gemeinsamen Bereich (0.." + (original.Length - 1) + ") identisch.");
+                Out("Roundtrip hat zusätzlichen Inhalt ab Position " + original.Length + " (" + extra.Length + " Bytes):");
+                Out(BytesToPrintable(extra));
+            } else {
+                var missing = original[roundtrip.Length..];
+                Out("Inhalt ist im gemeinsamen Bereich (0.." + (roundtrip.Length - 1) + ") identisch.");
+                Out("Roundtrip fehlt Inhalt ab Position " + roundtrip.Length + " (" + missing.Length + " Bytes):");
+                Out(BytesToPrintable(missing));
+            }
+            return;
+        }
+
+        Out("Erste Abweichung an Byte-Position: " + firstDiff);
+
+        // Kontext um die erste Abweichung: als Text (escaped) und als Hex-Dump
+        var contextStart = Math.Max(0, firstDiff - 40);
+        var contextEnd = Math.Min(minLen, firstDiff + 40);
+
+        Out("Kontext Original (Bytes " + contextStart + ".." + (contextEnd - 1) + "):");
+        Out("Text: " + BytesToPrintable(original[contextStart..contextEnd]));
+        Out("Hex : " + BytesToHex(original[contextStart..contextEnd]));
+        Out("Kontext Roundtrip:");
+        Out("Text: " + BytesToPrintable(roundtrip[contextStart..contextEnd]));
+        Out("Hex : " + BytesToHex(roundtrip[contextStart..contextEnd]));
+
+        var diffCount = 0;
+
+        for (var i = 0; i < minLen; i++) {
+            if (original[i] != roundtrip[i]) { diffCount++; }
+        }
+
+        Out("Anzahl unterschiedlicher Bytes im gemeinsamen Bereich (0.." + (minLen - 1) + "): " + diffCount);
+        Out("Größenunterschied: " + Math.Abs(original.Length - roundtrip.Length) + " Bytes");
+    }
+
+    private static string BytesToHex(byte[] bytes) {
+        var sb = new StringBuilder(bytes.Length * 3);
+
+        foreach (var b in bytes) {
+            if (sb.Length > 0) { sb.Append(' '); }
+            sb.Append(b.ToString("X2", CultureInfo.InvariantCulture));
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Wandelt Bytes in Win1252-Text um und escaped Steuerzeichen, damit die
+    /// Ausgabe verlustfrei kopierbar ist.
+    /// </summary>
+    private static string BytesToPrintable(byte[] bytes) {
+        try {
+            return Win1252.GetString(bytes).EncodeControlChars();
+        } catch {
+            return "<binär nicht darstellbar>";
+        }
+    }
+
+    /// <summary>
+    /// Merkt einen Prüffehler und gibt ihn sofort aus.
+    /// </summary>
+    protected static void Fail(List<string> failures, string check, string? detail) {
+        failures.Add(check + ": " + detail);
+        Out("  [FAIL] " + check + " — " + detail);
     }
 
     /// <summary>

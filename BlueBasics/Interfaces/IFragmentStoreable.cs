@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 
 namespace BlueBasics.Interfaces;
@@ -58,12 +59,12 @@ public interface IFragmentStoreable {
     string Update(IFragmentStoreable source);
 
     /// <summary>
-    /// Schreibt System-Bytes (SaveUser, Machine, SaveTimeUtc), den eigenen Block per
+    /// Schreibt System-Bytes (FileSaveUser, Machine, FileSaveTimeUtc), den eigenen Block per
     /// SerializeCore, die Änderungs-Historie als Undo-Blöcke und abschließend den
     /// EOF-Satz. Nur die Wurzel (Tiefe 0) setzt System-Bytes, Historie und EOF;
     /// Sub-Objekte werden mit Serialize(stream, depth + 1) aufgerufen und
     /// schreiben nur ihren Block.
-    /// Den Erzeuger-Stempel (CreateUser/CreateTimeUtc) schreibt der Datei-Layer
+    /// Den Erzeuger-Stempel (FileCreateUser/FileCreateTimeUtc) schreibt der Datei-Layer
     /// vor diesen Kopf-Sätzen.
     /// </summary>
     /// <param name="stream">Ziel-Stream.</param>
@@ -81,9 +82,9 @@ public interface IFragmentStoreable {
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.SerializerVersion, FragmentRecord.SerializerVersionCurrent);
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.CopyrightInfo, "(c) by Christian Peter - see License for details.");
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.Type, type);
-            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.SaveUser, UserName);
+            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.FileSaveUser, UserName);
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.Machine, Environment.MachineName);
-            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.SaveTimeUtc, DateTime.UtcNow);
+            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.FileSaveTimeUtc, DateTime.UtcNow);
 
             allok &= SerializeCore(stream, depth);
 
@@ -148,7 +149,7 @@ public interface IFragmentStoreable {
 
     /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus
-    /// (Pendant zu OnPropertyChangedExt).
+    /// (Pendant zu PropertyChanged).
     /// </summary>
     void OnFragmentChanged(FragmentChangedEventArgs e);
 
@@ -227,7 +228,7 @@ public static class FragmentStoreableExtension {
     }
 
     /// <summary>
-    /// Schreibt System-Bytes (SaveUser, Machine, SaveTimeUtc), den eigenen Block per
+    /// Schreibt System-Bytes (FileSaveUser, Machine, FileSaveTimeUtc), den eigenen Block per
     /// SerializeCore und abschließend den EOF-Satz, ohne Änderungs-Historie (Details
     /// im Interface). Diese Überladung ermöglicht den Serialize-Aufruf über konkrete
     /// Klassentypen, da Default-Interface-Methoden nur über den Schnittstellentyp
@@ -257,26 +258,35 @@ public static class FragmentStoreableExtension {
     /// bei echten Lesefehlern.
     /// </summary>
     public static bool Deserialize(this IFragmentStoreable sender, Stream stream, int depth) {
-        while (FragmentRecord.TryReadNext(stream, depth) is { } record) {
-            if (record.IsFileTag) {
-                // Steuer-Sätze der Datei-Ebene tragen keine Klassen-Daten.
-                continue;
+        // Ereignisgeschützt laden (Pendant zum Text-Parsen): Property-Setter dürfen
+        // während des Deserialisierens keine Change-Seiten-Effekte auslösen, sonst
+        // verfälschen z. B. Version-Zähler den Roundtrip.
+        if (sender is ISupportInitialize pi) { pi.BeginInit(); }
+
+        try {
+            while (FragmentRecord.TryReadNext(stream, depth) is { } record) {
+                if (record.IsFileTag) {
+                    // Steuer-Sätze der Datei-Ebene tragen keine Klassen-Daten.
+                    continue;
+                }
+
+                if (!sender.DeserializeThis(stream, record)) {
+                    Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} DeserializeThis=false von {sender.GetType().Name}, Leaf={record.LeafType}, T{record.Depth}, Content={record.ReadableContent().Left(60)}");
+                    Develop.DebugError("IFragmentStoreable.Deserialize: false von " + sender.GetType().Name + ", Leaf=" + record.LeafType + ", T" + record.Depth + ", Content=" + record.ReadableContent().Left(60));
+                    return false;
+                }
             }
 
-            if (!sender.DeserializeThis(stream, record)) {
-                Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} DeserializeThis=false von {sender.GetType().Name}, Leaf={record.LeafType}, T{record.Depth}, Content={record.ReadableContent().Left(60)}");
-                Develop.DebugError("IFragmentStoreable.Deserialize: false von " + sender.GetType().Name + ", Leaf=" + record.LeafType + ", T" + record.Depth + ", Content=" + record.ReadableContent().Left(60));
+            if (!sender.ParseFinished()) {
+                Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} ParseFinished=false von {sender.GetType().Name}");
+                Develop.DebugError("IFragmentStoreable.Deserialize: ParseFinished false von " + sender.GetType().Name);
                 return false;
             }
-        }
 
-        if (!sender.ParseFinished()) {
-            Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} ParseFinished=false von {sender.GetType().Name}");
-            Develop.DebugError("IFragmentStoreable.Deserialize: ParseFinished false von " + sender.GetType().Name);
-            return false;
+            return true;
+        } finally {
+            if (sender is ISupportInitialize pi2) { pi2.EndInit(); }
         }
-
-        return true;
     }
 
     /// <summary>

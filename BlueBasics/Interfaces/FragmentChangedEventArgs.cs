@@ -75,6 +75,11 @@ public class FragmentChangedEventArgs : System.EventArgs {
     public FragmentChangedEventArgs(object sender, Enum typeSelector, float content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Float, FragmentRecord.FloatBytes(content)) { }
 
     /// <summary>
+    /// SizeF-Wert; Content als 8 Little-Endian-Bytes (Width, Height).
+    /// </summary>
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, SizeF content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.SizeF, [.. FragmentRecord.FloatBytes(content.Width), .. FragmentRecord.FloatBytes(content.Height)]) { }
+
+    /// <summary>
     /// Double-Wert; Content als 8 Little-Endian-Bytes.
     /// </summary>
     public FragmentChangedEventArgs(object sender, Enum typeSelector, double content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Double, FragmentRecord.DoubleBytes(content)) { }
@@ -93,6 +98,16 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// Color-Wert; Content als 4 ARGB-Bytes (Little-Endian).
     /// </summary>
     public FragmentChangedEventArgs(object sender, Enum typeSelector, Color content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Color, FragmentRecord.IntBytes(content.ToArgb())) { }
+
+    /// <summary>
+    /// Padding-Wert; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
+    /// </summary>
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, System.Windows.Forms.Padding content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Padding, [.. FragmentRecord.IntBytes(content.Left), .. FragmentRecord.IntBytes(content.Top), .. FragmentRecord.IntBytes(content.Right), .. FragmentRecord.IntBytes(content.Bottom)]) { }
+
+    /// <summary>
+    /// Bild-Wert; Content als PNG-Bytes, null als leerer Content.
+    /// </summary>
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, Bitmap? content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Bitmap, BitmapBytes(content, ImageFormat.Png) ?? []) { }
 
     /// <summary>
     /// JsonObject-Wert; Content als ToJsonString-Text (UTF-8).

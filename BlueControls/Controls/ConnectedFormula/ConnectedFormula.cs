@@ -2,13 +2,38 @@
 
 using BlueBasics.EventArgs;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
-using System.Collections.ObjectModel;
-using System.Runtime.CompilerServices;
+using System.IO;
 using static BlueBasics.ClassesStatic.IO;
 
 namespace BlueControls.Controls.ConnectedFormula;
 
-public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedFormula>, IEditable, IReadableTextWithKey, IParseable, IJsonParseable, INotifyPropertyChanged {
+/// <summary>
+/// Formular- bzw. Layout-Datei (.cfo/.bcr) im binären Fragment-Format: Alle
+/// Datei-Aktionen (Öffnen, Speichern, Nachladen, Multi-User-Journal) laufen über
+/// die zugeordnete SaveableFile-Instanz, Änderungen der Seiten und deren Elemente
+/// werden per Fragment-Bubbling hierher gereicht und als Journal-Einträge
+/// geschrieben. Dateien im Legacy-Textformat werden beim Laden erkannt; nach
+/// Rückfrage werden sie konvertiert — gespeichert wird ausschließlich im neuen Format.
+/// </summary>
+public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICreateByKey<ConnectedFormula>, IEditable, IReadableTextWithKey, IParseable, IFragmentStoreable, IDisposableExtended {
+
+    #region IFragmentStoreable Empfänger-Typen
+
+    /// <summary>
+    /// Empfänger-Typen des eigenen Blockes im Fragment-Format; die Seiten laufen
+    /// als Sub*-Sätze mit dem Seiten-Schlüssel.
+    /// </summary>
+    internal enum ConnectedFormulaFragmentType : byte {
+        // 0 ist reserviert (None); Empfänger-Typen müssen ≥ 1 sein.
+        ContentCreateDate = 1,
+        ContentCreator = 2,
+        /// <summary>
+        /// Navigation in eine Seite (Content = KeyName der Seite).
+        /// </summary>
+        Pages = 3
+    }
+
+    #endregion
 
     #region Fields
 
@@ -16,17 +41,33 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
 
     private static List<string>? _visibleFor_AllUsed;
 
-    private readonly List<string> _notAllowedChilds = [];
+    /// <summary>
+    /// true: Legacy-Dateien (.cfo/.bcr) werden beim Laden ohne Rückfrage automatisch konvertiert.
+    /// </summary>
+    internal static bool ConvertLegacyAutomatically { get; set; }
 
-    private readonly List<CollectionPadItem> _pages = [];
+    private readonly PageCollection _pages;
 
-    private bool _finishingParse;
+    /// <summary>
+    /// Zähler für SuppressEvents; das Laden und die Reparaturen laufen ereignisgeschützt.
+    /// </summary>
+    private int _eventsSuppressCount;
 
     #endregion
 
     #region Constructors
 
-    internal ConnectedFormula(string filename) : base(filename) => Invalidate();
+    /// <summary>
+    /// Erstellt eine neue ConnectedFormula-Instanz für den angegebenen Dateipfad
+    /// und registriert sie im Live-Register. Das Laden geschieht verzögert über EnsureLoaded.
+    /// </summary>
+    internal ConnectedFormula(string filename) {
+        Filename = filename.NormalizeFile();
+        LiveInstances[Filename] = this;
+
+        _pages = new(this);
+        this.Register(_pages);
+    }
 
     #endregion
 
@@ -38,11 +79,19 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
     public event EventHandler<EditingEventArgs>? Editing;
 
     /// <summary>
-    /// Ereignis, das bei Eigenschaftsänderungen ausgelöst wird.
+    /// Bubbling-Event für Fragment-Änderungen der Seiten und deren Elemente.
     /// </summary>
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
-    public event EventHandler<JsonPathChangedEventArgs>? PropertyChangedExt;
+    /// <summary>
+    /// Ereignis, das ausgelöst wird, wenn die Datei-Verwaltung neue Daten eingespielt hat.
+    /// </summary>
+    public event EventHandler? Invalidated;
+
+    /// <summary>
+    /// Ereignis, das nach dem Verwerfen der Instanz ausgelöst wird.
+    /// </summary>
+    public event EventHandler? Disposed;
 
     #endregion
 
@@ -68,68 +117,284 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
     public string Creator { get; private set; } = string.Empty;
 
     /// <summary>
-    /// Gibt an, ob die Klasse die Rohdaten bereits verarbeitet hat.
-    /// Wird automatisch auf false gesetzt, wenn die Datei veraltet ist (Invalidate).
+    /// Der vollständige Dateipfad.
+    /// </summary>
+    public string Filename { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Gibt an, ob die Rohdaten bereits verarbeitet sind.
     /// </summary>
     public bool IsParsed { get; private set; }
 
-    public override bool MustZipped => false;
+    /// <summary>
+    /// IHasKeyName: Entspricht dem Dateinamen in UpperCase.
+    /// </summary>
+    public string KeyName => Filename.ToUpperInvariant();
 
-    public ReadOnlyCollection<string> NotAllowedChilds {
-        get => new(_notAllowedChilds);
-        set {
-            if (IsDisposed) { return; }
-            var l = new List<string>(value).SortedDistinctList();
-            if (!_notAllowedChilds.IsDifferentTo(l)) { return; }
-
-            _notAllowedChilds.Clear();
-            _notAllowedChilds.AddRange(l);
-            OnPropertyChanged();
-            OnPropertyChangedExt("notAllowedChilds", _notAllowedChilds);
-        }
-    }
-
-    public IReadOnlyList<CollectionPadItem> Pages {
-        get {
-            EnsureParsed();
-            return _pages.AsReadOnly();
-        }
-    }
+    /// <summary>
+    /// Die zugeordnete Datei-Verwaltung; null, wenn die Datei im Legacy-Format
+    /// nur gelesen wird (Konvertierung abgelehnt).
+    /// </summary>
+    public SaveableFile? Saveable { get; private set; }
 
     public string QuickInfo => string.Empty;
+
+    /// <summary>
+    /// True, wenn die Instanz verworfen wurde.
+    /// </summary>
+    public bool IsDisposed { get; private set; }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Zeigt an, ob Fragment-Events aktuell unterdrückt sind.
+    /// </summary>
+    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
+
+    /// <summary>
+    /// Unterdrückt Fragment- und Änderungs-Events; zählbasiert und verschachtelbar.
+    /// </summary>
+    public void SuppressEvents() => _eventsSuppressCount++;
+
+    /// <summary>
+    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
+    /// </summary>
+    public void ResumeEvents() {
+        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
+    }
+
+    /// <summary>
+    /// Reicht eine Änderung weiter; Seiten-Änderungen bekommen den Pages-Segmenteintrag
+    /// vorangestellt, den Item-Nav-Satz mit dem Seiten-Schlüssel stellt die Sammlung selbst.
+    /// </summary>
+    public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+
+        // Nur _pages ist als Fragment-Kind verdrahtet; den Item-Nav-Satz
+        // mit dem Seiten-Schlüssel stellt die Sammlung selbst.
+        OnFragmentChanged(e.WithNavigation(ConnectedFormulaFragmentType.Pages, string.Empty));
+    }
+
+    /// <summary>
+    /// Löst das FragmentChanged-Event aus und reicht die Änderung an die
+    /// Datei-Verwaltung weiter: Journal-Eintrag schreiben, Speicherstand als geändert markieren.
+    /// </summary>
+    public void OnFragmentChanged(FragmentChangedEventArgs e) {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+
+        if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
+            s.MarkChanged();
+            s.LogUndoEntry(e.UndoRecords());
+        }
+
+        FragmentChanged?.Invoke(this, e);
+    }
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Kopf-Angaben und die Seiten-Sammlung als Segmenteintrag.
+    /// </summary>
+    public bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = true;
+        allok &= FragmentRecord.Append(stream, depth, ConnectedFormulaFragmentType.ContentCreateDate, CreateDate);
+        allok &= FragmentRecord.Append(stream, depth, ConnectedFormulaFragmentType.ContentCreator, Creator);
+        allok &= FragmentRecord.Append(stream, depth, ConnectedFormulaFragmentType.Pages, _pages);
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block: Kopf-Angaben und den Seiten-Segmenteintrag.
+    /// </summary>
+    public bool DeserializeThis(Stream stream, FragmentRecord record) {
+        if (IsDisposed) { return false; }
+
+        switch ((ConnectedFormulaFragmentType)record.LeafType) {
+            case ConnectedFormulaFragmentType.ContentCreateDate:
+                CreateDate = record.StringContent;
+                return true;
+
+            case ConnectedFormulaFragmentType.ContentCreator:
+                Creator = record.StringContent;
+                return true;
+
+            case ConnectedFormulaFragmentType.Pages:
+                return _pages.Deserialize(stream, record.Depth + 1);
+
+            default:
+                // Unbekannter Blatt-Typ — Satz überspringen
+                return true;
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Kopf-Angaben und die Seiten aus der Quelle.
+    /// </summary>
+    public string Update(IFragmentStoreable source) {
+        if (source is not ConnectedFormula scf) { return "Quelltyp ungültig"; }
+
+        CreateDate = scf.CreateDate;
+        Creator = scf.Creator;
+        return _pages.Update(scf.Pages);
+    }
 
     #endregion
 
     #region Methods
 
     /// <summary>
-    /// Liefert einen stabilen Snapshot aller lebenden
-    /// ConnectedFormula-Instanzen. Überschreibt (per Method-Hiding) die geerbte
-    /// LiveInstanceCache{T}.AllInstances (T = BlockableFile), die
-    /// alle BlockableFile-Instanzen zurückgibt — hier wird auf den konkreten
-    /// Typ ConnectedFormula gefiltert und bereits disposed Instanzen
-    /// herausgefiltert (das geerbte Register wird nur asynchron bereinigt).
+    /// Holt eine bestehende oder erzeugt eine neue ConnectedFormula-Instanz für
+    /// den angegebenen Dateipfad und stellt sicher, dass die Datei geladen ist.
     /// </summary>
-    public new static List<ConnectedFormula> AllInstances() {
-        List<ConnectedFormula> result = [];
-        foreach (var bf in LiveInstances.Values) {
-            if (bf is ConnectedFormula { IsDisposed: false } cf) { result.Add(cf); }
-        }
-        return result;
+    public static ConnectedFormula? Get(string filename) {
+        if (filename is not { Length: > 0 }) { return null; }
+
+        var cf = GetOrCreate(filename, Create);
+
+        cf?.EnsureLoaded();
+
+        return cf is { IsDisposed: false } ? cf : null;
     }
 
     /// <summary>
-    /// Factory für LiveInstanceCache{T}.GetOrCreate{TDerived}.
-    /// Erzeugt eine neue ConnectedFormula-Instanz für den angegebenen Dateipfad.
+    /// Factory für LiveInstanceCache{T}.GetOrCreate.
     /// </summary>
     public static ConnectedFormula Create(string key) => new(key);
 
     /// <summary>
-    /// Holt eine bestehende oder erzeugt eine neue ConnectedFormula-Instanz für
-    /// den angegebenen Dateipfad. Race-Safe über das geerbte
-    /// LiveInstanceCache{T}.GetOrCreate (T = BlockableFile).
+    /// Stößt das Speichern aller Formulare als Fire-and-Forget-Hintergrund-Tasks
+    /// an und kehrt sofort zurück. Warten ist nur beim Beenden und an kritischen
+    /// Punkten nötig — dort über WaitAllSaved().
     /// </summary>
-    public static ConnectedFormula? Get(string filename) => GetOrCreate<ConnectedFormula>(filename);
+    public static void SaveAll() {
+        foreach (var cf in AllInstances()) {
+            _ = cf.Save();
+        }
+    }
+
+    /// <summary>
+    /// Wartet auf alle laufenden Formular-Speicher-Tasks — für das Beenden und
+    /// andere kritische Punkte.
+    /// </summary>
+    public static void WaitAllSaved() {
+        foreach (var cf in AllInstances()) {
+            cf.Saveable?.WaitDiskOperationFinished();
+        }
+    }
+
+    /// <summary>
+    /// Disposed alle lebenden Formular-Instanzen. Wird beim Herunterfahren der Anwendung aufgerufen.
+    /// </summary>
+    public static void DisposeAll() {
+        foreach (var cf in AllInstances()) {
+            try { cf.Dispose(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Lädt Änderungen anderer Benutzer nach — Abfrage an die Datei-Verwaltung.
+    /// </summary>
+    public bool Refresh() => Saveable?.Refresh(false) ?? true;
+
+    /// <summary>
+    /// Speichert die Datei über die Datei-Verwaltung; vorab laufen die
+    /// Standard-Reparaturen, damit Laden und Speichern denselben Inhalt erzeugen.
+    /// </summary>
+    public OperationResult Save() {
+        if (IsDisposed) { return OperationResult.Failed("Objekt bereits verworfen."); }
+
+        if (Saveable is not { } s) { return OperationResult.Failed("Datei im Legacy-Format — bitte konvertieren."); }
+
+        EnsureCreateStamps();
+
+        SuppressEvents();
+
+        try {
+            RunRepairs();
+        } finally {
+            ResumeEvents();
+        }
+
+        return s.Save();
+    }
+
+    /// <summary>
+    /// Schreibt den aktuellen Inhalt als neue Datei; die bisherige Datei bleibt erhalten.
+    /// </summary>
+    public OperationResult SaveAs(string filename) {
+        if (IsDisposed) { return OperationResult.Failed("Objekt bereits verworfen."); }
+        if (filename is not { Length: > 0 }) { return OperationResult.Failed("Kein Dateiname angegeben."); }
+
+        var target = filename.NormalizeFile();
+
+        if (Saveable is { } s && string.Equals(s.Filename, target, StringComparison.OrdinalIgnoreCase)) { return Save(); }
+
+        if (FileExists(target)) { return OperationResult.Failed("Zieldatei existiert bereits: " + target); }
+
+        // Alte Verwaltung schließen; die Seiten bleiben vollständig im Speicher.
+        Saveable?.Dispose();
+        Saveable = null;
+
+        LiveInstances.TryRemove(new KeyValuePair<string, ConnectedFormula>(Filename, this));
+
+        Filename = target;
+        LiveInstances[Filename] = this;
+
+        var newSaveable = CreateSaveable();
+
+        EnsureCreateStamps();
+
+        SuppressEvents();
+
+        try {
+            RunRepairs();
+        } finally {
+            ResumeEvents();
+        }
+
+        newSaveable.WriteHeadFile();
+        newSaveable.SaveRequired = true;
+
+        var r = Save();
+
+        newSaveable.WaitDiskOperationFinished();
+
+        return r;
+    }
+
+    /// <summary>
+    /// Konvertiert eine Datei im Legacy-Textformat ohne Rückfrage: Der Inhalt wird geladen und als
+    /// neue Datei im Fragment-Format unter dem Zielpfad gespeichert; die Quelldatei bleibt unverändert.
+    /// </summary>
+    public static OperationResult SaveAsNewFormat(string legacyFilename, string targetFilename) {
+        if (legacyFilename is not { Length: > 0 } || !FileExists(legacyFilename)) { return OperationResult.Failed("Quelldatei fehlt: " + legacyFilename); }
+        if (targetFilename is not { Length: > 0 }) { return OperationResult.Failed("Kein Zielpfad angegeben."); }
+
+        if (FileExists(targetFilename)) { return OperationResult.Failed("Zieldatei existiert bereits: " + targetFilename); }
+
+        var cf = new ConnectedFormula(legacyFilename);
+
+        try {
+            cf.SuppressEvents();
+
+            try {
+                _ = cf.LoadLegacyContent();
+            } finally {
+                cf.ResumeEvents();
+            }
+
+            var r = cf.SaveAs(targetFilename);
+
+            cf.Saveable?.WaitDiskOperationFinished();
+
+            return r;
+        } finally {
+            cf.Dispose();
+        }
+    }
 
     public static void Invalidate_VisibleFor_AllUsed() {
         lock (_lock) {
@@ -147,11 +412,9 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
 
             List<string> tempResult = []; // Lokale Liste, um den Cache erst am Ende zu füllen
 
-            foreach (var bf in LiveInstances.Values) {
-                // LiveInstances ist BlockableFile-typisch (geerbt über
-                // BlockableFile : LiveInstanceCache<BlockableFile>). Nur
-                // ConnectedFormula-Instanzen besitzen Pages.
-                if (bf is not ConnectedFormula { IsDisposed: false } thisCf) { continue; }
+            foreach (var cf in LiveInstances.Values) {
+                if (cf is not { IsDisposed: false } thisCf) { continue; }
+
                 foreach (var icp in thisCf._pages) {
                     if (icp is { IsDisposed: false }) {
                         tempResult.AddRange(icp.VisibleFor_AllUsed());
@@ -164,10 +427,8 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
         }
     }
 
-    // Das Schloss für die Threadsicherheit
-
     public CollectionPadItem AddPage(string headname) {
-        // Ein Gitterkästchen in mm - konsistent zu ParseFinished.
+        // Ein Gitterkästchen in mm - konsistent zu RunRepairs.
         var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
 
         var p = new CollectionPadItem {
@@ -181,9 +442,8 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
         var it = new RowEntryPadItem();
         p.Add(it);
 
-        RegisterPage(p);
-        _pages.Add(p);
-        OnPropertyChanged();
+        // Parent und Journal-Blatt übernimmt die Sammlung.
+        _ = _pages.Add(p);
 
         return p;
     }
@@ -200,249 +460,60 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
         return p;
     }
 
+    /// <summary>
+    /// Liefert die Seite zum Schlüssel oder zur Beschriftung; das Laden erfolgt auf Bedarf.
+    /// </summary>
     public CollectionPadItem? GetPage(string keyOrCaption) {
-        EnsureParsed();
+        EnsureLoaded();
+
+        if (_pages.GetByKey(keyOrCaption) is { } page) { return page; }
 
         foreach (var icp in _pages) {
             if (icp is not { IsDisposed: false }) { continue; }
-            if (string.Equals(icp.KeyName, keyOrCaption, StringComparison.OrdinalIgnoreCase)) { return icp; }
             if (string.Equals(icp.Caption, keyOrCaption, StringComparison.OrdinalIgnoreCase)) { return icp; }
         }
 
         return null;
     }
 
-    /// <summary>
-    /// ConnectedFormula ist die Wurzel des Baums. Pfad-Abstiege über
-    /// JsonParseableExtension.ApplyPartialJson erreichen diese Methode
-    /// nicht, weil nach oben kein Partial-Json gepusht wird. Einzige Ausnahme ist der
-    /// Container <c>pages</c>, über den eine einzelne Page anhand ihres KeyNames
-    /// aufgelöst wird.
-    /// </summary>
-    public IJsonParseable? GetSubItemByKey(string containerName, string key) {
-        if (string.Equals(containerName, "pages", StringComparison.OrdinalIgnoreCase)) {
-            return GetPage(key);
-        }
-        return null;
-    }
-
-    public override void Invalidate() {
-        ClearPages();
-        IsParsed = false;
-        base.Invalidate();
-    }
-
-    /// <summary>
-    /// Löst das PropertyChangedExt-Event aus. ConnectedFormula ist
-    /// die Wurzel des Baums; Sub-Item-Änderungen aus dem Pages-Baum
-    /// werden über Pages_PropertyChangedExt hierher durchgereicht
-    /// und zusammen mit OnPropertyChanged (das BlockableFile
-    /// via <c>MarkDirty</c> als ungespeichert markiert) weitergegeben.
-    /// </summary>
-    public void OnPropertyChangedExt(string relativePath, object? value) {
-        if (IsDisposed) { return; }
-        PropertyChangedExt?.Invoke(this, this.BuildSubItemEventArgs(relativePath, value));
-    }
-
-    /// <summary>
-    /// Gibt die serialisierbaren Elemente zurück.
-    /// </summary>
-    public List<string> ParseableItems() {
-        if (IsDisposed) { return []; }
-        List<string> result = [];
-
-        result.ParseableAdd("Type", Type);
-        result.ParseableAdd("Version", Version);
-        result.ParseableAdd("CreateDate", CreateDate);
-        result.ParseableAdd("CreateName", Creator);
-
-        result.ParseableAdd("NotAllowedChilds", _notAllowedChilds, false);
-
-        foreach (var p in _pages) {
-            if (!p.IsDisposed) {
-                result.ParseableAdd("Page", p as IStringable);
-            }
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Neue JSON-basierte Serialisierung. Implementiert IJsonStringable.ParseableJson
-    /// und löst das alte ParseableItems langfristig ab.
-    /// Schema-Vereinheitlichung gegenüber dem alten Format:
-    /// <list type="bullet">
-    ///   <item><description><c>CreateName</c> → <c>creator</c></description></item>
-    ///   <item><description><c>CreateDate</c> → <c>createdate</c></description></item>
-    ///   <item><description><c>NotAllowedChilds</c> als JSON-Array statt \r-getrennter String</description></item>
-    ///   <item><description>Pages als flaches JSON-Array <c>pages</c> statt verschachteltem <c>page</c>-Container</description></item>
-    /// </list>
-    /// </summary>
-    public JsonObject ParseableJson() {
-        JsonObject json = new();
-        json.Set("type", Type);
-        json.Set("version", Version);
-        json.Set("createdate", CreateDate);
-        json.Set("creator", Creator);
-
-        json.SetArrayIfNotEmpty("notallowedchilds", _notAllowedChilds);
-
-        json.SetArrayIfNotEmpty("pages", _pages.Where(p => !p.IsDisposed));
-
-        return json;
-    }
-
-    /// <summary>
-    /// Wird aufgerufen, wenn die Analyse abgeschlossen ist. Die Pages wurden
-    /// bereits in ParseThis oder ParseJson direkt
-    /// in <c>_pages</c> eingetragen. Hier erfolgen nur noch Standard-Sicherungen
-    /// (Default-Head, RowEntryItem, GridShow/GridSnap) und die Receiver-Reparatur.
-    /// </summary>
-    public bool ParseFinished() {
-        _finishingParse = true;
-        IsParsed = true;
-
-        try {
-
-            #region Default-Head sicherstellen
-
-            if (_pages.Count == 0) {
-                AddPage("Head");
-            }
-
-            #endregion
-
-            #region Pro Page: RowEntryItem sicherstellen, GridShow/GridSnap setzen
-
-            var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
-
-            foreach (var icpi in _pages) {
-                if (icpi is not { IsDisposed: false }) { continue; }
-
-                if (icpi.IsHead() || icpi.Any()) {
-                    var found = icpi.GetRowEntryItem();
-
-                    if (found is null) {
-                        found = new RowEntryPadItem();
-                        icpi.Add(found);
-                    }
-
-                    found.SetCoordinates(new RectangleF(icpi.CanvasUsedArea.Width / 2 - 150, -30, 300, 30));
-                    found.Bei_Export_sichtbar = false;
-                }
-
-                icpi.GridShow = gridMm;
-                icpi.GridSnap = gridMm;
-            }
-
-            #endregion
-
-            RepairRecivers();
-        } finally {
-            _finishingParse = false;
-        }
-
-        // KEIN SetLoadedContent mit re-serialisierten ParseableItems: das würde
-        // das Lazy-Loaden aller referenzierten Tabellen auslösen. Der Content
-        // wurde bereits vom Dateisystem geladen und ist in _content aktuell —
-        // lediglich die Hashes werden als "gespeichert" markiert.
-        MarkCurrentContentAsLoaded();
-
-        return true;
-    }
-
-    public void ParseFinishedJson(JsonObject parsed) => ParseFinished();
-
-    public void ParseJson(JsonObject json) {
-        CreateDate = json.GetString("createdate", CreateDate);
-        Creator = json.GetString("creator", Creator);
-
-        if (json["notallowedchilds"] is JsonArray na) {
-            _notAllowedChilds.Clear();
-            _notAllowedChilds.AddRange(na.ToStringList());
-        }
-
-        if (json["pages"] is JsonArray pa) {
-            foreach (var pageJson in pa) {
-                if (pageJson is not JsonObject po) { continue; }
-                var page = new CollectionPadItem();
-                page.ParseJson(po);
-                page.ParseFinishedJson(po);
-                RegisterPage(page);
-                _pages.Add(page);
-            }
+    public IReadOnlyList<CollectionPadItem> Pages {
+        get {
+            EnsureLoaded();
+            return _pages.ToList();
         }
     }
 
     /// <summary>
-    /// Verarbeitet ein Schlüssel-Wert-Paar während der Analyse.
+    /// Löst das Editing-Ereignis aus und liefert, ob die Datei gerade bearbeitet wird.
     /// </summary>
-    public bool ParseThis(string key, string value) {
-        switch (key) {
-            case "type":
-                return true;
+    public bool IsEditing() {
+        var e = new EditingEventArgs();
 
-            case "version":
-                return true;
+        OnEditing(e);
 
-            case "createdate":
-                CreateDate = value.FromNonCritical();
-                return true;
-
-            case "createname":
-                Creator = value.FromNonCritical();
-                return true;
-
-            case "notallowedchilds":
-                _notAllowedChilds.Clear();
-                _notAllowedChilds.AddRange(value.FromNonCritical().SplitByCr());
-                return true;
-
-            case "page":
-            case "paditemdata":
-                var container = new CollectionPadItem();
-                container.Parse(value.FromNonCritical());
-
-                // Altes Container-Format: direkte Kinder sind ausschließlich
-                // ItemCollection → als einzelne Pages übernehmen.
-                // Sonst den Container selbst als eine Page behandeln.
-                if (container.Any() && container.All(it => it is CollectionPadItem)) {
-                    foreach (var child in container.ToList()) {
-                        if (child is CollectionPadItem { IsDisposed: false } page) {
-                            container.Remove(child);
-                            RegisterPage(page);
-                            _pages.Add(page);
-                        }
-                    }
-                } else {
-                    RegisterPage(container);
-                    _pages.Add(container);
-                }
-                return true;
-
-            case "databasefiles":
-            case "tablefiles":
-            case "lastusedid":
-            case "events":
-            case "variables":
-                return true;
-        }
-
-        return false;
+        return e.Editing;
     }
 
-    public override string ReadableText() {
-        if (!string.IsNullOrWhiteSpace(Filename)) { return Filename.FileNameWithoutSuffix(); }
+    public string ReadableText() => !string.IsNullOrWhiteSpace(Filename) ? Filename.FileNameWithoutSuffix() : string.Empty;
 
-        return string.Empty;
-    }
-
-    public override QuickImage? SymbolForReadableText() => !string.IsNullOrWhiteSpace(Filename) ? QuickImage.Get(ImageCode.Diskette, 16) : QuickImage.Get(ImageCode.Warnung, 16);
+    public QuickImage? SymbolForReadableText() => !string.IsNullOrWhiteSpace(Filename) ? QuickImage.Get(ImageCode.Diskette, 16) : QuickImage.Get(ImageCode.Warnung, 16);
 
     /// <summary>
-    /// Gibt alle bekannten Fomulare zurück - außer die in notAllowedChilds
+    /// Liefert die dateibezogenen Gründe, warum die Datei aktuell nicht bearbeitet
+    /// werden kann; ohne Datei-Verwaltung (Legacy nur gelesen) bleibt sie gesperrt.
     /// </summary>
-    internal List<ListItem> AllKnownChilds(ReadOnlyCollection<string> notAllowedChilds) {
+    public string IsNowEditable() {
+        if (IsDisposed) { return "Verworfen."; }
+
+        if (Saveable is not { } s) { return "Datei im Legacy-Format — Konvertierung erforderlich."; }
+
+        return s.EditableError(false);
+    }
+
+    /// <summary>
+    /// Gibt alle bekannten Formulare zurück - außer die in notAllowedChilds.
+    /// </summary>
+    internal List<ListItem> AllKnownChilds(IReadOnlyList<string> notAllowedChilds) {
         List<ListItem> list = [];
 
         if (FileExists(Filename)) {
@@ -470,56 +541,273 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
         return list;
     }
 
-    internal bool IsEditing() {
-        var e = new EditingEventArgs();
+    /// <summary>
+    /// Verarbeitet ein Schlüssel-Wert-Paar des Legacy-Textformats; dient nur noch
+    /// dem Laden bestehender Dateien — gespeichert wird ausschließlich im Fragment-Format.
+    /// </summary>
+    public bool ParseThis(string key, string value) {
+        switch (key) {
+            case "type":
+            case "version":
+                return true;
 
-        OnEditing(e);
+            case "createdate":
+                CreateDate = value.FromNonCritical();
+                return true;
 
-        return e.Editing;
-    }
+            case "createname":
+                Creator = value.FromNonCritical();
+                return true;
 
-    protected override byte[]? BuildContent() {
-        if (!IsParsed || IsDisposed) { return null; }
-        return Win1252.GetBytes(ParseableItems().FinishParseable());
-    }
+            case "page":
+            case "paditemdata":
+                var container = new CollectionPadItem();
+                container.Parse(value.FromNonCritical());
 
-    protected override void Dispose(bool disposing) {
-        if (IsDisposed) { return; }
+                // Altes Container-Format: direkte Kinder sind ausschließlich
+                // ItemCollection → als einzelne Pages übernehmen.
+                // Sonst den Container selbst als eine Page behandeln.
+                if (container.Any() && container.All(it => it is CollectionPadItem)) {
+                    foreach (var child in container.ToList()) {
+                        if (child is CollectionPadItem { IsDisposed: false } page) {
+                            container.Remove(child);
+                            _ = _pages.Add(page);
+                        }
+                    }
+                } else {
+                    _ = _pages.Add(container);
+                }
+                return true;
 
-        if (disposing) {
-            // Austragen aus dem Live-Register übernimmt BlockableFile.Dispose(bool)
-            // (mit Race-Safety: nur wenn noch diese Instanz hinterlegt ist).
-            Editing = null;
-            PropertyChanged = null;
-            PropertyChangedExt = null;
+            case "databasefiles":
+            case "tablefiles":
+            case "notallowedchilds":
+            case "lastusedid":
+            case "events":
+            case "variables":
+                return true;
         }
 
-        base.Dispose(disposing);
-
-        if (disposing) {
-            ClearPages();
-        }
-    }
-
-    private void ClearPages() {
-        foreach (var page in _pages) {
-            UnregisterPage(page);
-            page.Dispose();
-        }
-        _pages.Clear();
+        return false;
     }
 
     /// <summary>
-    /// Stellt sicher, dass der Dateiinhalt verarbeitet ist.
-    /// Bei leerem oder nicht parsebarem Inhalt werden die Standard-Reparaturen
-    /// (Default-Head, RowEntryItem) über ParseFinished dennoch ausgeführt.
+    /// Nachbereitung des Legacy-Ladens; die Reparaturen laufen beim Fragment-Laden
+    /// über die Loaded-Behandlung der Datei-Verwaltung.
     /// </summary>
-    private void EnsureParsed() {
-        if (IsParsed || IsDisposed) { return; }
-        var c = Win1252.GetString(Content);
-        if (!this.Parse(c)) {
-            ParseFinished();
+    public bool ParseFinished() => true;
+
+    /// <summary>
+    /// Liefert die serialisierbaren Elemente im Legacy-Textformat; nur noch für
+    /// die Schnittstelle — gespeichert wird ausschließlich im Fragment-Format.
+    /// </summary>
+    public List<string> ParseableItems() {
+        if (IsDisposed) { return []; }
+        List<string> result = [];
+
+        result.ParseableAdd("Type", Type);
+        result.ParseableAdd("Version", Version);
+        result.ParseableAdd("CreateDate", CreateDate);
+        result.ParseableAdd("CreateName", Creator);
+
+        foreach (var p in _pages) {
+            if (!p.IsDisposed) {
+                result.ParseableAdd("Page", p as IStringable);
+            }
         }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Stellt sicher, dass die Datei geladen ist: Neue Dateien erhalten eine
+    /// Datei-Verwaltung mit Erstanlage, bestehende werden im Fragment-Format
+    /// geladen; Dateien im Legacy-Textformat werden konvertiert (automatisch
+    /// oder nach Rückfrage) oder nur gelesen.
+    /// </summary>
+    private void EnsureLoaded() {
+        if (IsParsed || IsDisposed) { return; }
+
+        if (!FileExists(Filename)) {
+            // Neue Datei: die Verwaltung legt Kopf und Arbeitsordner an, der Stand
+            // entsteht aus den Reparaturen (Loaded-Behandlung) und wird sofort gesichert.
+            var s = LoadSaveable(string.Empty);
+
+            if (s is null) { return; }
+
+            EnsureCreateStamps();
+
+            s.MarkChanged();
+            _ = Save();
+            s.WaitDiskOperationFinished();
+            return;
+        }
+
+        if (SaveableFile.HasValidHead(Filename)) {
+            _ = LoadSaveable(string.Empty);
+            return;
+        }
+
+        // Legacy-Format: konvertieren (automatisch oder nach Rückfrage); sonst nur lesen.
+        if (ConvertLegacyAutomatically) {
+            SuppressEvents();
+
+            try {
+                _ = LoadLegacyContent();
+            } finally {
+                ResumeEvents();
+            }
+
+            ConvertLegacyToNewFormat();
+            return;
+        }
+
+        SuppressEvents();
+
+        try {
+            _ = LoadLegacyContent();
+        } finally {
+            ResumeEvents();
+        }
+    }
+
+
+
+    /// <summary>
+    /// Liest den Legacy-Text der Datei in die Objektstruktur (ohne Datei-Verwaltung).
+    /// Ältere Layout-Dateien mit einem einzelnen ITEMCOLLECTION-Root (.bcr) werden als eine Seite übernommen.
+    /// </summary>
+    private bool LoadLegacyContent() {
+        var c = ReadAllText(Filename, Win1252);
+
+        // Ältere Layout-Dateien: Der Root ist direkt eine Seite (ITEMCOLLECTION) statt eines Formulars.
+        if (ParseableItem.NewByParsing<CollectionPadItem>(c) is { IsDisposed: false } page) {
+            _ = _pages.Add(page);
+            IsParsed = true;
+            return true;
+        }
+
+        if (!this.Parse(c)) {
+            // Leer oder nicht parsebar: die Reparaturen erzeugen einen brauchbaren Stand.
+            RunRepairs();
+        }
+
+        IsParsed = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Konvertiert den im Speicher befindlichen Legacy-Stand in das Fragment-Format:
+    /// Nach einer Sicherungskopie wird die Kopf-Datei neu geschrieben und der
+    /// komplette Stand als erster Snapshot gesichert.
+    /// </summary>
+    private void ConvertLegacyToNewFormat() {
+        _ = FileCopy(Filename, Filename + ".bak", true);
+
+        EnsureCreateStamps();
+
+        var s = CreateSaveable();
+
+        s.WriteHeadFile();
+
+        s.SaveRequired = true;
+
+        _ = Save();
+
+        s.WaitDiskOperationFinished();
+
+        // Der geschriebene Stand ist die Basis; die Verwaltung nimmt ihn als
+        // regulären Kopf auf (MainLoadDone und Fragment-Betrieb).
+        _ = LoadSaveable(string.Empty);
+    }
+
+    /// <summary>
+    /// Erstellt und verdrahtet die Datei-Verwaltung; ein bereits vorhandene wird zurückgegeben.
+    /// </summary>
+    private SaveableFile CreateSaveable() {
+        if (Saveable is { } s) { return s; }
+
+        var newSaveable = new SaveableFile(Filename);
+        newSaveable.Bind(this);
+        newSaveable.Loading += Saveable_Loading;
+        newSaveable.Loaded += Saveable_Loaded;
+        newSaveable.InvalidateView += Saveable_InvalidateView;
+
+        Saveable = newSaveable;
+        return newSaveable;
+    }
+
+    /// <summary>
+    /// Erstellt bei Bedarf die Datei-Verwaltung und lädt die Datei ereignisgeschützt.
+    /// </summary>
+    private SaveableFile? LoadSaveable(string freeze) {
+        var s = CreateSaveable();
+
+        SuppressEvents();
+
+        try {
+            s.LoadFromFile(Filename, freeze);
+        } finally {
+            ResumeEvents();
+        }
+
+        return s;
+    }
+
+    /// <summary>
+    /// Füllt Erstellungs-Stempel, sofern noch keine vorhanden sind.
+    /// </summary>
+    private void EnsureCreateStamps() {
+        if (CreateDate is not { Length: > 0 }) { CreateDate = DateTime.UtcNow.ToString7(); }
+        if (Creator is not { Length: > 0 }) { Creator = UserName; }
+    }
+
+    /// <summary>
+    /// Führt die Standard-Sicherungen aus (Default-Head, RowEntryItem,
+    /// GridShow/GridSnap) und repariert die Receiver. Die Aufrufer laufen
+    /// ereignisgeschützt, damit die Reparaturen keine Journal-Einträge erzeugen.
+    /// </summary>
+    private void RunRepairs() {
+        IsParsed = true;
+
+        #region Default-Head sicherstellen
+
+        if (_pages.Count == 0) {
+            AddPage("Head");
+        }
+
+        #endregion
+
+        #region Pro Page: GridShow/GridSnap sicherstellen, Head-Seite mit RowEntryItem sichern
+
+        var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
+
+        foreach (var icpi in _pages) {
+            if (icpi is not { IsDisposed: false }) { continue; }
+
+            // Nur ungültige Werte ersetzen: eingestellte Raster bleiben unangetastet,
+            // damit Laden und Speichern denselben Inhalt erzeugen.
+            if (icpi.GridShow <= 0) { icpi.GridShow = gridMm; }
+            if (icpi.GridSnap <= 0) { icpi.GridSnap = gridMm; }
+
+            // Der RowEntry-Empfänger gehört auf die Head-Seite; Layout-Seiten werden
+            // nicht verändert, sonst würde der Roundtrip Inhalte ergänzen.
+            if (!icpi.IsHead() || !icpi.Any()) { continue; }
+
+            var found = icpi.GetRowEntryItem();
+
+            if (found is null) {
+                found = new RowEntryPadItem();
+                icpi.Add(found);
+            }
+
+            found.SetCoordinates(new RectangleF(icpi.CanvasUsedArea.Width / 2 - 150, -30, 300, 30));
+            found.Bei_Export_sichtbar = false;
+        }
+
+        #endregion
+
+        RepairRecivers();
     }
 
     /// <summary>
@@ -528,44 +816,44 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
     private void OnEditing(EditingEventArgs e) => Editing?.Invoke(this, e);
 
     /// <summary>
-    /// Ruft das PropertyChanged-Ereignis auf und markiert die Datei als ungespeichert.
-    /// Der Inhalt wird NICHT sofort neu serialisiert, sondern erst beim nächsten
-    /// Speichern über BuildContent.
-    /// Ist die Datei durch einen anderen Prozess gesperrt (BlockerMessage),
-    /// werden die Änderungen im Speicher übernommen, aber NICHT als Dirty markiert
-    /// und kein Schreibzugriff versucht. Standard-Reparaturen (z.B. ShowAlways im
-    /// Editor) sind nicht speicherrelevant.
+    /// Meldet den Abschluss eines Ladevorgangs: die Standard-Reparaturen laufen
+    /// ereignisgeschützt, damit sie keine Journal-Einträge erzeugen.
     /// </summary>
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
+    private void Saveable_Loaded(object? sender, SaveableFileLoadedEventArgs e) {
         if (IsDisposed) { return; }
-        if (IsSaving || IsLoading || _finishingParse || !IsParsed) { return; }
-        if (BlockerMessage() is { Length: > 0 }) { return; }
 
-        if (AcquireWriteAccess() is { Length: > 0 } f) {
-            Develop.DebugError($"Keine Änderungen an der Datei '{Filename.FileNameWithoutSuffix()}' möglich ({propertyName})! {f}");
-            return;
+        SuppressEvents();
+
+        try {
+            RunRepairs();
+            EnsureCreateStamps();
+        } finally {
+            ResumeEvents();
+        }
+    }
+
+    /// <summary>
+    /// Meldet frisch eingespielte Daten an die Ansichten weiter.
+    /// </summary>
+    private void Saveable_InvalidateView(object? sender, System.EventArgs e) {
+        if (IsDisposed) { return; }
+        Invalidated?.Invoke(this, e);
+    }
+
+    private void Saveable_Loading(object? sender, System.EventArgs e) {
+        // Bewusst leer: der Lade-Beginn braucht keine Reaktion.
+    }
+
+    /// <summary>
+    /// Räumt die Seiten ab: Verdrahtung lösen, Seiten verwerfen, Sammlung verwerfen.
+    /// </summary>
+    private void ClearPages() {
+        foreach (var page in _pages.ToList()) {
+            _ = _pages.Remove(page.KeyName);
+            page.Dispose();
         }
 
-        MarkDirty();
-
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
-
-    private void Pages_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        if (IsDisposed) { return; }
-        OnPropertyChanged(e.PropertyName ?? "unknown");
-    }
-
-    private void Pages_PropertyChangedExt(object? sender, JsonPathChangedEventArgs e) {
-        if (IsDisposed) { return; }
-        OnPropertyChanged();
-        OnPropertyChangedExt(e.RelativePath, e.Partial);
-    }
-
-    private void RegisterPage(CollectionPadItem page) {
-        page.Parent = this;
-        page.PropertyChangedExt += Pages_PropertyChangedExt;
-        page.PropertyChanged += Pages_PropertyChanged;
+        _pages.Dispose();
     }
 
     private void RepairReciver(CollectionPadItem icpi) {
@@ -588,10 +876,46 @@ public sealed class ConnectedFormula : BlockableFile, ICreateByKey<ConnectedForm
         }
     }
 
-    private void UnregisterPage(CollectionPadItem page) {
-        page.PropertyChangedExt -= Pages_PropertyChangedExt;
-        page.PropertyChanged -= Pages_PropertyChanged;
+    #endregion
+
+    #region Dispose
+
+    /// <summary>
+    /// Gibt alle Ressourcen frei; die Datei-Verwaltung schließt ihre Journale danach.
+    /// </summary>
+    public void Dispose() {
+        Dispose(true);
+        GC.SuppressFinalize(this);
     }
+
+    /// <summary>
+    /// Standard-Dispose-Ablauf: idempotent, meldet IsDisposed und gibt die Inhalte frei.
+    /// </summary>
+    private void Dispose(bool disposing) {
+        if (IsDisposed) { return; }
+
+        IsDisposed = true;
+
+        if (!disposing) { return; }
+
+        Saveable?.Dispose();
+        Saveable = null;
+
+        Editing = null;
+        FragmentChanged = null;
+        Invalidated = null;
+
+        ClearPages();
+
+        LiveInstances.TryRemove(new KeyValuePair<string, ConnectedFormula>(Filename, this));
+
+        OnDisposed();
+    }
+
+    /// <summary>
+    /// Löst das Disposed-Ereignis aus.
+    /// </summary>
+    private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
     #endregion
 }

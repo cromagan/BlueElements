@@ -4,6 +4,7 @@ using BlueControls.Editoren;
 using BlueControls.EventArgs;
 using BlueScript.Classes;
 using BlueScript.ScriptVariables;
+using System.IO;
 
 namespace BlueControls.Forms;
 
@@ -48,12 +49,24 @@ public sealed partial class ReferenceTablePreviewForm : Form {
     #region Methods
 
     /// <summary>
-    /// Erzeugt einen Klon der Original-Collection über JSON-Serialisierung,
+    /// Erzeugt einen Klon der Original-Collection über Fragment-Serialisierung,
     /// damit das Original durch Variablen-Ersetzung nicht verändert wird.
     /// </summary>
     private static CollectionPadItem? CloneCollection(CollectionPadItem original) {
-        var json = original.ParseableJson();
-        return ParseableItem.NewByParsingJson<CollectionPadItem>(json);
+        using var ms = new MemoryStream();
+
+        if (!original.Serialize(ms, 0)) { return null; }
+
+        ms.Position = 0;
+
+        var clone = new CollectionPadItem();
+
+        if (!clone.Deserialize(ms, 0)) {
+            clone.Dispose();
+            return null;
+        }
+
+        return clone;
     }
 
     private void LstRows_ItemClicked(object sender, ListItemEventArgs e) {

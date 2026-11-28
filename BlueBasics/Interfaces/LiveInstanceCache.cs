@@ -47,7 +47,7 @@ public sealed class LiveInstanceEventArgs<T> : System.EventArgs {
 /// LiveInstanceCache{T} erben (CRTP) und zusätzlich
 /// IDisposableExtended sowie IHasKeyName
 /// implementieren. Bei Vererbungshierarchien (z. B.
-/// <c>BlockableFile</c> → <c>ConnectedFormula</c>) gibt der ableitende
+/// <c>Table</c> → <c>TableFileNew</c>) gibt der ableitende
 /// Basistyp den Typ-Parameter vor.</typeparam>
 public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisposableExtended, IHasKeyName {
 
@@ -112,17 +112,13 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
 
     /// <summary>
     /// Liefert einen Snapshot-Iterator über alle im Register eingetragenen
-    /// Instanzen dieses Typs. HINWEIS: Das Register wird nur asynchron
-    /// bereinigt (z. B. über das <c>BlockableFile</c>-Polling oder beim
-    /// nächsten GetOrCreate-Aufruf für denselben Key),
-    /// daher können zwischenzeitlich bereits disposed Instanzen enthalten
-    /// sein. Aufrufer müssen <c>IDisposableExtended.IsDisposed</c> prüfen,
-    /// bevor sie auf die Instanz zugreifen.
-    /// Kann in abgeleiteten Klassen per Method-Hiding (<c>new static</c>)
-    /// spezialisiert werden — z. B. <c>ConnectedFormula.AllInstances()</c>
-    /// filtert auf den konkreten Typ.
+    /// Instanzen dieses Typs; bereits disposed Einträge werden ausgefiltert.
     /// </summary>
-    public static IEnumerable<T> AllInstances() => LiveInstances.Values;
+    public static IEnumerable<T> AllInstances() {
+        foreach (var instance in LiveInstances.Values) {
+            if (instance is { IsDisposed: false }) { yield return instance; }
+        }
+    }
 
     /// <summary>
     /// Holt eine bestehende oder erstellt eine neue Live-Instanz für den
@@ -257,8 +253,7 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// ICreateByKey{T}.Create von <typeparamref name="TDerived" />.
     /// </summary>
     /// <remarks>
-    /// Gedacht für Vererbungshierarchien (z. B.
-    /// <c>BlockableFile</c> → <c>ConnectedFormula</c>), bei denen der
+    /// Gedacht für Vererbungshierarchien, bei denen der
     /// Typparameter von LiveInstanceCache{T} nicht der
     /// konkrete zu erzeugende Typ ist: <typeparamref name="TDerived" /> ist
     /// der Subtyp, <typeparamref name="T" /> der vom Cache verwaltete Basistyp.

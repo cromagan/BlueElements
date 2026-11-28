@@ -60,7 +60,7 @@ internal sealed partial class SearchAndReplaceInTbScripts : Form, IUniqueWindow 
         }
 
         foreach (var (formular, _, element) in ScriptVerwendung.FormularSkripte()) {
-            if (formular.BlockerMessage() is { Length: > 0 }) { continue; }
+            if (formular.IsNowEditable() is { Length: > 0 }) { continue; }
             count += element.ReplaceInScripts(suchText, ersetzText);
         }
 

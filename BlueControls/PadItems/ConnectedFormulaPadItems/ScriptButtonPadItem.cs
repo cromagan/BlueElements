@@ -5,6 +5,7 @@ using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.Classes;
 using BlueScript.Interfaces;
 using BlueScript.ScriptVariables;
+using System.IO;
 using Button = BlueControls.Controls.Button;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -47,7 +48,7 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptButtonPadItemFragmentType.Caption, field));
         }
     } = string.Empty;
 
@@ -60,7 +61,7 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptButtonPadItemFragmentType.Image, field));
         }
     } = string.Empty;
 
@@ -74,7 +75,7 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptButtonPadItemFragmentType.QuickInfo, field));
         }
     } = string.Empty;
 
@@ -87,7 +88,7 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptButtonPadItemFragmentType.EnableWhenRows, (int)field));
             OnDoUpdateSideOptionMenu();
         }
     }
@@ -106,7 +107,7 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptButtonPadItemFragmentType.Script, field));
         }
     } = string.Empty;
 
@@ -266,30 +267,6 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("caption", Beschriftung);
-        json.Set("image", Bild);
-        json.Set("script", Script);
-        json.Set("buttonquickinfo", ButtonQuickInfo);
-        json.Set("enablewhenrows", (int)Drückbar_wenn);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Beschriftung = json.GetString("caption", Beschriftung);
-            Bild = json.GetString("image", Bild);
-            Script = json.GetString("script", Script);
-            ButtonQuickInfo = json.GetString("buttonquickinfo", ButtonQuickInfo);
-            Drückbar_wenn = json.GetEnum("enablewhenrows", Drückbar_wenn);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "caption":
@@ -322,6 +299,75 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
 
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und die Knopf-Einstellungen.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, ScriptButtonPadItemFragmentType.Caption, Beschriftung);
+        allok &= FragmentRecord.Append(stream, depth, ScriptButtonPadItemFragmentType.Image, Bild);
+        allok &= FragmentRecord.Append(stream, depth, ScriptButtonPadItemFragmentType.Script, Script);
+        allok &= FragmentRecord.Append(stream, depth, ScriptButtonPadItemFragmentType.QuickInfo, ButtonQuickInfo);
+        allok &= FragmentRecord.Append(stream, depth, ScriptButtonPadItemFragmentType.EnableWhenRows, (int)Drückbar_wenn);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((ScriptButtonPadItemFragmentType)record.LeafType) {
+            case ScriptButtonPadItemFragmentType.Caption:
+                Beschriftung = record.StringContent;
+                break;
+
+            case ScriptButtonPadItemFragmentType.Image:
+                Bild = record.StringContent;
+                break;
+
+            case ScriptButtonPadItemFragmentType.Script:
+                Script = record.StringContent;
+                break;
+
+            case ScriptButtonPadItemFragmentType.QuickInfo:
+                ButtonQuickInfo = record.StringContent;
+                break;
+
+            case ScriptButtonPadItemFragmentType.EnableWhenRows:
+                Drückbar_wenn = (ButtonArgs)record.IntContent;
+                break;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Knopf-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not ScriptButtonPadItem src) { return "Quelltyp ungültig"; }
+
+        Beschriftung = src.Beschriftung;
+        Bild = src.Bild;
+        Script = src.Script;
+        ButtonQuickInfo = src.ButtonQuickInfo;
+        Drückbar_wenn = src.Drückbar_wenn;
+
+        return string.Empty;
+    }
+
+    #endregion
 
     public override string ReadableText() {
         const string txt = "Knopf mit Skript: ";

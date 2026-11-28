@@ -48,6 +48,9 @@ public static class TableFileConverter {
         try {
             var headResult = ConvertHead(headPath, suffix);
 
+            // Ohne konvertierten Kopf keine Chunks nachziehen.
+            if (headResult.StartsWith("Fehler", StringComparison.Ordinal)) { return headResult; }
+
             if (cancelRequested?.Invoke() is true) { return headResult + " — abgebrochen, Chunks nicht nachgezogen."; }
 
             var (converted, skipped) = suffix == "tblh" ? ConvertRowChunks(headPath, cancelRequested, log) : (0, 0);
@@ -69,6 +72,8 @@ public static class TableFileConverter {
 
     /// <summary>
     /// Konvertiert die neueste .tblc jedes Row-Chunk-Ordners einzeln in das neue Format.
+    /// Die Zieltabelle wird einmal geöffnet: Jeder Schritt lädt nur die .tblc, bucht deren
+    /// Zeilen ein und schreibt den Chunk — der Kopf bleibt dabei unberührt.
     /// Liefert (konvertiert, übersprungen).
     /// </summary>
     private static (int Converted, int Skipped) ConvertRowChunks(string headPath, Func<bool>? cancelRequested, Action<string>? log) {
@@ -76,97 +81,104 @@ public static class TableFileConverter {
 
         if (!DirectoryExists(workFolder)) { return (0, 0); }
 
+        var finalHead = PathWithSuffix(headPath, TableFileNew.SuffixMainFile);
+
+        var (newTable, saveable) = OpenTargetTable(finalHead);
+
+        if (newTable.IsFreezed) {
+            log?.Invoke("    Zieltabelle nicht ladbar: " + newTable.FreezedReason);
+            newTable.Dispose();
+            return (0, 0);
+        }
+
         var converted = 0;
         var skipped = 0;
 
-        foreach (var sub in GetDirectories(workFolder).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
-            if (cancelRequested?.Invoke() is true) { break; }
+        try {
+            foreach (var sub in GetDirectories(workFolder).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) {
+                if (cancelRequested?.Invoke() is true) { break; }
 
-            var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
-            if (!Chunk.IsRowChunk(chunkId)) { continue; }
+                var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
+                if (!Chunk.IsRowChunk(chunkId)) { continue; }
 
-            var newest = TblcFilesNewestFirst(sub).FirstOrDefault();
+                var newest = TblcFilesNewestFirst(sub).FirstOrDefault();
 
-            if (newest is null) { continue; }
+                if (newest is null) { continue; }
 
-            var target = PathWithSuffix(newest, SuffixOfChunks);
+                var target = PathWithSuffix(newest, SuffixOfChunks);
 
-            // Neuere .chk-Dateien (z. B. leere Aufräum-Dateien eines früheren Speichervorgangs)
-            // werden als .chk.old beiseitegelegt, damit die konvertierte Datei beim Laden gewinnt.
-            var retired = RetireNewerChkFiles(sub, DateOfFileName(newest), target.FileNameWithSuffix());
+                // Neuere .chk-Dateien (z. B. leere Aufräum-Dateien eines früheren Speichervorgangs)
+                // werden als .chk.old beiseitegelegt, damit die konvertierte Datei beim Laden gewinnt.
+                var retired = RetireNewerChkFiles(sub, DateOfFileName(newest), target.FileNameWithSuffix());
 
-            if (retired > 0) { log?.Invoke("    " + retired.ToString1() + " neuere .chk als .old beiseitegelegt: " + chunkId); }
+                if (retired > 0) { log?.Invoke("    " + retired.ToString1() + " neuere .chk als .old beiseitegelegt: " + chunkId); }
 
-            if (FileExists(target)) {
-                skipped++;
-                continue;
+                if (FileExists(target)) {
+                    skipped++;
+                    continue;
+                }
+
+                var error = ConvertOneChunk(newTable, saveable, newest, target);
+
+                if (error is null) {
+                    converted++;
+                    log?.Invoke("    Chunk konvertiert: " + newest.FileNameWithSuffix());
+                } else {
+                    log?.Invoke("    Chunk fehlgeschlagen: " + newest.FileNameWithSuffix() + " — " + error);
+
+                    // Ein fehlgeschlagener Chunk kann die Zieltabelle eingefroren haben —
+                    // neu öffnen, damit die restlichen Chunks unabhängig konvertiert werden.
+                    newTable.Dispose();
+                    (newTable, saveable) = OpenTargetTable(finalHead);
+                }
             }
-
-            var error = ConvertOneChunk(headPath, newest, target);
-
-            if (error is null) {
-                converted++;
-                log?.Invoke("    Chunk konvertiert: " + newest.FileNameWithSuffix());
-            } else {
-                log?.Invoke("    Chunk fehlgeschlagen: " + newest.FileNameWithSuffix() + " — " + error);
-            }
+        } finally {
+            newTable.Dispose();
         }
 
         return (converted, skipped);
     }
 
     /// <summary>
-    /// Konvertiert eine einzelne .tblc-Datei: Legacy-Kopf frisch laden, nur die Zeilen des
-    /// Chunks parsen und direkt an der Zieltabelle speichern — die erzeugte .chk-Datei liegt
-    /// sofort im richtigen Chunk-Ordner und wird auf den Namen der Quell-.tblc umbenannt.
+    /// Öffnet die konvertierte Zieltabelle: Der Kopf-Stand wird gelesen, ohne ihn zu
+    /// verändern — die Chunk-Daten bleiben ungeladen.
+    /// </summary>
+    private static (TableFileNew Table, SaveableFile Saveable) OpenTargetTable(string finalHead) {
+        var saveable = new SaveableFile(finalHead);
+        var newTable = new TableFileNew(finalHead, saveable);
+        newTable.LoadFromFile(finalHead, string.Empty);
+        return (newTable, saveable);
+    }
+
+    /// <summary>
+    /// Konvertiert eine einzelne .tblc-Datei: Die Zeilen werden in die geöffnete Zieltabelle
+    /// gebucht und als .chk in den richtigen Chunk-Ordner geschrieben — der Kopf wird dabei
+    /// nicht angefasst, die erzeugte Datei wird auf den Namen der Quell-.tblc umbenannt.
     /// Liefert null bei Erfolg, sonst die Fehlermeldung.
     /// </summary>
-    private static string? ConvertOneChunk(string headPath, string tblcFile, string target) {
-        var legacy = new TableChunk(headPath.FileNameWithoutSuffix());
-        TableFileNew? newTable = null;
-        SaveableFile? saveable = null;
+    private static string? ConvertOneChunk(TableFileNew newTable, SaveableFile saveable, string tblcFile, string target) {
+        if (ReadAllBytes(tblcFile, 5).Value is not byte[] raw || raw.Length == 0) { return "Datei nicht lesbar."; }
 
-        try {
-            legacy.LoadFromFile(headPath, string.Empty);
+        var content = raw.IsZipped() ? raw.UnzipIt() ?? [] : raw;
 
-            if (legacy.IsFreezed) { return "Legacy-Kopf nicht ladbar: " + legacy.FreezedReason; }
+        if (!TableFile.HasValidEofMarker(content)) { return "Unvollständig (kein EOF-Marker)."; }
 
-            // Nur die Zeilen des Chunks: beim Laden mitgekommene Zeilen (z. B. aus _rowdata) entfernen.
-            _ = legacy.Row.Clear();
+        var saveStartUtc = DateTime.UtcNow.AddSeconds(-1);
 
-            if (ReadAllBytes(tblcFile, 5).Value is not byte[] raw || raw.Length == 0) { return "Datei nicht lesbar."; }
+        var parsedRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            var content = raw.IsZipped() ? raw.UnzipIt() ?? [] : raw;
+        if (!newTable.Parse(content, false, parsedRows)) { return "Parsen fehlgeschlagen."; }
 
-            if (!TableFile.HasValidEofMarker(content)) { return "Unvollständig (kein EOF-Marker)."; }
+        // Die Verwaltung schreibt die .chk-Datei selbst in den richtigen Chunk-Ordner;
+        // der Kopf wird weder als Datei noch als Snapshot neu geschrieben.
+        var opr = newTable.Save();
+        saveable.WaitDiskOperationFinished();
 
-            var parsedRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (opr.IsFailed) { return "Speichern fehlgeschlagen: " + opr.FailedReason; }
+        if (saveable.IsFreezed) { return "eingefroren: " + saveable.FrozenReason; }
+        if (saveable.SaveRequired) { return "Speichern unvollständig."; }
 
-            if (!legacy.Parse(content, false, parsedRows)) { return "Parsen fehlgeschlagen."; }
-
-            // Direkt an der Zieltabelle speichern: die Verwaltung schreibt die .chk-Datei
-            // selbst in den richtigen Chunk-Ordner.
-            var finalHead = PathWithSuffix(headPath, TableFileNew.SuffixMainFile);
-            var saveStartUtc = DateTime.UtcNow.AddSeconds(-1);
-
-            saveable = new SaveableFile(finalHead);
-
-            newTable = new TableFileNew(finalHead, legacy, saveable);
-            saveable.SaveRequired = true;
-            saveable.WriteHeadFile();
-            var opr = newTable.Save();
-            saveable.WaitDiskOperationFinished();
-
-            if (opr.IsFailed) { return "Speichern fehlgeschlagen: " + opr.FailedReason; }
-            if (saveable.IsFreezed) { return "eingefroren: " + saveable.FrozenReason; }
-            if (saveable.SaveRequired) { return "Speichern unvollständig."; }
-
-            return RenameGeneratedChunks(target, saveStartUtc);
-        } finally {
-            newTable?.Dispose();
-            if (newTable is null) { saveable?.Dispose(); }
-            legacy.Dispose();
-        }
+        return RenameGeneratedChunks(target, saveStartUtc);
     }
 
     /// <summary>

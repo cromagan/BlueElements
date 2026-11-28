@@ -5,6 +5,7 @@ using BlueControls.ControlStrategies;
 using BlueControls.PadItems.Abstract;
 using BlueScript.ScriptVariables;
 using static BlueBasics.ClassesStatic.IO;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -18,8 +19,8 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
     private Bitmap? _bitmap;
 
     /// <summary>
-    /// Das Bild als Base64-Text. Wird beim Laden gelesen und erst beim Serialisieren neu erzeugt,
-    /// damit Speichern und Laden ohne Veränderung gelingen.
+    /// Das Bild als Base64-Text für das Parseable-Format. Wird beim Parsen gelesen und
+    /// erst beim Serialisieren neu erzeugt, damit Speichern und Laden ohne Veränderung gelingen.
     /// </summary>
     private string _rawImageBase64 = string.Empty;
 
@@ -58,7 +59,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Modus, (int)field));
         }
     } = SizeModes.EmptySpace;
 
@@ -73,7 +74,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             if (_bitmap == value) { return; }
             _rawImageBase64 = string.Empty; // Wird erst beim Serialisieren aus dem aktuellen Bild erzeugt
             _bitmap = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.RawImage, value));
         }
     }
 
@@ -87,7 +88,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.WhiteBack, field));
         }
     }
 
@@ -99,7 +100,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.PixelPerfect, field));
         }
     }
 
@@ -111,7 +112,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Placeholder, field));
         }
     } = string.Empty;
 
@@ -126,7 +127,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Style, (int)field));
         }
     }
 
@@ -224,39 +225,21 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
 
         result.ParseableAdd("Modus", Bild_Modus);
         result.ParseableAdd("Placeholder", Platzhalter_Für_Layout);
-        result.ParseableAdd("PixelPerfect", PixelGenau);
+
+        // Nur Nicht-Standardwerte schreiben, damit das Legacy-Format unverändert bleibt.
+        if (PixelGenau) { result.ParseableAdd("PixelPerfect", PixelGenau); }
+
         result.ParseableAdd("WhiteBack", Hintergrund_Weiß_Füllen);
-        result.ParseableAdd("Image", RawImageBase64());
+
+        // Base64 ohne Quoting/Ersetzungen schreiben (wie das Legacy-Format):
+        // Innerhalb des kodierten Item-Blob reicht die eine Ebene des Blobs.
+        var raw = RawImageBase64();
+
+        if (raw is { Length: > 0 }) { result.Add("Image=" + raw); }
+
         result.ParseableAdd("Style", Style);
 
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("modus", (int)Bild_Modus);
-        json.Set("placeholder", Platzhalter_Für_Layout);
-        json.Set("pixelperfect", PixelGenau);
-        json.Set("whiteback", Hintergrund_Weiß_Füllen);
-        json.Set("image", RawImageBase64());
-        json.Set("style", (int)Style);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Bild_Modus = json.GetEnum("modus", Bild_Modus);
-            Platzhalter_Für_Layout = json.GetString("placeholder", Platzhalter_Für_Layout);
-            PixelGenau = json.GetBool("pixelperfect", PixelGenau);
-            Hintergrund_Weiß_Füllen = json.GetBool("whiteback", Hintergrund_Weiß_Füllen);
-            _rawImageBase64 = json.GetString("image");
-            _bitmap = null;
-            Style = json.GetEnum("style", Style);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -440,6 +423,80 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged -= Icpi_StyleChanged;
         }
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Geometrie und Bild-Eigenschaften.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.Modus, (int)Bild_Modus);
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.Placeholder, Platzhalter_Für_Layout);
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.PixelPerfect, PixelGenau);
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.WhiteBack, Hintergrund_Weiß_Füllen);
+
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.RawImage, BitmapValue);
+
+        allok &= FragmentRecord.Append(stream, depth, BitmapPadItemFragmentType.Style, (int)Style);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Bild-Eigenschaften; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((BitmapPadItemFragmentType)record.LeafType) {
+            case BitmapPadItemFragmentType.Modus:
+                Bild_Modus = (SizeModes)record.IntContent;
+                return true;
+
+            case BitmapPadItemFragmentType.Placeholder:
+                Platzhalter_Für_Layout = record.StringContent;
+                return true;
+
+            case BitmapPadItemFragmentType.PixelPerfect:
+                PixelGenau = record.BoolContent;
+                return true;
+
+            case BitmapPadItemFragmentType.WhiteBack:
+                Hintergrund_Weiß_Füllen = record.BoolContent;
+                return true;
+
+            case BitmapPadItemFragmentType.RawImage:
+                _bitmap = record.BitmapContent;
+                return true;
+
+            case BitmapPadItemFragmentType.Style:
+                Style = (PadStyles)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Bild-Eigenschaften samt Bild aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not BitmapPadItem src) { return "Quelltyp ungültig"; }
+
+        Bild_Modus = src.Bild_Modus;
+        Platzhalter_Für_Layout = src.Platzhalter_Für_Layout;
+        PixelGenau = src.PixelGenau;
+        Hintergrund_Weiß_Füllen = src.Hintergrund_Weiß_Füllen;
+        BitmapValue = src.BitmapValue;
+        Style = src.Style;
+        return string.Empty;
     }
 
     #endregion

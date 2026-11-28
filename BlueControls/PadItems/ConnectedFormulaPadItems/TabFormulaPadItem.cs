@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -23,7 +24,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
 
     public TabFormulaPadItem() : this(string.Empty, null) { }
 
-    public TabFormulaPadItem(string keyName, ConnectedFormula? cformula) : base(keyName, cformula) => ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
+    public TabFormulaPadItem(string keyName, ConnectedFormula? cformula) : base(keyName, cformula) { }
 
     #endregion
 
@@ -89,7 +90,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
                     };
                     tabctrl.TabPages.Add(t);
 
-                  var  cc = new ConnectedFormulaView(mode, thisPage) {
+                    var cc = new ConnectedFormulaView(mode, thisPage) {
                         GroupBoxStyle = GroupBoxStyle.Nothing
                     };
                     t.Controls.Add(cc);
@@ -102,7 +103,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
                     //cc.GenerateView();
 
                     #endregion
-                } 
+                }
             } else {
                 if (existTab is not null) {
 
@@ -155,45 +156,14 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
 
-        result.ParseableAdd("Parent", ParentFile);
         result.ParseableAdd("Childs", _childs, false);
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("parent", ParentFile);
-        json.SetArrayIfNotEmpty("childs", _childs);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            var parent = json.GetString("parent");
-            if (parent is { Length: > 0 }) {
-                ParentFile = parent;
-                ParentFormula = ConnectedFormula.Get(parent);
-                ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
-            }
-
-            var ch = json.GetStringList("childs");
-            if (ch.Count > 0) {
-                _childs.Clear();
-                _childs.AddRange(ch);
-            }
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
+            // Alte Dateien enthalten den Satz; die Eltern-Formel wird zur Laufzeit verdrahtet
             case "parent":
-                ParentFile = value.FromNonCritical();
-                ParentFormula = ConnectedFormula.Get(ParentFile);
-                ParentFormula?.PropertyChanged += ParentFormula_PropertyChanged;
                 return true;
 
             case "path":
@@ -214,6 +184,54 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         return base.ParseThis(key, value);
     }
 
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und Kind-Formulare.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, TabFormulaPadItemFragmentType.Childs, _childs);
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((TabFormulaPadItemFragmentType)record.LeafType) {
+            case TabFormulaPadItemFragmentType.Childs:
+                _childs.Clear();
+                _childs.AddRange(record.ListContent);
+                break;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt die Kind-Formulare aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not TabFormulaPadItem src) { return "Quelltyp ungültig"; }
+
+        _childs.Clear();
+        _childs.AddRange(src._childs);
+
+        return string.Empty;
+    }
+
+    #endregion
+
     public override string ReadableText() {
         const string txt = "Register-Karten: ";
 
@@ -221,10 +239,10 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     }
 
     /// <summary>
-    /// Liefert das Eltern-Formular plus alle als Kind gewählten Formulardateien.
+    /// Liefert alle als Kind gewählten Formulardateien (.cfo).
     /// </summary>
     internal override List<string> ReferencedFormulaFiles() {
-        var result = base.ReferencedFormulaFiles();
+        List<string> result = [];
 
         foreach (var thisc in _childs) {
             if (thisc.EndsWith(".cfo", StringComparison.OrdinalIgnoreCase)) {
@@ -236,13 +254,6 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     }
 
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Registersammlung, 16, Color.Transparent, Skin.IdColor(InputColorId));
-
-    protected override void Dispose(bool disposing) {
-        if (disposing) {
-            ParentFormula?.PropertyChanged -= ParentFormula_PropertyChanged;
-        }
-        base.Dispose(disposing);
-    }
 
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
         DrawColorScheme(gr, positionControl, zoom, null, false, false, false);
@@ -291,10 +302,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
 
         var tmp = ListOfChildsPages();
 
-        var notUse = new List<string>(tmp.ToListOfString());
-        if (ParentFormula?.NotAllowedChilds is { } nc) { notUse.AddRange(nc); }
-
-        var allchilds = ParentFormula?.AllKnownChilds(notUse.AsReadOnly());
+        var allchilds = ParentFormula?.AllKnownChilds(tmp.ToListOfString());
         childs.Suggestions.Clear();
         if (allchilds is not null) { childs.Suggestions.AddRange(allchilds); }
 
@@ -336,7 +344,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         }
 
         //_childs.AddRange(((BlueControls.Controls.ListBox)sender).Checked);
-        OnPropertyChanged();
+        OnFragmentChanged(new FragmentChangedEventArgs(this, TabFormulaPadItemFragmentType.Childs, _childs));
         this.RaiseVersion();
         OnDoUpdateSideOptionMenu();
     }
@@ -345,17 +353,6 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         if (sender is Controls.ListBox { Parent: null } childs) {
             childs.Dispose();
         }
-    }
-
-    private void ParentFormula_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        if (IsDisposed) { return; }
-        if (ParentFormula is null) { return; }
-
-        foreach (var thisl in ParentFormula.NotAllowedChilds) {
-            _childs.Remove(thisl);
-        }
-
-        //OnPropertyChanged(string propertyname);
     }
 
     #endregion

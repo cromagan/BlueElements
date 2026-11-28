@@ -80,7 +80,7 @@ internal static class Program {
         }
     }
 
-    private static void Program_MessageDG(ErrorType type, object? reference, string category, ImageCode symbol, string message, int indent) {
+    private static void Program_MessageDG(ErrorType type, object? reference, ImageCode symbol, string message) {
         // Info und DevelopInfo unterdrücken, nur echte Probleme auf stderr ausgeben.
         if (type > ErrorType.Warning) { return; }
 

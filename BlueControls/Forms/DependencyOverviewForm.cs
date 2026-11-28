@@ -253,7 +253,7 @@ public sealed partial class DependencyOverviewForm : FormWithStatusBar, IUniqueW
     private void FormularBearbeiten(Node node) {
         if (node.FormularDatei is not { Length: > 0 } datei) { return; }
 
-        using var editor = new ConnectedFormulaEditor(datei, null);
+        using var editor = new ConnectedFormulaEditor(datei);
         _ = editor.ShowDialog();
         Build();
     }

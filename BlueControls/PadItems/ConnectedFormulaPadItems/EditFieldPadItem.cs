@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.ControlStrategies;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -42,7 +43,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoNext, field));
         }
     }
 
@@ -70,7 +71,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoX, field));
         }
     } = true;
 
@@ -83,7 +84,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Caption, (int)field));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -103,7 +104,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Column, field));
             OnDoUpdateSideOptionMenu();
         }
     } = string.Empty;
@@ -117,7 +118,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Strategy, field));
             OnDoUpdateSideOptionMenu();
         }
     } = TextBoxControlStrategy.ClassId;
@@ -131,7 +132,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field.ToJsonString() == value.ToJsonString()) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.StrategyParameter, field));
         }
     } = new();
 
@@ -217,32 +218,6 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         result.ParseableAdd("AutoDistance", AutoX);
         result.ParseableAdd("AutoNext", AutoNext);
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("columnkey", ColumnKey);
-        json.Set("controlstrategy", ControlStrategy);
-        json.Set("controlstrategyparameter", ControlStrategyParameter.DeepClone());
-        json.Set("caption", (int)CaptionPosition);
-        json.Set("autodistance", AutoX);
-        json.Set("autonext", AutoNext);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            ColumnKey = json.GetString("columnkey", ColumnKey);
-            ControlStrategy = json.GetString("controlstrategy", ControlStrategy);
-            ControlStrategyParameter = json.GetJson("controlstrategyparameter") is JsonObject jo ? (JsonObject)jo.DeepClone() : new JsonObject();
-            CaptionPosition = json.GetEnum("caption", CaptionPosition);
-            AutoX = json.GetBool("autodistance", AutoX);
-            AutoNext = json.GetBool("autonext", AutoNext);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -350,6 +325,82 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         if (_strategyOptions is not { IsDisposed: false } s) { return; }
         ControlStrategyParameter = s.ControlStrategyParameter.DeepClone().AsObject();
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Eingabefeld-Einstellungen; die Strategie-Parameter nur bei Inhalt.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.Column, ColumnKey);
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.Strategy, ControlStrategy);
+
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.StrategyParameter, ControlStrategyParameter);
+
+
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.Caption, (int)CaptionPosition);
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.AutoX, AutoX);
+        allok &= FragmentRecord.Append(stream, depth, EditFieldPadItemFragmentType.AutoNext, AutoNext);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; die Strategie-Options bauen sich beim nächsten
+    /// Zugriff neu auf, übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((EditFieldPadItemFragmentType)record.LeafType) {
+            case EditFieldPadItemFragmentType.Column:
+                ColumnKey = record.StringContent;
+                return true;
+
+            case EditFieldPadItemFragmentType.Strategy:
+                ControlStrategy = record.StringContent;
+                return true;
+
+            case EditFieldPadItemFragmentType.StrategyParameter:
+                if (record.JsonContent is JsonObject jo) { ControlStrategyParameter = jo; }
+                return true;
+
+            case EditFieldPadItemFragmentType.Caption:
+                CaptionPosition = (CaptionPosition)record.IntContent;
+                return true;
+
+            case EditFieldPadItemFragmentType.AutoX:
+                AutoX = record.BoolContent;
+                return true;
+
+            case EditFieldPadItemFragmentType.AutoNext:
+                AutoNext = record.BoolContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Eingabefeld-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not EditFieldPadItem src) { return "Quelltyp ungültig"; }
+
+        ColumnKey = src.ColumnKey;
+        ControlStrategy = src.ControlStrategy;
+        ControlStrategyParameter = src.ControlStrategyParameter.DeepClone().AsObject();
+        CaptionPosition = src.CaptionPosition;
+        AutoX = src.AutoX;
+        AutoNext = src.AutoNext;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

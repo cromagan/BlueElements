@@ -55,9 +55,6 @@ namespace BlueControls.Forms {
             lstPages = new ListBox();
             LoadTab = new OpenFileDialog();
             SaveTab = new SaveFileDialog();
-            grpBETA = new GroupBox();
-            btnSpeichernBeta = new Button();
-            btnOeffnenBeta = new Button();
             Ribbon.SuspendLayout();
             tabStart.SuspendLayout();
             grpAssistent.SuspendLayout();
@@ -72,7 +69,6 @@ namespace BlueControls.Forms {
             grpAllgemein.SuspendLayout();
             tabFile.SuspendLayout();
             grpDatei.SuspendLayout();
-            grpBETA.SuspendLayout();
             SuspendLayout();
             // 
             // Pad
@@ -390,7 +386,6 @@ namespace BlueControls.Forms {
             // tabFile
             // 
             tabFile.BackColor = System.Drawing.Color.FromArgb(244, 245, 246);
-            tabFile.Controls.Add(grpBETA);
             tabFile.Controls.Add(grpDatei);
             tabFile.Location = new Point(4, 25);
             tabFile.Margin = new Padding(0);
@@ -500,46 +495,9 @@ namespace BlueControls.Forms {
             SaveTab.DefaultExt = "CFO";
             SaveTab.Filter = "*.CFO Formulare|*.CFO|*.* Alle Dateien|*";
             SaveTab.Title = "Bitte neuen Dateinamen des Formulars wählen.";
-            // 
-            // grpBETA
-            // 
-            grpBETA.BackColor = System.Drawing.Color.FromArgb(244, 245, 246);
-            grpBETA.CausesValidation = false;
-            grpBETA.Controls.Add(btnSpeichernBeta);
-            grpBETA.Controls.Add(btnOeffnenBeta);
-            grpBETA.Dock = DockStyle.Left;
-            grpBETA.GroupBoxStyle = GroupBoxStyle.RibbonBar;
-            grpBETA.Location = new Point(368, 0);
-            grpBETA.Name = "grpBETA";
-            grpBETA.Size = new Size(136, 81);
-            grpBETA.TabIndex = 6;
-            grpBETA.TabStop = false;
-            grpBETA.Text = "BETA";
-            // 
-            // btnSpeichernBeta
-            // 
-            btnSpeichernBeta.ButtonStyle = ButtonStyle.Button_Big_Borderless;
-            btnSpeichernBeta.ImageCode = "Diskette";
-            btnSpeichernBeta.Location = new Point(64, 2);
-            btnSpeichernBeta.Name = "btnSpeichernBeta";
-            btnSpeichernBeta.Size = new Size(64, 66);
-            btnSpeichernBeta.TabIndex = 5;
-            btnSpeichernBeta.Text = "Speichern (BETA)";
-            btnSpeichernBeta.Click += btnSpeichernBeta_Click;
-            // 
-            // btnOeffnenBeta
-            // 
-            btnOeffnenBeta.ButtonStyle = ButtonStyle.Button_Big_Borderless;
-            btnOeffnenBeta.ImageCode = "Ordner";
-            btnOeffnenBeta.Location = new Point(8, 2);
-            btnOeffnenBeta.Name = "btnOeffnenBeta";
-            btnOeffnenBeta.Size = new Size(56, 66);
-            btnOeffnenBeta.TabIndex = 1;
-            btnOeffnenBeta.Text = "Öffnen (BETA)";
-            btnOeffnenBeta.Click += btnOeffnenBeta_Click;
-            // 
+            //
             // ConnectedFormulaEditor
-            // 
+            //
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(784, 561);
             Controls.Add(lstPages);
@@ -565,7 +523,6 @@ namespace BlueControls.Forms {
             grpAllgemein.ResumeLayout(false);
             tabFile.ResumeLayout(false);
             grpDatei.ResumeLayout(false);
-            grpBETA.ResumeLayout(false);
             ResumeLayout(false);
 
         }
@@ -603,8 +560,5 @@ namespace BlueControls.Forms {
         private Button btnArbeitsbereich;
         private Button btnRegionAdd;
         private Button btnWeitereCF;
-        private GroupBox grpBETA;
-        private Button btnSpeichernBeta;
-        private Button btnOeffnenBeta;
     }
 }

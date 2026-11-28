@@ -242,7 +242,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     }
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu OnPropertyChangedExt).
+    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -336,7 +336,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu OnPropertyChangedExt);
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged);
     /// den Segment-Satz stellt der Empfänger (Table) in deren ChildFragmentChanged voran.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {

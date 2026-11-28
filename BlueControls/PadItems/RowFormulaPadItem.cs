@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.PadItems.Abstract;
 using BlueTable.Interfaces;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -52,7 +53,7 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
             if (value == field) { return; }
             field = value;
             RemovePic();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.LayoutFile, field));
         }
     } = string.Empty;
 
@@ -108,7 +109,7 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
 
             field?.Disposed += _table_Disposed;
             RemovePic();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.Table, _tableName));
         }
     }
 
@@ -141,32 +142,6 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
         if (!string.IsNullOrEmpty(_rowKey)) { result.ParseableAdd("RowKey", _rowKey); }
         if (Row is { IsDisposed: false } r) { result.ParseableAdd("FirstValue", r.CellFirstString()); }
         return result;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("layoutfilename", Layout_Dateiname);
-        if (!string.IsNullOrEmpty(_tableName)) { json.Set("table", _tableName); }
-        if (!string.IsNullOrEmpty(_rowKey)) { json.Set("rowkey", _rowKey); }
-        // FirstValue bewusst nicht serialisieren: abgeleiteter Zustand, keine Konfiguration.
-        // ParseThis zeigt beim Laden zudem eine MessageBox, was beim Beta-Laden stört.
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Layout_Dateiname = json.GetString("layoutfilename", Layout_Dateiname);
-            var name = json.GetString("table", string.Empty);
-            if (name is { Length: > 0 }) {
-                _tableName = name;
-                _tableLoaded = false;
-            }
-            _rowKey = json.GetString("rowkey", _rowKey);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -235,6 +210,63 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
     }
 
     private void _table_Disposed(object? sender, System.EventArgs e) => Table = null;
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Geometrie, Layout und Tabellen-Bezug.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, RowFormulaPadItemFragmentType.LayoutFile, Layout_Dateiname);
+        allok &= FragmentRecord.Append(stream, depth, RowFormulaPadItemFragmentType.Table, _tableName);
+        allok &= FragmentRecord.Append(stream, depth, RowFormulaPadItemFragmentType.Key, _rowKey);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet Layout und Tabellen-Bezug; der Tabellen-Bezug wird feldweise gesetzt, übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((RowFormulaPadItemFragmentType)record.LeafType) {
+            case RowFormulaPadItemFragmentType.LayoutFile:
+                Layout_Dateiname = record.StringContent;
+                return true;
+
+            case RowFormulaPadItemFragmentType.Table:
+                _tableName = record.StringContent;
+                _tableLoaded = false;
+                return true;
+
+            case RowFormulaPadItemFragmentType.Key:
+                _rowKey = record.StringContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt Layout und Tabellen-Bezug aus der Quelle; das Bild wird neu erzeugt.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not RowFormulaPadItem src) { return "Quelltyp ungültig"; }
+
+        Layout_Dateiname = src.Layout_Dateiname;
+        _tableName = src._tableName;
+        _tableLoaded = false;
+        _rowKey = src._rowKey;
+        RemovePic();
+        return string.Empty;
+    }
 
     #endregion
 }

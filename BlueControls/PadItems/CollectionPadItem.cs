@@ -7,7 +7,7 @@ using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.Classes;
 using BlueScript.ScriptVariables;
 using System.Collections;
-using System.Collections.ObjectModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
@@ -16,15 +16,19 @@ namespace BlueControls.PadItems;
 /// <summary>
 /// Eine Seite, auf der mehrere Elemente gemeinsam angeordnet werden — zum Beispiel ein Formular.
 /// </summary>
-public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<PadItem>, IReadableTextWithKey, IParseable, IJsonParseable, ICanHaveVariables, IStyleable {
+public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<PadItem>, IReadableTextWithKey, IParseable, ICanHaveVariables, IStyleable {
 
     #region Fields
 
     public const int Dpi = 300;
 
+    /// <summary>
+    /// Abstand zwischen benachbarten Z-Order-Werten.
+    /// </summary>
+    internal const long ZOrderGap = 100;
+
     private static readonly Pen GridPen = new(Color.FromArgb(10, 0, 0, 0));
-    private readonly ObservableCollection<PadItem> _internal = [];
-    private readonly object _itemLock = new();
+    private readonly PadItemCollection _internal;
 
     private List<ScriptVariable>? _cachedExportVariables;
     private Table? _cachedExportVariablesTable;
@@ -43,6 +47,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         // Suppress-Modus whrend der Konstruktion: Property-Setter (Breite, Hhe,
         // Endless) lsen keine Change-Events aus. Siehe ParseableItem.ISupportInitialize.
         Table.Added += ReferenceTable_Added;
+        _internal = new(this);
+        this.Register(_internal);
 
         BeginInit();
         try {
@@ -57,16 +63,26 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public CollectionPadItem(string layoutFileName) : this() {
-        if (layoutFileName.IsValidFilepathAndName()) {
-            if (!IO.DirectoryExists(layoutFileName.FilePath())) {
-                IO.CreateDirectory(layoutFileName.FilePath());
-            }
+        if (!layoutFileName.IsValidFilepathAndName()) { return; }
 
-            var f = ConnectedFormula.Get(layoutFileName);
+        // Die Datei-Verwaltung (Speicherformat, Konvertierung, Multi-User) läuft
+        // über die ConnectedFormula; der Inhalt der ersten Seite wird als Kopie
+        // übernommen, damit jeder Aufrufer ein eigenes, unabhängiges Element erhält.
+        var f = ConnectedFormula.Get(layoutFileName);
 
-            if (f is not null) {
-                this.Parse(Win1252.GetString(f.Content));
-            }
+        if (f?.Pages is not { Count: > 0 } pages || pages[0] is not { IsDisposed: false } page) { return; }
+
+        using var ms = new MemoryStream();
+
+        if (!page.Serialize(ms, 0)) { return; }
+
+        ms.Position = 0;
+
+        BeginInit();
+        try {
+            _ = this.Deserialize(ms, 0);
+        } finally {
+            EndInit();
         }
 
         IsSaved = true;
@@ -102,7 +118,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.AutoZoomFit, field));
         }
     } = true;
 
@@ -111,7 +127,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.BackColor, field));
         }
     } = Color.White;
 
@@ -129,7 +145,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Caption, field));
         }
     } = string.Empty;
 
@@ -143,7 +159,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.EditMode, (int)field));
         }
     } = EditMode.Editable;
 
@@ -154,7 +170,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (value == field) { return; }
 
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Endless, field));
         }
     }
 
@@ -168,7 +184,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridShow, field));
         }
     } = 10f;
 
@@ -182,7 +198,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridSnap, field));
         }
     } = 10f;
 
@@ -215,7 +231,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             var v = new Padding(Math.Max(0, value.Left), Math.Max(0, value.Top), Math.Max(0, value.Right), Math.Max(0, value.Bottom));
             if (field == v) { return; }
             field = v;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.PrintArea, field));
         }
     } = Padding.Empty;
 
@@ -254,9 +270,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             _referenceTableHintPath = (value as TableFile)?.Filename ?? string.Empty;
             _referenceTableTried = true;
 
-            OnPropertyChanged();
             OnDoUpdateSideOptionMenu();
-            OnPropertyChangedExt("referencetable", _referenceTableName);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName));
         }
     }
 
@@ -270,7 +285,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (field == value) { return; }
             field = value;
             OnStyleChanged();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SheetStyle, field));
         }
     } = string.Empty;
 
@@ -280,7 +295,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowAlways, field));
         }
     } = true;
 
@@ -289,7 +304,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowJointPoints, field));
         }
     }
 
@@ -303,7 +318,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SnapMode, (int)field));
         }
     } = SnapMode.SnapToGrid;
 
@@ -324,9 +339,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     #region Indexers
 
     public PadItem? this[string keyName] => _internal.GetByKey(keyName);
-
-    public PadItem? this[int nr] => _internal[nr];
-
     #endregion
 
     #region Methods
@@ -662,58 +674,80 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             : Math.Min(controlSize.Width / canvasBounds.Width,
             controlSize.Height / canvasBounds.Height);
 
+    /// <summary>
+    /// Nimmt ein Element auf; es erhält den höchsten Z-Order-Wert plus Lücke.
+    /// </summary>
     public void Add(PadItem? item) {
         if (item is null) { Develop.DebugError("Item ist null"); return; }
         if (_internal.Contains(item)) { Develop.DebugError("Bereits vorhanden!"); return; }
         if (this[item.KeyName] is not null) { Develop.DebugPrint("Name bereits vorhanden: " + item.KeyName); return; }
 
         if (string.IsNullOrEmpty(item.KeyName)) { throw Develop.DebugError("Item ohne Namen!"); }
-        lock (_itemLock) {
-            _internal.Add(item);
+
+        var zOrder = NextZOrder();
+        if (!_internal.Add(item)) { return; }
+        item.ZOrder = zOrder;
+    }
+
+    /// <summary>
+    /// Liefert den nächsten freien Z-Order-Wert über dem höchsten bestehenden Element.
+    /// </summary>
+    private long NextZOrder() {
+        var max = long.MinValue;
+        foreach (var item in _internal) {
+            if (item is not { IsDisposed: false }) { continue; }
+            if (item.ZOrder > max) { max = item.ZOrder; }
         }
-        item.AddedToCollection(this);
 
-        if (!IsEventsSuppressed) { IsSaved = false; }
-        OnItemAdded();
+        return max == long.MinValue ? 0 : max + ZOrderGap;
+    }
 
-        item.PropertyChanged += Item_PropertyChanged;
-        item.PropertyChangedExt += Child_PropertyChangedExt;
+    /// <summary>
+    /// Verteilt die Z-Order-Werte neu, wenn eine Lücke zu klein geworden ist; sonst bleibt alles unverändert.
+    /// </summary>
+    private void RepairZOrderGap(long newValue, long neighborValue) {
+        if (Math.Abs(newValue - neighborValue) >= 2) { return; }
+
+        var z = 0L;
+        foreach (var item in _internal.Sorted()) {
+            item.ZOrder = z;
+            z += ZOrderGap;
+        }
     }
 
     public void BringToFront(PadItem thisItem) {
-        if (_internal.IndexOf(thisItem) == _internal.Count - 1) { return; }
-        lock (_itemLock) {
-            _internal.Remove(thisItem);
-            _internal.Add(thisItem);
-        }
+        var sorted = _internal.Sorted();
+        if (sorted.Count == 0 || ReferenceEquals(sorted[^1], thisItem)) { return; }
+
+        thisItem.ZOrder = sorted[^1].ZOrder + ZOrderGap;
     }
 
     public void Clear() {
-        List<PadItem> l = [.. _internal];
-
-        foreach (var thisit in l) {
-            Remove(thisit);
-        }
-
-        lock (_itemLock) {
-            _internal.Clear();
-        }
+        _ = _internal.Clear();
     }
 
     public bool Contains(PadItem item) => _internal.Contains(item);
 
     public void EineEbeneNachHinten(PadItem bpi) {
-        var i2 = Previous(bpi);
-        if (i2 is not null) {
-            Swap(_internal.IndexOf(bpi), _internal.IndexOf(i2));
-        }
+        var sorted = _internal.Sorted();
+        var i = sorted.IndexOf(bpi);
+        if (i <= 0) { return; }
+
+        var below = sorted[i - 1].ZOrder;
+        bpi.ZOrder = i >= 2 ? (below + sorted[i - 2].ZOrder) / 2 : below - ZOrderGap;
+
+        RepairZOrderGap(bpi.ZOrder, below);
     }
 
     public void EineEbeneNachVorne(PadItem bpi) {
-        var i2 = Next(bpi);
-        if (i2 is not null) {
-            Swap(_internal.IndexOf(bpi), _internal.IndexOf(i2));
-        }
+        var sorted = _internal.Sorted();
+        var i = sorted.IndexOf(bpi);
+        if (i < 0 || i >= sorted.Count - 1) { return; }
+
+        var above = sorted[i + 1].ZOrder;
+        bpi.ZOrder = i < sorted.Count - 2 ? (above + sorted[i + 2].ZOrder) / 2 : above + ZOrderGap;
+
+        RepairZOrderGap(bpi.ZOrder, above);
     }
 
     /// <summary>
@@ -741,9 +775,9 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         return bmp;
     }
 
-    public IEnumerator<PadItem> GetEnumerator() => ((IEnumerable<PadItem>)_internal).GetEnumerator();
+    public IEnumerator<PadItem> GetEnumerator() => _internal.GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable)_internal).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>
     /// Berechnet über das Export-Skript der Stammtabelle die dort erzeugten Variablen.
@@ -828,13 +862,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         return null;
     }
 
-    public override IJsonParseable? GetSubItemByKey(string containerName, string key) {
-        if (string.Equals(containerName, "Items", StringComparison.OrdinalIgnoreCase)) {
-            return this[key];
-        }
-        return base.GetSubItemByKey(containerName, key);
-    }
-
     public PadItem? HotItem(Point controlPoint, bool topLevel, bool mustEnabled, float zoom, float offsetX, float offsetY) {
         if (EditMode == EditMode.Locked && mustEnabled) { return null; }
 
@@ -849,16 +876,14 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         PadItem? smallestHotItem = null;
         var smallestArea = float.MaxValue;
 
-        lock (_itemLock) {
-            foreach (var item in _internal) {
-                if (item is not { IsDisposed: false }) { continue; }
-                if (mustEnabled && !item.Enabled) { continue; }
-                if (!item.CanvasContains(canvasPoint, zoom)) { continue; }
-                var area = item.CanvasUsedArea.Width * item.CanvasUsedArea.Height;
-                if (area < smallestArea) {
-                    smallestArea = area;
-                    smallestHotItem = item;
-                }
+        foreach (var item in _internal.Sorted()) {
+            if (item is not { IsDisposed: false }) { continue; }
+            if (mustEnabled && !item.Enabled) { continue; }
+            if (!item.CanvasContains(canvasPoint, zoom)) { continue; }
+            var area = item.CanvasUsedArea.Width * item.CanvasUsedArea.Height;
+            if (area < smallestArea) {
+                smallestArea = area;
+                smallestHotItem = item;
             }
         }
 
@@ -922,74 +947,186 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
+    #region IFragmentStoreable
 
-        if (!HasItems) { return json; }
+    /// <summary>
+    /// Reicht eine Kind-Änderung weiter: ItemAdd/ItemRemove der Element-Sammlung
+    /// bedienen die Seiten-Ereignisse; die Änderungen bekommen den Items-Segmenteintrag
+    /// vorangestellt, den ItemPath-Satz mit dem Element-Schlüssel stellt die Sammlung
+    /// selbst. Übrige Kinder erhalten den ItemPath-Satz mit deren Schlüssel,
+    /// Punkt-Änderungen laufen über die Basis (Points-Navigationssatz).
+    /// </summary>
+    public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        var fromItems = ReferenceEquals(sender, _internal);
+
+        if (fromItems) {
+            // Struktur-Änderungen der Element-Sammlung bedienen die Seiten-Ereignisse;
+            // deren Cache-Invalidierung läuft UNABHÄNGIG vom Suppress-Modus (wie bei
+            // PadItem.OnFragmentChanged), damit nach einem Parse kein veralteter Cache steht.
+            switch ((FragmentTagType)e.TypeSelector) {
+                case FragmentTagType.ItemAdd:
+                    OnItemAdded();
+                    break;
+
+                case FragmentTagType.ItemRemove:
+                    OnItemRemoved();
+                    break;
+            }
+        }
+
+        if (IsDisposed || IsEventsSuppressed) { return; }
+
+        // Jede Element-Änderung kann die Belegung der Seite verändern.
+        _usedAreaOfItemsDirty = true;
+
+        if (fromItems) {
+            OnFragmentChanged(e.WithNavigation(CollectionPadItemFragmentType.Items, string.Empty));
+            return;
+        }
+
+        if (sender is not PointM) {
+            OnFragmentChanged(e.WithNavigation(FragmentTagType.ItemPath, FragmentChangedEventArgs.SenderKey(sender)));
+            return;
+        }
+
+        base.ChildFragmentChanged(sender, e);
+    }
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, die Seiten-Eigenschaften und die
+    /// enthaltenen Elemente als Sub*-Satz.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.Caption, Caption);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.SheetStyle, SheetStyle);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.BackColor, BackColor);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.PrintArea, RandinMm);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.Endless, Endless);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.AutoZoomFit, AutoZoomFit);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ShowAlways, ShowAlways);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ShowJointPoints, ShowJointPoints);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.SnapMode, (int)SnapMode);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.GridShow, GridShow);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.GridSnap, GridSnap);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.EditMode, (int)EditMode);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTableHintPath, _referenceTableHintPath);
 
         if (ReferenceTable is TableFile tf) {
             _referenceTableHintPath = tf.Filename;
         }
 
-        json.Set("caption", Caption);
-        json.Set("sheetstyle", SheetStyle);
-        json.Set("backcolor", BackColor.ToArgb());
-        json.Set("endless", Endless);
-        json.Set("autozoomfit", AutoZoomFit);
-        json.Set("showalways", ShowAlways);
-        json.Set("showjointpoints", ShowJointPoints);
-        json.Set("snapmode", (int)SnapMode);
-        json.Set("gridshow", GridShow);
-        json.Set("gridsnap", GridSnap);
-        json.Set("editmode", (int)EditMode);
-        json.Set("printarea", RandinMm);
-        json.Set("width", Breite);
-        json.Set("height", Höhe);
-        json.Set("referencetable", _referenceTableName);
-        json.Set("referencetablehintpath", _referenceTableHintPath);
+        allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.Items, _internal);
 
-        json.SetArrayIfNotEmpty("items", _internal.Where(it => it is not { IsDisposed: true }));
-
-        return json;
+        return allok;
     }
 
-    public override void ParseJson(JsonObject json) {
-        // Waehrend des Parsens alle Change-Events unterdruecken. Die Werte
-        // kommen gerade aus dem Speicher - IsSaved darf nicht auf false
-        // gesetzt werden und RaiseVersion (via IHasVersion) darf die Version
-        // nicht hochzaehlen. Siehe ParseableItem.IsEventsSuppressed.
-        BeginInit();
-        try {
-            Caption = json.GetString("caption", Caption);
-            SheetStyle = json.GetString("sheetstyle", SheetStyle);
-            Endless = json.GetBool("endless", Endless);
-            AutoZoomFit = json.GetBool("autozoomfit", AutoZoomFit);
-            ShowAlways = json.GetBool("showalways", ShowAlways);
-            ShowJointPoints = json.GetBool("showjointpoints", ShowJointPoints);
+    /// <summary>
+    /// Verarbeitet den eigenen Block; der Items-Segmenteintrag geht an die
+    /// Element-Sammlung, die Seiten-Eigenschaften kommen im Switch, übrige
+    /// Sätze an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((CollectionPadItemFragmentType)record.LeafType) {
+            case CollectionPadItemFragmentType.Items:
+                return _internal.Deserialize(stream, record.Depth + 1);
 
-            BackColor = Color.FromArgb(json.GetInt("backcolor", BackColor.ToArgb()));
-            SnapMode = json.GetEnum("snapmode", SnapMode);
-            EditMode = json.GetEnum("editmode", EditMode);
-            GridShow = json.GetFloat("gridshow", GridShow);
-            GridSnap = json.GetFloat("gridsnap", GridSnap);
-            Breite = json.GetFloat("width", Breite);
-            Höhe = json.GetFloat("height", Höhe);
+            case CollectionPadItemFragmentType.Caption:
+                Caption = record.StringContent;
+                return true;
 
-            RandinMm = json.GetPadding("printarea", RandinMm);
+            case CollectionPadItemFragmentType.SheetStyle:
+                SheetStyle = record.StringContent;
+                return true;
 
-            _referenceTableName = json.GetString("referencetable", _referenceTableName);
-            _referenceTableHintPath = json.GetString("referencetablehintpath", _referenceTableHintPath);
-            _referenceTableTried = false;
+            case CollectionPadItemFragmentType.BackColor:
+                BackColor = record.ColorContent;
+                return true;
 
-            foreach (var created in json.GetList<PadItem>("items", false)) {
-                Add(created);
-            }
+            case CollectionPadItemFragmentType.PrintArea:
+                RandinMm = record.PaddingContent;
+                return true;
 
-            base.ParseJson(json);
-        } finally {
-            EndInit();
+            case CollectionPadItemFragmentType.Endless:
+                Endless = record.BoolContent;
+                return true;
+
+            case CollectionPadItemFragmentType.AutoZoomFit:
+                AutoZoomFit = record.BoolContent;
+                return true;
+
+            case CollectionPadItemFragmentType.ShowAlways:
+                ShowAlways = record.BoolContent;
+                return true;
+
+            case CollectionPadItemFragmentType.ShowJointPoints:
+                ShowJointPoints = record.BoolContent;
+                return true;
+
+            case CollectionPadItemFragmentType.SnapMode:
+                SnapMode = (SnapMode)record.IntContent;
+                return true;
+
+            case CollectionPadItemFragmentType.GridShow:
+                GridShow = record.FloatContent;
+                return true;
+
+            case CollectionPadItemFragmentType.GridSnap:
+                GridSnap = record.FloatContent;
+                return true;
+
+            case CollectionPadItemFragmentType.EditMode:
+                EditMode = (EditMode)record.IntContent;
+                return true;
+
+            case CollectionPadItemFragmentType.ReferenceTable:
+                _referenceTableName = record.StringContent;
+                _referenceTableTried = false;
+                return true;
+
+            case CollectionPadItemFragmentType.ReferenceTableHintPath:
+                _referenceTableHintPath = record.StringContent;
+                _referenceTableTried = false;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
         }
     }
+
+    /// <summary>
+    /// Übernimmt die Seiten-Eigenschaften aus der Quelle; die Elemente werden
+    /// über die ItemList-Journale abgeglichen.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not CollectionPadItem scp) { return "Quelltyp ungültig"; }
+
+        Caption = scp.Caption;
+        SheetStyle = scp.SheetStyle;
+        BackColor = scp.BackColor;
+        RandinMm = scp.RandinMm;
+        Endless = scp.Endless;
+        AutoZoomFit = scp.AutoZoomFit;
+        ShowAlways = scp.ShowAlways;
+        ShowJointPoints = scp.ShowJointPoints;
+        SnapMode = scp.SnapMode;
+        GridShow = scp.GridShow;
+        GridSnap = scp.GridSnap;
+        EditMode = scp.EditMode;
+        _referenceTableName = scp._referenceTableName;
+        _referenceTableHintPath = scp._referenceTableHintPath;
+        _referenceTableTried = false;
+
+        return string.Empty;
+    }
+
+    #endregion
 
     public override bool ParseThis(string key, string value) {
         switch (key) {
@@ -1082,14 +1219,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     public void Remove(PadItem? item) {
         if (IsDisposed) { return; }
         if (item is null || !_internal.Contains(item)) { return; }
-        item.PropertyChanged -= Item_PropertyChanged;
-        item.PropertyChangedExt -= Child_PropertyChangedExt;
-        lock (_itemLock) {
-            _internal.Remove(item);
-        }
-        item.Parent = null;
-        OnItemRemoved();
-        OnPropertyChanged("Items");
+
+        _ = _internal.Remove(item.KeyName);
     }
 
     public void RemoveRange(List<PadItem> remove) {
@@ -1132,7 +1263,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
                 if (variables.ResetVariables()) { did = true; }
             }
         }
-        if (did) { OnPropertyChanged("Variables"); }
         return did;
     }
 
@@ -1161,20 +1291,18 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void SendToBack(PadItem thisItem) {
-        if (_internal.IndexOf(thisItem) == 0) { return; }
-        lock (_itemLock) {
-            _internal.Remove(thisItem);
-            _internal.Insert(0, thisItem);
-        }
+        var sorted = _internal.Sorted();
+        if (sorted.Count == 0 || ReferenceEquals(sorted[0], thisItem)) { return; }
+
+        thisItem.ZOrder = sorted[0].ZOrder - ZOrderGap;
     }
 
     public void Swap(int index1, int index2) {
         if (IsDisposed) { return; }
         if (index1 == index2) { return; }
-        lock (_itemLock) {
-            (_internal[index1], _internal[index2]) = (_internal[index2], _internal[index1]);
-        }
-        OnPropertyChanged("Items");
+
+        var sorted = _internal.Sorted();
+        (sorted[index1].ZOrder, sorted[index2].ZOrder) = (sorted[index2].ZOrder, sorted[index1].ZOrder);
     }
 
     public override QuickImage SymbolForReadableText() => IsHead() ? QuickImage.Get(ImageCode.Diskette) : QuickImage.Get(ImageCode.Gruppe);
@@ -1225,8 +1353,14 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     /// </remarks>
     internal override void GetNewIdsForEverything() {
         base.GetNewIdsForEverything();
-        foreach (var child in new List<PadItem>(_internal)) {
+        foreach (var child in _internal.Sorted()) {
+            var oldKey = child.KeyName;
             child.GetNewIdsForEverything();
+
+            if (string.Equals(oldKey, child.KeyName, StringComparison.Ordinal)) { continue; }
+
+            var f = _internal.ChangeKey(oldKey, child.KeyName);
+            if (f is { Length: > 0 }) { Develop.DebugPrint("Umbenennen fehlgeschlagen: " + f); }
         }
     }
 
@@ -1250,23 +1384,19 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     internal bool IsHead() => string.Equals(Caption, "Head", StringComparison.OrdinalIgnoreCase);
 
     internal PadItem? Next(PadItem bpi) {
-        var itemCount = _internal.IndexOf(bpi);
+        var sorted = _internal.Sorted();
+        var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
-        do {
-            itemCount++;
-            if (itemCount >= _internal.Count) { return null; }
-            if (_internal[itemCount] is not null) { return _internal[itemCount]; }
-        } while (true);
+
+        return itemCount >= 0 && itemCount < sorted.Count - 1 ? sorted[itemCount + 1] : null;
     }
 
     internal PadItem? Previous(PadItem bpi) {
-        var itemCount = _internal.IndexOf(bpi);
+        var sorted = _internal.Sorted();
+        var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
-        do {
-            itemCount--;
-            if (itemCount < 0) { return null; }
-            if (_internal[itemCount] is not null) { return _internal[itemCount]; }
-        } while (true);
+
+        return itemCount > 0 ? sorted[itemCount - 1] : null;
     }
 
     internal void Resize(float newWidthPixel, float newhHeightPixel, bool changeControls, string mode) {
@@ -1297,18 +1427,16 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         var x2 = float.MinValue;
         var y2 = float.MinValue;
         var done = false;
-        lock (_itemLock) {
-            foreach (var thisItem in _internal) {
-                if (thisItem is not { IsDisposed: false }) { continue; }
-                var ua = thisItem.CanvasUsedArea;
-                if (ua.Width <= 0 || ua.Height <= 0) { continue; }
-                if (!float.IsFinite(ua.Left) || !float.IsFinite(ua.Top) || !float.IsFinite(ua.Right) || !float.IsFinite(ua.Bottom)) { continue; }
-                x1 = Math.Min(x1, ua.Left);
-                y1 = Math.Min(y1, ua.Top);
-                x2 = Math.Max(x2, ua.Right);
-                y2 = Math.Max(y2, ua.Bottom);
-                done = true;
-            }
+        foreach (var thisItem in _internal.Sorted()) {
+            if (thisItem is not { IsDisposed: false }) { continue; }
+            var ua = thisItem.CanvasUsedArea;
+            if (ua.Width <= 0 || ua.Height <= 0) { continue; }
+            if (!float.IsFinite(ua.Left) || !float.IsFinite(ua.Top) || !float.IsFinite(ua.Right) || !float.IsFinite(ua.Bottom)) { continue; }
+            x1 = Math.Min(x1, ua.Left);
+            y1 = Math.Min(y1, ua.Top);
+            x2 = Math.Max(x2, ua.Right);
+            y2 = Math.Max(y2, ua.Bottom);
+            done = true;
         }
 
         _cachedUsedAreaOfItems = !done ? new RectangleF(-5, -5, 10, 10) : new RectangleF(x1, y1, x2 - x1, y2 - y1);
@@ -1329,18 +1457,19 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             Table.Added -= ReferenceTable_Added;
 
             foreach (var thisIt in _internal) {
-                thisIt.PropertyChanged -= Item_PropertyChanged;
-                thisIt.PropertyChangedExt -= Child_PropertyChangedExt;
                 thisIt.Dispose();
             }
+
+            this.Unregister(_internal);
+            _internal.Dispose();
             UnRegisterEvents();
 
             ItemAdded = null;
             ItemRemoved = null;
             StyleChanged = null;
+        } else {
+            _internal.Clear();
         }
-
-        _internal.Clear();
     }
 
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) => DrawItems(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting, AutoZoomFit);
@@ -1360,17 +1489,12 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         UnRegisterEvents();
     }
 
-    protected override void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         // IsSaved = false nur, wenn nicht gerade geparsed/initialisiert wird.
-        // Whrend des Ladens gilt das Item als gespeichert (es kommt ja gerade
-        // aus dem Speicher). Cache-Invalidierung in base passiert weiterhin.
+        // Während des Ladens gilt das Item als gespeichert (es kommt ja gerade
+        // aus dem Speicher). Cache-Invalidierung passiert in der Basis.
         if (!IsEventsSuppressed) { IsSaved = false; }
-        base.OnPropertyChanged(propertyName);
-    }
-
-    private void Child_PropertyChangedExt(object? sender, JsonPathChangedEventArgs e) {
-        if (sender is not IHasKeyName child) { return; }
-        OnPropertyChangedExt($"Items[{child.KeyName}].{e.RelativePath}", e.Partial);
+        base.OnFragmentChanged(e);
     }
 
     private bool CreateItems(string toParse) {
@@ -1452,10 +1576,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         var (childScale, childOffsetX, childOffsetY) = AlterView(positionControl, zoom, offsetX, offsetY, autoZoomFit, UsedAreaOfItems());
 
-        List<PadItem> snapshot;
-        lock (_itemLock) {
-            snapshot = [.. _internal];
-        }
+        var snapshot = _internal.Sorted();
 
         foreach (var thisItem in snapshot) {
             gr.PixelOffsetMode = PixelOffsetMode.None;
@@ -1471,18 +1592,15 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         }
     }
 
-    private void Item_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
-        _usedAreaOfItemsDirty = true;
-        OnPropertyChanged(e.PropertyName ?? "unknown");
-    }
-
+    /// <summary>
+    /// Löst das Seiten-Ereignis für eine Element-Aufnahme aus.
+    /// </summary>
     private void OnItemAdded() {
-        // Cache-Invalidierung UNABHNGIG vom Suppress-Modus (wie bei
-        // PadItem.OnPropertyChanged), damit nach einem Parse kein
-        // veralteter Cache steht. Events erst auerhalb des Suppress-Modus.
+        // Cache-Invalidierung UNABHÄNGIG vom Suppress-Modus (wie bei
+        // PadItem.OnFragmentChanged), damit nach einem Parse kein
+        // veralteter Cache steht. Events erst außerhalb des Suppress-Modus.
         _usedAreaOfItemsDirty = true;
         if (IsDisposed || IsEventsSuppressed) { return; }
-        OnPropertyChanged("Items");
         ItemAdded?.Invoke(this, System.EventArgs.Empty);
     }
 
@@ -1490,7 +1608,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         _usedAreaOfItemsDirty = true;
         if (IsDisposed || IsEventsSuppressed) { return; }
         ItemRemoved?.Invoke(this, System.EventArgs.Empty);
-        OnPropertyChanged("Items");
     }
 
     private bool ParseItems(string toParse) {

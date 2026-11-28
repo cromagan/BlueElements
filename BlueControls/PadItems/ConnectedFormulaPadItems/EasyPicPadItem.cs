@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -36,7 +37,7 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.Editable, field));
         }
     }
 
@@ -50,7 +51,7 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.ImageName, field));
         }
     } = string.Empty;
 
@@ -94,24 +95,6 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("imagename", Bild_Dateiname);
-        json.Set("editable", Bearbeitbar);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Bild_Dateiname = json.GetString("imagename", Bild_Dateiname);
-            Bearbeitbar = json.GetBool("editable", Bearbeitbar);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "imagename":
@@ -125,6 +108,54 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
 
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und die Bild-Einstellungen.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, EasyPicPadItemFragmentType.ImageName, Bild_Dateiname);
+        allok &= FragmentRecord.Append(stream, depth, EasyPicPadItemFragmentType.Editable, Bearbeitbar);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Bild-Sätze; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((EasyPicPadItemFragmentType)record.LeafType) {
+            case EasyPicPadItemFragmentType.ImageName:
+                Bild_Dateiname = record.StringContent;
+                return true;
+
+            case EasyPicPadItemFragmentType.Editable:
+                Bearbeitbar = record.BoolContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Bild-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not EasyPicPadItem ep) { return "Quelltyp ungültig"; }
+
+        Bild_Dateiname = ep.Bild_Dateiname;
+        Bearbeitbar = ep.Bearbeitbar;
+        return string.Empty;
+    }
+
+    #endregion
 
     public override string ReadableText() {
         const string txt = "Bild-Editor: ";

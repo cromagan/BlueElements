@@ -101,6 +101,8 @@ public static partial class Extensions {
 
     public static void ParseableAdd(this ICollection<string> col, string tagname, double value) => col.Add($"{tagname}={value.ToString1_5().ToNonCritical()}");
 
+    public static void ParseableAdd(this ICollection<string> col, string tagname, long value) => col.Add($"{tagname}={value.ToString(CultureInfo.InvariantCulture).ToNonCritical()}");
+
     public static void ParseableAdd(this ICollection<string> col, string tagname, IHasKeyName? value) {
         if (value is null or IDisposableExtended { IsDisposed: true }) { return; }
 

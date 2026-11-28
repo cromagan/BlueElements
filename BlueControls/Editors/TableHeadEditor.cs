@@ -232,7 +232,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
             txbStandardFormulaFile.Text = newFormulaFile;
         }
 
-        using var x = new ConnectedFormulaEditor(txbStandardFormulaFile.Text, null);
+        using var x = new ConnectedFormulaEditor(txbStandardFormulaFile.Text);
 
         if (x.IsClosed || x.IsDisposed) { return; }
 

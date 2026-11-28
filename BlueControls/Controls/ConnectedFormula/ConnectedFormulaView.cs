@@ -83,11 +83,11 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         set {
             if (value == field) { return; }
 
+            var oldFormula = field?.GetConnectedFormula();
+
             if (field is not null) {
                 //_page.Loaded -= _cf_Loaded;
-                field.PropertyChanged -= _page_PropertyChanged;
-                field.ItemAdded -= _page_ItemAdded;
-                field.ItemRemoved -= _page_ItemRemoved;
+                field.FragmentChanged -= _page_FragmentChanged;
 
                 if (field.GetRowEntryItem()?.TableOutput is { IsDisposed: false } tb) {
                     tb.Disposed -= _table_Disposed;
@@ -99,12 +99,17 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
             if (field is not null) {
                 //_page.Loaded += _cf_Loaded;
-                field.PropertyChanged += _page_PropertyChanged;
-                field.ItemAdded += _page_ItemAdded;
-                field.ItemRemoved += _page_ItemRemoved;
+                field.FragmentChanged += _page_FragmentChanged;
                 if (field.GetRowEntryItem()?.TableOutput is { IsDisposed: false } tb) {
                     tb.Disposed += _table_Disposed;
                 }
+            }
+
+            var newFormula = field?.GetConnectedFormula();
+
+            if (!ReferenceEquals(oldFormula, newFormula)) {
+                oldFormula?.Invalidated -= Page_FormulaInvalidated;
+                newFormula?.Invalidated += Page_FormulaInvalidated;
             }
 
             _updater?.Change(2000, 2000);
@@ -458,11 +463,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         if (undone.Count > 0) { DoAutoX(undone); }
     }
 
-    private void _page_ItemAdded(object? sender, System.EventArgs e) => InvalidateView();
-
-    private void _page_ItemRemoved(object? sender, System.EventArgs e) => InvalidateView();
-
-    private void _page_PropertyChanged(object? sender, PropertyChangedEventArgs e) => InvalidateView();
+    private void _page_FragmentChanged(object? sender, FragmentChangedEventArgs e) => InvalidateView();
 
     private void _table_Disposed(object? sender, System.EventArgs e) => Page = null;
 
@@ -482,7 +483,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         var op = fr.Opacity;
         fr.Opacity = 0;
 
-        var f = new ConnectedFormulaEditor(FilenameForEditor, null);
+        var f = new ConnectedFormulaEditor(FilenameForEditor);
         f.ShowDialog();
         fr.Opacity = op;
         InvalidateView();
@@ -532,8 +533,24 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
     private void Updater_Tick() {
         if (Ending || IsDisposed || Disposing) { return; }
-        _updater?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+        // Fremd-Änderungen am Formular periodisch nachladen; die Verwaltung
+        // meldet frisch eingespielte Daten über Invalidated — die Ansicht erzeugt sich neu.
+        if (Page?.GetConnectedFormula() is { IsDisposed: false } cf) {
+            _ = cf.Refresh();
+        }
+
         if (!_generated) { Invalidate(); }
+
+        _updater?.Change(2000, 2000);
+    }
+
+    /// <summary>
+    /// Die Datei-Verwaltung hat frische Daten eingespielt: die Ansicht neu erzeugen.
+    /// </summary>
+    private void Page_FormulaInvalidated(object? sender, System.EventArgs e) {
+        if (Ending || IsDisposed || Disposing) { return; }
+        if (IsHandleCreated) { BeginInvoke(new Action(InvalidateView)); }
     }
 
     #endregion

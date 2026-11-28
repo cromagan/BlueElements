@@ -3,8 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
+using System.IO;
 using static BlueBasics.ClassesStatic.Geometry;
 
 namespace BlueControls.PadItems;
@@ -43,6 +42,7 @@ public class ComicCompPadItem : PadItem {
         try {
             _bitmap = bitmap;
             _width = 100;
+            JointPoints = new(this);
             P1 = new PointM(this, "Punkt1", 0, 0);
             P2 = new PointM(this, "Punkt2", 0, 0);
             PointsForSuccessfullyMove.Add(P1);
@@ -50,7 +50,7 @@ public class ComicCompPadItem : PadItem {
             MovablePoint.Add(P1);
             MovablePoint.Add(P2);
             CalculateJointMiddle(P1, P2);
-            JointPoints.CollectionChanged += JointPoints_CollectionChanged;
+            this.Register(JointPoints);
             JointMiddle.Moved += JointMiddle_Moved;
             ImageChanged();
         } finally { EndInit(); }
@@ -65,6 +65,7 @@ public class ComicCompPadItem : PadItem {
     public Bitmap? Bitmap {
         get => _bitmap;
         set {
+            if (_bitmap == value) { return; }
             _bitmap = value;
             ImageChanged();
         }
@@ -74,7 +75,7 @@ public class ComicCompPadItem : PadItem {
     /// Zusätzliche Verbindungspunkte am Bild.
     /// Ihre Lage wird als Abstand und Winkel zur Bildmitte gespeichert.
     /// </summary>
-    public ObservableCollection<PointM> JointPoints { get; } = [];
+    public PointMCollection JointPoints { get; }
 
     /// <summary>
     /// Der erste Endpunkt des Bildstreifens.
@@ -94,7 +95,8 @@ public class ComicCompPadItem : PadItem {
         set {
             if (_width == value) { return; }
             _width = value;
-            OnPropertyChanged();
+            ResetCanvasUsedArea();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Width, _width));
         }
     }
 
@@ -112,11 +114,19 @@ public class ComicCompPadItem : PadItem {
     #region Methods
 
     public void AddJointPointAbsolute(string name, float x, float y) {
-        var p = new PointM(name, x, y);
+        // Die Ablage ist schlüsselbasiert: doppelte Namen erhalten einen Fortlaufenden-Zusatz.
+        var key = name;
+        var nr = 2;
+
+        while (JointPoints.GetByKey(key) is not null) {
+            key = name + nr;
+            nr++;
+        }
+
+        var p = new PointM(this, key, x, y);
         p.Distance = GetLength(JointMiddle, p);
         p.Angle = GetAngle(JointMiddle, p) - GetAngle(P1, P2);
-        p.Parent = this;
-        JointPoints.Add(p);
+        _ = JointPoints.Add(p);
     }
 
     public override bool CanvasContains(PointF value, float zoom) {
@@ -144,15 +154,6 @@ public class ComicCompPadItem : PadItem {
         result.Add(new FlexiControlForDelegate(Verbindungspunkt_hinzu, "Verbindungspunkt hinzu", ImageCode.PlusZeichen));
         return result;
     }
-
-    public override IJsonParseable? GetSubItemByKey(string containerName, string key) {
-        if (string.Equals(containerName, "JointPoints", StringComparison.OrdinalIgnoreCase)) {
-            return JointPoints.GetByKey(key);
-        }
-
-        return base.GetSubItemByKey(containerName, key);
-    }
-
 
     public Bitmap GetTransformedBitmap() {
         //USED: BZL
@@ -189,43 +190,100 @@ public class ComicCompPadItem : PadItem {
 
     public override List<string> ParseableItems() => [];
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.SetArrayIfNotEmpty("jointpoints", JointPoints);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            base.ParseJson(json);
-
-            if (json["jointpoints"] is JsonArray jps) {
-                foreach (var item in jps) {
-                    if (item is not JsonObject jo) { continue; }
-                    var jp = new PointM(this, string.Empty, 0f, 0f);
-                    jp.ParseJson(jo);
-                    JointPoints.Add(jp);
-                }
-            }
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         Develop.DebugPrint_NichtImplementiert(true);
         return true;
     }
+
+    /// <summary>
+    /// Baut nach dem Laden die abgeleiteten Werte neu auf; die Punkte kommen ohne Moved-Events aus dem Stream.
+    /// </summary>
+    public override bool ParseFinished() {
+        var t = base.ParseFinished();
+        CalculateJointMiddle(P1, P2);
+        return t;
+    }
+
+    #region IFragmentStoreable
+
+    // Update-Override: Bild und Streifenbreite sind eigene Skalar-Felder; die
+    // JointPoints laufen über ItemAdd/ItemRemove-Journale.
+
+    /// <summary>
+    /// Reicht eine Kind-Änderung weiter; Änderungen der Verbindungspunkte bekommen
+    /// den JointPoints-Segmenteintrag vorangestellt, den Item-Nav-Satz mit dem
+    /// Punkt-Schlüssel stellt die Sammlung selbst.
+    /// </summary>
+    public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+
+        if (ReferenceEquals(sender, JointPoints)) {
+            OnFragmentChanged(e.WithNavigation(ComicCompPadItemFragmentType.JointPoints, string.Empty));
+            return;
+        }
+
+        base.ChildFragmentChanged(sender, e);
+    }
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Bild, Streifenbreite und die Verbindungspunkte als Sub*-Satz.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, ComicCompPadItemFragmentType.Bitmap, _bitmap);
+        allok &= FragmentRecord.Append(stream, depth, ComicCompPadItemFragmentType.Width, _width);
+        allok &= FragmentRecord.Append(stream, depth, ComicCompPadItemFragmentType.JointPoints, JointPoints);
+
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; Bild, Streifenbreite und der JointPoints-Segmenteintrag
+    /// gehen an die eigenen Felder bzw. an die Verbindungspunkte, übrige Sätze an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((ComicCompPadItemFragmentType)record.LeafType) {
+            case ComicCompPadItemFragmentType.Bitmap:
+                _bitmap = record.BitmapContent;
+                return true;
+
+            case ComicCompPadItemFragmentType.Width:
+                _width = record.IntContent;
+                return true;
+
+            case ComicCompPadItemFragmentType.JointPoints:
+                return JointPoints.Deserialize(stream, record.Depth + 1);
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt Bild und Streifenbreite aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not ComicCompPadItem src) { return "Quelltyp ungültig"; }
+
+        Bitmap = src.Bitmap;
+        Width = src.Width;
+        return string.Empty;
+    }
+
+    #endregion
 
     public override void PointMoved(object? sender, MoveEventArgs e) {
         if (sender == P1 || sender == P2) {
             CalculateJointMiddle(P1, P2);
         }
 
-        if (sender is PointM p) {
-            if (e.ByMouse) { DoJointPoint(p); }
-            OnPropertyChanged("JointPoint");
+        if (e.ByMouse && sender is PointM p) {
+            DoJointPoint(p);
         }
     }
 
@@ -272,10 +330,8 @@ public class ComicCompPadItem : PadItem {
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            JointPoints.CollectionChanged -= JointPoints_CollectionChanged;
+            JointPoints.Dispose();
             JointMiddle.Moved -= JointMiddle_Moved;
-            foreach (var p in JointPoints) { p.Dispose(); }
-            JointPoints.Clear();
         }
         base.Dispose(disposing);
     }
@@ -302,6 +358,9 @@ public class ComicCompPadItem : PadItem {
         }
     }
 
+    /// <summary>
+    /// Setzt die Aufspannung auf die Bildmaße neu und meldet das Bild als Fragment-Änderung.
+    /// </summary>
     private void ImageChanged() {
         P1.X = 0f;
         P1.Y = 0f;
@@ -312,7 +371,7 @@ public class ComicCompPadItem : PadItem {
             P2.X = _bitmap.Width;
             P2.Y = _bitmap.Height;
         }
-        OnPropertyChanged();
+        OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Bitmap, _bitmap));
     }
 
     private void JointMiddle_Moved(object? sender, MoveEventArgs e) {
@@ -322,37 +381,6 @@ public class ComicCompPadItem : PadItem {
         foreach (var thispoint in JointPoints) {
             thispoint.SetTo(JointMiddle, thispoint.Distance, thispoint.Angle + angle, false);
         }
-    }
-
-    private void JointPoint_PropertyChangedExt(object? sender, JsonPathChangedEventArgs e) {
-        if (sender is not PointM p) { return; }
-        OnPropertyChangedExt($"JointPoints[{p.KeyName}].{e.RelativePath}", e.Partial);
-    }
-
-    /// <summary>
-    /// Wird aufgerufen, wenn sich die Verbindungspunkte ändern.
-    /// Neue Punkte werden dadurch auf Bewegungen überwacht.
-    /// </summary>
-    private void JointPoints_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) {
-        if (e.NewItems is not null) {
-            foreach (var thisit in e.NewItems) {
-                if (thisit is PointM p) {
-                    p.Moved += PointMoved;
-                    p.PropertyChangedExt += JointPoint_PropertyChangedExt;
-                }
-            }
-        }
-
-        if (e.OldItems is not null) {
-            foreach (var thisit in e.OldItems) {
-                if (thisit is PointM p) {
-                    p.Moved -= PointMoved;
-                    p.PropertyChangedExt -= JointPoint_PropertyChangedExt;
-                }
-            }
-        }
-
-        OnPropertyChanged("JointPoint");
     }
 
     #endregion

@@ -6,6 +6,7 @@ using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using BlueScript.ScriptVariables;
 using System.Globalization;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -63,7 +64,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (field == value) { return; }
             field = value;
             InvalidateText();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Alignment, (int)field));
         }
     } = Alignment.Top_Left;
 
@@ -80,7 +81,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (field == value) { return; }
             field = value;
             InvalidateText();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Style, (int)field));
         }
     } = PadStyles.Standard;
 
@@ -94,7 +95,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (Math.Abs(value - field) < DefaultTolerance) { return; }
             field = value;
             InvalidateText();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Scale, field));
         }
     } = 1f;
 
@@ -110,7 +111,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             _textReplaced = value;
             InvalidateText();
             //CalculateSlavePoints();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Value, field));
         }
     } = string.Empty;
 
@@ -167,37 +168,10 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("text", TextValue);
-        json.Set("alignment", (int)Ausrichtung);
-        json.Set("additionalscale", TextScale);
-        json.Set("style", (int)Style);
-        return json;
-    }
-
     public override bool ParseFinished() {
         var t = base.ParseFinished();
         InvalidateText();
         return t;
-    }
-
-    public override void ParseFinishedJson(JsonObject parsed) {
-        base.ParseFinishedJson(parsed);
-        InvalidateText();
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            TextValue = json.GetString("text", TextValue);
-            Ausrichtung = json.GetEnum("alignment", Ausrichtung);
-            TextScale = json.GetFloat("additionalscale", TextScale);
-            Style = json.GetEnum("style", Style);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -244,7 +218,6 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         if (nt == _textReplaced) { return false; }
         _textReplaced = nt;
         InvalidateText();
-        OnPropertyChanged("Variables");
         return true;
     }
 
@@ -253,7 +226,6 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         if (TextValue == _textReplaced) { return false; }
         _textReplaced = TextValue;
         InvalidateText();
-        OnPropertyChanged("Variables");
         return true;
     }
 
@@ -336,6 +308,66 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged -= Icpi_StyleChanged;
         }
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten, Geometrie und Text-Eigenschaften.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, TextPadItemFragmentType.Value, TextValue);
+        allok &= FragmentRecord.Append(stream, depth, TextPadItemFragmentType.Alignment, (int)Ausrichtung);
+        allok &= FragmentRecord.Append(stream, depth, TextPadItemFragmentType.Scale, TextScale);
+        allok &= FragmentRecord.Append(stream, depth, TextPadItemFragmentType.Style, (int)Style);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Text-Eigenschaften; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((TextPadItemFragmentType)record.LeafType) {
+            case TextPadItemFragmentType.Value:
+                TextValue = record.StringContent;
+                return true;
+
+            case TextPadItemFragmentType.Alignment:
+                Ausrichtung = (Alignment)record.IntContent;
+                return true;
+
+            case TextPadItemFragmentType.Scale:
+                TextScale = record.FloatContent;
+                return true;
+
+            case TextPadItemFragmentType.Style:
+                Style = (PadStyles)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Text-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not TextPadItem src) { return "Quelltyp ungültig"; }
+
+        TextValue = src.TextValue;
+        Ausrichtung = src.Ausrichtung;
+        TextScale = src.TextScale;
+        Style = src.Style;
+        return string.Empty;
     }
 
     #endregion

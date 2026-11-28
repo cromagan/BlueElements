@@ -341,7 +341,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public string TypeName => MyClassId;
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu OnPropertyChangedExt).
+    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -430,7 +430,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu OnPropertyChangedExt).
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged).
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsEventsSuppressed) { return; }

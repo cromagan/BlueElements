@@ -1,13 +1,14 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.EventArgs;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using static BlueBasics.ClassesStatic.Geometry;
 
 namespace BlueControls.Classes;
 
-public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IJsonParseable, INotifyPropertyChanged {
+public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, INotifyPropertyChanged {
 
     #region Fields
 
@@ -25,6 +26,120 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     private object? _parent;
     private float _x;
     private float _y;
+
+    /// <summary>
+    /// Zähler für SuppressEvents; im geladenen/Initialisierungs-Zustand feuern keine Fragment- und Änderungs-Events.
+    /// </summary>
+    private int _eventsSuppressCount;
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Empfänger-Typen des eigenen Blockes im Fragment-Format.
+    /// </summary>
+    internal enum PointFragmentType : byte {
+        // 0 ist reserviert (None); Empfänger-Typen müssen ≥ 1 sein.
+        Name = 1,
+        X = 2,
+        Y = 3,
+        Distance = 4,
+        Angle = 5
+    }
+
+    /// <summary>
+    /// Bubbling-Event für Fragment-Änderungen; der Besitzer-Punkt-Container
+    /// reich die Änderung mit Navigationssatz zum Root weiter.
+    /// </summary>
+    public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zeigt an, ob Fragment- und Änderungs-Events aktuell unterdrückt sind.
+    /// </summary>
+    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
+
+    /// <summary>
+    /// Unterdrückt Fragment- und Änderungs-Events; zählbasiert und verschachtelbar.
+    /// </summary>
+    public void SuppressEvents() => _eventsSuppressCount++;
+
+    /// <summary>
+    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
+    /// </summary>
+    public void ResumeEvents() {
+        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
+    }
+
+    /// <summary>
+    /// Schreibt den Punkt-Block: Name, Position und die gespeicherten Polar-Werte.
+    /// </summary>
+    public bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = true;
+        allok &= FragmentRecord.Append(stream, depth, PointFragmentType.Name, KeyName);
+        allok &= FragmentRecord.Append(stream, depth, PointFragmentType.X, _x);
+        allok &= FragmentRecord.Append(stream, depth, PointFragmentType.Y, _y);
+        allok &= FragmentRecord.Append(stream, depth, PointFragmentType.Distance, _distance);
+        allok &= FragmentRecord.Append(stream, depth, PointFragmentType.Angle, _angle);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den Punkt-Block; der Suppress-Zustand des Ladens verhindert Ereignis-Stürme.
+    /// </summary>
+    public bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((PointFragmentType)record.LeafType) {
+            case PointFragmentType.Name:
+                KeyName = record.StringContent;
+                break;
+
+            case PointFragmentType.X:
+                _x = record.FloatContent;
+                break;
+
+            case PointFragmentType.Y:
+                _y = record.FloatContent;
+                break;
+
+            case PointFragmentType.Distance:
+                _distance = record.FloatContent;
+                break;
+
+            case PointFragmentType.Angle:
+                _angle = record.FloatContent;
+                break;
+
+            default:
+                // Unbekannter Blatt-Typ — Satz überspringen
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Übernimmt Position und Polar-Werte aus der Quelle; die Setter melden die Änderungen selbst.
+    /// </summary>
+    public string Update(IFragmentStoreable source) {
+        if (source is not PointM sp) { return "Quelltyp ungültig"; }
+
+        KeyName = sp.KeyName;
+        X = sp.X;
+        Y = sp.Y;
+        Distance = sp.Distance;
+        Angle = sp.Angle;
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Löst das FragmentChanged-Event aus; unterdrückt im Suppress-Zustand und nach dem Verwerfen.
+    /// </summary>
+    public void OnFragmentChanged(FragmentChangedEventArgs e) {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+        FragmentChanged?.Invoke(this, e);
+    }
 
     #endregion
 
@@ -78,8 +193,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public event EventHandler<JsonPathChangedEventArgs>? PropertyChangedExt;
-
     #endregion
 
     #region Properties
@@ -92,6 +205,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (Math.Abs(_angle - value) < DefaultTolerance) { return; }
             _angle = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Angle, _angle));
         }
     }
 
@@ -103,11 +217,20 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (Math.Abs(_distance - value) < DefaultTolerance) { return; }
             _distance = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Distance, _distance));
         }
     }
 
     public bool IsDisposed => _isDisposedFlag == 1;
-    public string KeyName { get; set; }
+
+    public string KeyName {
+        get;
+        set {
+            if (field == value) { return; }
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Name, value));
+        }
+    }
 
     public bool MoveXByMouse { get; set; } = true;
     public bool MoveYByMouse { get; set; } = true;
@@ -161,7 +284,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         Disposed = null;
         PropertyChanged = null;
         Moved = null;
-        PropertyChangedExt = null;
+        FragmentChanged = null;
         _parent = null;
     }
 
@@ -177,8 +300,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         Skin.Draw_Border(gr, type, state, r);
     }
 
-    public IJsonParseable? GetSubItemByKey(string containerName, string key) => null;
-
     public void Mirror(PointM? p, bool vertical, bool horizontal) {
         if (p is null) { return; }
 
@@ -189,11 +310,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     public void Move(float x, float y, bool isMouse) => SetTo(_x + x, _y + y, isMouse);
 
     public void OnMoved(MoveEventArgs e) => Moved?.Invoke(this, e);
-
-    public void OnPropertyChangedExt(string relativePath, object? value) {
-        if (IsDisposed) { return; }
-        PropertyChangedExt?.Invoke(this, this.BuildSubItemEventArgs(relativePath, value));
-    }
 
     public List<string> ParseableItems() {
         List<string> result = [];
@@ -223,28 +339,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         return result;
     }
 
-    public JsonObject ParseableJson() {
-        JsonObject json = new();
-        json.Set("key", KeyName);
-        json.Set("x", _x);
-        json.Set("y", _y);
-        json.Set("distance", _distance);
-        json.Set("angle", _angle);
-
-        return json;
-    }
-
     public bool ParseFinished() => true;
-
-    public void ParseFinishedJson(JsonObject parsed) { }
-
-    public void ParseJson(JsonObject json) {
-        KeyName = json.GetString("key", KeyName);
-        _x = json.GetFloat("x", _x);
-        _y = json.GetFloat("y", _y);
-        _distance = json.GetFloat("distance", _distance);
-        _angle = json.GetFloat("angle", _angle);
-    }
 
     public bool ParseThis(string key, string value) {
         switch (key) {
@@ -253,8 +348,8 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
             case "name":
                 KeyName = value.FromNonCritical();
-                return true;
-
+                return true;   
+                
             case "tag":
                 //_tag = value.FromNonCritical(); // TODO: 13.09.2024
                 return true;
@@ -292,17 +387,22 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     }
 
     public void SetTo(float x, float y, bool byMouse) {
-        var mx = (float)Math.Round(x - _x, 6);
-        var my = (float)Math.Round(y - _y, 6);
+        // Bewegungen unter DefaultTolerance sind reine Float-Rundung (z. B. neu gerechnete
+        // Mittel-Punkte) und werden ignoriert; sonst würde jeder Ladevorgang die
+        // Punkte minimal verschieben und Dateien ohne echte Änderung verändern.
+        var moveX = Math.Abs(x - _x) >= DefaultTolerance;
+        var moveY = Math.Abs(y - _y) >= DefaultTolerance;
 
-        if (mx == 0 && my == 0) { return; }
-        _x = x;
-        _y = y;
+        if (!moveX && !moveY) { return; }
+
+        if (moveX) { _x = x; }
+        if (moveY) { _y = y; }
+
         OnMoved(new MoveEventArgs(byMouse));
         OnPropertyChanged("Position");
 
-        if (mx != 0) { OnPropertyChangedExt("x", _x); }
-        if (my != 0) { OnPropertyChangedExt("y", _y); }
+        if (moveX) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.X, _x)); }
+        if (moveY) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Y, _y)); }
     }
 
     public void SetTo(PointM startPoint, float länge, float alpha, bool byMouse) {
@@ -322,7 +422,10 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
+        if (IsDisposed || IsEventsSuppressed) { return; }
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
 
     #endregion
 }

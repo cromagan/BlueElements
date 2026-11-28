@@ -4,6 +4,7 @@ using BlueControls.Controls;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using static BlueBasics.ClassesStatic.Geometry;
+using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -105,7 +106,14 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
     /// <summary>
     /// Anzahl der angezeigten Stellen hinter dem Komma.
     /// </summary>
-    public int Nachkommastellen { get; set; }
+    public int Nachkommastellen {
+        get;
+        set {
+            if (field == value) { return; }
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Decimal, field));
+        }
+    }
 
     /// <summary>
     /// Text, der vor der Maßzahl angezeigt wird.
@@ -115,7 +123,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Prefix, field));
         }
     } = string.Empty;
 
@@ -130,7 +138,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Style, (int)field));
         }
     } = PadStyles.Standard;
 
@@ -142,7 +150,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Suffix, field));
         }
     } = string.Empty;
 
@@ -156,7 +164,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (value == Länge_In_Mm.ToString1_3()) { value = string.Empty; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextTop, field));
         }
     } = string.Empty;
 
@@ -169,7 +177,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextBottom, field));
         }
     } = string.Empty;
 
@@ -182,7 +190,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             value = Math.Clamp(value, 0.01f, 20);
             if (Math.Abs(value - field) < DefaultTolerance) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Scale, field));
         }
     } = 1f;
 
@@ -266,43 +274,10 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("text1", Text_Oben);
-        json.Set("text2", Text_Unten);
-        json.Set("decimal", Nachkommastellen);
-        json.Set("prefix", Präfix);
-        json.Set("suffix", Suffix);
-        json.Set("additionalscale", TextScale);
-        json.Set("style", (int)Style);
-        return json;
-    }
-
     public override bool ParseFinished() {
         var t = base.ParseFinished();
         CalculateOtherPoints();
         return t;
-    }
-
-    public override void ParseFinishedJson(JsonObject parsed) {
-        base.ParseFinishedJson(parsed);
-        CalculateOtherPoints();
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Text_Oben = json.GetString("text1", Text_Oben);
-            Text_Unten = json.GetString("text2", Text_Unten);
-            Nachkommastellen = json.GetInt("decimal", Nachkommastellen);
-            Präfix = json.GetString("prefix", Präfix);
-            Suffix = json.GetString("suffix", Suffix);
-            TextScale = json.GetFloat("additionalscale", TextScale);
-            Style = json.GetEnum("style", Style);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -474,6 +449,84 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         if (Parent is CollectionPadItem icpi) {
             icpi.StyleChanged -= Icpi_StyleChanged;
         }
+    }
+
+    #endregion
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und Beschriftungs-Eigenschaften der Maßlinie.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.TextTop, Text_Oben);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.TextBottom, Text_Unten);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.Decimal, Nachkommastellen);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.Prefix, Präfix);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.Suffix, Suffix);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.Scale, TextScale);
+        allok &= FragmentRecord.Append(stream, depth, DimensionPadItemFragmentType.Style, (int)Style);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet die Beschriftungs-Eigenschaften; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((DimensionPadItemFragmentType)record.LeafType) {
+            case DimensionPadItemFragmentType.TextTop:
+                Text_Oben = record.StringContent;
+                return true;
+
+            case DimensionPadItemFragmentType.TextBottom:
+                Text_Unten = record.StringContent;
+                return true;
+
+            case DimensionPadItemFragmentType.Decimal:
+                Nachkommastellen = record.IntContent;
+                return true;
+
+            case DimensionPadItemFragmentType.Prefix:
+                Präfix = record.StringContent;
+                return true;
+
+            case DimensionPadItemFragmentType.Suffix:
+                Suffix = record.StringContent;
+                return true;
+
+            case DimensionPadItemFragmentType.Scale:
+                TextScale = record.FloatContent;
+                return true;
+
+            case DimensionPadItemFragmentType.Style:
+                Style = (PadStyles)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Beschriftungs-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not DimensionPadItem src) { return "Quelltyp ungültig"; }
+
+        Text_Oben = src.Text_Oben;
+        Text_Unten = src.Text_Unten;
+        Nachkommastellen = src.Nachkommastellen;
+        Präfix = src.Präfix;
+        Suffix = src.Suffix;
+        TextScale = src.TextScale;
+        Style = src.Style;
+        return string.Empty;
     }
 
     #endregion

@@ -6,8 +6,7 @@ Bei „BCR“, „ShellCommand bcr“ etc. ist IMMER diese Exe gemeint — direk
 ## Was ist das?
 
 Kommandozeilen-Werkzeug für BeCreative-Dateien. Tabellen (Datenbank-Formate
-wie `.bdb`, `.tblh`, `.mbdb`) tragen das Präfix `table-`; zusätzlich gibt es
-den Roundtrip-Test `roundtrip` für Layout-Dateien. Für Skripte,
+wie `.bdb`, `.tblh`, `.mbdb`) tragen das Präfix `table-`. Für Skripte,
 Automatisierung und schnelle Änderungen ohne GUI.
 
 ## Wichtig
@@ -88,15 +87,6 @@ Alle Bearbeitungs-Befehle (`table-addrow`, `table-cellset`, `table-import`, `tab
 - Gibt es keine geeignete Fragment-Datei (zu alt, kein EOF, fremder Benutzer), legt der Befehl beim ersten Schreiben selbst eine neue Fragment-Datei an.
 - `--dry-run` öffnet den Fragment-Writer nicht und lässt die Dateien unangetastet; wird ein Befehl nach der Fortführung abgebrochen, erhält die Datei lediglich einen frischen `- EOF`-Marker.
 - Auch bei Fragment-Tabellen gilt: Die CLI-Rechte der Tabelle werden als String verglichen und erzwingen dieselben Grenzen wie bei normalen Tabellen.
-
-## Roundtrip-Test (roundtrip)
-
-`bcr roundtrip <datei> [--full]` — lädt eine Layout-Datei, speichert sie als JSON, lädt sie zurück, speichert sie wieder im alten Format und vergleicht bit-genau mit dem Original. Unterstützt Layouts (`.cfo`, `.bcr`).
-
-- Protokoll auf stdout; Exit-Code 0 = bit-genau identisch, 1 = Abweichung/Fehler, 2 = Benutzungsfehler.
-- Bei Abweichung: Diff-Analyse mit erster abweichender Byte-Position, Kontext davor/danach als Text (Steuerzeichen escaped: `\r`, `\n`, `\t`, `\0`) UND als Hex-Dump — damit die Ausgabe verlustfrei kopierbar ist.
-- `--full`: zusätzlich den kompletten Inhalt beider Dateien, zeilenweise (an CR getrennt) mit Byte-Offset und escapeden Steuerzeichen.
-- Das Original wird nur gelesen; alle Zwischenschritte laufen auf temporären Kopien.
 
 ## Standard-Rezept für Aufgaben
 

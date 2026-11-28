@@ -63,12 +63,12 @@ public enum FragmentTagType : byte {
     /// <summary>
     /// Benutzer, der die Datei zuletzt gespeichert hat.
     /// </summary>
-    SaveUser = 233,
+    FileSaveUser = 233,
 
     /// <summary>
-    /// UTC-Zeitpunkt der letzten Speicherung (ToString9).
+    /// UTC-Zeitpunkt der letzten Speicherung der Datei (ToString9).
     /// </summary>
-    SaveTimeUtc = 234,
+    FileSaveTimeUtc = 234,
 
     /// <summary>
     /// Rechner, der die Binärdatei zuletzt gespeichert hat.
@@ -108,14 +108,14 @@ public enum FragmentTagType : byte {
     MasterId = 242,
 
     /// <summary>
-    /// Benutzer, der die Daten erzeugt hat; bleibt über weitere Speicherungen erhalten.
+    /// Benutzer, der die Datei erzeugt hat; bleibt über weitere Speicherungen erhalten.
     /// </summary>
-    CreateUser = 243,
+    FileCreateUser = 243,
 
     /// <summary>
-    /// UTC-Zeitpunkt der Erzeugung der Daten (ToString9); bleibt über weitere Speicherungen erhalten.
+    /// UTC-Zeitpunkt der Erzeugung der Datei (ToString9); bleibt über weitere Speicherungen erhalten.
     /// </summary>
-    CreateTimeUtc = 244,
+    FileCreateTimeUtc = 244,
 
 
 

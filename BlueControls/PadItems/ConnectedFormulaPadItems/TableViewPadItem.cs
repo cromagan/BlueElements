@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -41,7 +42,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DoubleclickScript, field));
         }
     } = string.Empty;
 
@@ -59,7 +60,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.BorderStyle, (int)field));
         }
     } = GroupBoxStyle.Nothing;
 
@@ -73,7 +74,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DefaultArrangement, field));
         }
     } = string.Empty;
 
@@ -148,26 +149,6 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("defaultarrangement", Standard_Ansicht);
-        json.Set("borderstyle", (int)RahmenStil);
-        json.Set("doubleclickscript", Doppelklick_Skript);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Standard_Ansicht = json.GetString("defaultarrangement", Standard_Ansicht);
-            RahmenStil = json.GetEnum("borderstyle", RahmenStil);
-            Doppelklick_Skript = json.GetString("doubleclickscript", Doppelklick_Skript);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "id":
@@ -205,6 +186,60 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Tabellen-Einstellungen: Standard-Ansicht, Rahmen-Stil und Doppelklick-Skript.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, TableViewPadItemFragmentType.DefaultArrangement, Standard_Ansicht);
+        allok &= FragmentRecord.Append(stream, depth, TableViewPadItemFragmentType.BorderStyle, (int)RahmenStil);
+        allok &= FragmentRecord.Append(stream, depth, TableViewPadItemFragmentType.DoubleclickScript, Doppelklick_Skript);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((TableViewPadItemFragmentType)record.LeafType) {
+            case TableViewPadItemFragmentType.DefaultArrangement:
+                Standard_Ansicht = record.StringContent;
+                return true;
+
+            case TableViewPadItemFragmentType.BorderStyle:
+                RahmenStil = (GroupBoxStyle)record.IntContent;
+                return true;
+
+            case TableViewPadItemFragmentType.DoubleclickScript:
+                Doppelklick_Skript = record.StringContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Tabellen-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not TableViewPadItem src) { return "Quelltyp ungültig"; }
+
+        Standard_Ansicht = src.Standard_Ansicht;
+        RahmenStil = src.RahmenStil;
+        Doppelklick_Skript = src.Doppelklick_Skript;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

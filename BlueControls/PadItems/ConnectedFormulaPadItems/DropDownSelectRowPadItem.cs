@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.ControlStrategies;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -44,7 +45,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.ShowFormat, field));
         }
     } = string.Empty;
 
@@ -59,7 +60,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.Caption, field));
         }
     } = string.Empty;
 
@@ -72,7 +73,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.CaptionPosition, (int)field));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -123,28 +124,6 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("captiontext", Caption);
-        json.Set("showformat", Anzeige);
-        json.Set("controlstratgey", _controlStrategy);
-        json.Set("caption", (int)CaptionPosition);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Caption = json.GetString("captiontext", Caption);
-            Anzeige = json.GetString("showformat", Anzeige);
-            _controlStrategy = json.GetString("controlstratgey", _controlStrategy);
-            CaptionPosition = json.GetEnum("caption", CaptionPosition);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "id":
@@ -191,6 +170,66 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
         base.DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
         DrawArrorInput(gr, positionControl, zoom, forPrinting, InputColorId);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Auswahl-Einstellungen; die Strategie direkt aus dem Feld.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, DropDownSelectRowPadItemFragmentType.Caption, Caption);
+        allok &= FragmentRecord.Append(stream, depth, DropDownSelectRowPadItemFragmentType.ShowFormat, Anzeige);
+        allok &= FragmentRecord.Append(stream, depth, DropDownSelectRowPadItemFragmentType.Strategy, _controlStrategy);
+        allok &= FragmentRecord.Append(stream, depth, DropDownSelectRowPadItemFragmentType.CaptionPosition, (int)CaptionPosition);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((DropDownSelectRowPadItemFragmentType)record.LeafType) {
+            case DropDownSelectRowPadItemFragmentType.Caption:
+                Caption = record.StringContent;
+                return true;
+
+            case DropDownSelectRowPadItemFragmentType.ShowFormat:
+                Anzeige = record.StringContent;
+                return true;
+
+            case DropDownSelectRowPadItemFragmentType.Strategy:
+                _controlStrategy = record.StringContent;
+                return true;
+
+            case DropDownSelectRowPadItemFragmentType.CaptionPosition:
+                CaptionPosition = (CaptionPosition)record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Auswahl-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not DropDownSelectRowPadItem src) { return "Quelltyp ungültig"; }
+
+        Caption = src.Caption;
+        Anzeige = src.Anzeige;
+        _controlStrategy = src._controlStrategy;
+        CaptionPosition = src.CaptionPosition;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }

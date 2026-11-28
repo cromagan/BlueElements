@@ -2,6 +2,7 @@
 
 using BlueControls.Controls;
 using BlueControls.EventArgs;
+using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
 
@@ -58,7 +59,6 @@ public abstract class SizeableRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (Math.Abs(Breite - value) < DefaultTolerance) { return; }
             Pru.X = Plo.X + MmToPixel(value, CollectionPadItem.Dpi);
-            OnPropertyChanged();
         }
     }
 
@@ -71,8 +71,7 @@ public abstract class SizeableRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnPropertyChangedExt("rotation", field);
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SizeableRectanglePadItemFragmentType.Rotation, field));
         }
     }
 
@@ -85,7 +84,6 @@ public abstract class SizeableRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (Math.Abs(Höhe - value) < DefaultTolerance) { return; }
             Pru.Y = Plo.Y + MmToPixel(value, CollectionPadItem.Dpi);
-            OnPropertyChanged();
         }
     }
 
@@ -123,27 +121,10 @@ public abstract class SizeableRectanglePadItem : PadItem {
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("rotation", Drehwinkel);
-        return json;
-    }
-
     public override bool ParseFinished() {
        var t = base.ParseFinished();
         CalculateSlavePoints();
         return t;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Drehwinkel = json.GetInt("rotation", Drehwinkel);
-            base.ParseJson(json);
-            CalculateSlavePoints();
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {
@@ -158,6 +139,48 @@ public abstract class SizeableRectanglePadItem : PadItem {
         }
         return base.ParseThis(key, value);
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt den eigenen Block: Basis-Daten und den Drehwinkel.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, SizeableRectanglePadItemFragmentType.Rotation, Drehwinkel);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((SizeableRectanglePadItemFragmentType)record.LeafType) {
+            case SizeableRectanglePadItemFragmentType.Rotation:
+                Drehwinkel = record.IntContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt den Drehwinkel aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not SizeableRectanglePadItem srp) { return "Quelltyp ungültig"; }
+
+        Drehwinkel = srp.Drehwinkel;
+        return string.Empty;
+    }
+
+    #endregion
 
     public override void PointMoved(object? sender, MoveEventArgs e) {
         if (sender is not PointM point) { return; }
@@ -207,13 +230,6 @@ public abstract class SizeableRectanglePadItem : PadItem {
 
         CalculateSlavePoints();
         base.PointMoved(sender, e);
-
-        // Breite/Höhe sind abgeleitete Properties (basierend auf den
-        // MovablePoints). Damit gebundene Controls - z.B. in der Sidebar des
-        // CreativePads - die neuen Werte via PropertyChanged übernehmen,
-        // müssen sie hier explizit als geändert gemeldet werden.
-        OnPropertyChanged(nameof(Breite));
-        OnPropertyChanged(nameof(Höhe));
     }
 
     public void SetCoordinates(RectangleF r) {

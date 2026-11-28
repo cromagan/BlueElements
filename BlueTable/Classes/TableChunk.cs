@@ -225,8 +225,8 @@ public class TableChunk : TableFile {
 
         // Metadaten schreiben
         SaveToByteList(result, TableDataType.GlobalShowPass, tb.GlobalShowPass);
-        SaveToByteList(result, TableDataType.Creator, tb.Creator);
-        SaveToByteList(result, TableDataType.CreateDateUTC, tb.CreateDate);
+        SaveToByteList(result, TableDataType.ContentCreator, tb.Creator);
+        SaveToByteList(result, TableDataType.ContentCreateDateUTC, tb.CreateDate);
         SaveToByteList(result, TableDataType.Caption, tb.Caption);
 
         SaveToByteList(result, TableDataType.Tags, string.Join('\r', tb.Tags));

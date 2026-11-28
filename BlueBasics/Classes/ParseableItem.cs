@@ -22,8 +22,6 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public event EventHandler<JsonPathChangedEventArgs>? PropertyChangedExt;
-
     #endregion
 
     #region Properties
@@ -161,7 +159,7 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
 
     /// <summary>
     /// Implementiert ISupportInitialize. Erhöht den Suppress-Zähler; alle nachfolgenden
-    /// OnPropertyChanged- und OnPropertyChangedExt-Aufrufe werden unterdrückt,
+    /// OnPropertyChanged-Aufrufe werden unterdrückt,
     /// bis entsprechend oft EndInit aufgerufen wurde.
     /// Verschachtelungssicher. Siehe auch IsEventsSuppressed.
     /// </summary>
@@ -204,25 +202,6 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     /// <summary>
     /// Default: keine Sub-Items. Container-Klassen überschreiben dies.
     /// </summary>
-    public virtual IJsonParseable? GetSubItemByKey(string containerName, string key) => null;
-
-    /// <summary>
-    /// Löst das PropertyChangedExt-Event aus. Wird von Property-Settern
-    /// in Subklassen aufgerufen, um eine inkrementelle Speicherung auszulösen.
-    /// EventArgs-Erzeugung delegiert an
-    /// JsonParseableExtension.BuildPartialJson, nur der SourceKey
-    /// wird hier individuell aufgebaut (ParseableItem ist formal nicht
-    /// IJsonParseable, deshalb kein direkter Aufruf der Extension).
-    /// Whrend IsEventsSuppressed (z. B. beim Parsen) ist die
-    /// Methode eine No-Op.
-    /// </summary>
-    public void OnPropertyChangedExt(string relativePath, object? value) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
-        var key = (this as IHasKeyName)?.KeyName ?? MyClassId;
-        var partial = JsonParseableExtension.BuildPartialJson(relativePath, value);
-        PropertyChangedExt?.Invoke(this, new JsonPathChangedEventArgs(relativePath, partial, key));
-    }
-
     public virtual List<string> ParseableItems() {
         List<string> result = [];
         result.ParseableAdd("ClassId", MyClassId);
@@ -241,7 +220,6 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
         if (disposing) {
             OnDisposed();
             Disposed = null;
-            PropertyChangedExt = null;
             PropertyChanged = null;
         }
     }

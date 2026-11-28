@@ -4,6 +4,7 @@ using BlueBasics.Formats;
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.ScriptVariables;
+using System.IO;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular;
@@ -41,7 +42,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.AutoNext, field));
         }
     }
 
@@ -56,7 +57,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ButtonBar, field));
         }
     } = true;
 
@@ -71,7 +72,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Field, field));
         }
     } = string.Empty;
 
@@ -91,7 +92,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Default, field));
         }
     } = string.Empty;
 
@@ -106,7 +107,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (string.Equals(value, field, StringComparison.OrdinalIgnoreCase)) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.FormatKey, field));
         }
     } = string.Empty;
 
@@ -124,7 +125,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ReadOnly, field));
         }
     }
 
@@ -203,32 +204,6 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
         return result;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("feldname", Feldname);
-        json.Set("defaultvalue", DefaultValue);
-        json.Set("formatkey", FormatKey);
-        json.Set("readonly", NurLesen);
-        json.Set("buttonbar", Buttonleiste);
-        json.Set("autonext", AutoNext);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            Feldname = json.GetString("feldname", Feldname);
-            DefaultValue = json.GetString("defaultvalue", DefaultValue);
-            FormatKey = json.GetString("formatkey", FormatKey);
-            NurLesen = json.GetBool("readonly", NurLesen);
-            Buttonleiste = json.GetBool("buttonbar", Buttonleiste);
-            AutoNext = json.GetBool("autonext", AutoNext);
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "fieldname":
@@ -283,6 +258,78 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
 
         return l;
     }
+
+    #region IFragmentStoreable
+
+    /// <summary>
+    /// Schreibt die Textfeld-Einstellungen.
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        var allok = base.SerializeCore(stream, depth);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.Field, Feldname);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.Default, DefaultValue);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.FormatKey, FormatKey);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.ReadOnly, NurLesen);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.ButtonBar, Buttonleiste);
+        allok &= FragmentRecord.Append(stream, depth, EasyTextPadItemFragmentType.AutoNext, AutoNext);
+        return allok;
+    }
+
+    /// <summary>
+    /// Verarbeitet den eigenen Block; übrige Sätze gehen an die Basis.
+    /// </summary>
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        switch ((EasyTextPadItemFragmentType)record.LeafType) {
+            case EasyTextPadItemFragmentType.Field:
+                Feldname = record.StringContent;
+                return true;
+
+            case EasyTextPadItemFragmentType.Default:
+                DefaultValue = record.StringContent;
+                return true;
+
+            case EasyTextPadItemFragmentType.FormatKey:
+                FormatKey = record.StringContent;
+                return true;
+
+            case EasyTextPadItemFragmentType.ReadOnly:
+                NurLesen = record.BoolContent;
+                return true;
+
+            case EasyTextPadItemFragmentType.ButtonBar:
+                Buttonleiste = record.BoolContent;
+                return true;
+
+            case EasyTextPadItemFragmentType.AutoNext:
+                AutoNext = record.BoolContent;
+                return true;
+
+            default:
+                return base.DeserializeThis(stream, record);
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt die Textfeld-Einstellungen aus der Quelle.
+    /// </summary>
+    public override string Update(IFragmentStoreable source) {
+        var f = base.Update(source);
+        if (f is { Length: > 0 }) { return f; }
+
+        if (source is not EasyTextPadItem src) { return "Quelltyp ungültig"; }
+
+        Feldname = src.Feldname;
+        DefaultValue = src.DefaultValue;
+        FormatKey = src.FormatKey;
+        NurLesen = src.NurLesen;
+        Buttonleiste = src.Buttonleiste;
+        AutoNext = src.AutoNext;
+        return string.Empty;
+    }
+
+    #endregion
 
     #endregion
 }
