@@ -64,7 +64,7 @@ public sealed class WindowSnapshot : ParseableItem, IJsonParseable {
         return result;
     }
 
-    public void ParseFinishedJson(JsonObject parsed) { }
+    public void ParseFinishedJson() { }
 
     public void ParseJson(JsonObject json) {
         Id = json.GetString("id", Id);

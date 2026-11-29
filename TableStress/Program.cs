@@ -201,7 +201,7 @@ internal static class Program {
                         // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
                         // halten das Chunk-Speichern bewusst offen — die Änderungen
                         // liegen sicher im Kopf-Journal und werden später nachgezogen.
-                        var sperren = tfnw.Saveable.ForeignLockedChunkIds();
+                        var sperren = StressRunner.ForeignLockedChunkIds(tfnw.Filename, Generic.UserName);
 
                         if (sperren.Count > 0) {
                             Console.Out.WriteLine($"SaveRequired bleibt aktiv (fremde Edit-Sperre: {string.Join(",", sperren)}) — ok, Daten im Kopf-Journal");

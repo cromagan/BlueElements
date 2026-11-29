@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 
@@ -68,6 +69,58 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Liefert die Chunk-Ids, deren neueste Datei von einem fremden Benutzer innerhalb
+    /// der Edit-Lock-Zeit geschrieben wurde — Spiegel der internen Edit-Sperre der
+    /// Speicher-Engine, die diese Liste nicht öffentlich anbietet.
+    /// </summary>
+    internal static List<string> ForeignLockedChunkIds(string tableFilename, string currentUser) {
+        var basis = $"{tableFilename.FilePath()}{tableFilename.FileNameWithoutSuffix()}\\";
+
+        if (!Directory.Exists(basis)) { return []; }
+
+        var sperren = new List<string>();
+
+        foreach (var ordner in Directory.GetDirectories(basis)) {
+            var dateien = Directory.GetFiles(ordner)
+                .Where(f => f.FileSuffix() is "chk" or "tblc")
+                .OrderByDescending(ParseChunkDateiDatum)
+                .ToList();
+
+            if (dateien.Count == 0 || ParseChunkDateiDatum(dateien[0]) is not { } datum) { continue; }
+            if (DateTime.UtcNow.Subtract(datum).TotalSeconds >= TableChunk.EditLockSeconds) { continue; }
+            if (IsChunkDateiVonFremdem(dateien[0], currentUser)) { sperren.Add(Path.GetFileName(ordner)); }
+        }
+
+        return sperren;
+    }
+
+    /// <summary>
+    /// Parst das UTC-Datum aus einem Chunk-Dateinamen (yyyy-MM-dd-HH-mm-ss-fff_...).
+    /// </summary>
+    private static DateTime? ParseChunkDateiDatum(string filePath) {
+        var n = filePath.FileNameWithoutSuffix();
+        if (n.Length < 23) { return null; }
+
+        return DateTime.TryParseExact(n[..23], "yyyy-MM-dd-HH-mm-ss-fff", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+            ? DateTime.SpecifyKind(d, DateTimeKind.Utc)
+            : null;
+    }
+
+    /// <summary>
+    /// True, wenn der Benutzername im Chunk-Dateinamen nicht dem aktuellen Benutzer entspricht.
+    /// </summary>
+    private static bool IsChunkDateiVonFremdem(string filePath, string currentUser) {
+        var n = filePath.FileNameWithoutSuffix();
+        var idx = n.IndexOf('_');
+        if (idx <= 0) { return false; }
+
+        var userAndHash = n[(idx + 1)..];
+        var sepIdx = userAndHash.LastIndexOf('-');
+        var ersteller = sepIdx >= 0 && sepIdx == userAndHash.Length - 4 ? userAndHash[..sepIdx] : userAndHash;
+        return !string.Equals(ersteller, currentUser, StringComparison.OrdinalIgnoreCase);
+    }
 
     private void ActionAlleDatenLaden() {
         var ok = tbl.LoadTableRows(false, -1);
@@ -412,11 +465,25 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (eigene.Count == 0) { prot.Write("SCRIPT-AUS", "Kein eigenes Script vorhanden"); return; }
 
         var script = eigene[^1];
-        var f = tbl.ExecuteScript(script, true, null, null, false, false, true, null);
 
-        prot.Write("SCRIPT-AUS", f.Failed
+        // Kollisionen mit laufenden Automatik-Prozessen (Refresh/Komplettierung)
+        // sind unter Zehn-Benutzer-Last normal — kurz warten und erneut versuchen.
+        var f = tbl.ExecuteScript(script, true, null, null, false, false, true, null);
+        var versuch = 1;
+
+        while (f.Failed && versuch < 4 && f.FailedReason.Contains("Automatische Prozesse", StringComparison.OrdinalIgnoreCase)) {
+            Thread.Sleep(5000);
+            versuch++;
+            f = tbl.ExecuteScript(script, true, null, null, false, false, true, null);
+        }
+
+        var text = f.Failed
             ? $"Name={script.KeyName} FEHLER: {Logtext(f.FailedReason)}"
-            : $"Name={script.KeyName} ok (Break={f.BreakFired} Return={f.ReturnFired})");
+            : $"Name={script.KeyName} ok (Break={f.BreakFired} Return={f.ReturnFired})";
+
+        if (versuch > 1) { text += $" — Versuche: {versuch}"; }
+
+        prot.Write("SCRIPT-AUS", text);
 
         if (f.Failed) { prot.Write("FEHLER", $"SCRIPT-AUS Ausführung fehlgeschlagen: Name={script.KeyName}"); }
     }
@@ -563,7 +630,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             case TableFileNew tfn when tfn.Saveable.SaveRequired: {
                 // Fremde Edit-Sperren halten das Chunk-Speichern bewusst offene —
                 // die Änderungen sind im Kopf-Journal gesichert und gehen nicht verloren.
-                var sperren = tfn.Saveable.ForeignLockedChunkIds();
+                var sperren = ForeignLockedChunkIds(tfn.Filename, user);
 
                 if (sperren.Count > 0) {
                     prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
@@ -577,7 +644,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
                 // Auch im klassischen Format halten fremde Edit-Sperren das
                 // Chunk-Speichern bewusst offen — die Änderungen bleiben im Speicher
                 // und der nächste Versuch holt sie nach.
-                List<string> sperren = tbl is TableChunk tch ? tch.ForeignLockedChunkIds() : [];
+                List<string> sperren = ForeignLockedChunkIds(datei, user);
 
                 if (sperren.Count > 0) {
                     prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
@@ -934,13 +1001,16 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             var ausständig = SaveRequiredAktiv();
             List<string> sperren = [];
 
-            if (tbl is TableFileNew tfnn) { sperren = tfnn.Saveable.ForeignLockedChunkIds(); }
-            else if (tbl is TableChunk tch) { sperren = tch.ForeignLockedChunkIds(); }
-            var hinweis = ausständig
-                ? sperren.Count > 0
+            if (tbl is TableFileNew tfnn) { sperren = ForeignLockedChunkIds(tfnn.Filename, user); }
+            else if (tbl is TableChunk tch) { sperren = ForeignLockedChunkIds(tch.Filename, user); }
+
+            var hinweis = string.Empty;
+
+            if (ausständig) {
+                hinweis = sperren.Count > 0
                     ? " — SaveRequired bleibt aktiv (fremde Edit-Sperre: " + string.Join(",", sperren) + ", Daten im Kopf-Journal)"
-                    : " — FEHLER: SaveRequired bleibt aktiv"
-                : string.Empty;
+                    : " — FEHLER: SaveRequired bleibt aktiv";
+            }
 
             prot.Write("SPEICHERN", $"{reason}: {(opr.IsFailed ? "FEHLER: " + opr.FailedReason : "ok")}{hinweis}");
 

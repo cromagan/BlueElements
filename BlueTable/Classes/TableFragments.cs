@@ -444,7 +444,6 @@ public class TableFragments : TableFile {
             // Items wurden hier per Toleranz übersprungen und fehlen im Speicher.
             // Ein Komplett-Schreiben würde sie aus der Hauptdatei zurückrollen.
             if (LastSaveMainFileUtcDate.Subtract(_loadedMainFileUtcDate).TotalSeconds > FragmentToleranceSeconds) {
-                Develop.Diagnose("Fragment-Komplettierung", $"Von {KeyName} verschoben: Hauptdatei seit dem eigenen Lade-Stand ({_loadedMainFileUtcDate.ToString5()}) fremd komplementiert ({LastSaveMainFileUtcDate.ToString5()}).");
                 UnMasterMe();
                 return;
             }
@@ -532,7 +531,6 @@ public class TableFragments : TableFile {
         // Fremd-Komplettierung in der Zwischenzeit? Deren absorbierte Items fehlen
         // im Speicher — ein Komplett-Schreiben würde sie aus der Hauptdatei zurückrollen.
         if (LastSaveMainFileUtcDate.Subtract(_loadedMainFileUtcDate).TotalSeconds > FragmentToleranceSeconds) {
-            Develop.Diagnose("Fragment-Komplettierung", $"Von {KeyName} verschoben: Hauptdatei seit dem eigenen Lade-Stand ({_loadedMainFileUtcDate.ToString5()}) fremd komplementiert ({LastSaveMainFileUtcDate.ToString5()}).");
             UnMasterMe();
             return;
         }

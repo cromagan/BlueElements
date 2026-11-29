@@ -96,14 +96,13 @@ public static class Verify {
     /// <summary>
     /// Develop-Meldungen ab Warning mit in den Bericht aufnehmen.
     /// </summary>
-    private static void OnDevelopMessage(ErrorType type, object? reference, string category, ImageCode symbol, string message, int indent) {
+    private static void OnDevelopMessage(ErrorType type, object? reference, ImageCode symbol, string message) {
         _ = reference;
         _ = symbol;
-        _ = indent;
         if (type > ErrorType.Warning) { return; }
 
         _meldungCount++;
-        Write(type == ErrorType.Error ? "FEHLER" : "WARNUNG", $"MELDUNG {category}: {OneLine(message)}");
+        Write(type == ErrorType.Error ? "FEHLER" : "WARNUNG", $"MELDUNG: {OneLine(message)}");
         if (type == ErrorType.Error) { _fehler++; } else { _warnungen++; }
     }
 

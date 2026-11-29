@@ -267,7 +267,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         result.ParseableAdd("Text1", Text_Oben);
         result.ParseableAdd("Text2", Text_Unten);
         result.ParseableAdd("Decimal", Nachkommastellen);
-        result.ParseableAdd("refix", Präfix);
+        result.ParseableAdd("Prefix", Präfix);
         result.ParseableAdd("Suffix", Suffix);
         result.ParseableAdd("TextScale", TextScale);
         result.ParseableAdd("Style", Style);
@@ -294,8 +294,9 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             case "checked": // TODO: Alt 06.09.2019
             case "color": // TODO: Alt 06.09.2019
             case "fontsize": // TODO: Alt 06.09.2019
-            case "accuracy": // TODO: Alt 06.09.2019
+                return true;
 
+            case "accuracy": // TODO: Alt 06.09.2019
             case "decimal":
                 Nachkommastellen = IntParse(value);
                 return true;
@@ -387,7 +388,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             var textWinkel = _winkel % 360;
             if (textWinkel is > 90 and <= 270) { textWinkel = _winkel - 180; }
 
-            if (geszoom < 0.15d) { return; } // Schrift zu klein, würde abstürzen
+            if (geszoom < 0.15f) { return; } // Schrift zu klein, würde abstürzen
 
             PointM mitte1 = new(mitte, (float)(sz1.Height / 2.1), textWinkel + 90);
             var x = gr.Save();

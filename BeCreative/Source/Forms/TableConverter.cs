@@ -16,7 +16,7 @@ namespace BeCreative;
 /// Die Konvertierung selbst erledigt <see cref="TableFileConverter"/> — fortsetzbar und
 /// parallel auf mehreren Rechnern ausführbar.
 /// </summary>
-public sealed partial class TableConverter : Form {
+public sealed partial class TableConverter : FormWithStatusBar {
 
     #region Fields
 
@@ -35,7 +35,7 @@ public sealed partial class TableConverter : Form {
 
     #region Methods
 
-    [StandaloneInfo("Tabellen-Konverter", ImageCode.Tabelle, "Admin", "Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) ins neue Format (.btb) konvertieren — fortsetzbar und parallel ausführbar", 900)]
+    [StandaloneInfo("Tabellen-Konverter", ImageCode.Tabelle, "Admin", "Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) ins neue Format (.btb) konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900)]
     public static System.Windows.Forms.Form Start() => new TableConverter();
 
     private void BtnVerzeichnis_Click(object sender, System.EventArgs e) {
@@ -62,12 +62,22 @@ public sealed partial class TableConverter : Form {
         btnStart.Enabled = false;
         txtLog.Text = string.Empty;
 
-        var p = Progressbar.Show("Konvertiere Tabellen...", heads.Count);
+        var total = heads.Sum(TableFileConverter.CountFiles);
+
+        var p = Progressbar.Show("Konvertiere Tabellen...", total);
         p.CancelSupported = true;
         _progressbar = p;
 
         var done = 0;
         var fehler = 0;
+
+        // Je bearbeiteter Chunk-Datei: Fortschritt melden und Meldungen verarbeiten,
+        // damit Prozentanzeige und Abbrechen zwischen den Chunks reagieren.
+        void ChunkFertig() {
+            done++;
+            p.Update(done);
+            DoEvents();
+        }
 
         foreach (var head in heads) {
             if (IsClosing || IsClosed || p.IsCancelRequested) { break; }
@@ -75,7 +85,7 @@ public sealed partial class TableConverter : Form {
             capStatus.Text = head.FileNameWithSuffix();
             DoEvents();
 
-            var result = TableFileConverter.ConvertTable(head, IstAbgebrochen, LogLine);
+            var result = TableFileConverter.ConvertTable(head, IstAbgebrochen, LogLine, ChunkFertig);
 
             if (result.StartsWith("Fehler", StringComparison.Ordinal)) { fehler++; }
 
@@ -89,7 +99,7 @@ public sealed partial class TableConverter : Form {
         _progressbar = null;
         p.Close();
 
-        capStatus.Text = "Fertig: " + done.ToString1() + " von " + heads.Count.ToString1() + " Tabellen"
+        capStatus.Text = "Fertig: " + done.ToString1() + " von " + total.ToString1() + " Dateien in " + heads.Count.ToString1() + " Tabellen"
             + (fehler > 0 ? ", Fehler: " + fehler.ToString1() : string.Empty)
             + (p.IsCancelRequested ? " (abgebrochen)" : string.Empty);
 
@@ -102,15 +112,15 @@ public sealed partial class TableConverter : Form {
     private bool IstAbgebrochen() => _progressbar?.IsCancelRequested == true;
 
     /// <summary>
-    /// Hängt eine Zeile an das Protokoll an; der Bestand wird auf die letzten 400 Zeilen begrenzt.
+    /// Schreibt eine Zeile oben in das Protokoll (neueste zuerst); auf 400 Zeilen begrenzt.
     /// </summary>
     private void LogLine(string text) {
         if (IsDisposed || IsClosing) { return; }
 
         var lines = txtLog.Text is { Length: > 0 } t ? t.Split("\r\n").ToList() : [];
 
-        lines.Add(text);
-        txtLog.Text = string.Join("\r\n", lines[Math.Max(0, lines.Count - 400)..]);
+        lines.Insert(0, text);
+        txtLog.Text = string.Join("\r\n", lines.Take(400));
         txtLog.Refresh();
     }
 

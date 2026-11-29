@@ -882,7 +882,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         // Spalte des Eintrags fehlt im Ziel (z. B. von einem anderen Benutzer
         // zwischenzeitlich gelöscht): das Add-Blatt konsumieren, statt den
         // Ladevorgang abzubrechen.
-        Develop.Diagnose("ViewApplyItemAdd", $"pid={Environment.ProcessId} Eintrag übersprungen Key={keyName} an {GetType().Name}");
         return true;
     }
 
@@ -912,7 +911,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         }
 
         if (newItem is null) {
-            Develop.Diagnose("ViewGetOrCreate", $"pid={Environment.ProcessId} Eintrag nicht erzeugbar Key={keyName} an {GetType().Name}");
             return null;
         }
 

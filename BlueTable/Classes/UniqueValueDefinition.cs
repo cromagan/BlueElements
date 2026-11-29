@@ -96,7 +96,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     public override bool ParseFinished() {
         var t = base.ParseFinished();
         SortColumnsBySaveOrder();
-        KeyName = RebuildKeyName();
+        ApplyKeyName(RebuildKeyName());
         return t;
     }
 
@@ -140,7 +140,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
         _columns.RemoveAll(c => c is not { IsDisposed: false } || c.RelationType != RelationType.None);
 
         SortColumnsBySaveOrder();
-        KeyName = RebuildKeyName();
+        ApplyKeyName(RebuildKeyName());
     }
 
     public QuickImage? SymbolForReadableText() => QuickImage.Get(ImageCode.Schloss, 16);
@@ -156,8 +156,23 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
 
         _columns.Clear();
         _columns.AddRange(sourceDefinition._columns);
-        KeyName = sourceDefinition.KeyName;
+        ApplyKeyName(sourceDefinition.KeyName);
         return string.Empty;
+    }
+
+    /// <summary>
+    /// Setzt den Schlüssel neu und bucht die Definition in der Sammlung um, wenn sie
+    /// dort noch unter dem alten Schlüssel hing — Repair und das Block-Einlesen ändern
+    /// den Schlüssel außerhalb der Ablage (z. B. ergänzt Repair die Chunk-Spalte).
+    /// </summary>
+    private void ApplyKeyName(string newKeyName) {
+        var oldKeyName = KeyName;
+        KeyName = newKeyName;
+
+        if (string.Equals(oldKeyName, newKeyName, StringComparison.OrdinalIgnoreCase)) { return; }
+        if (Table is not { IsDisposed: false } tb) { return; }
+
+        tb.UniqueValues.RefreshKey(oldKeyName, this);
     }
 
     private string RebuildKeyName() => _columns.Count == 0
@@ -253,7 +268,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
                 }
 
                 SortColumnsBySaveOrder();
-                KeyName = RebuildKeyName();
+                ApplyKeyName(RebuildKeyName());
                 break;
 
             default:

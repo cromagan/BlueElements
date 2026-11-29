@@ -223,7 +223,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         return json;
     }
 
-    public virtual void ParseFinishedJson(JsonObject parsed) { }
+    public virtual void ParseFinishedJson() { }
 
     /// <summary>
     /// JSON-Pendant zu ParseThis. Liest die gemeinsamen Metadaten.

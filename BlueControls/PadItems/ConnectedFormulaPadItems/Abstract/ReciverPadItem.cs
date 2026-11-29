@@ -6,7 +6,6 @@ using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Runtime.CompilerServices;
 
 namespace BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 

@@ -55,6 +55,10 @@ public class TableFileNew : Table {
         saveable.Bind(this);
         saveable.DropMessages = DropMessages;
 
+        // Classic-Chunks (vom Konverter kopierte .tblc) parst die Tabelle selbst:
+        // Nur sie kennt die Classic-Grammatik der Zeilen-Sätze.
+        saveable.ParseClassicChunk = ParseClassicChunkInternal;
+
         // Lebenszyklus der Datei-Verwaltung klassisch an die Tabelle verdrahten
         saveable.Loading += SaveableLoading;
         saveable.Loaded += SaveableLoaded;
@@ -110,7 +114,9 @@ public class TableFileNew : Table {
     /// <param name="filename">Dateiname der neuen Tabelle.</param>
     /// <param name="source">Quelltabelle, deren Daten kopiert werden.</param>
     /// <param name="saveable">Die Datei-Verwaltung für Öffnen, Speichern, Nachladen und Undo.</param>
-    public TableFileNew(string filename, Table? source, SaveableFile saveable) : this(filename, saveable) {
+    /// <param name="loadRows">True: Die Quelle lädt alle ihre Zeilen nach (vollständige Kopie).
+    /// False: Nur die bereits geladenen Zeilen werden übernommen — Row-Chunks bleiben ungeladen.</param>
+    public TableFileNew(string filename, Table? source, SaveableFile saveable, bool loadRows) : this(filename, saveable) {
         // Developer-Safeguard: Der Dateiname muss bereits ein gültiger Systemname sein.
         var baseName = filename.FileNameWithoutSuffix();
         if (!string.Equals(baseName, BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(baseName), StringComparison.OrdinalIgnoreCase)) {
@@ -118,6 +124,10 @@ public class TableFileNew : Table {
         }
 
         if (source is not null) {
+            // Vollständige Kopie: Die Quelle lädt alle Zeilen nach. Mit loadRows false
+            // bleiben die Row-Chunks ungeladen (z. B. Tabellen-Konvertierung).
+            if (loadRows) { source.LoadTableRows(false, -1); }
+
             // Update übernimmt die Ansichten und schaltet sie zum granularen Ändern frei
             _ = Update(source);
 
@@ -213,6 +223,19 @@ public class TableFileNew : Table {
     private void SaveableInvalidateView(object? sender, System.EventArgs e) => OnInvalidateView();
 
     /// <summary>
+    /// Parst Classic-Chunk-Inhalt (altes Row-Chunk-Format) in den Bestand: Die Zeilen
+    /// laufen ohne RaiseEvents in den Fragment-Baum — beim nächsten Speichern des
+    /// Chunks wird der Bestand ins neue Format überführt. Liefert false bei Lesefehlern.
+    /// </summary>
+    private bool ParseClassicChunkInternal(byte[] content) {
+        if (!TableFile.HasValidEofMarker(content)) { return false; }
+
+        var parsedRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        return Parse(content, false, parsedRows);
+    }
+
+    /// <summary>
     /// Fordert die Aktualisierung der Nachschlage-Systeme; anschließend folgt
     /// der Chunk-Pfad der aktuellen Chunk-Spalten-Lage — eine übernommene
     /// Änderung an der Chunk-Spalte (z. B. deren Entfernung) reorganisiert sofort.
@@ -302,7 +325,7 @@ public class TableFileNew : Table {
     /// </summary>
     /// <param name="oldest">True wird versucht, die ältesten Zeilen zu laden.</param>
     /// <param name="count">Die Mindestanzahl der Zeilen zum laden. -1 für alle.</param>
-    public override bool LoadTableRows(bool oldest, int count) => Saveable.EnsureDataLoaded(oldest, count, string.Empty);
+    public override bool LoadTableRows(bool oldest, int count) => Saveable.EnsureDataLoaded(oldest, count);
 
     /// <summary>
     /// Stellt sicher, dass die Zeile zum Chunk-Wert geladen ist —
@@ -353,9 +376,16 @@ public class TableFileNew : Table {
     /// Verteilt alle Zeilen nach einer Änderung der Chunk-Spalte neu: den
     /// Chunk-Pfad an die neue Lage anpassen und die alte Verteilung räumen —
     /// der nächste Speichervorgang schreibt den angepassten Stand.
+    /// Vor dem ersten Laden (Anlagen-/Kopier-Kontext) entfällt die Reorganisation:
+    /// Es gibt keinen etablierten Chunk-Stand, der zu räumen wäre, und der erste
+    /// Save verteilt die Zeilen selbst. Ohne die Sperre würde die Spalten-Übernahme
+    /// beim Kopieren einer Quelltabelle alle Chunk-Ordner nachladen und räumen.
     /// </summary>
     public override void ReorganizeChunks() {
         SyncChunkPath(false);
+
+        if (!Saveable.MainLoadDone) { return; }
+
         Saveable.Reorganize();
     }
 
@@ -442,7 +472,12 @@ public class TableFileNew : Table {
         var f = base.WriteValueToDiscOrServer(type, previousValue, value, column, row, user, datetimeutc, comment);
         if (!string.IsNullOrEmpty(f)) { return f; }
 
-        Saveable.MarkChanged();
+        // Stumm-Läufe (Laden, Reparatur, Nachspielen fremder Journale) sind keine
+        // Benutzer-Änderungen: Ihr persistierbarer Journal-Impuls ist unterdrückt,
+        // also darf der Speicher nicht angefordert werden — sonst bleibt der
+        // Speicherwillen dauerhaft bestehen, ohne dass je etwas geschrieben wird.
+        if (!IsEventsSuppressed) { Saveable.MarkChanged(); }
+
         return string.Empty;
     }
 

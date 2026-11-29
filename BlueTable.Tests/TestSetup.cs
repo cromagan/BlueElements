@@ -24,7 +24,8 @@ public static class TestSetup {
     #region Methods
 
     [AssemblyInitialize]
-    public static void AssemblyInit() {
+    public static void AssemblyInit(TestContext context) {
+        _ = context;
         RunId = DateTime.UtcNow.ToString("HHmmssfff", CultureInfo.InvariantCulture);
         Develop.StartService();
         Develop.TraceLogging_End();
@@ -34,6 +35,7 @@ public static class TestSetup {
         // Edit-Sperre aus: Der Test lädt und speichert sofort in derselben Datei
         // weiter; die Multi-User-Sperre würde Row-Chunks als fremd einstufen.
         TableChunk.EditLockSeconds = 0;
+        SaveableFile.EditLockSeconds = 0;
     }
 
     #endregion

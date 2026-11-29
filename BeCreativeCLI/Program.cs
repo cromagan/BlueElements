@@ -18,6 +18,9 @@ internal static class Program {
         // stdin wird nicht umgestellt: Die Befehle lesen keine Standardeingabe.
 
         StartService();
+        // Diagnose bei Bedarf per Umgebungsvariable zuschalten (Set BCR_DIAG=1);
+        // die Ausgaben landen in Diagnose.txt neben der Exe.
+        if (Environment.GetEnvironmentVariable("BCR_DIAG") is not null) { BlueBasics.ClassesStatic.Develop.DiagFlag = true; }
         // Die CLI ist kein regulärer Tabellen-Benutzer: Erlaubte Aktionen stehen als
         // CLI-Rechte (Texte) in der Tabelle und werden direkt als String verglichen.
         // Nur 'Change permitted cell values' wendet die Spalten-Rechte wie für einen

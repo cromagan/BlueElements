@@ -34,8 +34,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
 
     private string _lastCheckedText = string.Empty;
 
-    private DateTime _lastMaxLengthNotification = DateTime.MinValue;
-
     private DateTime _lastUserActionForSpellChecking = DateTime.UtcNow;
 
     private int _markEnd = -1;
@@ -1385,21 +1383,17 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         }
     }
 
-    private void ShowLengthInfo(string message) {
-        if ((DateTime.UtcNow - _lastMaxLengthNotification).TotalSeconds < 2) { return; }
-        _lastMaxLengthNotification = DateTime.UtcNow;
-        QuickNote.Show(NoteSymbols.Warning, message);
-    }
+
 
     /// <summary>
     /// Zeigt eine Notify, wenn das Textfeld voll ist und kein Zeichen mehr aufgenommen werden kann.
     /// </summary>
-    private void ShowMaxLengthInfo() => ShowLengthInfo("Maximal " + MaxTextLength + " Zeichen");
+    private void ShowMaxLengthInfo() => QuickNote.Show(NoteSymbols.Warning, "Maximal " + MaxTextLength + " Zeichen");
 
     /// <summary>
     /// Zeigt eine Notify, wenn die aktuelle Zeile voll ist und kein Zeichen mehr aufgenommen werden kann.
     /// </summary>
-    private void ShowMaxLineLengthInfo() => ShowLengthInfo("Maximal " + MaxTextLineLength + " Zeichen pro Zeile");
+    private void ShowMaxLineLengthInfo() => QuickNote.Show(NoteSymbols.Warning, "Maximal " + MaxTextLineLength + " Zeichen");
 
     private void SpellChecker_DoWork(object? sender, DoWorkEventArgs e) {
         try {

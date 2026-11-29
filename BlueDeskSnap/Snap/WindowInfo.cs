@@ -70,7 +70,7 @@ public sealed class WindowInfo : ParseableItem, IJsonParseable {
         return result;
     }
 
-    public void ParseFinishedJson(JsonObject parsed) { }
+    public void ParseFinishedJson() { }
 
     public void ParseJson(JsonObject json) {
         ProcessName = json.GetString("process", ProcessName);

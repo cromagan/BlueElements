@@ -19,8 +19,7 @@ public interface IJsonParseable : IJsonStringable {
     /// abschließende Validierungen und Reparaturen. Pendant zu
     /// IParseable.ParseFinished.
     /// </summary>
-    /// <param name="parsed">Das komplette JSON-Objekt, das ursprünglich übergeben wurde.</param>
-    void ParseFinishedJson(JsonObject parsed);
+    void ParseFinishedJson();
 
     /// <summary>
     /// Übernimmt den Zustand aus dem übergebenen <paramref name="json" />.
@@ -62,7 +61,7 @@ public static class JsonParseableExtension {
         }
 
         parsable.ParseJson(jo);
-        parsable.ParseFinishedJson(jo);
+        parsable.ParseFinishedJson();
     }
 
     /// <summary>
@@ -75,7 +74,7 @@ public static class JsonParseableExtension {
         if (parsable is ISupportInitialize pi) { pi.BeginInit(); }
         try {
             parsable.ParseJson(toParse);
-            parsable.ParseFinishedJson(toParse);
+            parsable.ParseFinishedJson();
         } finally {
             if (parsable is ISupportInitialize pi2) { pi2.EndInit(); }
         }

@@ -136,7 +136,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     protected Table(string tablename, Table? source) : this(tablename) {
         MainChunkLoadDone = true;
-        if (source is not null) { _ = Update(source); }
+        if (source is not null) {
+            source.LoadTableRows(false, -1); // Statt BeSureToBeUpToDate: lädt bei TableChunk ALLE Row-Chunks
+            _ = Update(source);
+        }
     }
 
     #endregion
@@ -794,7 +797,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         if (targetPath.FileSuffix().Equals(TableFileNew.SuffixMainFile, StringComparison.OrdinalIgnoreCase)) {
             var saveable = new SaveableFile(targetPath);
 
-            var tbl = new TableFileNew(targetPath, source, saveable);
+            var tbl = new TableFileNew(targetPath, source, saveable, true);
             saveable.WriteHeadFile();
             return tbl.Save();
         }
@@ -1012,7 +1015,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             default: {
                     type = 0;
                     value = string.Empty;
-                    Develop.DebugError($"Laderoutine nicht definiert: {bLoaded[pointerIn]}");
+                    Develop.DebugPrint($"Laderoutine nicht definiert: {bLoaded[pointerIn]}");
                     break;
                 }
         }
@@ -1421,15 +1424,14 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// Übernimmt den kompletten Tabellenstand aus der Quelltabelle: Spalten, Zeilen
-    /// und alle Kopf-Werte. Die Quelle lädt bei Bedarf ihre Zeilen nach.
+    /// Übernimmt den kompletten Tabellenstand aus der Quelltabelle: Spalten, die
+    /// geladenen Zeilen und alle Kopf-Werte. Das Nachladen der Zeilen der Quelle
+    /// (LoadTableRows) obliegt dem Aufrufer.
     /// </summary>
     public string Update(IFragmentStoreable source) {
         if (IsDisposed) { return "Tabelle verworfen"; }
         if (source is not Table sourceTable) { return "Quelltyp ungültig"; }
         if (sourceTable.IsDisposed) { return "Quelltabelle verworfen"; }
-
-        sourceTable.LoadTableRows(false, -1); // Statt BeSureToBeUpToDate: lädt bei TableChunk ALLE Row-Chunks
 
         sourceTable.Column.CopyTo(Column);
         sourceTable.Row.CopyTo(Row);
@@ -2232,11 +2234,19 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         try {
             ColumnItem? column = null;
             RowItem? row = null;
+            var records = 0;
+
             do {
                 if (pointer >= data.Length) { break; }
 
                 var (i, command, value, columname, rowKey) = Parse(data, pointer);
+
+                // Ohne Pointer-Fortschritt (unbekannte Laderoutine) würde die
+                // Schleife denselben Satz endlos lesen.
+                if (i <= pointer) { Freeze("Tabellen-Ladefehler"); return false; }
+
                 pointer = i;
+                records++;
 
                 if (!command.IsObsolete()) {
 
@@ -3059,6 +3069,12 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 break;
 
             case TableDataType.CheckPoint:
+                break;
+
+            case TableDataType.Undo:
+                // Undo-Journal-Sätze des Classic-Formats: Beim Parsen von Classic-Inhalten
+                // (Legacy-Konvertierung) bewusst nicht übernehmen — die Classic-Lader
+                // fassen sie in ihrer eigenen Historie, bevor die Basis erreicht wird.
                 break;
 
             case TableDataType.EOF:

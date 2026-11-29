@@ -138,7 +138,7 @@ public class TableRoundtripCliCommand : CliCommand {
         TableFileNew? tbl = null;
 
         try {
-            tbl = new TableFileNew(head, null, saveable);
+            tbl = new TableFileNew(head, null, saveable, true);
             saveable.WriteHeadFile();
 
             if (!FillTable(failures, tbl, rows)) { return false; }
@@ -333,7 +333,7 @@ public class TableRoundtripCliCommand : CliCommand {
         TableFileNew? copy = null;
 
         try {
-            copy = new TableFileNew(headCopy, source, copySaveable);
+            copy = new TableFileNew(headCopy, source, copySaveable, true);
             copySaveable.WriteHeadFile();
 
             var opr = copy.Save();

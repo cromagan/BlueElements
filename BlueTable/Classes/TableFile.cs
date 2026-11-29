@@ -136,7 +136,10 @@ public class TableFile : Table {
         GenerateTableUpdateTimer();
         InitialSavePending = true;
         SaveRequired = true;
-        if (source is not null) { _ = Update(source); }
+        if (source is not null) {
+            source.LoadTableRows(false, -1); // Statt BeSureToBeUpToDate: lädt bei TableChunk ALLE Row-Chunks
+            _ = Update(source);
+        }
     }
 
     #endregion
@@ -562,14 +565,24 @@ public class TableFile : Table {
 
     /// <summary>
     /// Wartet auf das Ende eines laufenden Hintergrund-Speicher-Tasks —
-    /// für das Beenden und andere kritische Punkte.
+    /// für das Beenden und andere kritische Punkte. Während des Wartens
+    /// erscheint alle 5 Sekunden eine Statusmeldung; die Methode kehrt erst
+    /// zurück, wenn keine Speicherung mehr ausständig ist.
     /// </summary>
     public void WaitDiskOperationFinished() {
-        Task? t;
-        lock (_saveLock) {
-            t = _saveTask;
+        while (true) {
+            Task? t;
+            lock (_saveLock) {
+                t = _saveTask;
+            }
+            if (t is not { IsCompleted: false }) { return; }
+
+            _ = t.Wait(TimeSpan.FromSeconds(5));
+            if (t.IsCompleted) { return; }
+
+            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Warte auf das Speichern von {KeyName}...");
+            Develop.DoEvents();
         }
-        if (t is { IsCompleted: false }) { _ = t.Wait(60000); }
     }
 
     /// <summary>

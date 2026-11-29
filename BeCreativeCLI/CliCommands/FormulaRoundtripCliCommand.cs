@@ -30,9 +30,8 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
     public override string? HelpDetails =>
         "Kopiert die Legacy-Datei als Referenz, speichert sie unter dem neuen Fragment-Format (Zyklus 1), verwirft " +
         "die Instanz, lädt das neue Format und schreibt es als Legacy-Text zurück. Der Vergleich gegen die Referenz " +
-        "toleriert abweichende Ersteller-Stempel sowie reine Format-Zusätze des aktuellen Writers (Enabled/EditMode). " +
-        "Zyklus 2 wiederholt den Roundtrip mit dem Rückweg als Quelle und muss streng byte-identisch bleiben. " +
-        "--keep behält den Arbeitsordner.";
+        "toleriert nur abweichende Ersteller-Stempel. Zyklus 2 wiederholt den Roundtrip mit dem Rückweg als Quelle " +
+        "und muss ebenfalls byte-identisch bleiben. --keep behält den Arbeitsordner.";
 
     #endregion
 
@@ -119,20 +118,19 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
         Out("  Root-Format: " + (rootKind == "pad" ? "Layout (ITEMCOLLECTION)" : "Formular (ConnectedFormula)"));
 
         // Zyklus 1: Altes Format laden, als neues Fragment-Format speichern, Instanz verwerfen,
-        // das neue Format laden und als Legacy-Text zurückschreiben. Der aktuelle Writer gibt
-        // mehr Format-Schlüssel aus als ältere Writer, daher wird hier Format-Drift toleriert.
+        // das neue Format laden und als Legacy-Text zurückschreiben.
         var back1 = Path.Combine(workDir, "back_" + name + "." + suffix);
 
         if (!RunCycle(failures, "Zyklus 1", reference, Path.Combine(workDir, "neu_" + name + "." + suffix), back1, rootKind)) { return; }
 
-        CompareLegacy(failures, "Zyklus 1", reference, back1, true);
+        CompareLegacy(failures, "Zyklus 1", reference, back1);
 
         // Zyklus 2: derselbe Weg vom Rückweg aus — dieser muss streng identisch bleiben.
         var back2 = Path.Combine(workDir, "back2_" + name + "." + suffix);
 
         if (!RunCycle(failures, "Zyklus 2", back1, Path.Combine(workDir, "neu2_" + name + "." + suffix), back2, rootKind)) { return; }
 
-        CompareLegacy(failures, "Zyklus 2", back1, back2, false);
+        CompareLegacy(failures, "Zyklus 2", back1, back2);
     }
 
     /// <summary>
@@ -218,10 +216,9 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
 
     /// <summary>
     /// Vergleicht Roundtrip und Referenz: streng byte-weise; abweichende Ersteller-Stempel
-    /// werden gestuft toleriert, bei 'allowFormatDrift' zusätzlich reine Format-Zusätze des
-    /// aktuellen Writers.
+    /// werden gestuft toleriert.
     /// </summary>
-    private static void CompareLegacy(List<string> failures, string cycle, string expectedFile, string actualFile, bool allowFormatDrift) {
+    private static void CompareLegacy(List<string> failures, string cycle, string expectedFile, string actualFile) {
         var rawExpected = ReadAllBytes(expectedFile, 5).Value;
         var rawActual = ReadAllBytes(actualFile, 5).Value;
 
@@ -243,16 +240,6 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
             return;
         }
 
-        if (allowFormatDrift) {
-            var driftOriginal = Win1252.GetBytes(NormalizeFormatDrift(Win1252.GetString(stampsOriginal)));
-            var driftRoundtrip = Win1252.GetBytes(NormalizeFormatDrift(Win1252.GetString(stampsRoundtrip)));
-
-            if (driftOriginal.SequenceEqual(driftRoundtrip)) {
-                Out("  [" + cycle + "] [OK] Inhaltlich identisch abzüglich Ersteller-Stempel und Format-Drift (Enabled/EditMode/TextScale)");
-                return;
-            }
-        }
-
         Fail(failures, cycle + " / Vergleich", "Roundtrip weicht von der Referenz ab.");
         GenerateDiffReport(original, roundtrip);
     }
@@ -265,38 +252,6 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
         text = CreateDateRegex().Replace(text, "CreateDate=#");
         return CreateNameRegex().Replace(text, "CreateName=#");
     }
-
-    /// <summary>
-    /// Entfernt Schlüssel, die der aktuelle Writer anders ausgibt als der ältere
-    /// Legacy-Writer, ohne den Inhalt zu ändern: Enabled/EditMode mit Standardwerten
-    /// sowie das umbenannte Skalen-Tag (TextScale statt AdditionalScale ÷ LegacyScale).
-    /// </summary>
-    private static string NormalizeFormatDrift(string text) {
-        text = EnabledPlainRegex().Replace(text, string.Empty);
-        text = EnabledEncodedRegex().Replace(text, string.Empty);
-        text = EditModePlainRegex().Replace(text, string.Empty);
-        text = EditModeEncodedRegex().Replace(text, string.Empty);
-        text = ScalePlainRegex().Replace(text, string.Empty);
-        return ScaleEncodedRegex().Replace(text, string.Empty);
-    }
-
-    [GeneratedRegex(", Enabled=[+-]", RegexOptions.CultureInvariant)]
-    private static partial Regex EnabledPlainRegex();
-
-    [GeneratedRegex(" Enabled\\[J\\][+-]\\[K\\]", RegexOptions.CultureInvariant)]
-    private static partial Regex EnabledEncodedRegex();
-
-    [GeneratedRegex(", EditMode=\\d+", RegexOptions.CultureInvariant)]
-    private static partial Regex EditModePlainRegex();
-
-    [GeneratedRegex("\\[K\\] EditMode\\[J\\]\\d+", RegexOptions.CultureInvariant)]
-    private static partial Regex EditModeEncodedRegex();
-
-    [GeneratedRegex(", (AdditionalScale|TextScale)=[\\d.-]+", RegexOptions.CultureInvariant)]
-    private static partial Regex ScalePlainRegex();
-
-    [GeneratedRegex(" (AdditionalScale|TextScale)\\[J\\][\\d.-]+\\[K\\]", RegexOptions.CultureInvariant)]
-    private static partial Regex ScaleEncodedRegex();
 
     [GeneratedRegex("CreateDate=\"[^\"]*\"", RegexOptions.CultureInvariant)]
     private static partial Regex CreateDateRegex();

@@ -271,14 +271,12 @@ public static class FragmentStoreableExtension {
                 }
 
                 if (!sender.DeserializeThis(stream, record)) {
-                    Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} DeserializeThis=false von {sender.GetType().Name}, Leaf={record.LeafType}, T{record.Depth}, Content={record.ReadableContent().Left(60)}");
                     Develop.DebugError("IFragmentStoreable.Deserialize: false von " + sender.GetType().Name + ", Leaf=" + record.LeafType + ", T" + record.Depth + ", Content=" + record.ReadableContent().Left(60));
                     return false;
                 }
             }
 
             if (!sender.ParseFinished()) {
-                Develop.Diagnose("FragmentDeserialize", $"pid={Environment.ProcessId} ParseFinished=false von {sender.GetType().Name}");
                 Develop.DebugError("IFragmentStoreable.Deserialize: ParseFinished false von " + sender.GetType().Name);
                 return false;
             }

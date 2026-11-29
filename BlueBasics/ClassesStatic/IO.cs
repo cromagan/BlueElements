@@ -421,10 +421,15 @@ public static class IO {
     public static OperationResult ProcessFile(DoThis processMethod, List<string> affectingFiles, bool abortIfFailed, float trySeconds, params object?[] args) {
         var startTime = Stopwatch.StartNew();
         var stopw = Stopwatch.StartNew();
+        var retries = 0;
 
         while (true) {
             var result = processMethod(affectingFiles, args);
-            if (!result.IsRetryable) { return result; }
+            if (!result.IsRetryable) {
+                return result;
+            }
+
+            retries++;
 
             // Bei abortIfFailed=true weiter versuchen, aber nach 60 Sekunden eine Fehlermeldung ausgeben
             if (startTime.ElapsedMilliseconds > trySeconds * 1000) {
@@ -438,7 +443,7 @@ public static class IO {
             }
 
             if (stopw.ElapsedMilliseconds > 3000) {
-                var operation = processMethod.Method.Name.Replace("Try", string.Empty).Replace("File", string.Empty).Replace("Dir", string.Empty);
+                var operation = OperationNameOf(processMethod);
                 var fileName = affectingFiles.Count > 0 ? affectingFiles[0].FileNameWithSuffix() ?? "unbekannt" : "unbekannt";
                 Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Warte auf Abschluss einer Dateioperation ({operation}) von {fileName}... {result.FailedReason}");
                 stopw = Stopwatch.StartNew();
@@ -449,6 +454,11 @@ public static class IO {
             Thread.Sleep(200);
         }
     }
+
+    /// <summary>
+    /// Liefert den Operations-Typ einer ProcessFile-Methode ohne Try-Präfix.
+    /// </summary>
+    private static string OperationNameOf(DoThis processMethod) => processMethod.Method.Name.Replace("Try", string.Empty).Replace("File", string.Empty).Replace("Dir", string.Empty);
 
     /// <summary>
     /// Lädt alle Bytes aus einer Datei mit automatischer Retry-Logik.
@@ -891,7 +901,9 @@ public static class IO {
                 if (recentWriteThresholdSeconds > 0) {
                     try {
                         var fileInfo = new FileInfo(filename);
-                        if (DateTime.UtcNow.Subtract(fileInfo.LastWriteTimeUtc).TotalSeconds < recentWriteThresholdSeconds) {
+                        var ageSeconds = DateTime.UtcNow.Subtract(fileInfo.LastWriteTimeUtc).TotalSeconds;
+
+                        if (ageSeconds < recentWriteThresholdSeconds) {
                             return OperationResult.FailedRetryable("Anderer Speichervorgang noch nicht abgeschlossen.");
                         }
                     } catch (Exception ex) {
@@ -988,7 +1000,9 @@ public static class IO {
                 var count = 0;
                 do {
                     if (TryFileExists(affectingFiles).Value is not true) { return OperationResult.Success; }
-                    if (count++ > _retryCount) { return OperationResult.Failed("Datei konnte nicht gelöscht werden"); }
+                    if (count++ > _retryCount) {
+                        return OperationResult.Failed("Datei konnte nicht gelöscht werden");
+                    }
                     Thread.Sleep(_retrySleep);
                 } while (true);
             }

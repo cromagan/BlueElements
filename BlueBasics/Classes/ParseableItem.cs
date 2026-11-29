@@ -131,7 +131,7 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
         ni.BeginInit();
         try {
             ni.ParseJson(element);
-            ni.ParseFinishedJson(element);
+            ni.ParseFinishedJson();
         } finally {
             ni.EndInit();
         }

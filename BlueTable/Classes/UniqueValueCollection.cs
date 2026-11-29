@@ -59,14 +59,35 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
 
     /// <summary>
     /// Liefert die Definition unter dem Schlüssel; fehlt sie, wird sie erzeugt
-    /// und aufgenommen (Journal kann vor der Aufnahme eintreffen).
+    /// und aufgenommen (Journal kann vor der Aufnahme eintreffen). Die leere
+    /// Definition trägt zunächst „LEER“ und wird sofort unter dem Ziel-Schlüssel
+    /// gebucht, damit nachfolgende Blätter sie unter diesem finden.
     /// </summary>
-    protected override UniqueValueDefinition GetOrCreateItem(string keyName) {
+    protected override UniqueValueDefinition? GetOrCreateItem(string keyName) {
         if (GetByKey(keyName) is { } unique) { return unique; }
 
-        var neu = new UniqueValueDefinition(Table, []);
-        _ = Add(neu);
+        if (Table is not { IsDisposed: false } tb) { return null; }
+
+        var neu = new UniqueValueDefinition(tb, []);
+
+        if (Add(neu)) {
+            _ = RenameKey(neu.KeyName, keyName);
+        }
+
         return neu;
+    }
+
+    /// <summary>
+    /// Bucht eine Definition, deren Schlüssel sich außerhalb der Ablage geändert
+    /// hat (Repair ergänzt z. B. die Chunk-Spalte), unter dem neuen Schlüssel neu
+    /// ein — ohne Journal-Satz.
+    /// </summary>
+    internal void RefreshKey(string oldKey, UniqueValueDefinition item) {
+        if (IsDisposed || oldKey is not { Length: > 0 }) { return; }
+
+        if (GetByKey(item.KeyName) == item) { return; }
+
+        _ = RenameKey(oldKey, item.KeyName);
     }
 
     #endregion
@@ -78,14 +99,51 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// (Spalten) liefert der Block der Definition, die Übernahme in die Sammlung
     /// macht Update (bestehende Instanzen behalten ihre Identität).
     /// </summary>
-    protected override UniqueValueDefinition? CreateItem(FragmentRecord first) => new(Table, []);
+    protected override UniqueValueDefinition? CreateItem(FragmentRecord first) {
+        if (Table is not { IsDisposed: false } tb) { return null; }
+
+        return new(tb, []);
+    }
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: die Definition wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt; ihre Spalten tragen
-    /// die Property-Blätter.
+    /// Übernimmt ein Journal-Add-Blatt: Der Schlüssel trägt als „;“-Liste die
+    /// Spalten-Schlüssel und damit den kompletten Zustand — die Definition wird
+    /// daraus rekonstruiert. Löst ein Anteil nicht auf, wird das Blatt konsumiert,
+    /// ohne eine unvollständige Definition zu erzeugen.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) => GetOrCreateItem(keyName) is not null;
+    protected override bool ApplyItemAdd(string keyName, string typeName) { // TODO: Unused: typeName
+        if (GetByKey(keyName) is { } || Table is not { IsDisposed: false } tb) { return true; }
+
+        List<ColumnItem> columns = [];
+
+        foreach (var thisc in keyName.SplitBy(";")) {
+            if (tb.Column[thisc] is not { IsDisposed: false } column) { return true; }
+
+            columns.Add(column);
+        }
+
+        if (columns.Count == 0) { return true; }
+
+        // Bereits abgedeckt — gleicher Schlüssel oder gleiche Spalten, auch mit
+        // ergänzter Chunk-Spalte: das Blatt ist damit erledigt.
+        var chunkSpalten = ColumnCollection.ColumnsIncludingChunk(tb, columns);
+
+        foreach (var uvd in tb.UniqueValues) {
+            if (!SameColumns(uvd, columns) && !SameColumns(uvd, chunkSpalten)) { continue; }
+
+            return true;
+        }
+
+        _ = Add(new UniqueValueDefinition(tb, columns));
+
+        return true;
+    }
+
+    /// <summary>
+    /// True, wenn die Definition exakt dieselben Spalten umfasst (Groß-/Kleinschreibung egal).
+    /// </summary>
+    private static bool SameColumns(UniqueValueDefinition uvd, List<ColumnItem> columns) =>
+        uvd.KeyColumns.Count == columns.Count && uvd.KeyColumns.All(kc => columns.Exists(c => string.Equals(c.KeyName, kc.KeyName, StringComparison.OrdinalIgnoreCase)));
 
     #endregion
 }

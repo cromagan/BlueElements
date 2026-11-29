@@ -15,6 +15,7 @@ public class TableConvertCliCommand : CliCommand {
     public override string? HelpDetails =>
             "Konvertiert direkt an den Pfaden. Bei .tblh werden die Row-Chunks danach einzeln nachgezogen; " +
             "bereits vorhandene Zieldateien werden übersprungen — der Lauf ist fortsetzbar. " +
+            "Erfolgreich konvertierte Original-Dateien werden gelöscht. " +
             "Beispiel: bcr table-convert C:\\Tabellen";
 
     public override string Syntax => "bcr table-convert <tabelle-oder-verzeichnis>";
@@ -54,7 +55,7 @@ public class TableConvertCliCommand : CliCommand {
         var fehler = 0;
 
         foreach (var head in heads) {
-            var result = TableFileConverter.ConvertTable(head, null, l => Console.Out.WriteLine("  " + l));
+            var result = TableFileConverter.ConvertTable(head, null, l => Console.Out.WriteLine("  " + l), null);
             Console.Out.WriteLine(head.FileNameWithSuffix() + ": " + result);
 
             if (result.StartsWith("Fehler", StringComparison.Ordinal)) { fehler++; }

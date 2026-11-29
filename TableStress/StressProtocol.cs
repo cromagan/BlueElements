@@ -101,14 +101,13 @@ public sealed class StressProtocol : IDisposable {
     /// Develop-Meldungen ab Warning mit ins Protokoll aufnehmen. Identische
     /// aufeinanderfolgende Meldungen werden gezählt und nur einmal angemerkt.
     /// </summary>
-    private void OnDevelopMessage(ErrorType type, object? reference, string category, ImageCode symbol, string message, int indent) {
+    private void OnDevelopMessage(ErrorType type, object? reference, ImageCode symbol, string message) {
         _ = reference;
         _ = symbol;
-        _ = indent;
         if (type > ErrorType.Warning) { return; }
 
         lock (locker) {
-            var text = $"{type} {category}: {OneLine(message)}";
+            var text = $"{type}: {OneLine(message)}";
 
             if (text == lastMeldung) {
                 meldungRepeat++;

@@ -50,7 +50,7 @@ public sealed class QualityPluginState : ParseableItem, IJsonParseable, IHasKeyN
         return json;
     }
 
-    public void ParseFinishedJson(JsonObject parsed) { }
+    public void ParseFinishedJson() { }
 
     public void ParseJson(JsonObject json) {
         KeyName = json.GetString("name", KeyName);

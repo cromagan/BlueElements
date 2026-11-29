@@ -124,7 +124,6 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         if (Table is not { IsDisposed: false } table) { return null; }
 
         var neu = new ColumnViewCollection(table, string.Empty, keyName);
-        Develop.Diagnose("ArrangementGetOrCreate", $"pid={Environment.ProcessId} Neue Ansicht erzeugt Key={keyName}");
         _ = Add(neu);
         return neu;
     }

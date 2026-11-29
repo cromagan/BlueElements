@@ -8,7 +8,6 @@ using BlueScript.Classes;
 using BlueScript.ScriptVariables;
 using System.Collections;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
 namespace BlueControls.PadItems;
@@ -686,7 +685,16 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         var zOrder = NextZOrder();
         if (!_internal.Add(item)) { return; }
+
+        // Die Z-Order ist ein abgeleiteter Wert der Aufnahme, keine Änderung: ereignisgeschützt setzen,
+        // damit Parse-Vorgänge (und damit verbundene Versions-Zähler) nicht beeinflusst werden.
+        item.BeginInit();
+
+
         item.ZOrder = zOrder;
+
+        item.EndInit();
+
     }
 
     /// <summary>
