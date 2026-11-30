@@ -46,6 +46,9 @@ public sealed partial class TableConverter : FormWithStatusBar {
     }
 
     private void BtnStart_Click(object sender, System.EventArgs e) {
+        if(!IsAdministrator()) {  return; }
+
+
         var dir = txtVerzeichnis.Text.Trim();
 
         if (dir is not { Length: > 0 } || !DirectoryExists(dir)) {
