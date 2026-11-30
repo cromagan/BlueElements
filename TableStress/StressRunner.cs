@@ -335,11 +335,30 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var opr = NeueMussZeile($"StressTest {user} Neue Zeile");
 
         if (opr.IsFailed || opr.Value is not RowItem row) {
-            prot.Write("NEUEZEILE", "Fehlgeschlagen: " + opr.FailedReason);
+            prot.Write("NEUEZEILE", "Fehlgeschlagen: " + opr.FailedReason + SkriptDiagnoseBei(opr.FailedReason));
             return;
         }
 
         prot.Write("NEUEZEILE", $"Key={row.KeyName} ok");
+    }
+
+    /// <summary>
+    /// Liefert bei Skript-Sperren die Ursache: Zahl der Skripte, InitialValues-Bestand,
+    /// Ladestatus und je Skript Events/Ok — macht "Skripte nicht ausführbar" erklärbar.
+    /// </summary>
+    private string SkriptDiagnoseBei(string failedReason) {
+        if (failedReason is not { Length: > 0 } || !failedReason.Contains("Skripte", StringComparison.Ordinal)) { return string.Empty; }
+
+        var scripts = tbl.EventScript.ToList();
+        var initial = scripts.Get(ScriptEventTypes.InitialValues);
+        var teile = new List<string> { "— Diagnose:", $"Skripte={scripts.Count}", $"InitialValues={initial.Count}", $"LadenFertig={tbl.MainChunkLoadDone}" };
+
+        foreach (var s in scripts.Take(12)) {
+            var ok = s.IsOk();
+            teile.Add($"{s.KeyName}(E{(int)s.EventTypes}){(ok ? string.Empty : "!OK:" + Logtext(s.ErrorReason()))}");
+        }
+
+        return " " + string.Join(" ", teile);
     }
 
     /// <summary>
@@ -398,7 +417,28 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var column = columns[random.Next(columns.Length)];
         var vorher = row.CellGetString(column);
         var kommentar = $"StressTest {user} Schreib-Stichprobe";
-        var failed = row.CellSet(column, RandomValue(), kommentar);
+
+        // AutoCorrect kann den Zufallswert auf den Altstand kollabieren (verbotene
+        // Zeichen werden entfernt) — der Schreibzugriff wäre dann berechtigterweise
+        // ein No-op. Bis zu fünf Werte probieren, sonst neutral melden.
+        var korrigiert = string.Empty;
+        var kollabiert = true;
+
+        for (var versuch = 0; versuch < 5; versuch++) {
+            korrigiert = column.AutoCorrect(RandomValue(), true);
+
+            if (!string.Equals(korrigiert, vorher, StringComparison.Ordinal)) {
+                kollabiert = false;
+                break;
+            }
+        }
+
+        if (kollabiert) {
+            prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} neutral: AutoCorrect kollabiert jeden Zufallswert auf den Altstand");
+            return;
+        }
+
+        var failed = row.CellSet(column, korrigiert, kommentar);
 
         if (failed is { Length: > 0 }) {
             prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} verweigert: {Logtext(failed)}");
@@ -796,7 +836,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var opr = tbl.Row.GenerateAndAdd([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName}");
 
         if (opr.IsFailed || opr.Value is not RowItem neu) {
-            prot.Write("ZEILE-DUP", "Fehlgeschlagen: " + opr.FailedReason);
+            prot.Write("ZEILE-DUP", "Fehlgeschlagen: " + opr.FailedReason + SkriptDiagnoseBei(opr.FailedReason));
             return;
         }
 
@@ -827,7 +867,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             var opr = NeueMussZeile($"StressTest {user} Zeilen-Schub {i + 1}");
 
             if (opr.IsFailed || opr.Value is not RowItem row) {
-                prot.Write("ZEILEN-SCHUB", $"Anlegen {i + 1} fehlgeschlagen: {Logtext(opr.FailedReason)} BereitsAngelegt={angelegt.Count}");
+                prot.Write("ZEILEN-SCHUB", $"Anlegen {i + 1} fehlgeschlagen: {Logtext(opr.FailedReason)} BereitsAngelegt={angelegt.Count}{SkriptDiagnoseBei(opr.FailedReason)}");
                 break;
             }
 
