@@ -1109,7 +1109,42 @@ public static class IO {
         pattern = string.IsNullOrWhiteSpace(pattern) ? "*" : pattern;
 
         try {
-            return new(Directory.GetFiles(directory, pattern, option));
+            var files = new List<string>();
+            var failedDirs = new List<string>();
+            var pending = new Stack<string>();
+            pending.Push(directory);
+            var stopw = Stopwatch.StartNew();
+            var lastReport = 0L;
+            var fileOptions = new EnumerationOptions { AttributesToSkip = FileAttributes.None };
+            var dirOptions = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
+
+            // Inkrementeller Walk: Gesperrte Ordner werden übersprungen und gemeldet, Teilergebnisse bleiben erhalten.
+            // Bei TopDirectoryOnly werden keine Unterordner aufgenommen, die Schleife endet nach dem Startordner.
+            while (pending.Count > 0) {
+                var thisDir = pending.Pop();
+                try {
+                    foreach (var thisf in Directory.EnumerateFiles(thisDir, pattern, fileOptions)) {
+                        files.Add(thisf);
+                        if (stopw.ElapsedMilliseconds - lastReport > 2000) { 
+                            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Dateisuche '{directory}': {files.Count} Dateien gefunden...");
+                            lastReport = stopw.ElapsedMilliseconds;
+                        }
+                    }
+                    if (option == SearchOption.AllDirectories) {
+                        foreach (var sub in Directory.EnumerateDirectories(thisDir, "*", dirOptions)) { pending.Push(sub); }
+                    }
+                } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) {
+                    failedDirs.Add($"{thisDir} ({ex.Message})");
+                }
+            }
+
+            if (failedDirs.Count > 0) {
+                var details = string.Join("\r\n", failedDirs.Take(5));
+                if (failedDirs.Count > 5) { details += $"\r\n+ {failedDirs.Count - 5} weitere"; }
+                Develop.Message(ErrorType.Warning, null, ImageCode.Diskette, $"Dateisuche '{directory}' abgeschlossen: {files.Count} Dateien gefunden, {failedDirs.Count} Ordner übersprungen:\r\n{details}");
+            }
+
+            return new(files.ToArray());
         } catch (UnauthorizedAccessException ex) {
             return OperationResult.Failed(ex);
         } catch (Exception ex) {
