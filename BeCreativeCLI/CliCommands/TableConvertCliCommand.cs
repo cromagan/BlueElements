@@ -13,9 +13,10 @@ public class TableConvertCliCommand : CliCommand {
     public override string Command => "table-convert";
 
     public override string? HelpDetails =>
-            "Konvertiert direkt an den Pfaden: erst alle Köpfe, danach die offenen Row-Chunk-Ordner " +
-            "in zufälliger Reihenfolge, je Ordner komplett; bereits vorhandene Zieldateien werden " +
-            "übersprungen — der Lauf ist fortsetzbar. " +
+            "Konvertiert direkt an den Pfaden: je Tabelle erst den Kopf, danach deren offene " +
+            "Row-Chunk-Ordner Stufe für Stufe — je Schritt einer in zufälliger Reihenfolge, " +
+            "jeder Ordner komplett; bereits vorhandene Zieldateien werden übersprungen — der " +
+            "Lauf ist fortsetzbar. " +
             "Erfolgreich konvertierte Original-Dateien werden gelöscht. " +
             "Beispiel: bcr table-convert C:\\Tabellen";
 
@@ -55,21 +56,26 @@ public class TableConvertCliCommand : CliCommand {
 
         var fehler = 0;
 
-        // Phase 1: Alle Kopf-Dateien.
+        // Je Tabelle: erst der Kopf, danach das Arbeitsverzeichnis rekursiv —
+        // je Ordner zuerst dessen eigene Chunk-Dateien, dann dessen Unterordner
+        // in zufälliger Reihenfolge, Stufe für Stufe tiefer.
         foreach (var head in heads) {
             var result = TableFileConverter.ConvertTableHead(head);
             Console.Out.WriteLine(head.FileNameWithSuffix() + ": " + result);
 
-            if (result.StartsWith("Fehler", StringComparison.Ordinal)) { fehler++; }
-        }
+            // Ohne konvertierten Kopf keine Chunk-Ordner anfassen.
+            if (result.StartsWith("Fehler", StringComparison.Ordinal)) {
+                fehler++;
+                continue;
+            }
 
-        // Phase 2: Offene Row-Chunk-Ordner verzeichnisweit in zufälliger Reihenfolge.
-        foreach (var (head, folder) in TableFileConverter.PendingChunkFolders(heads)) {
-            if (!TableFileConverter.ConvertChunkFolder(head, folder, l => Console.Out.WriteLine("  " + l))) { fehler++; }
+            if (!TableFileConverter.ConvertWorkFolder(head, l => Console.Out.WriteLine("  " + l), null)) { fehler++; }
+
+            TableFileConverter.TryFinishTable(head, l => Console.Out.WriteLine("  " + l));
         }
 
         if (fehler > 0) {
-            Console.Error.WriteLine("Konvertierung mit Fehlern: " + fehler.ToString1() + " von " + heads.Count.ToString1() + " Tabellen");
+            Console.Error.WriteLine("Konvertierung mit Fehlern: " + fehler.ToString1() + " Fehler in " + heads.Count.ToString1() + " Tabellen");
             return 1;
         }
 
