@@ -13,10 +13,9 @@ public class TableConvertCliCommand : CliCommand {
     public override string Command => "table-convert";
 
     public override string? HelpDetails =>
-            "Konvertiert direkt an den Pfaden: je Tabelle erst den Kopf, danach deren offene " +
-            "Row-Chunk-Ordner Stufe für Stufe — je Schritt einer in zufälliger Reihenfolge, " +
-            "jeder Ordner komplett; bereits vorhandene Zieldateien werden übersprungen — der " +
-            "Lauf ist fortsetzbar. " +
+            "Konvertiert direkt an den Pfaden: der Verzeichnis-Baum läuft in einem einzigen " +
+            "Durchlauf — je Ordner genau ein Auslesen, die Unterordner in zufälliger Reihenfolge; " +
+            "bereits vorhandene Zieldateien werden übersprungen — der Lauf ist fortsetzbar. " +
             "Erfolgreich konvertierte Original-Dateien werden gelöscht. " +
             "Beispiel: bcr table-convert C:\\Tabellen";
 
@@ -33,7 +32,8 @@ public class TableConvertCliCommand : CliCommand {
 
         var path = args[0] ?? string.Empty;
 
-        List<string> heads;
+        var fehler = 0;
+        var tabellen = 0;
 
         if (FileExists(path)) {
             if (!TableFileConverter.LegacySuffixes.Contains(path.FileSuffix(), StringComparer.OrdinalIgnoreCase)) {
@@ -41,45 +41,40 @@ public class TableConvertCliCommand : CliCommand {
                 return 2;
             }
 
-            heads = [path];
-        } else if (DirectoryExists(path)) {
-            heads = TableFileConverter.FindLegacyTables(path);
+            tabellen = 1;
 
-            if (heads.Count == 0) {
-                Console.Out.WriteLine("Keine Legacy-Tabellen gefunden in: " + path);
-                return 0;
+            // Einzelne Tabelle: Kopf, Chunk-Ordner und Abschluss direkt nacheinander.
+            var result = TableFileConverter.ConvertTableHead(path);
+            Console.Out.WriteLine(path.FileNameWithSuffix() + ": " + result);
+
+            if (result.StartsWith("Fehler", StringComparison.Ordinal)) {
+                fehler = 1;
+            } else {
+                var (_, chunkFehler) = TableFileConverter.ConvertTableChunks(path, l => Console.Out.WriteLine("  " + l), null);
+
+                if (chunkFehler) {
+                    fehler = 1;
+                } else if (FileExists(path)) {
+                    _ = TableFileConverter.TryFinishTable(path, l => Console.Out.WriteLine("  " + l));
+                }
             }
+        } else if (DirectoryExists(path)) {
+            // Kompletter Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
+            // Auslesen, die Unterordner in zufälliger Reihenfolge.
+            var (_, laufTabellen, laufFehler) = TableFileConverter.ConvertFolder(path, l => Console.Out.WriteLine(l), null);
+            tabellen = laufTabellen;
+            fehler = laufFehler;
         } else {
             Console.Error.WriteLine("Pfad nicht gefunden: " + path);
             return 2;
         }
 
-        var fehler = 0;
-
-        // Je Tabelle: erst der Kopf, danach das Arbeitsverzeichnis rekursiv —
-        // je Ordner zuerst dessen eigene Chunk-Dateien, dann dessen Unterordner
-        // in zufälliger Reihenfolge, Stufe für Stufe tiefer.
-        foreach (var head in heads) {
-            var result = TableFileConverter.ConvertTableHead(head);
-            Console.Out.WriteLine(head.FileNameWithSuffix() + ": " + result);
-
-            // Ohne konvertierten Kopf keine Chunk-Ordner anfassen.
-            if (result.StartsWith("Fehler", StringComparison.Ordinal)) {
-                fehler++;
-                continue;
-            }
-
-            if (!TableFileConverter.ConvertWorkFolder(head, l => Console.Out.WriteLine("  " + l), null)) { fehler++; }
-
-            TableFileConverter.TryFinishTable(head, l => Console.Out.WriteLine("  " + l));
-        }
-
         if (fehler > 0) {
-            Console.Error.WriteLine("Konvertierung mit Fehlern: " + fehler.ToString1() + " Fehler in " + heads.Count.ToString1() + " Tabellen");
+            Console.Error.WriteLine("Konvertierung mit Fehlern: " + fehler.ToString1() + " Fehler in " + tabellen.ToString1() + " Tabellen");
             return 1;
         }
 
-        Console.Out.WriteLine("Konvertiert: " + heads.Count.ToString1() + " Tabellen");
+        Console.Out.WriteLine("Konvertiert: " + tabellen.ToString1() + " Tabellen");
         return 0;
     }
 

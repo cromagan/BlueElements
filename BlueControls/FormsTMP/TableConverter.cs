@@ -8,8 +8,8 @@ namespace BeCreative;
 
 /// <summary>
 /// Konvertiert alle Legacy-Tabellen eines Verzeichnisses in das neue Tabellen-Format (.btb):
-/// je Tabelle erst den Kopf, danach deren offene Chunk-Ordner Stufe für Stufe — je Schritt
-/// ein zufällig gewählter Ordner, jeder einzeln abgearbeitet. Die Konvertierung selbst erledigt
+/// der Verzeichnis-Baum läuft in einem einzigen Durchlauf — je Ordner genau ein Auslesen,
+/// die Unterordner in zufälliger Reihenfolge. Die Konvertierung selbst erledigt
 /// <see cref="TableFileConverter"/> — fortsetzbar und parallel auf mehreren Rechnern ausführbar.
 /// </summary>
 public sealed partial class TableConverter : FormWithStatusBar {
@@ -50,62 +50,30 @@ public sealed partial class TableConverter : FormWithStatusBar {
             return;
         }
 
-        var heads = TableFileConverter.FindLegacyTables(dir);
-
-        if (heads.Count == 0) {
-            capStatus.Text = "Keine Legacy-Tabellen gefunden.";
-            return;
-        }
-
         btnStart.Enabled = false;
         txtLog.Text = string.Empty;
 
-        // Die Chunk-Ordner werden je Schritt einzeln angefragt — die Gesamtanzahl
-        // ist vorab unbekannt, die Progressbar läuft tabellenweise.
-        var p = Progressbar.Show("Konvertiere Tabellen...", heads.Count);
+        // Die Gesamtanzahl ist vorab unbekannt — der Lauf zählt die Tabellen selbst;
+        // die Progressbar dient dem Abbruch.
+        var p = Progressbar.Show("Konvertiere Tabellen...");
         p.CancelSupported = true;
         _progressbar = p;
-
-        var fehler = 0;
 
         bool Abbruch() {
             DoEvents();
             return IsClosing || IsClosed || IstAbgebrochen();
         }
 
-        // Je Tabelle: erst der Kopf, danach das Arbeitsverzeichnis rekursiv —
-        // je Ordner zuerst dessen eigene Chunk-Dateien, dann dessen Unterordner
-        // in zufälliger Reihenfolge, Stufe für Stufe tiefer.
-        for (var nr = 0; nr < heads.Count; nr++) {
-            var head = heads[nr];
-
-            capStatus.Text = head.FileNameWithSuffix();
-            DoEvents();
-
-            var result = TableFileConverter.ConvertTableHead(head);
-
-            LogLine(head.FileNameWithSuffix() + ": " + result);
-
-            // Ohne konvertierten Kopf keine Chunk-Ordner anfassen; ein Fehler im
-            // Arbeitsverzeichnis zählt als Tabellen-Fehler.
-            var fehlerImLauf = result.StartsWith("Fehler", StringComparison.Ordinal)
-                || !TableFileConverter.ConvertWorkFolder(head, LogLine, Abbruch);
-
-            if (fehlerImLauf && !Abbruch()) { fehler++; }
-
-            if (!fehlerImLauf && !Abbruch()) { TableFileConverter.TryFinishTable(head, LogLine); }
-
-            p.Update(nr + 1);
-
-            if (Abbruch()) { break; }
-        }
+        // Der komplette Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
+        // Auslesen, die Unterordner in zufälliger Reihenfolge.
+        var (abgebrochen, tabellen, fehler) = TableFileConverter.ConvertFolder(dir, LogLine, Abbruch);
 
         _progressbar = null;
         p.Close();
 
-        capStatus.Text = "Fertig: " + heads.Count.ToString1() + " Tabellen"
+        capStatus.Text = "Fertig: " + tabellen.ToString1() + " Tabellen"
             + (fehler > 0 ? ", Fehler: " + fehler.ToString1() : string.Empty)
-            + (p.IsCancelRequested ? " (abgebrochen)" : string.Empty);
+            + (abgebrochen ? " (abgebrochen)" : string.Empty);
 
         btnStart.Enabled = true;
     }
