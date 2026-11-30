@@ -12,9 +12,10 @@ using static BlueBasics.ClassesStatic.IO;
 namespace BeCreative;
 
 /// <summary>
-/// Konvertiert alle Legacy-Tabellen eines Verzeichnisses in das neue Tabellen-Format (.btb).
-/// Die Konvertierung selbst erledigt <see cref="TableFileConverter"/> — fortsetzbar und
-/// parallel auf mehreren Rechnern ausführbar.
+/// Konvertiert alle Legacy-Tabellen eines Verzeichnisses in das neue Tabellen-Format (.btb):
+/// erst alle Kopf-Dateien, danach die offenen Chunk-Ordner verzeichnisweit in zufälliger
+/// Reihenfolge, je Ordner komplett. Die Konvertierung selbst erledigt
+/// <see cref="TableFileConverter"/> — fortsetzbar und parallel auf mehreren Rechnern ausführbar.
 /// </summary>
 public sealed partial class TableConverter : FormWithStatusBar {
 
@@ -62,7 +63,10 @@ public sealed partial class TableConverter : FormWithStatusBar {
         btnStart.Enabled = false;
         txtLog.Text = string.Empty;
 
-        var total = heads.Sum(TableFileConverter.CountFiles);
+        // Erst alle Tabellen-Köpfe, danach die offenen Chunk-Ordner verzeichnisweit
+        // in zufälliger Reihenfolge — jeder gefasste Ordner wird komplett fertiggestellt.
+        var chunks = TableFileConverter.PendingChunkFolders(heads);
+        var total = heads.Count + chunks.Count;
 
         var p = Progressbar.Show("Konvertiere Tabellen...", total);
         p.CancelSupported = true;
@@ -71,29 +75,39 @@ public sealed partial class TableConverter : FormWithStatusBar {
         var done = 0;
         var fehler = 0;
 
-        // Je bearbeiteter Chunk-Datei: Fortschritt melden und Meldungen verarbeiten,
-        // damit Prozentanzeige und Abbrechen zwischen den Chunks reagieren.
-        void ChunkFertig() {
+        // Je bearbeiteter Datei: Fortschritt melden und Meldungen verarbeiten,
+        // damit Prozentanzeige und Abbrechen zwischen den Schritten reagieren.
+        void SchrittFertig() {
             done++;
             p.Update(done);
             DoEvents();
         }
 
+        // Phase 1: Alle Kopf-Dateien.
         foreach (var head in heads) {
-            if (IsClosing || IsClosed || p.IsCancelRequested) { break; }
+            if (IsClosing || IsClosed || IstAbgebrochen()) { break; }
 
             capStatus.Text = head.FileNameWithSuffix();
             DoEvents();
 
-            var result = TableFileConverter.ConvertTable(head, IstAbgebrochen, LogLine, ChunkFertig);
+            var result = TableFileConverter.ConvertTableHead(head);
 
             if (result.StartsWith("Fehler", StringComparison.Ordinal)) { fehler++; }
 
             LogLine(head.FileNameWithSuffix() + ": " + result);
+            SchrittFertig();
+        }
 
-            done++;
-            p.Update(done);
+        // Phase 2: Die offenen Row-Chunk-Ordner — zufällige Reihenfolge.
+        foreach (var (head, folder) in chunks) {
+            if (IsClosing || IsClosed || IstAbgebrochen()) { break; }
+
+            capStatus.Text = folder.FileNameWithSuffix() + " — " + head.FileNameWithSuffix();
             DoEvents();
+
+            if (!TableFileConverter.ConvertChunkFolder(head, folder, LogLine)) { fehler++; }
+
+            SchrittFertig();
         }
 
         _progressbar = null;

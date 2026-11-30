@@ -13,8 +13,9 @@ public class TableConvertCliCommand : CliCommand {
     public override string Command => "table-convert";
 
     public override string? HelpDetails =>
-            "Konvertiert direkt an den Pfaden. Bei .tblh werden die Row-Chunks danach einzeln nachgezogen; " +
-            "bereits vorhandene Zieldateien werden übersprungen — der Lauf ist fortsetzbar. " +
+            "Konvertiert direkt an den Pfaden: erst alle Köpfe, danach die offenen Row-Chunk-Ordner " +
+            "in zufälliger Reihenfolge, je Ordner komplett; bereits vorhandene Zieldateien werden " +
+            "übersprungen — der Lauf ist fortsetzbar. " +
             "Erfolgreich konvertierte Original-Dateien werden gelöscht. " +
             "Beispiel: bcr table-convert C:\\Tabellen";
 
@@ -54,11 +55,17 @@ public class TableConvertCliCommand : CliCommand {
 
         var fehler = 0;
 
+        // Phase 1: Alle Kopf-Dateien.
         foreach (var head in heads) {
-            var result = TableFileConverter.ConvertTable(head, null, l => Console.Out.WriteLine("  " + l), null);
+            var result = TableFileConverter.ConvertTableHead(head);
             Console.Out.WriteLine(head.FileNameWithSuffix() + ": " + result);
 
             if (result.StartsWith("Fehler", StringComparison.Ordinal)) { fehler++; }
+        }
+
+        // Phase 2: Offene Row-Chunk-Ordner verzeichnisweit in zufälliger Reihenfolge.
+        foreach (var (head, folder) in TableFileConverter.PendingChunkFolders(heads)) {
+            if (!TableFileConverter.ConvertChunkFolder(head, folder, l => Console.Out.WriteLine("  " + l))) { fehler++; }
         }
 
         if (fehler > 0) {
