@@ -1095,7 +1095,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     internal bool IsMyRow(double maxminutes, bool mastertoo) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
-        if (tb is not TableFile tbf) { return true; }
+        if (tb is not TableFileNew tbf) { return true; }
         if (mastertoo && !tbf.MultiUserPossible) { return true; }
         if (tbf.Column.SysRowChanger is not { IsDisposed: false } src) { return false; }
         if (tbf.Column.SysRowChangeDate is not { IsDisposed: false } srcd) { return false; }

@@ -1288,7 +1288,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             }
         }
 
-        if (this is TableFile tbf && !string.IsNullOrEmpty(tbf.Filename)) {
+        if (this is TableFileNew tbf && !string.IsNullOrEmpty(tbf.Filename)) {
             var t = tbf.Filename.FilePath();
 
             if (!string.IsNullOrEmpty(_assetFolder)) {
@@ -2570,7 +2570,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             }
         }
 
-        if (this is TableFile tbf && !string.IsNullOrEmpty(tbf.Filename) && !string.IsNullOrEmpty(_symbolFolder)) {
+        if (this is TableFileNew tbf && !string.IsNullOrEmpty(tbf.Filename) && !string.IsNullOrEmpty(_symbolFolder)) {
             var t = (tbf.Filename.FilePath() + _symbolFolder + "\\").NormalizePath();
             if (t.IsValidFilePath()) {
                 _symbolFolderTemp = t;
@@ -3123,6 +3123,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             if (thisTb is TableFile { IsDisposed: false } tbf && tbf.Filename.IsValidFilepathAndName()) {
                 folder.AddIfNotExists(tbf.Filename.FilePath());
             }
+
+            if (thisTb is TableFileNew { IsDisposed: false } tbfn && tbfn.Filename.IsValidFilepathAndName()) {
+                folder.AddIfNotExists(tbfn.Filename.FilePath());
+            }
+
         }
 
         foreach (var thisfolder in folder) {

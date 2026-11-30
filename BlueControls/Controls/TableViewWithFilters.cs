@@ -259,7 +259,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     public void CursorPos_Set(ColumnViewItem? columnViewItem, RowTableElement? rowDataListItem, bool ensureVisible) => TableInternal.CursorPos_Set(columnViewItem, rowDataListItem, ensureVisible);
 
     public void DeleteView(string viewName) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
         ViewManager.DeleteView(tbf.KeyName, viewName);
     }
 
@@ -305,14 +305,14 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     public IReadOnlyList<RowItem> RowsVisibleUnique() => TableInternal.RowsVisibleUnique();
 
     public void SaveCurrentView(string viewName) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
         ViewManager.SaveView(tbf.KeyName, viewName, ViewToJson());
     }
 
     public void SetView(JsonObject? view) => TableInternal.SetView(view);
 
     public bool TryLoadView(string viewName) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return false; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return false; }
         var savedViews = ViewManager.GetViews(tbf.KeyName);
         var entry = savedViews.Find(v => string.Equals(v.KeyName, viewName, StringComparison.OrdinalIgnoreCase));
         if (entry?.JsonData is { } viewObj) {
@@ -489,7 +489,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     private void btnTextLöschen_Click(object? sender, System.EventArgs e) => txbZeilenFilter.Text = string.Empty;
 
     private void btnViewManager_Click(object? sender, System.EventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
 
         var tableKey = tbf.KeyName;
         var savedViews = GetViews(tableKey);
@@ -559,7 +559,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         txbZeilenFilter.Enabled = hasTB && LanguageTool.Translation is null;
         btnAlleFilterAus.Enabled = hasTB;
         btnCollapseChapters.Enabled = hasTB && CurrentArrangement?.ColumnForChapter is { IsDisposed: false };
-        btnViewManager.Enabled = Table is TableFile { IsDisposed: false };
+        btnViewManager.Enabled = Table is TableFileNew { IsDisposed: false };
 
         // Status des Ähnlich-Buttons: Aktiv, solange Scores vorliegen;
         // ohne aktive Suche braucht er eine markierte Referenzzeile.
@@ -842,7 +842,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     }
 
     private void DropDown_ItemRemoved(object? sender, ListItemEventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false }) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false }) { return; }
         if (e.Item.RemoveLocked) { return; }
         if (e.Item is not TextListItem tli) { return; }
 
@@ -1173,7 +1173,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     }
 
     private void ViewManager_LoadView(object? sender, ContextMenuEventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
 
         var viewName = e.Item.KeyName;
         var savedViews = GetViews(tbf.KeyName);
@@ -1185,7 +1185,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     }
 
     private void ViewManager_SaveView(object? sender, ContextMenuEventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false }) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false }) { return; }
 
         var name = InputBox.Show("Ansicht speichern unter:", string.Empty, BlueBasics.Classes.Formats.SystemNameFormat.Instance);
         if (string.IsNullOrEmpty(name)) { return; }
@@ -1195,7 +1195,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     }
 
     private void ViewManager_SetStandardView(object? sender, ContextMenuEventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
 
         SaveCurrentView(ViewManager.Standard);
         ViewManager.SetAutoLoadLastView(tbf.KeyName, false);
@@ -1203,7 +1203,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     }
 
     private void ViewManager_ToggleAutoLoad(object? sender, ContextMenuEventArgs e) {
-        if (IsDisposed || Table is not TableFile { IsDisposed: false } tbf) { return; }
+        if (IsDisposed || Table is not TableFileNew { IsDisposed: false } tbf) { return; }
 
         var currentValue = ViewManager.GetAutoLoadLastView(tbf.KeyName);
 

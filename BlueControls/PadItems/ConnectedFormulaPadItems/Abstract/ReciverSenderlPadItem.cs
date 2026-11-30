@@ -70,7 +70,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             // HintPath aus der gefundenen Tabelle aktualisieren, damit er
             // beim nächsten Speichern aktuell ist — auch wenn die Tabelle
             // über den Namen (ohne HintPath) gefunden wurde.
-            if (_tableOutput is TableFile tbf) {
+            if (_tableOutput is TableFileNew tbf) {
                 _tableOutputHintPath = tbf.Filename;
             }
 
@@ -85,7 +85,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
             _tableOutput = value;
             _tableOutputName = value?.KeyName ?? string.Empty;
-            _tableOutputHintPath = (value as TableFile)?.Filename ?? string.Empty;
+            _tableOutputHintPath = (value as TableFileNew)?.Filename ?? string.Empty;
             _tableOutputTried = true;
             OnDoUpdateSideOptionMenu();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName));
@@ -217,7 +217,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         if (IsDisposed) { return true; }
 
         // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt.
-        if (TableOutput is TableFile tbf) {
+        if (TableOutput is TableFileNew tbf) {
             _tableOutputHintPath = tbf.Filename;
         }
 
@@ -303,7 +303,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         var tb = e.Instance;
 
         var matches = string.Equals(tb.KeyName, _tableOutputName, StringComparison.OrdinalIgnoreCase);
-        if (!matches && tb is TableFile tbf) {
+        if (!matches && tb is TableFileNew tbf) {
             matches = string.Equals(tbf.Filename, _tableOutputHintPath, StringComparison.OrdinalIgnoreCase);
         }
 

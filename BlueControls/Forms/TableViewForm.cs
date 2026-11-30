@@ -77,7 +77,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
             if (field == value) { return; }
             if (IsDisposed) { return; }
             field = value;
-            if (value is not TableFile t) { return; }
+            if (value is not TableFileNew t) { return; }
 
             SwitchTabToTable(t.Filename);
         }
@@ -391,7 +391,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (tb is { IsDisposed: false }) {
             if (btnLetzteDateien.Parent?.Parent?.Visible == true) {
                 var filename = string.Empty;
-                if (tb is TableFile tbf) { filename = tbf.Filename; } else if (tb is TableFileNew tfn) { filename = tfn.Filename; }
+                if (tb is TableFileNew tbf) { filename = tbf.Filename; } else if (tb is TableFileNew tfn) { filename = tfn.Filename; }
                 if (filename is { Length: > 0 }) {
                     btnLetzteDateien.AddFileName(filename, tb.KeyName);
                     LoadTab.FileName = filename;
@@ -403,7 +403,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
             if (s[1] is JsonObject root) {
                 TableView.SetView(root);
-            } else if (tb is TableFile tbf2) {
+            } else if (tb is TableFileNew tbf2) {
                 if (TableView.TryLoadView(ViewManager.Standard)) { } else if (ViewManager.GetAutoLoadLastView(tbf2.KeyName) && TableView.TryLoadView(ViewManager.Last)) { } else {
                     TableView.CursorPos_Set(TableView.View_ColumnFirst(), TableView.View_RowFirst(), false);
                 }
@@ -555,7 +555,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void btnSaveAs_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
-        if (TableView.Table is TableFile { IsDisposed: false } tbf) {
+        if (TableView.Table is TableFileNew { IsDisposed: false } tbf) {
             if (!string.IsNullOrEmpty(tbf.IsGenericEditable(false))) { return; }
 
             SaveTab.ShowDialog();
@@ -598,7 +598,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void btnTabellenSpeicherort_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
-        if (TableView.Table is TableFile { IsDisposed: false } tbf) {
+        if (TableView.Table is TableFileNew { IsDisposed: false } tbf) {
             ExecuteFile(tbf.Filename.FilePath());
         }
     }
@@ -726,7 +726,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         btnOeffnen.Enabled = true;
         btnDrucken.Enabled = combi;
 
-        btnTabellenSpeicherort.Enabled = combi && tb is TableFile { } tbf && !string.IsNullOrEmpty(tbf.Filename);
+        btnTabellenSpeicherort.Enabled = combi && tb is TableFileNew { } tbf && !string.IsNullOrEmpty(tbf.Filename);
 
         btnZeileLöschen.Enabled = combi;
         lstAufgaben.Enabled = combi;

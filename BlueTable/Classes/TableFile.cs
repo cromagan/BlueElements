@@ -995,7 +995,7 @@ public class TableFile : Table {
 
         if (FileExists(targetPath)) { return OperationResult.Failed($"Die Datei existiert bereits: {targetPath}"); }
 
-        var target = (TableFile?)Activator.CreateInstance(targetType, targetPath, source);
+        var target = (TableFileNew?)Activator.CreateInstance(targetType, targetPath, source);
 
         if (target is null) { return OperationResult.Failed($"Tabellentyp für '.{targetSuffix}' konnte nicht erstellt werden."); }
 

@@ -99,8 +99,8 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         lbxTableAdmin.ItemClear();
 
-        // GlobalShowPass ist nur bei TableFile erlaubt (Persistierung im Main-Chunk).
-        var isTableFile = tb is TableFile;
+        // GlobalShowPass ist nur bei TableFileNew erlaubt (Persistierung im Main-Chunk).
+        var isTableFile = tb is TableFileNew;
         txbKennwort.Enabled = isTableFile;
         txbKennwort.Set(isTableFile ? tb.GlobalShowPass : string.Empty, () => tb.GlobalShowPass);
 
@@ -438,7 +438,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         }
 
         //eventScriptEditor.WriteScriptBack();
-        // GlobalShowPass wird nur bei TableFile zurückgeschrieben (siehe TableChunk.GenerateMainChunk).
+        // GlobalShowPass wird nur bei TableFileNew zurückgeschrieben (siehe TableChunk.GenerateMainChunk).
         if (Table is TableFile) { Table.GlobalShowPass = txbKennwort.Text; }
         Table.Caption = txbCaption.Text;
         //Table.UndoCount = txbUndoAnzahl.Text.IsLong() ? Math.Max(IntParse(txbUndoAnzahl.Text), 5) : 5;
