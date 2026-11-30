@@ -55,7 +55,7 @@ public class TableFileNew : Table {
         saveable.Bind(this);
         saveable.DropMessages = DropMessages;
 
-        // Classic-Chunks (vom Konverter kopierte .tblc) parst die Tabelle selbst:
+        // Classic-Bestand (noch nicht konvertierte .tblc) parst die Tabelle selbst:
         // Nur sie kennt die Classic-Grammatik der Zeilen-Sätze.
         saveable.ParseClassicChunk = ParseClassicChunkInternal;
 
@@ -224,8 +224,9 @@ public class TableFileNew : Table {
 
     /// <summary>
     /// Parst Classic-Chunk-Inhalt (altes Row-Chunk-Format) in den Bestand: Die Zeilen
-    /// laufen ohne RaiseEvents in den Fragment-Baum — beim nächsten Speichern des
-    /// Chunks wird der Bestand ins neue Format überführt. Liefert false bei Lesefehlern.
+    /// laufen ohne RaiseEvents in den Fragment-Baum — der Loader überführt den Chunk
+    /// direkt nach dem Parsen per Scoped-Save ins neue Format. Liefert false bei
+    /// Lesefehlern.
     /// </summary>
     private bool ParseClassicChunkInternal(byte[] content) {
         if (!TableFile.HasValidEofMarker(content)) { return false; }

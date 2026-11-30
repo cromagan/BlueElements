@@ -80,7 +80,7 @@ public interface IFragmentStoreable {
         if (isRoot) {
             // Anfangs bytes nur im Root schreiben, weil sie durchgehend gleich sind
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.SerializerVersion, FragmentRecord.SerializerVersionCurrent);
-            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.CopyrightInfo, "(c) by Christian Peter - see License for details.");
+            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.CopyrightInfo, "File format specification (c) Christian Peter - see License for details.");
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.Type, type);
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.FileSaveUser, UserName);
             allok &= FragmentRecord.Append(stream, depth, FragmentTagType.Machine, Environment.MachineName);

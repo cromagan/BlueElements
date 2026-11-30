@@ -9,11 +9,14 @@ namespace BlueTable.ClassesStatic;
 /// <summary>
 /// Konvertiert Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) in das neue Tabellen-Format (.btb).
 /// Zwei Phasen: erst alle Kopf-Dateien (.tblh und .mbdb sind die Multi-User-Köpfe), danach
-/// die offenen Row-Chunk-Ordner der .tblh-Tabellen — verzeichnisweit in zufälliger
-/// Reihenfolge; je Ordner wird die neueste .tblc als .chk kopiert und danach nur der
-/// ältere Bestand gelöscht. Fortsetzbar: bereits konvertierte Tabellen werden
-/// erkannt, deren Original-Dateien werden entfernt, sodass mehrere Läufe und mehrere
-/// Rechner sich gegenseitig ergänzen.
+/// die offenen Row-Chunk-Ordner der .tblh-Tabellen — verzeichnisweise: je Arbeitsordner
+/// komplett, dessen Chunk-Ordner in zufälliger Reihenfolge; je Ordner lädt die Ziel-Tabelle
+/// den Classic-Bestand der neuesten .tblc und der Scoped-Save schreibt ihn als echte .chk
+/// des neuen Formats, danach wird nur der ältere Bestand gelöscht. Fertige Arbeitsordner
+/// mit mehr als ConvertedMarkerFolderCount Unterverzeichnissen erhalten eine 0-Byte-Markierung
+/// (converted.txt) und werden von künftigen Läufen komplett übersprungen. Fortsetzbar:
+/// bereits konvertierte Tabellen werden erkannt, deren Original-Dateien werden entfernt,
+/// sodass mehrere Läufe und mehrere Rechner sich gegenseitig ergänzen.
 /// </summary>
 public static class TableFileConverter {
 
@@ -23,6 +26,17 @@ public static class TableFileConverter {
     /// Suffix der Chunk-Dateien im neuen Format.
     /// </summary>
     private const string SuffixOfChunks = "chk";
+
+    /// <summary>
+    /// Name der 0-Byte-Markierung in fertig konvertierten Arbeitsordnern.
+    /// </summary>
+    private const string ConvertedMarkerName = "converted.txt";
+
+    /// <summary>
+    /// Erst ab dieser Anzahl Unterverzeichnisse erhält ein fertiger Arbeitsordner
+    /// die Skip-Markierung — darunter lohnt die Enumeration nicht genug.
+    /// </summary>
+    private const int ConvertedMarkerFolderCount = 1000;
 
     /// <summary>
     /// Suffix der Legacy-Row-Chunk-Dateien.
@@ -65,25 +79,50 @@ public static class TableFileConverter {
             // Original nur löschen, wenn kein Row-Chunk-Ordner mehr offen ist und der
             // Ziel-Kopf existiert — sonst bleibt es dem Chunk-Lauf als Einstiegspunkt
             // erhalten.
-            return PendingChunkFolders(headPath).Count == 0 && FileExists(PathWithSuffix(headPath, TableFileNew.SuffixMainFile))
-                ? result + DeleteOriginalAndBackups(headPath)
-                : result;
+            if (PendingChunkFolders(headPath).Count == 0 && FileExists(PathWithSuffix(headPath, TableFileNew.SuffixMainFile))) {
+                result += DeleteOriginalAndBackups(headPath);
+                WriteConvertedMarker(headPath);
+            }
+
+            return result;
         } catch (Exception ex) {
             return "Fehler — " + ex.Message;
         }
     }
 
     /// <summary>
-    /// Sucht rekursiv alle Legacy-Tabellen unter dem Verzeichnis.
+    /// Sucht rekursiv alle Legacy-Tabellen unter dem Verzeichnis. Arbeitsordner
+    /// mit converted.txt-Markierung werden weder eingelesen noch durchstiegen.
     /// </summary>
-    public static List<string> FindLegacyTables(string rootDirectory) => [.. GetFiles(rootDirectory, "*", SearchOption.AllDirectories)
-        .Where(f => LegacySuffixes.Contains(f.FileSuffix(), StringComparer.OrdinalIgnoreCase))
-        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)];
+    public static List<string> FindLegacyTables(string rootDirectory) {
+        List<string> result = [];
+
+        if (!DirectoryExists(rootDirectory)) { return result; }
+
+        var pending = new Stack<string>();
+        pending.Push(rootDirectory);
+
+        while (pending.Count > 0) {
+            var directory = pending.Pop();
+
+            // Fertig konvertierter Riesen-Arbeitsordner: weder Dateien lesen noch absteigen.
+            if (HasConvertedMarker(directory)) { continue; }
+
+            foreach (var f in GetFiles(directory)) {
+                if (LegacySuffixes.Contains(f.FileSuffix(), StringComparer.OrdinalIgnoreCase)) { result.Add(f); }
+            }
+
+            foreach (var sub in GetDirectories(directory)) { pending.Push(sub); }
+        }
+
+        return [.. result.OrderBy(f => f, StringComparer.OrdinalIgnoreCase)];
+    }
 
     /// <summary>
     /// Sammelt über alle Tabellen hinweg die offenen Row-Chunk-Ordner der
-    /// .tblh-Tabellen als (Tabelle, Ordner)-Paare — verzeichnisweit in zufälliger
-    /// Reihenfolge.
+    /// .tblh-Tabellen als (Tabelle, Ordner)-Paare — verzeichnisweise: Je
+    /// Arbeitsordner komplett und in zufälliger Reihenfolge, die Arbeitsordner
+    /// selbst laufen nacheinander durch.
     /// </summary>
     public static List<(string HeadPath, string Folder)> PendingChunkFolders(List<string> headPaths) {
         List<(string HeadPath, string Folder)> result = [];
@@ -92,50 +131,57 @@ public static class TableFileConverter {
             foreach (var folder in PendingChunkFolders(headPath)) { result.Add((headPath, folder)); }
         }
 
-        result.Shuffle();
-
         return result;
     }
 
     /// <summary>
     /// Liefert die Row-Chunk-Ordner der Tabelle, deren neueste .tblc noch nicht als
-    /// .chk vorliegt. Nur .tblh-Tabellen besitzen Row-Chunk-Ordner — .mbdb hat keine
-    /// Chunks (ihre Fragment-Dateien lädt der Kopf selbst).
+    /// .chk vorliegt, in zufälliger Reihenfolge. Nur .tblh-Tabellen besitzen
+    /// Row-Chunk-Ordner — .mbdb hat keine Chunks (ihre Fragment-Dateien lädt der
+    /// Kopf selbst). Mit converted.txt-Markierung wird der Ordner nicht eingelesen.
     /// </summary>
     private static List<string> PendingChunkFolders(string headPath) {
         if (!string.Equals(headPath.FileSuffix(), "tblh", StringComparison.OrdinalIgnoreCase)) { return []; }
 
         var workFolder = ChunkWorkFolder(headPath);
 
-        if (!DirectoryExists(workFolder)) { return []; }
+        if (!DirectoryExists(workFolder) || HasConvertedMarker(workFolder)) { return []; }
 
         List<string> result = [];
 
         foreach (var sub in GetDirectories(workFolder)) {
             var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
-            if (Chunk.IsRowChunk(chunkId) && TblcFilesNewestFirst(sub).Count > 0) { result.Add(sub.TrimEnd('\\')); }
+            if (Chunk.IsRowChunk(chunkId) && ChunkFilesNewestFirst(sub, SuffixOfLegacyChunks).Count > 0) { result.Add(sub.TrimEnd('\\')); }
         }
+
+        result.Shuffle();
 
         return result;
     }
 
     /// <summary>
-    /// Stellt einen Row-Chunk-Ordner komplett fertig: die neueste .tblc (Datum im
-    /// Dateinamen) wird unverändert als .chk kopiert — die Zieltabelle wird nie
-    /// geöffnet — und der ältere Bestand des Ordners wird gelöscht, nie der jüngere.
-    /// Ist danach die ganze Tabelle durch (keine offenen .tblc, Ziel-Kopf vorhanden),
-    /// wird auch das Original samt .bak-Dateien gelöscht. Liefert true bei Erfolg.
+    /// Stellt einen Row-Chunk-Ordner komplett fertig: Die Ziel-Tabelle lädt den
+    /// Classic-Bestand der neuesten .tblc und der Scoped-Save schreibt ihn als
+    /// echte .chk des neuen Formats — danach wird der ältere Bestand des Ordners
+    /// gelöscht, nie der jüngere. Ist danach die ganze Tabelle durch (keine
+    /// offenen .tblc, Ziel-Kopf vorhanden), wird auch das Original samt
+    /// .bak-Dateien gelöscht. Liefert true bei Erfolg bzw. wenn nichts zu tun ist.
     /// </summary>
     /// <param name="headPath">Vollständiger Pfad der Legacy-Tabellen-Datei.</param>
     /// <param name="folder">Der Row-Chunk-Ordner.</param>
     /// <param name="log">Nimmt Zeilen für das Fortschritts-Protokoll entgegen.</param>
     public static bool ConvertChunkFolder(string headPath, string folder, Action<string>? log) {
-        var newest = TblcFilesNewestFirst(folder).FirstOrDefault();
+        var chunkId = folder.FileNameWithSuffix().ToLowerInvariant();
+
+        // System-Ordner (_maindata, _master, …) tragen keine Row-Chunks und
+        // werden nie angetastet.
+        if (!Chunk.IsRowChunk(chunkId)) { return true; }
+
+        var newest = ChunkFilesNewestFirst(folder, SuffixOfLegacyChunks).FirstOrDefault();
 
         if (newest is null) { return true; }
 
-        var chunkId = folder.FileNameWithSuffix().ToLowerInvariant();
         var newestDate = DateOfFileName(newest);
 
         // Frische fremde Saves auslassen: Innerhalb der Edit-Sperre kann der
@@ -146,55 +192,127 @@ public static class TableFileConverter {
             return true;
         }
 
-        var target = newest.FilePath() + TargetChunkFileName(newest);
+        // Schon überholt? Eine .chk, die jünger ist als die neueste .tblc, enthält
+        // deren Stand bereits — es genügt das Räumen des Altbestands.
+        if (ChunkFilesNewestFirst(folder, SuffixOfChunks).FirstOrDefault() is { } converted
+            && DateOfFileName(converted) > newestDate) {
+            log?.Invoke("    Chunk bereits im neuen Format: " + chunkId);
+            return FinishChunkFolder(headPath, folder, converted, log);
+        }
 
-        var error = CopyOneChunk(newest, target);
+        var target = PathWithSuffix(headPath, TableFileNew.SuffixMainFile);
+
+        // Ohne Ziel-Kopf keine Konvertierung — die Spalten-Struktur kommt aus dem Kopf.
+        if (!FileExists(target)) {
+            log?.Invoke("    Chunk fehlgeschlagen: " + chunkId + " — Ziel-Kopf fehlt: " + target.FileNameWithSuffix());
+            return false;
+        }
+
+        var error = ValidateClassicChunk(newest);
 
         if (error is not null) {
             log?.Invoke("    Chunk fehlgeschlagen: " + chunkId + "\\" + newest.FileNameWithSuffix() + " — " + error);
             return false;
         }
 
-        log?.Invoke("    Chunk konvertiert: " + chunkId + "\\" + target.FileNameWithSuffix());
+        error = SaveChunkAsNewFormat(target, chunkId);
 
-        // Sicherheitsnetz: Taucht eine .tblc auf, die jünger ist als die konvertierte
-        // Quelle, wurde zwischenzeitlich gespeichert — den Altbestand zu löschen wäre
-        // Datenverlust. Nichts löschen; der nächste Lauf konvertiert die neuere Datei.
-        if (TblcFilesNewestFirst(folder).Exists(f => DateOfFileName(f) > newestDate)) {
-            log?.Invoke("    Altbestand behalten: " + chunkId + " — zwischenzeitlich neuere .tblc, bitte erneut laufen lassen");
+        if (!string.IsNullOrEmpty(error)) {
+            log?.Invoke("    Chunk fehlgeschlagen: " + chunkId + " — " + error);
+            return false;
+        }
+
+        // Sicherheitsnetz: Erst wenn eine .chk jünger ist als die konvertierte
+        // Quelle, ist deren Stand im neuen Format gesichert. Andernfalls wurde der
+        // Chunk z. B. durch eine fremde Edit-Sperre übersprungen — nichts löschen;
+        // der nächste Lauf erfasst den Ordner erneut.
+        if (ChunkFilesNewestFirst(folder, SuffixOfChunks).FirstOrDefault() is not { } saved
+            || DateOfFileName(saved) <= newestDate) {
+            log?.Invoke("    Chunk übersprungen: " + chunkId + " — keine frischere .chk, bitte erneut laufen lassen");
             return true;
         }
 
-        // Erfolgreich kopiert — Quelldatei und gesamten älteren Bestand sofort löschen.
-        var removed = DeleteOtherChunkFiles(folder + "\\", target.FileNameWithSuffix(), newestDate);
+        log?.Invoke("    Chunk konvertiert: " + chunkId + "\\" + saved.FileNameWithSuffix());
 
-        if (removed > 0) { log?.Invoke("    " + removed.ToString1() + " alte Dateien gelöscht: " + chunkId); }
+        return FinishChunkFolder(headPath, folder, saved, log);
+    }
+
+    /// <summary>
+    /// Lädt die Ziel-Tabelle und speichert genau den einen Chunk scoped: Beim
+    /// Speichern lädt die Datei-Verwaltung den Classic-Bestand der .tblc selbst
+    /// und schreibt den Chunk als echte .chk des neuen Formats. Liefert null bei
+    /// Erfolg, sonst die Fehlermeldung.
+    /// </summary>
+    /// <param name="target">Pfad der Ziel-.btb.</param>
+    /// <param name="chunkId">Die Chunk-ID des Row-Chunk-Ordners.</param>
+    private static string SaveChunkAsNewFormat(string target, string chunkId) {
+        var saveable = new SaveableFile(target);
+        TableFileNew? newTable = null;
+
+        try {
+            newTable = new TableFileNew(target.FileNameWithoutSuffix(), saveable);
+            newTable.LoadFromFile(target, string.Empty);
+
+            if (saveable.IsFreezed) { return "Laden fehlgeschlagen: " + saveable.FrozenReason; }
+
+            saveable.ScopedSaveChunkIds = [chunkId];
+            saveable.SaveRequired = true;
+
+            try {
+                var opr = newTable.Save();
+                saveable.WaitDiskOperationFinished();
+
+                if (opr.IsFailed) { return "Speichern fehlgeschlagen: " + opr.FailedReason; }
+                if (saveable.IsFreezed) { return "eingefroren: " + saveable.FrozenReason; }
+            } finally {
+                saveable.ScopedSaveChunkIds = null;
+            }
+
+            return string.Empty;
+        } catch (Exception ex) {
+            return ex.Message;
+        } finally {
+            newTable?.Dispose();
+            if (newTable is null) { saveable.Dispose(); }
+        }
+    }
+
+    /// <summary>
+    /// Räumt einen fertig konvertierten Row-Chunk-Ordner auf und schließt bei
+    /// vollständiger Tabelle deren Original ab: alle Daten-Bestände älter oder
+    /// gleich alt wie die neue .chk (.tblc, alte .chk, .chk.old, .bak) werden
+    /// gelöscht. Liefert true.
+    /// </summary>
+    /// <param name="headPath">Vollständiger Pfad der Legacy-Tabellen-Datei.</param>
+    /// <param name="folder">Der Row-Chunk-Ordner.</param>
+    /// <param name="newestChk">Die neueste .chk des Ordners.</param>
+    /// <param name="log">Nimmt Zeilen für das Fortschritts-Protokoll entgegen.</param>
+    private static bool FinishChunkFolder(string headPath, string folder, string newestChk, Action<string>? log) {
+        var removed = DeleteOtherChunkFiles(folder + "\\", newestChk.FileNameWithSuffix(), DateOfFileName(newestChk));
+
+        if (removed > 0) { log?.Invoke("    " + removed.ToString1() + " alte Dateien gelöscht: " + folder.FileNameWithSuffix()); }
 
         // Letzter Ordner dieser Tabelle und der Ziel-Kopf existiert — damit ist die
         // Tabelle fertig und das Original geht mitsamt .bak-Dateien.
         if (PendingChunkFolders(headPath).Count == 0 && FileExists(PathWithSuffix(headPath, TableFileNew.SuffixMainFile))) {
             log?.Invoke("    Tabelle vollständig: " + headPath.FileNameWithSuffix() + DeleteOriginalAndBackups(headPath));
+            WriteConvertedMarker(headPath);
         }
 
         return true;
     }
 
     /// <summary>
-    /// Kopiert eine einzelne .tblc unverändert als .chk in den Chunk-Ordner — die
-    /// Zieltabelle wird nicht geöffnet. Der Loader erkennt den Classic-Bestand am
-    /// Format und parst ihn beim Laden selbst. Liefert null bei Erfolg, sonst die
-    /// Fehlermeldung.
+    /// Prüft eine .tblc auf Lesbarkeit, Zip-Integrität und EOF-Marker. Liefert
+    /// null bei Erfolg, sonst die Fehlermeldung.
     /// </summary>
     /// <param name="tblcFile">Die Quell-.tblc-Datei.</param>
-    /// <param name="target">Ziel-Pfad der .chk-Datei (Ordner + neuer Name).</param>
-    private static string? CopyOneChunk(string tblcFile, string target) {
+    private static string? ValidateClassicChunk(string tblcFile) {
         if (ReadAllBytes(tblcFile, 5).Value is not byte[] raw || raw.Length == 0) { return "Datei nicht lesbar."; }
 
         var content = raw.IsZipped() ? raw.UnzipIt() ?? [] : raw;
 
-        if (!TableFile.HasValidEofMarker(content)) { return "Unvollständig (kein EOF-Marker)."; }
-
-        return FileCopy(tblcFile, target, true) ? null : "Kopieren fehlgeschlagen.";
+        return TableFile.HasValidEofMarker(content) ? null : "Unvollständig (kein EOF-Marker).";
     }
 
     /// <summary>
@@ -322,6 +440,9 @@ public static class TableFileConverter {
 
         if (!DirectoryExists(workFolder)) { return false; }
 
+        // Mit Markierung ist der Arbeitsordner nachweislich fertig konvertiert.
+        if (HasConvertedMarker(workFolder)) { return true; }
+
         foreach (var f in GetFiles(workFolder, "*", SearchOption.AllDirectories)) {
             var sfx = f.FileSuffix().ToLowerInvariant();
 
@@ -334,11 +455,12 @@ public static class TableFileConverter {
     /// <summary>
     /// Löscht den Altbestand der System-Chunk-Ordner (_maindata, _master, _vars,
     /// _uses, _rowdata): Deren Inhalt liegt nach der Kopf-Konvertierung im neuen Kopf.
+    /// Mit converted.txt-Markierung ist das bereits geschehen — nicht einlesen.
     /// </summary>
     private static void DeleteSystemChunkFiles(string headPath) {
         var workFolder = ChunkWorkFolder(headPath);
 
-        if (!DirectoryExists(workFolder)) { return; }
+        if (!DirectoryExists(workFolder) || HasConvertedMarker(workFolder)) { return; }
 
         foreach (var sub in GetDirectories(workFolder)) {
             var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
@@ -350,25 +472,12 @@ public static class TableFileConverter {
     }
 
     /// <summary>
-    /// Listet die .tblc-Dateien des Ordners nach Datum im Dateinamen auf (neueste zuerst).
+    /// Listet die Chunk-Dateien des Ordners mit dem angegebenen Suffix nach Datum
+    /// im Dateinamen auf (neueste zuerst).
     /// </summary>
-    private static List<string> TblcFilesNewestFirst(string folder) => [.. GetFiles(folder)
-        .Where(f => string.Equals(f.FileSuffix(), SuffixOfLegacyChunks, StringComparison.OrdinalIgnoreCase))
+    private static List<string> ChunkFilesNewestFirst(string folder, string suffix) => [.. GetFiles(folder)
+        .Where(f => string.Equals(f.FileSuffix(), suffix, StringComparison.OrdinalIgnoreCase))
         .OrderByDescending(DateOfFileName)];
-
-    /// <summary>
-    /// Datei-Name der Ziel-.chk: der Zeitstempel der Quelle wird durch das aktuelle
-    /// UTC-Datum ersetzt, der Rest des Namens (Benutzer-Hash) bleibt — so gewinnt
-    /// die konvertierte Datei beim Laden gegen jeden Altbestand.
-    /// </summary>
-    private static string TargetChunkFileName(string tblcFile) {
-        var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd-HH-mm-ss-fff", CultureInfo.InvariantCulture);
-        var baseName = tblcFile.FileNameWithoutSuffix();
-
-        return DateOfFileName(tblcFile) == DateTime.MinValue
-            ? stamp + "_" + baseName + "." + SuffixOfChunks
-            : stamp + baseName[23..] + "." + SuffixOfChunks;
-    }
 
     /// <summary>
     /// Löscht in einem Row-Chunk-Ordner den Bestand, der älter oder gleich alt ist
@@ -433,6 +542,27 @@ public static class TableFileConverter {
     /// Arbeitsordner einer Tabelle: [Verzeichnis]\[Name]\
     /// </summary>
     private static string ChunkWorkFolder(string headPath) => headPath.FilePath() + headPath.FileNameWithoutSuffix() + "\\";
+
+    /// <summary>
+    /// True, wenn im Verzeichnis die converted.txt-Markierung eines fertig
+    /// konvertierten Arbeitsordners liegt.
+    /// </summary>
+    private static bool HasConvertedMarker(string folder) => FileExists(folder.TrimEnd('\\') + "\\" + ConvertedMarkerName);
+
+    /// <summary>
+    /// Schreibt die 0-Byte-Markierung converted.txt in den Arbeitsordner der
+    /// fertigen Tabelle, wenn er mehr als ConvertedMarkerFolderCount
+    /// Unterverzeichnisse hat — künftige Läufe überspringen den Bestand komplett.
+    /// Bestmöglich: Schlägt das Schreiben fehl, wird beim nächsten Lauf erneut
+    /// enumeriert.
+    /// </summary>
+    private static void WriteConvertedMarker(string headPath) {
+        var workFolder = ChunkWorkFolder(headPath);
+
+        if (!DirectoryExists(workFolder) || GetDirectories(workFolder).Length <= ConvertedMarkerFolderCount) { return; }
+
+        _ = WriteAllBytes(workFolder + ConvertedMarkerName, []);
+    }
 
     /// <summary>
     /// Löscht die erfolgreich konvertierte Original-Datei samt ihren .bak-Varianten

@@ -930,7 +930,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         var folder = GetChunkFolder(chunkId);
         if (!IO.DirectoryExists(folder)) { return string.Empty; }
 
-        if (GetChunkFilesOrderedByTime(folder).FirstOrDefault() is not { } newestFile) { return string.Empty; }
+        if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
 
         // Bereits markiert: Die neueste Datei ist frisch und von dieser Instanz.
         if (ExtractDateFromFileName(newestFile) is { } fileDate
@@ -945,7 +945,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         _processedFile[chunkId] = claimedPath;
         _lastUsed[chunkId] = DateTime.UtcNow;
 
-        CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder).ToArray());
+        CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray());
 
         return string.Empty;
     }
@@ -1063,8 +1063,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Suffix der Legacy-Row-Chunk-Dateien. Ordner mit solchen Dateien sind die
-    /// Quelle einer laufenden Legacy-Konvertierung und räumt das Legacy-Format selbst auf.
+    /// Suffix der Legacy-Row-Chunk-Dateien. Der Loader liest sie direkt als
+    /// Classic-Inhalt; der Tabellen-Konverter löscht sie nach der Konvertierung.
     /// </summary>
     private const string SuffixOfLegacyChunks = "tblc";
 
@@ -2355,10 +2355,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public HashSet<string>? ScopedSaveChunkIds { get; set; }
 
     /// <summary>
-    /// Parst Classic-Chunk-Inhalt (altes Row-Chunk-Format, z. B. vom Konverter
-    /// kopierte .tblc) in den Besitzer. Liefert false bei Lesefehlern. Der Besitzer
-    /// verdrahtet die Routine — nur er kennt die Classic-Grammatik; ohne Verdrahtung
-    /// bleiben Classic-Chunks unlesbar und laden mit Fehler.
+    /// Parst Classic-Chunk-Inhalt (altes Row-Chunk-Format, z. B. noch nicht
+    /// konvertierte .tblc) in den Besitzer. Liefert false bei Lesefehlern. Der
+    /// Besitzer verdrahtet die Routine — nur er kennt die Classic-Grammatik; ohne
+    /// Verdrahtung bleiben Classic-Chunks unlesbar und laden mit Fehler.
     /// </summary>
     public Func<byte[], bool>? ParseClassicChunk { get; set; }
 
@@ -2741,7 +2741,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             var chunkId = folder.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
             _processedFile[chunkId] = path;
             _lastUsed[chunkId] = DateTime.UtcNow;
-            CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder).ToArray());
+            CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray());
         });
 
         if (writeError is { Length: > 0 }) { return writeError; }
@@ -2834,15 +2834,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Listet alle Chunk-Dateien im Ordner auf, sortiert nach Datum im Dateinamen
-    /// (neueste zuerst). Dateien ohne gültiges Datum werden ans Ende sortiert.
+    /// Listet alle Chunk-Dateien des Ordners mit dem angegebenen Suffix auf,
+    /// sortiert nach Datum im Dateinamen (neueste zuerst). Dateien ohne gültiges
+    /// Datum werden ans Ende sortiert.
     /// </summary>
-    private static IEnumerable<string> GetChunkFilesOrderedByTime(string folder) {
+    private static IEnumerable<string> GetChunkFilesOrderedByTime(string folder, string suffix) {
         if (!IO.DirectoryExists(folder)) { return []; }
 
         try {
             return IO.GetFiles(folder)
-                .Where(f => string.Equals(f.FileSuffix(), SuffixOfChunks, StringComparison.OrdinalIgnoreCase))
+                .Where(f => string.Equals(f.FileSuffix(), suffix, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue);
         } catch {
             return [];
@@ -2863,7 +2864,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         var folder = GetChunkFolder(chunkId);
         if (!IO.DirectoryExists(folder)) { return string.Empty; }
 
-        if (GetChunkFilesOrderedByTime(folder).FirstOrDefault() is not { } newestFile) { return string.Empty; }
+        if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
 
         var fileDate = ExtractDateFromFileName(newestFile);
         if (!fileDate.HasValue) { return "Datums-Fehler in Dateien"; }
@@ -2956,7 +2957,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Neueste Datei im Ordner ermitteln — entscheidend für den Multi-User-Abgleich.
         // Ein anderer Benutzer konnte zwischenzeitlich eine neuere Datei ablegen.
-        var chunkFiles = IO.DirectoryExists(folder) ? GetChunkFilesOrderedByTime(folder).ToArray() : [];
+        var chunkFiles = IO.DirectoryExists(folder) ? GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray() : [];
         string? newestFile = chunkFiles.Length > 0 ? chunkFiles[0] : null;
 
         // Bereits aktuell? (gleiche Datei wie zuletzt verarbeitet)
@@ -2977,6 +2978,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return OperationResult.SuccessFalse;
         }
 
+        // Jüngster Legacy-Bestand (.tblc) schlägt eine ältere .chk: Die Classic-Datei
+        // trägt den aktuelleren Stand und wird direkt als Classic-Inhalt geparst —
+        // ohne Kopie in den Chunk-Ordner.
+        if (GetChunkFilesOrderedByTime(folder, SuffixOfLegacyChunks).FirstOrDefault() is { } newestLegacyFile
+            && (newestFile is null
+                || (ExtractDateFromFileName(newestLegacyFile) is { } legacyDate
+                    && (ExtractDateFromFileName(newestFile) is not { } currentDate || legacyDate > currentDate)))) {
+            newestFile = newestLegacyFile;
+        }
+
         if (newestFile is null) {
             // Alle Dateien des Chunks wurden gelöscht — Tracking-Eintrag entfernen,
             // damit veraltete Daten nicht als "aktuell" gelten.
@@ -2990,8 +3001,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Liest die neueste Chunk-Datei, parst ihren Inhalt in den Owner und
-    /// aktualisiert das Tracking (verarbeitete Datei, Hashes, alte Dateien).
+    /// Liest die neueste Chunk-Datei (.chk bzw. Classic-.tblc), parst ihren Inhalt
+    /// in den Owner und aktualisiert das Tracking (verarbeitete Datei, Hashes,
+    /// alte Dateien).
     /// </summary>
     private OperationResult LoadChunkFile(string chunkId, string newestFile, string[] chunkFiles) {
         Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename}'");
@@ -3013,6 +3025,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Während des Einspielens fremder Inhalte keine Undo-Einträge verbuchen
         PauseDataReload();
+
+        var isClassicContent = false;
+
         try {
             if (chunkContent[0] == FragmentRecord.StandardStorageType) {
                 // Neues Fragment-Format: Datei-Stempel überspringen; der Inhalt wird über
@@ -3027,7 +3042,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                 if (!Owner.Deserialize(ms, 0)) { return OperationResult.Failed($"Chunk '{chunkId}' Parsen fehlgeschlagen"); }
             } else {
-                // Classic-Bestand (vom Konverter kopierte .tblc): Der Besitzer parst die
+                isClassicContent = true;
+
+                // Classic-Bestand (noch nicht konvertierte .tblc): Der Besitzer parst die
                 // Classic-Sätze selbst in seinen Bestand — eine Format-Weiche, die den
                 // Chunk nicht mehr braucht.
                 if (ParseClassicChunk?.Invoke(chunkContent) is not true) { return OperationResult.Failed($"Chunk '{chunkId}' Classic-Bestand nicht parsbar"); }
@@ -3042,7 +3059,52 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         _lastContentHash[chunkId] = Generic.GetSHA256HashString(ChunkCompareBasis(chunkContent));
 
         CleanupOldChunkFiles(chunkFiles);
+
+        // Classic-Bestand sofort ins neue Format: Der Bestand liegt frisch geparst
+        // im Speicher — der Scoped-Save schreibt ihn ohne Umweg als .chk und räumt
+        // den überholten .tblc-Bestand. Schlägt das fehl, holen es der nächste
+        // Speichervorgang oder Konvertier-Lauf nach.
+        if (isClassicContent) { _ = SaveClassicChunkImmediately(chunkId, newestFile); }
+
         return new OperationResult(true);
+    }
+
+    /// <summary>
+    /// Speichert den soeben als Classic-Inhalt geladenen Chunk sofort als .chk
+    /// des neuen Formats und löscht danach den Legacy-Bestand bis zum Datum der
+    /// geparsten Datei — alles Jüngere könnte ein frischer fremder Save sein und
+    /// bleibt stehen. Innerhalb eines Scoped-Saves entfällt das — dieser schreibt
+    /// den Chunk ohnehin. Liefert true, wenn der Stand auf Disk liegt.
+    /// </summary>
+    /// <param name="chunkId">Die Chunk-ID.</param>
+    /// <param name="parsedClassicFile">Die soeben geparste .tblc.</param>
+    private bool SaveClassicChunkImmediately(string chunkId, string parsedClassicFile) {
+        if (IsDisposed || Develop.AllReadOnly || ScopedSaveChunkIds is not null) { return false; }
+
+        ScopedSaveChunkIds = [chunkId];
+        SaveRequired = true;
+
+        try {
+            _ = Save();
+            WaitDiskOperationFinished();
+
+            if (IsFreezed || SaveRequired) { return false; }
+
+            // Der geparste Stand ist geschrieben — den Legacy-Bestand bis zu seinem
+            // Datum löschen; alles Jüngere könnte ein frischer fremder Save sein
+            // und wird beim nächsten Laden selbst konvertiert.
+            if (ExtractDateFromFileName(parsedClassicFile) is not { } parsedDate) { return true; }
+
+            var folder = GetChunkFolder(chunkId);
+
+            foreach (var legacyFile in GetChunkFilesOrderedByTime(folder, SuffixOfLegacyChunks)) {
+                if (ExtractDateFromFileName(legacyFile) is not { } legacyDate || legacyDate <= parsedDate) { _ = IO.DeleteFile(legacyFile, 10); }
+            }
+
+            return true;
+        } finally {
+            ScopedSaveChunkIds = null;
+        }
     }
 
     /// <summary>
@@ -3071,7 +3133,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             if (!IO.DirectoryExists(folder)) { continue; }
 
             // Neueste Datei ermitteln und mit der zuletzt verarbeiteten vergleichen.
-            if (GetChunkFilesOrderedByTime(folder).FirstOrDefault() is not { } newestFile) { continue; }
+            if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { continue; }
 
             var processedFile = _processedFile[chunkId];
 
