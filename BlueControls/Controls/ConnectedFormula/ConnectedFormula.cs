@@ -59,7 +59,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// Erstellt eine neue ConnectedFormula-Instanz für den angegebenen Dateipfad
-    /// und registriert sie im Live-Register. Das Laden geschieht verzögert über EnsureLoaded.
+    /// und registriert sie im Live-Register. Das Laden geschieht über die Factory
+    /// Create im Schutz des Per-Key-Locks.
     /// </summary>
     internal ConnectedFormula(string filename) {
         Filename = filename.NormalizeFile();
@@ -247,22 +248,25 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// Holt eine bestehende oder erzeugt eine neue ConnectedFormula-Instanz für
-    /// den angegebenen Dateipfad und stellt sicher, dass die Datei geladen ist.
+    /// den angegebenen Dateipfad; die Datei wird im Schutz des Per-Key-Locks
+    /// geladen.
     /// </summary>
     public static ConnectedFormula? Get(string filename) {
         if (filename is not { Length: > 0 }) { return null; }
 
-        var cf = GetOrCreate(filename, Create);
-
-        cf?.EnsureLoaded();
-
-        return cf is { IsDisposed: false } ? cf : null;
+        return GetOrCreate(filename, Create) is { IsDisposed: false } cf ? cf : null;
     }
 
     /// <summary>
-    /// Factory für LiveInstanceCache{T}.GetOrCreate.
+    /// Factory für LiveInstanceCache{T}.GetOrCreate; lädt die Datei direkt —
+    /// das Laden läuft damit im Per-Key-Lock und ist gegen parallele Aufrufe
+    /// gesichert.
     /// </summary>
-    public static ConnectedFormula Create(string key) => new(key);
+    public static ConnectedFormula Create(string key) {
+        var cf = new ConnectedFormula(key);
+        cf.EnsureLoaded();
+        return cf;
+    }
 
     /// <summary>
     /// Stößt das Speichern aller Formulare als Fire-and-Forget-Hintergrund-Tasks
@@ -301,7 +305,9 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// Speichert die Datei über die Datei-Verwaltung; vorab laufen die
-    /// Standard-Reparaturen, damit Laden und Speichern denselben Inhalt erzeugen.
+    /// Standard-Reparaturen — bewusst nicht ereignisgeschützt, damit Lücken
+    /// als Journal-Einträge erfasst werden und Laden und Speichern denselben
+    /// Inhalt erzeugen.
     /// </summary>
     public OperationResult Save() {
         if (IsDisposed) { return OperationResult.Failed("Objekt bereits verworfen."); }
@@ -310,13 +316,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         EnsureCreateStamps();
 
-        SuppressEvents();
-
-        try {
             RunRepairs();
-        } finally {
-            ResumeEvents();
-        }
 
         return s.Save();
     }
@@ -344,16 +344,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         LiveInstances[Filename] = this;
 
         var newSaveable = CreateSaveable();
-
-        EnsureCreateStamps();
-
-        SuppressEvents();
-
-        try {
-            RunRepairs();
-        } finally {
-            ResumeEvents();
-        }
 
         newSaveable.WriteHeadFile();
         newSaveable.SaveRequired = true;
@@ -635,8 +625,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
             if (s is null) { return; }
 
-            EnsureCreateStamps();
-
             s.MarkChanged();
             _ = Save();
             s.WaitDiskOperationFinished();
@@ -704,8 +692,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     private void ConvertLegacyToNewFormat() {
         _ = FileCopy(Filename, Filename + ".bak", true);
 
-        EnsureCreateStamps();
-
         var s = CreateSaveable();
 
         s.WriteHeadFile();
@@ -716,8 +702,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         s.WaitDiskOperationFinished();
 
-        // Der geschriebene Stand ist die Basis; die Verwaltung nimmt ihn als
-        // regulären Kopf auf (MainLoadDone und Fragment-Betrieb).
+        // Fehlgeschlagene Erstanlagen übernehmen den Kopf-Stand regulär; im
+        // Regelfall ist der Aufruf ein No-Op (Erstanlage setzt MainLoadDone).
         _ = LoadSaveable(string.Empty);
     }
 
@@ -900,6 +886,9 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         Saveable?.Dispose();
         Saveable = null;
+
+        // Fragment-Bubbling der Seiten abmelden, bevor die Seiten verworfen werden.
+        this.Unregister(_pages);
 
         Editing = null;
         FragmentChanged = null;

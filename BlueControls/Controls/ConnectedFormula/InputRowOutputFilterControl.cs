@@ -11,6 +11,12 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
 
     #region Fields
 
+    /// <summary>
+    /// Obergrenze für die automatische Dubletten-Reparatur, wie bei RowCollection.UniqueRow.
+    /// </summary>
+    private const int MaxRepairRows = 10;
+
+    private readonly bool _doppelteReparieren;
     private readonly string _filterwert;
     private readonly ColumnItem? _outputcolumn;
     private readonly FilterTypeRowInputItem _type;
@@ -19,10 +25,11 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
 
     #region Constructors
 
-    public InputRowOutputFilterControl(string filterwert, ColumnItem? outputcolumn, FilterTypeRowInputItem type) : base(false, false, false) {
+    public InputRowOutputFilterControl(string filterwert, ColumnItem? outputcolumn, FilterTypeRowInputItem type, bool doppelteReparieren) : base(false, false, false) {
         _filterwert = filterwert;
         _outputcolumn = outputcolumn;
         _type = type;
+        _doppelteReparieren = doppelteReparieren;
     }
 
     #endregion
@@ -153,6 +160,27 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
                 break;
         }
 
+        FilterOutput.ChangeTo(f);
+
+        if (!_doppelteReparieren) { return; }
+
+        if (_type is not (FilterTypeRowInputItem.Ist_schreibungsneutral or FilterTypeRowInputItem.Ist_genau)) { return; }
+
+        if (_outputcolumn?.Table is not { IsDisposed: false } tb) { return; }
+        if (FilterOutput.Table != tb || !FilterOutput.IsOk()) { return; }
+
+        var rows = FilterOutput.Rows;
+        if (rows.Count is < 2 or > MaxRepairRows) { return; }
+
+        var error = tb.Row.Combine(rows).FailedReason;
+        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true).FailedReason; }
+        if (!string.IsNullOrEmpty(error)) { return; }
+
+        if (FilterOutput.Rows.Count >= rows.Count) { return; }
+
+        // Zeilen haben sich geändert: Filterinhalt neu melden, damit die
+        // Kind-Controls ihre Eingangs-Zeile neu auflösen.
+        Invalidate_FilterOutput();
         FilterOutput.ChangeTo(f);
     }
 

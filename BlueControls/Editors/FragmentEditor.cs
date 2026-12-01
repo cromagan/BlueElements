@@ -216,7 +216,8 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
             string.Empty,
             null,
             0,
-            0);
+            0,
+            0.0);
     }
 
     private void FillRows() {

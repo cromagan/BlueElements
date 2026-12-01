@@ -184,9 +184,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private readonly ConcurrentDictionary<string, string> _processedFile = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Reentrancy-Sperre für den Chunk-Refresh: 0 = frei, 1 = läuft.
+    /// Reentrancy-Sperre für Refresh: 0 = frei, 1 = läuft.
     /// </summary>
-    private int _isRefreshingChunks;
+    private int _isRefreshing;
 
     /// <summary>
     /// Serialisiert Save, Reorganize und Komplettierung je Instanz: Nur einer

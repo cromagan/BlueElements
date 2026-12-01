@@ -3,6 +3,7 @@
 using BlueBasics.Enums;
 using BlueScript.ClassesStatic;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace BlueScript.Classes;
 
@@ -227,6 +228,28 @@ public class Script {
     /// OperationResult.FailedReason der Grund angegeben.
     /// </summary>
     public static OperationResult NormalizedText(string script) => script.RemoveEscape().NormalizedText(false, true, false, true, '¶');
+
+    /// <summary>
+    /// Liefert True, wenn der Skript-Text einen Befehl benutzt, der den Benutzer stört
+    /// (Skript-Stufen ManipulatesUser und GUI). Der Text wird vor der Prüfung
+    /// normalisiert; ein Treffer im Text-Literal kann fälschlich zählen.
+    /// </summary>
+    public static bool HasGuiCommands(string scriptText) {
+        var nr = NormalizedText(scriptText);
+        if (nr.IsFailed) { return false; }
+
+        var normalized = nr.Value as string ?? string.Empty;
+        if (normalized.Length == 0) { return false; }
+
+        foreach (var thisC in ScriptCommand.AllMethods.Instances) {
+            // Special (break/return) stört nicht und zählt nicht mit.
+            if (thisC.ScriptCommandLevel is not (ScriptCommandType.ManipulatesUser or ScriptCommandType.GUI)) { continue; }
+
+            if (normalized.IndexOfWord(thisC.Command + thisC.StartSequence, 0, RegexOptions.IgnoreCase) >= 0) { return true; }
+        }
+
+        return false;
+    }
 
     public static ScriptEndedFeedback Parse(VariableCollection varCol, ScriptProperties scp, string normalizedScriptText, int lineadd, string subname, AbortReason? abort) {
         var ifFound = scp.AllowedMethods.Any(thisC => string.Equals(thisC.Command, "if", StringComparison.Ordinal));

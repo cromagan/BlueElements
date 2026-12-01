@@ -27,7 +27,7 @@ public class DrawTextScriptCommand : ScriptCommand {
         var color = ColorParse(attvar.ValueStringGet(4));
         var fontSize = attvar.ValueNumGet(5);
 
-        if (fontSize < 1 || fontSize > 1000) {
+        if (fontSize is < 1 or > 1000) {
             return new DoItFeedback("Schriftgröße muss zwischen 1 und 1000 liegen.", true);
         }
 

@@ -429,7 +429,8 @@ public class TableControlStrategy : ControlStrategy {
             string.Empty,
             null,
             0,
-            0);
+            0,
+            0.0);
 
         // Macht aus der angeklickten Zeile den Anfang eines neuen Kapitels:
         // die Kapitel-Spalte erhält einen eindeutigen Namen (Zeitstempel), damit
@@ -450,7 +451,8 @@ public class TableControlStrategy : ControlStrategy {
             string.Empty,
             null,
             0,
-            0);
+            0,
+            0.0);
         // Anlegen nur, wenn das Skript noch fehlt — schon vorhandene bleiben
         // unangetastet. Das formatgerechte Zurückschreiben (Legacy Ganzsatz,
         // binär granular je Skript) macht der EventScript-Setter.

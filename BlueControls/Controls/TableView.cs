@@ -3196,6 +3196,17 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         CalculateAllViewItems_CalculateYPosition(sortedItems, arrangement);
 
+        // Über FilterCombined.Rows kann mitten im Aufbau ein Chunk nachgeladen
+        // werden. Das Loaded-Event tauscht daraufhin CurrentArrangement aus und
+        // stößt verschachtelt einen Neuaufbau an. Dieser Durchlauf arbeitet mit
+        // dem alten Arrangement (inkl. alter gecachter Spaltenbreiten) weiter
+        // und würde das korrekte Ergebnis überbügeln — deshalb verwerfen und
+        // über das Flag neu aufbauen.
+        if (!ReferenceEquals(arrangement, CurrentArrangement)) {
+            _mustDoAllViewItems = true;
+            return;
+        }
+
         _rowsVisibleUnique = allrows;
         _sortedViewItems = sortedItems;
         _cachedRowViewItems = [.. sortedItems.OfType<RowTableElement>()];

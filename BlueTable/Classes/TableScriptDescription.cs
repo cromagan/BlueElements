@@ -34,13 +34,14 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
     #region Constructors
 
-    public TableScriptDescription(Table? table, string keyName, string script, string image, string quickInfo, string adminInfo, ReadOnlyCollection<string> userGroups, ScriptEventTypes eventTypes, bool needRow, bool readOnly, string failedReason, IEnumerable<ScriptVariable>? savedVariables, int stoppedtimecount, long averageruntime) : base(adminInfo, image, keyName, quickInfo, script, userGroups, failedReason, savedVariables) {
+    public TableScriptDescription(Table? table, string keyName, string script, string image, string quickInfo, string adminInfo, ReadOnlyCollection<string> userGroups, ScriptEventTypes eventTypes, bool needRow, bool readOnly, string failedReason, IEnumerable<ScriptVariable>? savedVariables, int stoppedtimecount, long averageruntime, double averageinvalidatedrows) : base(adminInfo, image, keyName, quickInfo, script, userGroups, failedReason, savedVariables) {
         Table = table;
         EventTypes = eventTypes;
         NeedRow = needRow;
         ValuesReadOnly = readOnly;
         StoppedTimeCount = stoppedtimecount;
         AverageRunTime = averageruntime;
+        AverageInvalidatedRows = averageinvalidatedrows;
         _mayAffectUser = null;
         this.Register(SavedVariables);
     }
@@ -76,6 +77,23 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     }
 
     /// <summary>
+    /// Die durchschnittliche Anzahl an Zeilen, die das Skript je Lauf neu erstellt bzw. invalidiert hat.
+    /// Die Zahl der Messungen steckt in StoppedTimeCount.
+    /// </summary>
+    public double AverageInvalidatedRows {
+        get;
+        set {
+            // Beim Setzen auf zwei Nachkommastellen runden — so wird auch beim Parsen alter,
+            // ungerundeter Daten normalisiert. Abweichungen unter 0,01 lösen kein Update aus.
+            value = Math.Round(value, 2);
+            if (Math.Abs(field - value) < 0.01) { return; }
+            field = value;
+            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageInvalidatedRows, value));
+        }
+    }
+
+    /// <summary>
     /// Bei welchen Änderungen das Skript automatisch ausgeführt wird.
     /// </summary>
     public ScriptEventTypes EventTypes {
@@ -101,14 +119,8 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
             if (StoppedTimeCount < 20) { a = true; }
             if (AverageRunTime > 5000) { a = true; }
+            if (!a && UsesGuiCommands) { a = true; }
 
-            if (!a) {
-                foreach (var thisc in ScriptCommand.AllMethods.Instances) {
-                    if (thisc.ScriptCommandLevel >= ScriptCommandType.ManipulatesUser) {
-                        if (Script?.IndexOfWord(thisc.Command, 0, System.Text.RegularExpressions.RegexOptions.IgnoreCase) >= 0) { a = true; break; }
-                    }
-                }
-            }
             _mayAffectUser = a;
 
             return a;
@@ -218,8 +230,9 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
     /// <summary>
     /// Vergleicht diese Skript-Beschreibung mit einer anderen auf inhaltliche Gleichheit.
-    /// Reine Laufzeit-Statistiken (AverageRunTime, StoppedTimeCount) werden bewusst
-    /// ignoriert, da sie das Prüf- bzw. Ausführungsergebnis einer Zeile nicht beeinflussen.
+    /// Reine Laufzeit- und Zeilen-Statistiken (AverageRunTime, StoppedTimeCount,
+    /// AverageInvalidatedRows) werden bewusst ignoriert, da sie das Prüf- bzw.
+    /// Ausführungsergebnis einer Zeile nicht beeinflussen.
     /// </summary>
     public bool ContentEquals(TableScriptDescription? other) {
         if (ReferenceEquals(this, other)) { return true; }
@@ -330,6 +343,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             result.ParseableAdd("Events", EventTypes);
             result.ParseableAdd("StoppedTimeCount", StoppedTimeCount);
             result.ParseableAdd("AverageRunTime", AverageRunTime);
+            result.ParseableAdd("AverageInvalidatedRows", AverageInvalidatedRows);
             return result;
         } catch {
             Develop.AbortAppIfStackOverflow();
@@ -375,6 +389,10 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
             case "averageruntime":
                 AverageRunTime = LongParse(value.FromNonCritical());
+                return true;
+
+            case "averageinvalidatedrows":
+                AverageInvalidatedRows = DoubleParse(value.FromNonCritical());
                 return true;
         }
 
@@ -429,6 +447,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         ValuesReadOnly = sourceScript.ValuesReadOnly;
         StoppedTimeCount = sourceScript.StoppedTimeCount;
         AverageRunTime = sourceScript.AverageRunTime;
+        AverageInvalidatedRows = sourceScript.AverageInvalidatedRows;
         _mayAffectUser = null;
         return string.Empty;
     }
@@ -474,6 +493,8 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.Events, (int)EventTypes);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.StoppedTimeCount, StoppedTimeCount);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AverageRunTime, AverageRunTime);
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AverageInvalidatedRows, AverageInvalidatedRows);
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.UsesGuiCommands, UsesGuiCommands);
 
         return allok;
     }
@@ -533,6 +554,14 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
             case ScriptFragmentType.AverageRunTime:
                 AverageRunTime = record.LongContent;
+                break;
+
+            case ScriptFragmentType.AverageInvalidatedRows:
+                AverageInvalidatedRows = record.DoubleContent;
+                break;
+
+            case ScriptFragmentType.UsesGuiCommands:
+                UsesGuiCommands = record.BoolContent;
                 break;
 
             default:

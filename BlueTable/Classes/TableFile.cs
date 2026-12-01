@@ -995,7 +995,9 @@ public class TableFile : Table {
 
         if (FileExists(targetPath)) { return OperationResult.Failed($"Die Datei existiert bereits: {targetPath}"); }
 
-        var target = (TableFileNew?)Activator.CreateInstance(targetType, targetPath, source);
+        // .btb läuft über Table.Create (SaveableFile-Erstanlage); alle übrigen
+        // Formate sind TableFile-Ableitungen mit eigenem Save.
+        var target = (TableFile?)Activator.CreateInstance(targetType, targetPath, source);
 
         if (target is null) { return OperationResult.Failed($"Tabellentyp für '.{targetSuffix}' konnte nicht erstellt werden."); }
 

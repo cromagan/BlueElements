@@ -68,7 +68,8 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
     #region Properties
 
-    public Type? EditorFor => typeof(TableFile);
+    // Basisklasse: passt per IsAssignableFrom für alle Formate (TableFile, TableChunk, TableFileNew)
+    public Type? EditorFor => typeof(Table);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public object? InputItem {
@@ -391,7 +392,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (tb is { IsDisposed: false }) {
             if (btnLetzteDateien.Parent?.Parent?.Visible == true) {
                 var filename = string.Empty;
-                if (tb is TableFileNew tbf) { filename = tbf.Filename; } else if (tb is TableFileNew tfn) { filename = tfn.Filename; }
+                if (tb is TableFileNew tbf) { filename = tbf.Filename; }
                 if (filename is { Length: > 0 }) {
                     btnLetzteDateien.AddFileName(filename, tb.KeyName);
                     LoadTab.FileName = filename;

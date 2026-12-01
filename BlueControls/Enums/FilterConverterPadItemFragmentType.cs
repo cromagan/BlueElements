@@ -10,5 +10,6 @@ internal enum FilterConverterPadItemFragmentType : byte {
     Value = 15,
     Column = 16,
     Filter = 17,
-    ErrorText = 18
+    ErrorText = 18,
+    RepairUniqueRows = 19
 }

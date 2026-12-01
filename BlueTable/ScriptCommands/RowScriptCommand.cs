@@ -80,8 +80,10 @@ public class RowScriptCommand : TableGenericScriptCommand {
         Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\RowScriptCommand-Befehl: {fic.ReadableText()}");
 
         RowItem? newrow = null;
+        var zeilenVorher = 0;
 
         if (scp.ProduktivPhase) {
+            zeilenVorher = fic.Rows.Count;
             var t = Stopwatch.StartNew();
             string message;
             do {
@@ -102,6 +104,11 @@ public class RowScriptCommand : TableGenericScriptCommand {
         }
 
         if (newrow is { IsDisposed: false } r) {
+            // Neu erstellte (zeilenVorher == 0) oder zusammengeführte Zeilen (zeilenVorher > 1)
+            // sind mit dem Abruf bereits invalidiert; eine gefundene, schon vorher
+            // invalidierte Zeile (zeilenVorher == 1) zählt nicht.
+            if (scp.ProduktivPhase && zeilenVorher != 1) { scp.ZeileInvalidiert(); }
+
             var currentState = r.CellGetString(srs);
             var v = r.CellGetDateTime(srs);
             if (string.IsNullOrEmpty(currentState)) {
@@ -111,6 +118,7 @@ public class RowScriptCommand : TableGenericScriptCommand {
                 var f = Table.IsCellEditable(srs, r, fic.ChunkVal, false);
                 if (!string.IsNullOrEmpty(f)) { return new DoItFeedback($"Tabellensperre: {f}", false); }
                 r.InvalidateRowState(null, coment, DateTime.UtcNow, UserName, ChangeFlags.LogUndo);
+                scp.ZeileInvalidiert();
             } else {
                 Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\Kein Zeilenupdate ({r.ReadableText()}, {r.Table?.Caption ?? "?"}), da Zeile aktuell ist.");
             }

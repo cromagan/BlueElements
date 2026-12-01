@@ -251,7 +251,7 @@ public static class Converter {
             foreach (var c in integerPart) {
                 if (char.IsDigit(c))
                     cleanNumber.Append(c);
-                else if (c == '.' || c == ',') { continue; } else { return null; }
+                else if (c is '.' or ',') { continue; } else { return null; }
             }
 
             // Dezimalpunkt für InvariantCulture setzen

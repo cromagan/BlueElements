@@ -229,7 +229,8 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
             failedReason,
             LastVariables,
             scc,
-            _item.AverageRunTime
+            _item.AverageRunTime,
+            _item.AverageInvalidatedRows
         );
     }
 

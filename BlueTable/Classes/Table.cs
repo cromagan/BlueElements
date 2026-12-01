@@ -924,7 +924,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// True, wenn die Tabelle Chunk-Werte unterstützt: das klassische TableChunk-Format
     /// oder das neue Fragment-Format (TableFileNew).
     /// </summary>
-    public static bool IsTableChunk(Table? table) => table is TableChunk || table is TableFileNew;
+    public static bool IsTableChunk(Table? table) => table is TableChunk or TableFileNew;
 
     public static bool IsValidTableName(string tablename) {
         if (string.IsNullOrEmpty(tablename)) { return false; }
@@ -1130,7 +1130,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
     }
 
-    public static bool UpdateScript(TableScriptDescription script, string? keyname = null, string? scriptContent = null, string? image = null, string? quickInfo = null, string? adminInfo = null, ScriptEventTypes? eventTypes = null, bool? needRow = null, ReadOnlyCollection<string>? userGroups = null, string? failedReason = null, List<ScriptVariable>? savedVariables = null, bool isDisposed = false, bool? readOnly = null, int? stoppedtimecount = null, long? averageruntime = null) {
+    public static bool UpdateScript(TableScriptDescription script, string? keyname = null, string? scriptContent = null, string? image = null, string? quickInfo = null, string? adminInfo = null, ScriptEventTypes? eventTypes = null, bool? needRow = null, ReadOnlyCollection<string>? userGroups = null, string? failedReason = null, List<ScriptVariable>? savedVariables = null, bool isDisposed = false, bool? readOnly = null, int? stoppedtimecount = null, long? averageruntime = null, double? averageinvalidatedrows = null) {
         if (script?.Table is not { IsDisposed: false } tb) { return false; }
 
         if (string.IsNullOrEmpty(failedReason)) {
@@ -1164,7 +1164,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                                 failedReason is not null && failedReason != existingScript.FailedReason ||
                                 savedVariables is not null && existingScript.SavedVariables.SortByKeyName().IsDifferentTo(savedVariables.SortByKeyName()) ||
                                 stoppedtimecount is not null && stoppedtimecount != existingScript.StoppedTimeCount ||
-                                averageruntime is not null && averageruntime != existingScript.AverageRunTime;
+                                averageruntime is not null && averageruntime != existingScript.AverageRunTime ||
+                                averageinvalidatedrows is not null && Math.Abs(averageinvalidatedrows.Value - existingScript.AverageInvalidatedRows) > 0.05;
 
                 if (!hasChanges) {
                     // Nichts geändert: nicht schreiben, damit kein Journal-Eintrag entsteht
@@ -1187,7 +1188,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                     failedReason ?? existingScript.FailedReason,
                     savedVariables ?? existingScript.SavedVariables.ToList(),
                     stoppedtimecount ?? existingScript.StoppedTimeCount,
-                    averageruntime ?? existingScript.AverageRunTime
+                    averageruntime ?? existingScript.AverageRunTime,
+                    averageinvalidatedrows ?? existingScript.AverageInvalidatedRows
                 );
                 break;
             }
@@ -1752,7 +1754,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             #region Fehlerprüfungen
 
-            UpdateScript(script, scf, scp.DebugOutput, timew, row, extended, produktivphase, ignoreError);
+            UpdateScript(script, scf, scp.DebugOutput, timew, row, extended, produktivphase, ignoreError, scp.InvalidierteZeilen);
 
             if (scf.Failed) { return scf; }
 
@@ -2586,12 +2588,14 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     public virtual void TouchChunk(string chunkValue) { }
 
-    public void UpdateScript(TableScriptDescription script, ScriptEndedFeedback scf, List<string> debugOutput, Stopwatch tim, RowItem? row, bool extended, bool produktivphase, bool ignoreError) {
+    public void UpdateScript(TableScriptDescription script, ScriptEndedFeedback scf, List<string> debugOutput, Stopwatch tim, RowItem? row, bool extended, bool produktivphase, bool ignoreError, int invalidierteZeilen) {
         var failed = script.FailedReason;
         List<ScriptVariable>? savedVariables = [.. script.SavedVariables];
         var runTimeCount = script.StoppedTimeCount;
         // Bereits auf 500 ms gerundet (siehe AverageRunTime-Setter in TableScriptDescription).
         var avgRunTime = script.AverageRunTime;
+        // Bereits auf eine Nachkommastelle gerundet (siehe AverageInvalidatedRows-Setter in TableScriptDescription).
+        var avgRows = script.AverageInvalidatedRows;
 
         if (!string.IsNullOrEmpty(scf.FailedReason)) {
             // Skript fehlgeschlagen: Es darf keine neue Laufzeit geschrieben werden,
@@ -2616,7 +2620,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
                     // runTimeCount wird weitergezählt (für MayAffectUser/Anzeige), aber persistiert
                     // wird nur, wenn sich der gerundete Durchschnitt tatsächlich geändert hat.
+                    // Der Zeilen-Durchschnitt führt denselben Lauf-Zähler weiter und wird
+                    // deshalb nur gemeinsam mit der Laufzeit fortgeschrieben.
                     if (newt != avgRunTime || runTimeCount < 25) {
+                        var newRows = Math.Round(((avgRows * runTimeCount) + invalidierteZeilen) / (runTimeCount + 1), 2);
+                        avgRows = newRows;
                         runTimeCount++;
                         avgRunTime = newt;
                     }
@@ -2650,7 +2658,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 failedReason: failed,
                 savedVariables: savedVariables,
                 stoppedtimecount: runTimeCount,
-                averageruntime: avgRunTime);
+                averageruntime: avgRunTime,
+                averageinvalidatedrows: avgRows);
         }
     }
 

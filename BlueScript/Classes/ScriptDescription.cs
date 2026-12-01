@@ -62,6 +62,17 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         ScriptName = 13,
 
         /// <summary>
+        /// Durchschnittlich erstellte bzw. invalidierte Zeilen je Skript-Lauf; Content = double.
+        /// Die Zahl der Messungen steckt in StoppedTimeCount.
+        /// </summary>
+        AverageInvalidatedRows = 14,
+
+        /// <summary>
+        /// True, wenn der Skript-Text einen Befehl benutzt, der den Benutzer aktiv stört.
+        /// </summary>
+        UsesGuiCommands = 15,
+
+        /// <summary>
         /// Segmenteintritt in die gespeicherten Variablen; Content = leerer Key,
         /// der Variablen-Block folgt eine Ebene tiefer.
         /// </summary>
@@ -152,6 +163,20 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         }
     }
 
+    /// <summary>
+    /// True, wenn der Skript-Text einen Befehl benutzt, der den Benutzer aktiv stört
+    /// (Skript-Stufen ManipulatesUser und GUI). Wird bei jeder Skript-Text-Änderung neu ermittelt.
+    /// </summary>
+    public bool UsesGuiCommands {
+        get;
+        protected set {
+            if (field == value) { return; }
+            field = value;
+            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UsesGuiCommands, value));
+        }
+    }
+
     public string CompareKey => KeyName;
 
     /// <summary>
@@ -227,6 +252,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             field = value;
             OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Script, value));
+            UsesGuiCommands = BlueScript.Classes.Script.HasGuiCommands(value);
         }
     }
 
@@ -287,6 +313,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
             result.ParseableAdd("Name", KeyName.Trim());
             result.ParseableAdd("Script", Script.Replace("\r\n", "\r").TrimEnd(' '));
+            result.ParseableAdd("UsesGuiCommands", UsesGuiCommands);
             result.ParseableAdd("QuickInfo", QuickInfo.Replace("\r\n", "\r").TrimEnd(' '));
             result.ParseableAdd("AdminInfo", AdminInfo.Replace("\r\n", "\r").TrimEnd(' '));
             result.ParseableAdd("Image", Image);
@@ -312,6 +339,10 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             case "script":
 
                 Script = value.FromNonCritical();
+                return true;
+
+            case "usesguicommands":
+                UsesGuiCommands = value.FromPlusMinus();
                 return true;
 
             case "manualexecutable":

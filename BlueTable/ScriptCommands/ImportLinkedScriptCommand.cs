@@ -53,7 +53,7 @@ public class ImportLinkedScriptCommand : TableGenericScriptCommand {
             linkedTable.TouchChunk(fc.ChunkVal);
 
             var rows = fc.Rows;
-            if (rows.Count > 1 && rows.Count < 6) {
+            if (rows.Count is > 1 and < 6) {
                 // Mehrere Treffer sind Zeilen-Duplikate. Wie im Zeilenbereinigungs-Dialog
                 // (RowCleanUp) leere Zellen füllen und die Gruppe auf eine Zeile
                 // reduzieren — ohne Rückfragen. Danach das Ergebnis neu prüfen.

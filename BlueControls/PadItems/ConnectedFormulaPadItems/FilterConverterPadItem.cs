@@ -98,6 +98,21 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         }
     } = string.Empty;
 
+    /// <summary>
+    /// Findet der erzeugte Ausgangsfilter bis zu 10 gleiche Zeilen, werden diese Dubletten
+    /// automatisch zusammengeführt: Leere Zellen werden gefüllt, die älteste Zeile bleibt übrig.
+    /// </summary>
+    [DefaultValue(false)]
+    public bool Doppelte_Reparieren {
+        get;
+        set {
+            if (IsDisposed) { return; }
+            if (field == value) { return; }
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.RepairUniqueRows, field));
+        }
+    }
+
     public override bool InputMustBeOneRow => false;
     public override bool MustBeInDrawingArea => false;
     public override bool TableInputMustMatchOutputTable => false;
@@ -119,7 +134,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
 
     public Control CreateControl(ConnectedFormulaView parent, string mode) {
         var o = TableOutput?.Column[Filter_Spalte];
-        var con = new InputRowOutputFilterControl(Filter_Wert, o, Filter) {
+        var con = new InputRowOutputFilterControl(Filter_Wert, o, Filter, Doppelte_Reparieren) {
             ErrorText = Fehler_Text
         };
         con.DoDefaultSettings(parent, this, mode);
@@ -171,6 +186,8 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             result.Add(new FlexiControlForProperty<string>(() => Fehler_Text));
         }
 
+        result.Add(new FlexiControlForProperty<bool>(() => Doppelte_Reparieren));
+
         return result;
     }
 
@@ -183,6 +200,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         result.ParseableAdd("OutputColumn", Filter_Spalte);
         result.ParseableAdd("Filter", Filter);
         result.ParseableAdd("errortext", Fehler_Text);
+        result.ParseableAdd("DoppelteReparieren", Doppelte_Reparieren);
 
         //if (TableInput is not Table dbin || dbin.IsDisposed) {
         //    _standard_bei_keiner_Eingabe = FlexiFilterDefaultOutput.Alles_Anzeigen;
@@ -217,6 +235,10 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
 
             case "filter":
                 Filter = (FilterTypeRowInputItem)IntParse(value);
+                return true;
+
+            case "doppeltereparieren":
+                Doppelte_Reparieren = value.FromPlusMinus();
                 return true;
 
             case "defaultemptyfilter":
@@ -256,6 +278,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.Column, Filter_Spalte);
         allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.Filter, (int)Filter);
         allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.ErrorText, Fehler_Text);
+        allok &= FragmentRecord.Append(stream, depth, FilterConverterPadItemFragmentType.RepairUniqueRows, Doppelte_Reparieren);
         return allok;
     }
 
@@ -280,6 +303,10 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
                 Fehler_Text = record.StringContent;
                 return true;
 
+            case FilterConverterPadItemFragmentType.RepairUniqueRows:
+                Doppelte_Reparieren = record.BoolContent;
+                return true;
+
             default:
                 return base.DeserializeThis(stream, record);
         }
@@ -298,6 +325,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
         Filter_Spalte = src.Filter_Spalte;
         Filter = src.Filter;
         Fehler_Text = src.Fehler_Text;
+        Doppelte_Reparieren = src.Doppelte_Reparieren;
         return string.Empty;
     }
 
