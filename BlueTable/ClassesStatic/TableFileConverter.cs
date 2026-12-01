@@ -335,6 +335,7 @@ public static class TableFileConverter {
 
         if (error is not null) {
             log?.Invoke("    Chunk fehlgeschlagen: " + chunkId + "\\" + newest.FileNameWithSuffix() + " — " + error);
+            IO.DeleteFile(newest,false);
             return false;
         }
 
