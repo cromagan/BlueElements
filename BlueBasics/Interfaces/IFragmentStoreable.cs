@@ -162,6 +162,23 @@ public interface IFragmentStoreable {
     void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) => OnFragmentChanged(e);
 
     #endregion
+
+    #region Fragment-Pfad-Namen
+
+    /// <summary>
+    /// Verständlicher Name des letzten Satzes eines Pfades im Zahlraum der Klasse.
+    /// Klassen mit eigenem Empfänger-Zahlraum kennen ihre Namen über ihr klasseneigenes
+    /// Enum; die allgemeine Fragment-Auswertung ruft sie über den Typparameter auf —
+    /// jede Domäne bringt ihre Namen selbst mit. Unbekannte Empfänger liefern Tags bzw. Zahlen.
+    /// </summary>
+    static virtual string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
+        if (path.Length == 0) { return string.Empty; }
+
+        var record = path[^1];
+        return record.IsTag ? record.TagType.ToString() : record.ValueId.ToString1();
+    }
+
+    #endregion
 }
 
 /// <summary>

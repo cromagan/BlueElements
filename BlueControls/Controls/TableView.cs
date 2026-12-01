@@ -610,11 +610,20 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             return;
         }
 
-        var cellKey = CellCollection.KeyOfCell(column, row);
-        if (column.Table is not TableFile { IsDisposed: false } tbl) { return; }
-        var sortedUndoItems = tbl.Undo.Where(item => item.CellKey == cellKey).OrderByDescending(item => item.DateTimeUtc).ToList();
+        // Nur das Fragment-Format (TableFileNew) führt eine auswertbare Änderungs-Historie.
+        if (column.Table is not TableFileNew { IsDisposed: false } tbl) { return; }
 
-        if (sortedUndoItems.Count == 0) {
+        // Zell-Kette des Pfades: Zeilen → Zeile [RowKey] → Spalte [ColumnKey]; das
+        // Blatt liefert Wert und Meta. Neueste Einträge zuerst.
+        List<(string Typ, string Key)> kette = [
+            ("Rows", string.Empty),
+            ("ItemPath", row.KeyName),
+            ("ColumnKey", column.KeyName)
+        ];
+        var changes = FragmentChanges.Of<Table>(tbl.Saveable.Undos, kette);
+        changes.Reverse();
+
+        if (changes.Count == 0) {
             Forms.MessageBox.Show("Keine vorherigen Inhalte<br>(mehr) vorhanden.", ImageCode.Information, "OK");
             return;
         }
@@ -638,24 +647,14 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         tb.Column.DisableAllEditing();
 
-        RowItem? firstRow = null;
         var co = 0;
-        foreach (var undoItem in sortedUndoItems) {
+        foreach (var eintrag in changes) {
             co++;
             var r = tb.Row.GenerateAndAdd("UndoRow_" + co, string.Empty);
-            if (r is null) { continue; }
-            firstRow ??= r;
-            if (colDate is { IsDisposed: false }) { r.CellSet(colDate, undoItem.DateTimeUtc, string.Empty); }
-            if (undoItem.User is not null && colAnderer is { IsDisposed: false }) { r.CellSet(colAnderer, undoItem.User, string.Empty); }
-            if (undoItem.ChangedTo is not null && colText is { IsDisposed: false }) { r.CellSet(colText, undoItem.ChangedTo, string.Empty); }
-        }
-
-        var lastUndo = sortedUndoItems[^1];
-        var lastRow = tb.Row.GenerateAndAdd("UndoRow_before", string.Empty);
-        if (lastRow is not null) {
-            if (colDate is { IsDisposed: false }) { lastRow.CellSet(colDate, "01.01.1900", string.Empty); }
-            if (colText is { IsDisposed: false }) { lastRow.CellSet(colText, lastUndo.PreviousValue, string.Empty); }
-            if (colAnderer is { IsDisposed: false }) { lastRow.CellSet(colAnderer, "?", string.Empty); }
+            if (r is not { IsDisposed: false }) { continue; }
+            if (colDate is { IsDisposed: false }) { r.CellSet(colDate, eintrag.ZeitUtc, string.Empty); }
+            if (colAnderer is { IsDisposed: false }) { r.CellSet(colAnderer, eintrag.Benutzer, string.Empty); }
+            if (colText is { IsDisposed: false }) { r.CellSet(colText, eintrag.Wert, string.Empty); }
         }
 
         tb.RepairAfterParse();

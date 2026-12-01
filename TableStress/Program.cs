@@ -189,32 +189,26 @@ internal static class Program {
 
             RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
 
-            var opr = tbl is TableFileNew tfn ? tfn.Save() : (tbl as TableFile)?.Save() ?? OperationResult.Success;
+            // Nur das neue Fragment-Format wird gespeichert; Legacy-Formate sind nur noch lesbar.
+            var opr = tbl is TableFileNew tfn ? tfn.Save() : OperationResult.Success;
 
             // Hintergrund-Speicher-Task abschließen und dessen Ergebnis ableiten:
             // Bleibt SaveRequired aktiv, konnten (Teil-)Daten nicht gesichert werden.
-            switch (tbl) {
-                case TableFileNew tfnw:
-                    tfnw.Saveable.WaitDiskOperationFinished();
+            if (tbl is TableFileNew tfnw) {
+                tfnw.Saveable.WaitDiskOperationFinished();
 
-                    if (opr.IsSuccessful && tfnw.Saveable.SaveRequired) {
-                        // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
-                        // halten das Chunk-Speichern bewusst offen — die Änderungen
-                        // liegen sicher im Kopf-Journal und werden später nachgezogen.
-                        var sperren = StressRunner.ForeignLockedChunkIds(tfnw.Filename, Generic.UserName);
+                if (opr.IsSuccessful && tfnw.Saveable.SaveRequired) {
+                    // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
+                    // halten das Chunk-Speichern bewusst offen — die Änderungen
+                    // liegen sicher im Kopf-Journal und werden später nachgezogen.
+                    var sperren = StressRunner.ForeignLockedChunkIds(tfnw.Filename, Generic.UserName);
 
-                        if (sperren.Count > 0) {
-                            Console.Out.WriteLine($"SaveRequired bleibt aktiv (fremde Edit-Sperre: {string.Join(",", sperren)}) — ok, Daten im Kopf-Journal");
-                        } else {
-                            opr = OperationResult.Failed("Speichern unvollständig: Es bleiben Änderungen ausständig");
-                        }
+                    if (sperren.Count > 0) {
+                        Console.Out.WriteLine($"SaveRequired bleibt aktiv (fremde Edit-Sperre: {string.Join(",", sperren)}) — ok, Daten im Kopf-Journal");
+                    } else {
+                        opr = OperationResult.Failed("Speichern unvollständig: Es bleiben Änderungen ausständig");
                     }
-
-                    break;
-                case TableFile tfw:
-                    tfw.WaitDiskOperationFinished();
-                    if (opr.IsSuccessful && tfw.SaveRequired) { opr = OperationResult.Failed("Speichern unvollständig: Es bleiben Änderungen ausständig"); }
-                    break;
+                }
             }
 
             if (opr.IsFailed) {

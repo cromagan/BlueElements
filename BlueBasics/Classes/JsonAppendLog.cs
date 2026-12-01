@@ -8,8 +8,8 @@ namespace BlueBasics.Classes;
 
 /// <summary>
 /// Generisches JSON-Append-Log für inkrementelle Speicherung von
-/// IJsonParseable-Objekten. Orientiert sich am Append-Log-Pattern
-/// von <c>TableFragments</c>: pro Session eine persönliche Log-Datei im
+/// IJsonParseable-Objekten nach dem Append-Log-Pattern:
+/// pro Session eine persönliche Log-Datei im
 /// Append-Modus, thread-safe über eine Semaphore.
 /// </summary>
 public sealed class JsonAppendLog : IDisposableExtended {

@@ -396,11 +396,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         if (GlobalTab.SelectedTab == tabUndo && !UndoDone) {
             UndoDone = true;
             if (Table is TableFileNew { IsDisposed: false, Saveable: var saveable }) {
-                List<FragmentRecord> undo;
-                lock (saveable.UndoLock) {
-                    undo = [.. saveable.Undos];
-                }
-                fragmentUndo.InputItem = undo;
+                fragmentUndo.InputItem = saveable.Undos;
             }
         }
     }

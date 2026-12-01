@@ -209,6 +209,13 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         }
     }
 
+    /// <summary>
+    /// Meldet, ob sich der Text seit dem letzten ausgelösten TextChanged geändert hat (RaiseChangeDelay läuft noch).
+    /// </summary>
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool IsChangePending => !IsDisposed && Text != _lastCheckedText;
+
     [DefaultValue("")]
     public string RegexCheck {
         get;

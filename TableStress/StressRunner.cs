@@ -450,30 +450,6 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var angekommen = !string.Equals(nachher, vorher, StringComparison.Ordinal);
 
         switch (tbl) {
-            case TableFile tf: {
-                var item = tf.Undo.Count > 0 ? tf.Undo[^1] : null;
-                var geloggt = item is not null
-                    && string.Equals(item.ColName, column.KeyName, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(item.RowKey, row.KeyName, StringComparison.OrdinalIgnoreCase)
-                    && item.Comment == kommentar
-                    && string.Equals(item.User, user, StringComparison.OrdinalIgnoreCase);
-
-                string historie;
-
-                if (geloggt) {
-                    historie = "ok";
-                } else if (item is null) {
-                    historie = "FEHLER: Historie leer";
-                } else {
-                    historie = "FEHLER: " + Logtext(item.ColName + "/" + item.RowKey);
-                }
-
-                prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(nachher)} {(angekommen ? "übernommen" : "FEHLER: Wert unverändert")} UndoHistorie={historie}");
-
-                if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); }
-                if (!geloggt) { prot.Write("FEHLER", $"SCHREIB letzter Undo-Eintrag passt nicht zur Änderung: Key={row.KeyName} Spalte={column.KeyName}"); }
-                break;
-            }
             case TableFileNew tfn: {
                 // Im Fragment-Format muss der Schreibzugriff den Persistenz-Bedarf setzen;
                 // die Zahl der Undo-Sätze dient als Beobachtungsgröße.
@@ -676,20 +652,6 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
                     prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
                 } else {
                     prot.Write("FEHLER", "NEU-LADEN Speichern unvollständig: SaveRequired bleibt aktiv (TableFileNew)");
-                }
-
-                break;
-            }
-            case TableFile tf when tf.SaveRequired: {
-                // Auch im klassischen Format halten fremde Edit-Sperren das
-                // Chunk-Speichern bewusst offen — die Änderungen bleiben im Speicher
-                // und der nächste Versuch holt sie nach.
-                List<string> sperren = ForeignLockedChunkIds(datei, user);
-
-                if (sperren.Count > 0) {
-                    prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
-                } else {
-                    prot.Write("FEHLER", "NEU-LADEN Speichern unvollständig: SaveRequired bleibt aktiv (TableFile)");
                 }
 
                 break;
@@ -1066,10 +1028,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// sonst erzeugt der Schreibzugriff nur ein Rollback mit Warnung.
     /// </summary>
     private void WartenAufSpeichern() {
-        switch (tbl) {
-            case TableFileNew tfn: tfn.Saveable.WaitDiskOperationFinished(); break;
-            case TableFile tf: tf.WaitDiskOperationFinished(); break;
-        }
+        if (tbl is TableFileNew tfn) { tfn.Saveable.WaitDiskOperationFinished(); }
     }
 
     /// <summary>
@@ -1077,7 +1036,6 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     private bool SaveRequiredAktiv() {
         if (tbl is TableFileNew tfn) { return tfn.Saveable.SaveRequired; }
-        if (tbl is TableFile tf) { return tf.SaveRequired; }
         return false;
     }
 
@@ -1172,12 +1130,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             return r;
         }
 
-        if (tbl is TableFile tf) {
-            var r = tf.Save();
-            tf.WaitDiskOperationFinished();
-            return r;
-        }
-
+        // Legacy-Formate sind nur noch lesbar — nichts zu speichern.
         return OperationResult.Success;
     }
 

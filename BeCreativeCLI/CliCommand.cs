@@ -179,12 +179,12 @@ public abstract class CliCommand : IHasKeyName {
     /// Prüft, ob die Tabelle per Kommandozeile bearbeitet werden kann.
     /// Fragment-Tabellen führen automatisch die jüngste, sauber mit EOF
     /// abgeschlossene Fragment-Datei des eigenen Benutzers fort (jünger als
-    /// 5 Minuten; neue Änderungen werden per Append angehängt): Altformat
-    /// (TableFragments, .mbdb) über die Tabelle selbst, neues Format
-    /// (TableFileNew, .btb) über deren SaveableFile. Gibt es keine, legt das
-    /// System beim ersten Schreiben eine neue Fragment-Datei an. Das Öffnen
-    /// hängt sofort einen ContinueEOF-Marker an, damit kein zweiter Prozess
-    /// dieselbe Datei zum Schreiben öffnen kann.
+    /// 5 Minuten; neue Änderungen werden per Append angehängt): Das neue
+    /// Format (TableFileNew, .btb) übernimmt dies über die SaveableFile.
+    /// Gibt es keine, legt das System beim ersten Schreiben eine neue
+    /// Fragment-Datei an. Das Öffnen hängt sofort einen ContinueEOF-Marker an,
+    /// damit kein zweiter Prozess dieselbe Datei zum Schreiben öffnen kann.
+    /// Legacy-Formate sind nur noch lesbar.
     /// Liefert null, wenn die Bearbeitung erlaubt ist, ansonsten die Fehlermeldung.
     /// </summary>
     protected static string? FragmentEditProblem(Table tbl) {
@@ -194,22 +194,19 @@ public abstract class CliCommand : IHasKeyName {
 
         if (fragmentFile is null) { return null; }
 
-        string f;
+        if (tbl is TableFileNew tfn) {
+            var f = tfn.Saveable.ContinueFragment(fragmentFile);
 
-        if (tbl is TableFragments tf) {
-            f = tf.ContinueFragment(fragmentFile);
-        } else if (tbl is TableFileNew tfn) {
-            f = tfn.Saveable.ContinueFragment(fragmentFile);
-        } else {
-            return null;
+            return f is { Length: > 0 } ? f : null;
         }
 
-        return f is { Length: > 0 } ? f : null;
+        // Legacy-Formate sind nur noch lesbar — kein Fragment-Writer mehr.
+        return null;
     }
 
     /// <summary>
     /// Prüft, ob die Fragment-Datei sauber abgeschlossen ist: Text-Fragmente
-    /// (TableFragments) enden auf die Zeile "- EOF", binäre Fragmente
+    /// enden auf die Zeile "- EOF", binäre Fragmente
     /// (SaveableFile-Journale) auf den Eof-Marker (255).
     /// </summary>
     protected static bool FragmentEndsAtEof(string filename, Table tbl) {
@@ -234,7 +231,7 @@ public abstract class CliCommand : IHasKeyName {
 
     /// <summary>
     /// Liest den Benutzer aus dem Kopf der Fragment-Datei: Text-Fragmente
-    /// (TableFragments) führen ihn in der Kopfzeile "- User &lt;name&gt;",
+    /// führen ihn in der Kopfzeile "- User &lt;name&gt;",
     /// binäre Fragmente (SaveableFile-Journale) im Satz 233 (FileSaveUser).
     /// </summary>
     protected static bool FragmentIsMine(string filename, Table tbl, string user) {
@@ -406,11 +403,6 @@ public abstract class CliCommand : IHasKeyName {
         string suffix;
 
         switch (tbl) {
-            case TableFragments tf:
-                directory = tf.FragmengtsPath();
-                suffix = TableFragments.SuffixOfFragments;
-                break;
-
             case TableFileNew tfn:
                 // Kopf-Journale liegen direkt im Chunk-Basisordner.
                 directory = tfn.Saveable.BaseChunkFolder();
@@ -561,9 +553,8 @@ public abstract class CliCommand : IHasKeyName {
 
         if (tbl is TableFileNew tableFileNew) {
             opr = tableFileNew.Save();
-        } else if (tbl is TableFile tableFile) {
-            opr = tableFile.Save();
         } else {
+            // Legacy-Formate sind nur noch lesbar — nichts zu speichern.
             opr = OperationResult.Success;
         }
 

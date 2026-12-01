@@ -63,15 +63,16 @@ public sealed class FragmentRecord {
     /// Erzeugt im Speicher einen Satz auf Basis-Tiefe 0; der Content kommt fertig kodiert
     /// herein (Kodier-Regeln der Append-Überladungen, bei ListSet die komplette Payload).
     /// Mit Meta-Stempel (User/Zeit/Kommentar) gilt der Satz als Undo-Eintrag; ohne Meta
-    /// (DateTimeUtc = MinValue) als Navigationssatz.
+    /// (DateTimeUtc = MinValue) als Navigationssatz. Bytes im geschützten Bereich werden
+    /// wie beim Lesen geroutet: TagType gesetzt, LeafType 0.
     /// </summary>
     public static FragmentRecord Create(byte leafType, FragmentDataType dataType, byte[] content, string user, DateTime dateTimeUtc, string comment) =>
         new FragmentRecord {
             StorageType = StandardStorageType,
             Depth = 0,
-            LeafType = leafType,
+            LeafType = leafType > MaxUserTypeValue ? (byte)0 : leafType,
             DataType = dataType,
-            TagType = FragmentTagType.None,
+            TagType = leafType > MaxUserTypeValue ? (FragmentTagType)leafType : FragmentTagType.None,
             ByteContent = content,
             User = user,
             DateTimeUtc = dateTimeUtc,

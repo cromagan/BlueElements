@@ -1,7 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.Reflection;
-
 namespace BlueTable.Tests;
 
 /// <summary>
@@ -43,13 +41,8 @@ public static class TableAccess {
 
         // Hintergrund-Operationen der Erstanlage abwarten: Läuft noch der initiale
         // Save aus Table.Create, meldet BeSureToBeUpToDate 'Tabelle wird gerade gespeichert'.
-        switch (tbl) {
-            case TableFileNew waitTfn:
-                waitTfn.Saveable.WaitDiskOperationFinished();
-                break;
-            case TableFile waitTbf:
-                waitTbf.WaitDiskOperationFinished();
-                break;
+        if (tbl is TableFileNew waitTfn) {
+            waitTfn.Saveable.WaitDiskOperationFinished();
         }
 
         if (!tbl.BeSureToBeUpToDate(false)) {
@@ -63,63 +56,30 @@ public static class TableAccess {
     }
 
     /// <summary>
-    /// Erzwingt die nächste Speicherung: beim Fragment-Format über die Datei-Verwaltung, bei den klassischen
-    /// Formaten über den SaveRequired-Marker (geschützter Setter, deshalb per Reflexion — bestehender Code bleibt unangetastet).
+    /// Erzwingt die nächste Speicherung: beim Fragment-Format über die Datei-Verwaltung.
+    /// Legacy-Formate speichern nicht mehr und werden nicht unterstützt.
     /// </summary>
     public static void ForceSaveRequired(Table tbl) {
-        switch (tbl) {
-            case TableFileNew tfn:
-                tfn.Saveable.MarkChanged();
-                break;
-            case TableFile tbf:
-                var property = typeof(TableFile).GetProperty("SaveRequired", BindingFlags.Public | BindingFlags.Instance);
+        if (tbl is not TableFileNew tfn) { throw new InvalidOperationException("ForceSaveRequired unterstützt " + tbl.GetType().Name + " nicht."); }
 
-                if (property is null) { throw new InvalidOperationException("Property TableFile.SaveRequired nicht gefunden — Reflexion anpassen."); }
-
-                property.SetValue(tbf, true, null);
-                break;
-            default:
-                throw new InvalidOperationException("ForceSaveRequired unterstützt " + tbl.GetType().Name + " nicht.");
-        }
+        tfn.Saveable.MarkChanged();
     }
 
     /// <summary>
     /// Speichert und wartet auf den Hintergrund-Task; liefert leer bei Erfolg, sonst den Fehlertext inkl. unvollständiger Speicherung.
     /// </summary>
     public static string SaveAndWait(Table tbl) {
-        OperationResult opr;
+        if (tbl is not TableFileNew tfn) { return "Unbekannter Tabellen-Typ: " + tbl.GetType().Name; }
 
-        switch (tbl) {
-            case TableFileNew tfn:
-                opr = tfn.Save();
-                break;
-            case TableFile tbf:
-                opr = tbf.Save();
-                break;
-            default:
-                return "Unbekannter Tabellen-Typ: " + tbl.GetType().Name;
-        }
+        var opr = tfn.Save();
 
         if (opr.IsFailed) { return "Speichern fehlgeschlagen: " + opr.FailedReason; }
 
-        switch (tbl) {
-            case TableFileNew tfnw:
-                tfnw.Saveable.WaitDiskOperationFinished();
+        tfn.Saveable.WaitDiskOperationFinished();
 
-                if (tfnw.Saveable.IsFreezed) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + tfnw.Saveable.FrozenReason; }
+        if (tfn.Saveable.IsFreezed) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + tfn.Saveable.FrozenReason; }
 
-                if (tfnw.Saveable.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
-
-                break;
-            case TableFile tfw:
-                tfw.WaitDiskOperationFinished();
-
-                if (tfw.IsFreezed) { return "Tabelle nach dem Speichern eingefroren: " + tfw.FreezedReason; }
-
-                if (tfw.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
-
-                break;
-        }
+        if (tfn.Saveable.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
 
         return string.Empty;
     }

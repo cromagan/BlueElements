@@ -5,7 +5,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Threading;
-using static BlueBasics.Interfaces.IHasKeyNameExtension;
 using static BlueTable.Classes.Chunk;
 
 namespace BlueTable.Classes;
@@ -66,12 +65,6 @@ public class TableChunk : TableFile {
     private const int FileCount = 5;
 
     /// <summary>
-    /// Wert in Minuten. Die Master-Prüfung wird höchstens in diesem Intervall
-    /// durchgeführt, sofern man Master werden kann.
-    /// </summary>
-    private const int MasterCheckIntervalMinutes = 15;
-
-    /// <summary>
     /// chunkId (lowercase) → SHA256-Hash des kompletten Chunk-Inhalts (Head + Daten + EOF).
     /// Verhindert unnötiges Schreiben bei unverändertem Inhalt (Write-once: keine
     /// identischen Duplikate erzeugen).
@@ -95,19 +88,10 @@ public class TableChunk : TableFile {
 
     /// <summary>
     /// Reentrancy-Sperre für BeSureToBeUpToDate: 0 = frei, 1 = läuft.
-    /// Der statische <c>_tableUpdateTimer</c> (alle 5 Min.) sowie UI-Aktionen können
-    /// die Methode zeitgleich aufrufen. Ohne Sperre überlappen sich die Aufrufe,
-    /// erzeugen doppelte "Lade Chunk..."-Meldungen (Statusleiste friert ein,
-    /// "Uhrzeit läuft weiter") und stapeln sich zu einem effektiven Hängende.
+    /// UI-Aktionen können die Methode zeitgleich aufrufen. Ohne Sperre
+    /// überlappen sich die Aufrufe und erzeugen doppelte "Lade Chunk..."-Meldungen.
     /// </summary>
     private int _isRefreshingChunks;
-
-    /// <summary>
-    /// UTC-Zeitpunkt des letzten Master-Prüfung. Die Prüfung (lädt den Master-Chunk)
-    /// wird nur noch alle MasterCheckIntervalMinutes Minuten durchgeführt,
-    /// da sie auf langsamen Netzwerken teuer ist. Siehe BeSureToBeUpToDate.
-    /// </summary>
-    private DateTime _lastMasterAttemptUtc = DateTime.MinValue;
 
     private string _systemChunksError = string.Empty;
 
@@ -136,26 +120,6 @@ public class TableChunk : TableFile {
     /// Nur der Ersteller der Datei darf in diesem Zeitraum bearbeiten.
     /// </summary>
     public static int EditLockSeconds { get; set; } = 300;
-
-    /// <summary>
-    /// TableChunk verwaltet seine eigenen Chunk-Zugriffszeiten über
-    /// <c>_lastUsed</c> und nicht über Chunk-LiveInstances.
-    /// Die Tabelle gilt als "recently used", wenn mindestens ein Chunk
-    /// in den letzten SkipIfUnusedMinutes verwendet wurde.
-    /// Ohne diese Überschreibung würde der periodische TableUpdater die Tabelle
-    /// immer überspringen, da IsChunkRecentlyUsed für
-    /// .tblh-Dateien niemals eine Chunk-LiveInstance findet.
-    /// </summary>
-    public override bool IsRecentlyUsed {
-        get {
-            if (_lastUsed.IsEmpty) { return false; }
-            var threshold = DateTime.UtcNow.AddMinutes(-SkipIfUnusedMinutes);
-            foreach (var kvp in _lastUsed) {
-                if (kvp.Value > threshold) { return true; }
-            }
-            return false;
-        }
-    }
 
     /// <summary>
     /// Letzter UTC-Zeitpunkt der letzten Speicherung der Hauptdatei.
@@ -204,174 +168,6 @@ public class TableChunk : TableFile {
         }
     }
 
-    public static List<byte> GenerateEOF() {
-        var result = new List<byte>();
-
-        SaveToByteList(result, TableDataType.EOF, "END");
-        return result;
-    }
-
-    public static List<byte> GenerateHeadVariableChunks(Table tb) {
-        var varBytes = new List<byte>();
-
-        var vars = tb.Variables.ToList();
-        SaveToByteList(varBytes, TableDataType.TableVariables, vars.SortByKeyName().ToString(true));
-        SaveToByteList(varBytes, TableDataType.CheckPoint, $"~^{Chunk_Variables.ToLowerInvariant()}^~");
-        return varBytes;
-    }
-
-    public static List<byte> GenerateMainChunk(Table tb) {
-        List<byte> result = new();
-
-        // Metadaten schreiben
-        SaveToByteList(result, TableDataType.GlobalShowPass, tb.GlobalShowPass);
-        SaveToByteList(result, TableDataType.ContentCreator, tb.Creator);
-        SaveToByteList(result, TableDataType.ContentCreateDateUTC, tb.CreateDate);
-        SaveToByteList(result, TableDataType.Caption, tb.Caption);
-
-        SaveToByteList(result, TableDataType.Tags, string.Join('\r', tb.Tags));
-        SaveToByteList(result, TableDataType.DictionaryWords, string.Join('\r', tb.DictionaryWords.SortedDistinctList()));
-        SaveToByteList(result, TableDataType.PermissionGroupsNewRow, string.Join('\r', tb.PermissionGroupsNewRow.SortedDistinctList()));
-        SaveToByteList(result, TableDataType.TableAdminGroups, string.Join('\r', tb.TableAdmin.SortedDistinctList()));
-        SaveToByteList(result, TableDataType.CliRights, string.Join('\r', tb.CliRights.SortedDistinctList()));
-
-        SaveToByteList(result, TableDataType.AssetFolder, tb.AssetFolder);
-        SaveToByteList(result, TableDataType.SymbolFolder, tb.SymbolFolder);
-        SaveToByteList(result, TableDataType.RowQuickInfo, tb.RowQuickInfo);
-        SaveToByteList(result, TableDataType.StandardFormulaFile, tb.StandardFormulaFile);
-
-        foreach (var columnitem in tb.ColumnsInSaveOrder()) {
-            SaveToByteList(result, columnitem);
-        }
-
-        SaveToByteList(result, TableDataType.SortDefinition, tb.SortDefinition is null ? string.Empty : tb.SortDefinition.ParseableItems().FinishParseable());
-        SaveToByteList(result, TableDataType.UniqueValues, string.Join('\r', tb.UniqueValues.Select(x => x.ParseableItems().FinishParseable()).SortedDistinctList()));
-        SaveToByteList(result, TableDataType.ColumnArrangement, tb.ColumnArrangements.ToString(false));
-        // Skripte kanonisch sortiert schreiben — Reihenfolge unabhängig von der Einfüge-Historie
-        SaveToByteList(result, TableDataType.EventScript, tb.EventScript.ToList().ToString(true));
-        SaveToByteList(result, TableDataType.EventScriptVersion, tb.EventScriptVersion.ToString5());
-
-        SaveToByteList(result, TableDataType.CheckPoint, $"~^{Chunk_MainData.ToLowerInvariant()}^~");
-
-        return result;
-    }
-
-    /// <summary>
-    /// Generiert den Content für die Lite-Hauptdatei (.tblh). Enthält ausschließlich
-    /// den CheckPoint, keine Nutzdaten — die eigentlichen Daten liegen in den Row-Chunks.
-    /// Head und EOF werden beim Speichern ergänzt.
-    /// </summary>
-    public static List<byte> GenerateMainLiteChunk() {
-        var result = new List<byte>();
-
-        SaveToByteList(result, TableDataType.CheckPoint, $"~^{Chunk_MainDataLite.ToLowerInvariant()}^~");
-
-        return result;
-    }
-
-    public static List<byte> GenerateMasterUserChunk(Table tb) {
-        var masterUserBytes = new List<byte>();
-
-        SaveToByteList(masterUserBytes, TableDataType.TemporaryTableMasterUser, tb.TemporaryTableMasterUser);
-        SaveToByteList(masterUserBytes, TableDataType.TemporaryTableMasterTimeUTC, tb.TemporaryTableMasterTimeUtc);
-        SaveToByteList(masterUserBytes, TableDataType.TemporaryTableMasterApp, tb.TemporaryTableMasterApp);
-        SaveToByteList(masterUserBytes, TableDataType.TemporaryTableMasterMachine, tb.TemporaryTableMasterMachine);
-        SaveToByteList(masterUserBytes, TableDataType.TemporaryTableMasterId, tb.TemporaryTableMasterId);
-        SaveToByteList(masterUserBytes, TableDataType.CheckPoint, $"~^{Chunk_Master.ToLowerInvariant()}^~");
-
-        return masterUserBytes;
-    }
-
-    public static List<byte> GenerateRowChunk(Table tb, bool allrows, string chunkId) {
-        // Initialisierung der Basis-Listen
-        var targetList = new List<byte>();
-
-        // Rows verarbeitet — sortiert nach KeyName für deterministische Serialisierung
-        IEnumerable<RowItem> rows = allrows
-            ? tb.Row
-            : RowsOfChunk(tb, chunkId);
-
-        foreach (var thisRow in rows.OrderBy(r => r.KeyName)) {
-            if (thisRow is null || thisRow.IsDisposed) { continue; }
-
-            SaveToByteList(targetList, thisRow);
-        }
-
-        if (!string.IsNullOrEmpty(chunkId)) {
-            SaveToByteList(targetList, TableDataType.CheckPoint, $"~^{chunkId.ToLowerInvariant()}^~");
-        }
-
-        return targetList;
-    }
-
-    public static List<byte> GenerateUndoChunk(TableFile tb, bool allrows, string chunkId) {
-        var result = new List<byte>();
-        var important = 0;
-        var undoCount = 0;
-
-        chunkId = chunkId.ToLowerInvariant();
-
-        List<UndoItem> undoSnapshot;
-        lock (tb._undoLock) {
-            undoSnapshot = [.. tb.Undo];
-        }
-
-        // Kanonische Ordnung: Der Datei-Schlüssel speichert nur Millisekunden — der
-        // Sortiervergleich trunciert deshalb ebenfalls, damit geladene und frisch
-        // aufgezeichnete Einträge in dieselbe Reihenfolge kommen. Die Nachfelder
-        // (alle serialisierten Werte) machen die Ordnung total und vom Listenzustand
-        // der Undo-Historie unabhängig — gleiches Datenstand, gleiche Bytes.
-        var sortedUndoItems = undoSnapshot
-            .Where(item => item?.LogsUndo(tb) == true)
-            .OrderByDescending(item => item.DateTimeUtc.Ticks - item.DateTimeUtc.Ticks % TimeSpan.TicksPerMillisecond)
-            .ThenBy(item => (int)item.Command)
-            .ThenBy(item => item.ColName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.RowKey, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.User, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.ChangedTo, StringComparer.Ordinal)
-            .ThenBy(item => item.PreviousValue, StringComparer.Ordinal)
-            .ThenBy(item => item.Comment, StringComparer.Ordinal)
-            .ToList();
-
-        foreach (var thisWorkItem in sortedUndoItems) {
-            // Harte Begrenzung: maximal 10 EventScript-Items insgesamt (ungeachtet des 1000-Zählers)
-            if (thisWorkItem.Command == TableDataType.EventScript && important >= 10) { continue; }
-
-            if (undoCount < 1000 ||
-                (thisWorkItem.Command == TableDataType.EventScript && important < 10)) {
-                undoCount++;
-                if (thisWorkItem.Command == TableDataType.EventScript) { important++; }
-
-                if (!allrows) {
-                    var lookupRow = thisWorkItem.RowKey is { Length: > 0 } rk ? tb.Row.GetByKey(rk) : null;
-                    var targetChunkId = GetChunkId(tb, thisWorkItem.Command, lookupRow?.ChunkValue ?? string.Empty);
-
-                    if (!string.Equals(targetChunkId, chunkId, StringComparison.OrdinalIgnoreCase)) { continue; }
-                }
-
-                SaveToByteList(result, TableDataType.Undo, thisWorkItem.ParseableItems().FinishParseable());
-            }
-        }
-
-        if (!string.IsNullOrEmpty(chunkId)) {
-            SaveToByteList(result, TableDataType.CheckPoint, $"~^{chunkId}^~");
-        }
-
-        return result;
-    }
-
-    public static List<byte> GenerateUsesChunk(Table tb) {
-        List<byte> usesBytes = new();
-
-        foreach (var columnitem in tb.ColumnsInSaveOrder()) {
-            SaveToByteList(usesBytes, TableDataType.ColumnSystemInfo, columnitem.ColumnSystemInfo, columnitem.KeyName);
-        }
-
-        SaveToByteList(usesBytes, TableDataType.CheckPoint, $"~^{Chunk_AdditionalUseCases.ToLowerInvariant()}^~");
-
-        return usesBytes;
-    }
-
     /// <summary>
     /// Ermittelt die Chunk-ID (_maindata, _master, namen-basiert, etc.) LOWERCASE für den angegebenen Typ und Wert.
     /// Zellenwerte (inkl. Undo/AddRow/RemoveRow) werden über ChunkValueToId aufgelöst.
@@ -397,12 +193,6 @@ public class TableChunk : TableFile {
         }
         return Chunk_MainData.ToLowerInvariant();
     }
-
-    public static List<string> RowChunkIdsInMemory(TableFile tbf) {
-        var chunktype = tbf.Column.ChunkValueColumn?.Value_for_Chunk ?? ChunkType.None;
-        return tbf.Row.Select(r => ChunkValueToId(chunktype, r.ChunkValue)).Distinct().ToList();
-    }
-
 
     /// <summary>
     /// Liefert alle Zeilen der Tabelle <paramref name="tb"/>, deren Chunk-ID
@@ -435,10 +225,6 @@ public class TableChunk : TableFile {
     }
 
     public override OperationResult BeSureRowIsLoaded(string chunkValue, bool trustProcessedFile) {
-        // Während des Hintergrund-Speicherns kein Einspielen — der nächste
-        // Zugriff lädt nach, sobald die Speicherung abgeschlossen ist.
-        if (IsSaveRunningOnOtherThread) { return OperationResult.FailedRetryable("Tabelle wird gerade gespeichert."); }
-
         var baseResult = base.BeSureRowIsLoaded(chunkValue, trustProcessedFile);
         if (baseResult.IsFailed) { return baseResult; }
 
@@ -464,17 +250,9 @@ public class TableChunk : TableFile {
         if (IsDisposed || !DropMessages) { return true; }
         if (string.IsNullOrEmpty(Filename)) { return true; }
 
-        // Während des Hintergrund-Speicherns keine Chunks einspielen — der
-        // nächste Update-Tick holt nach, sobald die Speicherung abgeschlossen ist.
-        if (IsSaveRunningOnOtherThread) { return false; }
-
-        // Reentrancy-Sperre: Der statische _tableUpdateTimer (alle 5 Min.) sowie
-        // UI-Aktionen (Button-Klicks, Editoren) können BeSureToBeUpToDate zeitgleich
-        // aufrufen. Ohne Sperre würden sich die Aufrufe überlappen, doppelte
-        // "Lade Chunk..."-Meldungen erzeugen und die Statusleiste mit ständig
-        // neuen Zeitstempeln fluten ("Uhrzeit läuft weiter"). Bei langsamen
-        // Netzwerken stapeln sich weitere Timer-Ticks und verschärfen den Effekt
-        // bis zum scheinbaren Einfrieren.
+        // Reentrancy-Sperre: UI-Aktionen (Button-Klicks, Editoren) können
+        // BeSureToBeUpToDate zeitgleich aufrufen. Ohne Sperre würden sich die
+        // Aufrufe überlappen und doppelte "Lade Chunk..."-Meldungen erzeugen.
         if (Interlocked.CompareExchange(ref _isRefreshingChunks, 1, 0) != 0) {
             Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Aktualisierung von '{KeyName}' läuft bereits — übersprungen, um eine Überlagerung zu vermeiden");
             return true;
@@ -534,15 +312,6 @@ public class TableChunk : TableFile {
             // jetzt noch nicht auflösbar sind (echt gelöschte Spalten), werden
             // hier endgültig aus den Ansichten entfernt.
             if (!firstTime) { RepairArrangements(); }
-
-            // Master-Prüfung nur alle MasterCheckIntervalMinutes Minuten durchführen,
-            // sofern man Master werden kann. Beim ersten Mal (Init) sofort prüfen.
-            // TryToSetMeTemporaryMaster selbst klärt über NewMasterPossible, ob ein
-            // Master-Wechsel überhaupt möglich ist.
-            if (ok && (firstTime || DateTime.UtcNow.Subtract(_lastMasterAttemptUtc).TotalMinutes >= MasterCheckIntervalMinutes)) {
-                _lastMasterAttemptUtc = DateTime.UtcNow;
-                TryToSetMeTemporaryMaster();
-            }
 
             return ok;
         } finally {
@@ -605,10 +374,6 @@ public class TableChunk : TableFile {
 
         if (string.IsNullOrEmpty(Filename)) { return true; }
 
-        // Während des Hintergrund-Speicherns keine Chunks einspielen — der
-        // nächste Zugriff lädt nach, sobald die Speicherung abgeschlossen ist.
-        if (IsSaveRunningOnOtherThread) { return false; }
-
         var chunkFolder = BaseChunkFolder();
         if (!IO.DirectoryExists(chunkFolder)) { return true; }
 
@@ -644,50 +409,6 @@ public class TableChunk : TableFile {
     }
 
     /// <summary>
-    /// Lädt nach einer Änderung des Chunk-Typs alle Row-Chunks von der
-    /// Festplatte nach, speichert alle Zeilen in die nun korrekten
-    /// Chunk-Ordner und löscht die verwaisten Chunk-Ordner. Läuft synchron —
-    /// der Aufrufer wartet auf das Ergebnis; ein laufender Hintergrund-
-    /// Speicher-Task wird dabei abgewartet.
-    /// </summary>
-    public override void ReorganizeChunks() {
-        if (IsDisposed) { return; }
-        if (string.IsNullOrEmpty(Filename)) { return; }
-
-        // Gegen den Hintergrund-Speicher-Task serialisieren: Warten ist hier
-        // gewollt — der Aufrufer bekommt das Ergebnis der Neuverteilung.
-        var reserved = false;
-        try {
-            reserved = SaveSemaphore.Wait(30000);
-        } catch (ObjectDisposedException) { return; }
-
-        if (!reserved) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Reorganize abgebrochen: Auf '{Caption}' läuft weiterhin ein anderer Speichervorgang.");
-            return;
-        }
-
-        try {
-            if (!LoadTableRows(true, -1)) { return; }
-
-            SaveRequired = true;
-
-            // Die verwaisten Ordner dürfen erst weg, wenn alle Zeilen dauerhaft in
-            // den neuen Ordnern liegen. SaveInternal liefert auch bei durch eine
-            // Edit-Sperre übersprungenen Row-Chunks string.Empty — dann bleibt
-            // SaveRequired true und die alten Ordner als einzige Kopie bestehen.
-            SaveInternal();
-
-            if (SaveRequired) { return; }
-
-            DeleteOrphanedChunkFolders();
-        } finally {
-            try {
-                SaveSemaphore.Release();
-            } catch (ObjectDisposedException) { }
-        }
-    }
-
-    /// <summary>
     /// Bei TableChunk ist die benutzerdefinierte Sortierung (SYS_ROWSORTINDEX)
     /// nicht erlaubt. Eine vorhandene Systemspalte wird während des Repars zu
     /// einer normalen Spalte (ROWSORTINDEX) herabgestuft, damit sie nicht mehr
@@ -716,15 +437,6 @@ public class TableChunk : TableFile {
         var chunkId = GetChunkId(this, TableDataType.UTF8Value_withoutSizeData, chunkValue);
         _lastUsed[chunkId] = DateTime.UtcNow;
     }
-
-    /// <summary>
-    /// Generiert den Timestamp-String für Chunk-Dateinamen im Format
-    /// yyyy-MM-dd-HH-mm-ss-fff_Username-Hash. Wird beim Speichern von Row-Chunks
-    /// verwendet, um einheitliche, zeitlich sortierbare Dateinamen zu erzeugen.
-    /// Instanz-Methode, da der Hash pro TableChunk-Instanz einmalig erzeugt wird.
-    /// </summary>
-    internal string GenerateChunkTimestamp() =>
-        $"{DateTime.UtcNow:yyyy-MM-dd-HH-mm-ss-fff}_{UserName}-{MyId}";
 
     protected override bool LoadMainData() {
         EnsureDummyFileExists();
@@ -768,237 +480,6 @@ public class TableChunk : TableFile {
         }
 
         return CheckEditLock(chunkId);
-    }
-
-    /// <summary>
-    /// Speichert alle Chunks direkt auf die Festplatte.
-    /// Nach dem Speichern werden alle generierten Daten verworfen.
-    /// Jeder Chunk ist ein Einweg — eine einmal gespeicherte Datei wird nie
-    /// wieder überschrieben. Die Lite-Hauptdatei (.tblh) wird ebenfalls nur einmal
-    /// geschrieben (write-once), da sie keine Nutzdaten enthält.
-    /// <para>
-    /// Jeder Row-Chunk wird vor der Generierung geladen — der Inhalt ist ein
-    /// vollständiger Snapshot aus dem Speicher. Wandert ein Wert in einen Chunk,
-    /// muss der Ziel-Chunk also vorher geladen sein.
-    /// </para>
-    /// <para>
-    /// Die Editierbarkeit wird PRO CHUNK geprüft: Chunks, die von einem anderen
-    /// Benutzer aktiv gesperrt sind (s. CheckEditLock), werden
-    /// übersprungen und ihre Änderungen verworfen. Alle bearbeitbaren Chunks
-    /// werden normal gespeichert.
-    /// </para>
-    /// <para>
-    /// Ausnahme (sehr selten): Taucht zwischen der Per-Chunk-Prüfung und dem
-    /// eigentlichen Schreiben eine neue fremde Claim-Datei auf (Re-Check via
-    /// CheckEditLock), wird die gesamte Tabelle eingefroren —
-    /// sonst würde die fremde Änderung überdeckt.
-    /// </para>
-    /// </summary>
-    protected override string SaveInternal() {
-        if (!SaveRequired) { return string.Empty; }
-        if (IsDisposed) { return "Tabelle ist bereits freigegeben"; }
-
-        PauseTimer();
-
-        try {
-            // Nur die Basis-Checks (Freeze/Disposed/Version) — NICHT die
-            // System-Chunks-Verifikation aus dem Override. Jene würde die
-            // gesamte Speicherung blockieren, sobald ein einziger System-Chunk
-            // (z.B. Master) gelocked ist. Die Per-Chunk-Prüfung erfolgt in AddChunk.
-            if (IsGenericEditable(false) is { Length: > 0 } f) { return f; }
-
-            var x = LastChange;
-
-            var timestamp = GenerateChunkTimestamp();
-            var head = GenerateHeadBytes();
-
-            // path → vollständiger Inhalt (Head + Daten + EOF), fertig zum Schreiben
-            var chunkData = new Dictionary<string, List<byte>>(StringComparer.OrdinalIgnoreCase);
-            // chunkId (lowercase) → Hash des Voll-Inhalts, aktualisiert nach erfolgreichem Speichern
-            var newHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            // chunkIds mit echten Änderungen (für EditLock Re-Check vor dem Schreiben)
-            var changedChunkIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // true, wenn mindestens ein Row-Chunk durch die Edit-Sperre blockiert
-            // wurde. In diesem Fall bleibt SaveRequired true, damit der nächste
-            // Speicherversuch die ungespeicherten Zeilen erneut versucht.
-            var rowChunksSkipped = false;
-
-            void AddChunk(string chunkId, List<byte> data) {
-                var idLower = chunkId.ToLowerInvariant();
-                var isMainLite = string.Equals(chunkId, Chunk_MainDataLite, StringComparison.OrdinalIgnoreCase);
-
-                // Per-Chunk-Editierbarkeit: ist der Chunk durch einen anderen
-                // Benutzer gesperrt, wird er übersprungen — die anderen Chunks
-                // werden weiter gespeichert. Bei Row-Chunks bleibt SaveRequired
-                // aktiv, damit die ungespeicherten Zeilen beim nächsten Versuch
-                // erneut gespeichert werden (und nicht durch RemoveObsoleteRows
-                // beim nächsten Refresh gelöscht werden).
-                // MainLite ist eine write-once-Datei ohne Chunk-Ordner und wird
-                // nicht über CheckEditLock geprüft.
-                if (!isMainLite && !string.IsNullOrEmpty(CheckEditLock(chunkId))) {
-                    if (IsRowChunk(chunkId)) { rowChunksSkipped = true; }
-                    return;
-                }
-
-                // Vollständigen Inhalt aufbauen (Head + Daten + EOF) für Hash-Vergleich und Speicherung
-                var fullContent = new List<byte>(head.Count + data.Count + 16);
-                fullContent.AddRange(head);
-                fullContent.AddRange(data);
-                SaveToByteList(fullContent, TableDataType.EOF, "END");
-
-                //var fullHash = Constants.Win1252.GetString(fullContent.ToArray()); //Generic.GetSHA256HashString(fullContent.ToArray());
-
-                var fullHash = Generic.GetSHA256HashString(fullContent.ToArray());
-                newHashes[idLower] = fullHash;
-
-                // Unchanged-Check: bei identischem Inhalt keine neue Datei schreiben
-                if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { return; }
-
-                if (isMainLite) {
-                    // Write-once: .tblh nur schreiben, wenn noch kein gültiger Inhalt vorhanden
-                    if (IO.FileExists(Filename) && HasValidEofMarker(IO.ReadAllBytes(Filename, 2).Value as byte[] ?? [])) {
-                        _processedFile[Chunk_MainDataLite.ToLowerInvariant()] = Filename;
-                        _lastContentHash[idLower] = fullHash;
-                        return;
-                    }
-                    chunkData[Filename] = fullContent;
-                } else {
-                    chunkData[$"{GetChunkFolder(chunkId)}{timestamp}.tblc"] = fullContent;
-                    changedChunkIds.Add(idLower);
-                    //IO.WriteAllText(@"C:\01_DATA\neu.txt", fullHash, Constants.Win1252, false);
-                    //IO.WriteAllText(@"C:\01_DATA\alt.txt", storedHash, Constants.Win1252, false);
-                }
-            }
-
-            AddChunk(Chunk_MainData, [
-                .. GenerateMainChunk(this),
-              .. GenerateUndoChunk(this, false, Chunk_MainData)
-            ]);
-
-            AddChunk(Chunk_MainDataLite, [
-                 .. GenerateMainLiteChunk(),
-           ]);
-
-            AddChunk(Chunk_AdditionalUseCases, [
-                .. GenerateUsesChunk(this),
-              .. GenerateUndoChunk(this, false, Chunk_AdditionalUseCases)
-            ]);
-
-            AddChunk(Chunk_Variables, [
-                .. GenerateHeadVariableChunks(this),
-              .. GenerateUndoChunk(this, false, Chunk_Variables)
-            ]);
-
-            AddChunk(Chunk_Master, [
-                .. GenerateMasterUserChunk(this),
-              .. GenerateUndoChunk(this, false, Chunk_Master)
-            ]);
-
-            var rowChunkIds = RowChunkIdsInMemory(this);
-            if (!rowChunkIds.Contains(Chunk_UnknownData)) {
-                rowChunkIds.Add(Chunk_UnknownData);
-            }
-
-            foreach (var thisChunkId in rowChunkIds) {
-                // Ein Chunk wird nur gespeichert, wenn er vorher geladen wurde —
-                // der Inhalt ist ein vollständiger Snapshot aus dem Speicher.
-                // Wandert ein Wert in diesen Chunk, muss der Ziel-Chunk vorher
-                // geladen sein, sonst fehlen seine übrigen Zeilen im Snapshot
-                // und würden beim nächsten Parsen als veraltet entfernt.
-                if (!_processedFile.ContainsKey(thisChunkId)) {
-                    var loadResult = LoadChunkWithChunkId(thisChunkId, false);
-
-                    if (loadResult.IsFailed) {
-                        rowChunksSkipped = true;
-                        Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Chunk '{thisChunkId}' von '{Caption}' konnte nicht geladen werden — Speicherung übersprungen: {loadResult.FailedReason}");
-                        continue;
-                    }
-                }
-
-                AddChunk(thisChunkId, [
-                    .. GenerateRowChunk(this, false, thisChunkId),
-                  .. GenerateUndoChunk(this, false, thisChunkId)
-                ]);
-            }
-
-            if (x != LastChange) { return ChangeDuringSave; }
-
-            // Re-Check: Es wird vorab kein Claim geschrieben, daher kann ein anderer
-            // Benutzer zwischenzeitlich einen der zu schreibenden Chunks gesperrt haben.
-            // Der betroffene Chunk wird wie im Vorab-Check übersprungen und nicht
-            // geschrieben — sein Write-once-Bestand bleibt fremd aktuell, die eigenen
-            // Änderungen bleiben im Speicher und der nächste Versuch holt nach.
-            // Ein Freeze wäre falsch: Die Sperre ist zeitlich begrenzt.
-            foreach (var chunkId in changedChunkIds) {
-                if (string.IsNullOrEmpty(CheckEditLock(chunkId))) { continue; }
-
-                var folderPrefix = GetChunkFolder(chunkId);
-                List<string> keysToRemove = [];
-
-                foreach (var key in chunkData.Keys) {
-                    if (key.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase)) { keysToRemove.Add(key); }
-                }
-
-                foreach (var key in keysToRemove) { chunkData.Remove(key); }
-                _ = newHashes.Remove(chunkId);
-
-                if (IsRowChunk(chunkId)) { rowChunksSkipped = true; }
-            }
-
-            // Direkt auf Festplatte schreiben.
-            // Chunks sind write-once — jede Datei ist neu und wird nie überschrieben.
-            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere {chunkData.Count} Chunks der Tabelle '{Caption}'");
-
-            foreach (var kvp in chunkData) {
-                var path = kvp.Key;
-
-                if (IO.CreateDirectory(path.FilePath()).IsFailed) {
-                    Freeze($"Verzeichnis für '{path}' konnte nicht erstellt werden");
-                    return $"Verzeichnis für '{path}' konnte nicht erstellt werden";
-                }
-
-                // Chunk-Dateien werden gezippt gespeichert (wie bei Chunk mit MustZipped=true)
-                var zipped = kvp.Value.ToArray().ZipIt();
-                if (zipped is null || zipped.Length == 0) {
-                    Freeze($"Komprimierung fehlgeschlagen für '{path}'");
-                    return $"Komprimierung fehlgeschlagen für '{path}'";
-                }
-
-                var writeResult = IO.WriteAllBytes(path, zipped);
-                if (writeResult.IsFailed) {
-                    Freeze(writeResult.FailedReason);
-                    return writeResult.FailedReason;
-                }
-
-                // Nach dem Speichern: nur den Dateinamen tracken, Daten verwerfen
-                if (string.Equals(path, Filename, StringComparison.OrdinalIgnoreCase)) {
-                    _processedFile[Chunk_MainDataLite.ToLowerInvariant()] = path;
-                } else {
-                    var folder = path.FilePath();
-                    var chunkId = folder.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
-                    _processedFile[chunkId] = path;
-                    _lastUsed[chunkId] = DateTime.UtcNow;
-                    CleanupOldFilesInFolder(GetChunkFilesOrderedByTime(folder).ToArray());
-                }
-            }
-
-            // Hashes nach erfolgreichem Speichern aktualisieren
-            foreach (var kvp in newHashes) {
-                _lastContentHash[kvp.Key] = kvp.Value;
-            }
-
-            // SaveRequired nur zurücksetzen, wenn alle Row-Chunks gespeichert
-            // wurden. Wurden Row-Chunks durch die Edit-Sperre blockiert, bleibt
-            // SaveRequired true — der nächste Speicherversuch (Checker-Tick)
-            // versucht es erneut, sobald die Sperre abgelaufen ist.
-            SaveRequired = rowChunksSkipped;
-            InitialSavePending = false;
-
-            return string.Empty;
-        } finally {
-            OnInvalidateView();
-            ResumeTimer();
-        }
     }
 
     /// <summary>
@@ -1069,20 +550,6 @@ public class TableChunk : TableFile {
         return sepIdx >= 0 && sepIdx == userAndHash.Length - 4 ? userAndHash[..sepIdx] : userAndHash;
     }
 
-    /// <summary>
-    /// Generiert die Head-Bytes (Version + Werbung), die jeder Chunk-Datei
-    /// vorangestellt werden. Entspricht Chunk.GetHeadBytes(), aber ohne
-    /// Instanz-Abhängigkeit — wird direkt genutzt.
-    /// </summary>
-    private static List<byte> GenerateHeadBytes() {
-        var headBytes = new List<byte>();
-
-        SaveToByteList(headBytes, TableDataType.Version, TableVersion);
-        SaveToByteList(headBytes, TableDataType.Werbung, "                                                                    BlueTable - (c) by Christian Peter                                                                                        ");
-
-        return headBytes;
-    }
-
     private static DateTime GetChunkDirLastWriteUtc(string dir) {
         try {
             return IO.DirectoryExists(dir) ? new DirectoryInfo(dir).LastWriteTimeUtc : DateTime.MaxValue;
@@ -1140,41 +607,6 @@ public class TableChunk : TableFile {
         var creatorDisplay = string.IsNullOrEmpty(creatorHash) ? creator : $"{creator} - {creatorHash}";
         var lockUntil = fileDate.Value.AddSeconds(EditLockSeconds).ToLocalTime();
         return $"Der Chunk '{chunkId}' wird bis {lockUntil:HH:mm} Uhr von '{creatorDisplay}' bearbeitet";
-    }
-
-    /// <summary>
-    /// Löscht Row-Chunk-Ordner, deren Chunk-ID unter dem aktuellen Chunk-Typ
-    /// für keine geladene Zeile mehr zutrifft. Ein Ordner wird nur entfernt,
-    /// wenn seine neueste Datei älter als DeleteOldFilesAfterHours ist —
-    /// fremde Instanzen mit noch veraltetem Chunk-Typ könnten sonst beim
-    /// Speichern Zeilen hineinschreiben.
-    /// </summary>
-    private void DeleteOrphanedChunkFolders() {
-        var chunkFolder = BaseChunkFolder();
-        if (!IO.DirectoryExists(chunkFolder)) { return; }
-
-        var validIds = RowChunkIdsInMemory(this);
-        var unknownId = Chunk_UnknownData.ToLowerInvariant();
-        if (!validIds.Contains(unknownId)) { validIds.Add(unknownId); }
-
-        var threshold = DateTime.UtcNow.AddHours(-DeleteOldFilesAfterHours);
-
-        foreach (var subDir in IO.GetDirectories(chunkFolder)) {
-            var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
-            if (!IsRowChunk(chunkId) || validIds.Contains(chunkId)) { continue; }
-
-            // Nur überspringen, wenn die neueste Datei ein gültiges, zu frisches
-            // Datum trägt. Leere Ordner und Ordner ohne gültige Datumsangaben
-            // (kann kein frischer Fremd-Schreibvorgang sein) werden gelöscht.
-            if (GetChunkFilesOrderedByTime(subDir).FirstOrDefault() is { } newestFile
-                && ExtractDateFromFileName(newestFile) is { } newestDate
-                && newestDate > threshold) { continue; }
-
-            IO.DeleteDir(subDir, false);
-            _processedFile.TryRemove(chunkId, out _);
-            _lastUsed.TryRemove(chunkId, out _);
-            _lastContentHash.TryRemove(chunkId, out _);
-        }
     }
 
     /// <summary>
@@ -1335,11 +767,6 @@ public class TableChunk : TableFile {
     private bool ParseChunk(byte[] chunkContent, string chunkId, bool isMain) {
         if (chunkContent.Length == 0) { return true; }
 
-        lock (_undoLock) {
-            Undo.RemoveAll(item => item is not null
-                && string.Equals(GetChunkId(this, item.Command, item.RowKey is { Length: > 0 } rk ? Row.GetByKey(rk)?.ChunkValue ?? string.Empty : string.Empty), chunkId, StringComparison.OrdinalIgnoreCase));
-        }
-
         var parsedRowKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parseSuccessful = Parse(chunkContent, isMain, parsedRowKeys);
 
@@ -1348,16 +775,7 @@ public class TableChunk : TableFile {
             return false;
         }
 
-        // SaveRequired-Schutz: Hat diese Instanz ungespeicherte Änderungen
-        // (SaveRequired), ist die geladene Datei nicht autoritativ — lokal
-        // erstellte Zeilen, die noch nicht gespeichert wurden (z.B. weil die
-        // Edit-Sperre das Speichern des Chunks blockiert hat), würden durch
-        // RemoveObsoleteRows fälschlich gelöscht. Die Bereinigung erfolgt
-        // nach der nächsten erfolgreichen Speicherung, wenn SaveRequired
-        // wieder false ist.
-        if (!SaveRequired) {
-            Row.RemoveObsoleteRows(RowsOfChunk(this, chunkId), parsedRowKeys);
-        }
+        Row.RemoveObsoleteRows(RowsOfChunk(this, chunkId), parsedRowKeys);
 
         return true;
     }

@@ -142,27 +142,6 @@ public sealed class RowTableElement : TableElement {
         return T;
     }
 
-    public static string UndoText(ColumnItem? column, RowItem? row) {
-        if (column?.Table is not TableFile { IsDisposed: false } tb) { return string.Empty; }
-
-        if (tb.Undo.Count == 0) { return string.Empty; }
-
-        var cellKey = CellCollection.KeyOfCell(column, row);
-        var sb = new System.Text.StringBuilder();
-        for (var z = tb.Undo.Count - 1; z >= 0; z--) {
-            if (tb.Undo[z] is { } undo && undo.CellKey == cellKey) {
-                sb.Append(undo.UndoTextTableMouseOver());
-                sb.Append("<br>");
-            }
-        }
-        var t = sb.ToString();
-        t = t.Trim("<br>");
-        t = t.Trim("<hr>");
-        t = t.Trim("<br>");
-        t = t.Trim("<hr>");
-        return t;
-    }
-
     public override void Draw_ColumnBackGround(Graphics gr, ColumnViewItem viewItem, RectangleF positionControl, States state, Brush? rowcolor) {
         base.Draw_ColumnBackGround(gr, viewItem, positionControl, state, rowcolor);
 
@@ -315,8 +294,6 @@ public sealed class RowTableElement : TableElement {
                         qt += "Verlinkungs-Status: " + info;
                     }
                 }
-            } else if (tb.IsAdministrator()) {
-                qt = UndoText(column, Row);
             }
         }
 

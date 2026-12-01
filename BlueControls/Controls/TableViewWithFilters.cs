@@ -581,8 +581,8 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         btnÄhnlich.Enabled = hasTB && (similarityActive || TableInternal.CursorPosRow?.Row is { IsDisposed: false });
 
         // Text im ZeilenFilter aktualisieren
-        if (hasTB && TableInternal.Filter.IsRowFilterActiv()) {
-            txbZeilenFilter.Text = TableInternal.Filter.RowFilterText;
+        if (hasTB) {
+            ZeilenFilter_Anzeigen();
         } else {
             txbZeilenFilter.Text = string.Empty;
         }
@@ -631,9 +631,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
 
         #region ZeilenFilter befüllen
 
-        txbZeilenFilter.Text = Table is not null && TableInternal.Filter.IsRowFilterActiv()
-                                ? TableInternal.Filter.RowFilterText
-                                : string.Empty;
+        ZeilenFilter_Anzeigen();
 
         #endregion
 
@@ -847,6 +845,16 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         if (e.Item is not TextListItem tli) { return; }
 
         DeleteView(tli.KeyName);
+    }
+
+    /// <summary>
+    /// Zeigt den aktiven Zeilenfilter im Textfeld an. Laufende Eingaben (TextChanged noch nicht ausgelöst) bleiben erhalten.
+    /// </summary>
+    private void ZeilenFilter_Anzeigen() {
+        if (txbZeilenFilter.IsChangePending) { return; }
+        txbZeilenFilter.Text = Table is not null && TableInternal.Filter.IsRowFilterActiv()
+                                ? TableInternal.Filter.RowFilterText
+                                : string.Empty;
     }
 
     private void Filter_ZeilenFilterSetzen() {

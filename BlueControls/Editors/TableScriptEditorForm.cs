@@ -3,7 +3,6 @@
 using BlueControls.Editoren;
 using BlueControls.EventArgs;
 using BlueTable.EventArgs;
-using static BlueBasics.ClassesStatic.IO;
 
 namespace BlueControls.BlueTableDialogs;
 
@@ -97,40 +96,6 @@ public sealed partial class TableScriptEditorForm : Form, IUniqueWindow {
         tb.Disposed += Table_Disposed;
         tb.Loaded += Table_Loaded;
         tb.WriteAccessChanged += Table_WriteAccessChanged;
-    }
-
-    private void btnVerlauf_Click(object? sender, System.EventArgs e) {
-        if (IsDisposed || _table is not TableFile { IsDisposed: false } tb) { return; }
-        if (lstEventScripts.SelectedItem is not TableScriptDescription item) { return; }
-
-        var l = new List<string>();
-
-        var sortedUndoItems = tb.Undo.Where(it => it.Command is TableDataType.EventScript)
-            .OrderByDescending(it => it.DateTimeUtc);
-
-        foreach (var thisUndo in sortedUndoItems) {
-            l.Add("############################################################################");
-            l.Add("############################################################################");
-            l.Add("############################################################################");
-            l.Add("############################################################################");
-            l.Add("############################################################################");
-            l.Add(thisUndo.DateTimeUtc.ToString7() + " " + thisUndo.User);
-
-            l.Add("Art: " + thisUndo.Command);
-            var found = false;
-            foreach (var t in thisUndo.ChangedTo.SplitAndCutByCr()) {
-                var s = new TableScriptDescription(tb, t);
-                if (s.KeyName == item.KeyName && item.Script != s.Script) {
-                    l.Add(s.Script);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                l.Add("    -> Keine Änderung am gewählten Skript");
-            }
-        }
-        l.WriteAllText(TempFile(string.Empty, "Scrip.txt"), Win1252, true);
     }
 
     private void DetachTable(Table? tb) {

@@ -165,7 +165,6 @@ Bevor die diese wieder löscht, frag den Benutzer, ob sie gelöscht werden solle
 
 
 ## Aktuelle Bearbeitung, wichtig!
-TableFileNew ist ein neues Tabellenformat, das noch nicht im Einsatz ist. Das heißt, es gibt keine wichtigen Dateien auf Festplatte. Desegen darfst du ändern, was du willst - ohne Rücksicht auf Legacy.
-TableFile hingegen ist das aktuelle Format, das Legacy wird. Da muss die kompatiblität bestehen bleiben und nur Bugs dürfen gefixt werden.
-
+TableFileNew ist ein neues Tabellenformat, das aktiv im Einsatz ist. Das ist das neue Format. Es gibt keine TableChunk oder TableFile mehr auf Festplatte und wird bald gelöscht.
+Das einzige, es werden noch alte Chunk-Dateien in das neue Format konvertiert.
 

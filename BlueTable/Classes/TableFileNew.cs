@@ -26,19 +26,6 @@ public class TableFileNew : Table {
     /// </summary>
     public const string SuffixMainFile = "btb";
 
-
-
-    /// <summary>
-    /// Wert in Minuten. Die Master-Prüfung wird höchstens in diesem Intervall
-    /// durchgeführt, sofern man Master werden kann.
-    /// </summary>
-    private const int MasterCheckIntervalMinutes = 15;
-
-    /// <summary>
-    /// UTC-Zeitpunkt der letzten Master-Prüfung.
-    /// </summary>
-    private DateTime _lastMasterAttemptUtc = DateTime.MinValue;
-
     #endregion
 
     #region Constructors
@@ -169,7 +156,7 @@ public class TableFileNew : Table {
     /// <summary>
     /// Multi-User-Zugriff ist über das Fragment-Journal möglich.
     /// </summary>
-    public override bool MultiUserPossible => Saveable?.MultiUserPossible ?? false;
+    public override bool MultiUserPossible => true;
 
     /// <summary>
     /// True, während die Datei-Verwaltung gerade Daten neu einspielt — die
@@ -303,20 +290,16 @@ public class TableFileNew : Table {
 
     /// <summary>
     /// Prüft alle relevanten Dateien auf Aktualität und lädt Änderungen nach —
-    /// Delegation an die Datei-Verwaltung. Danach läuft die periodische
-    /// Master-Prüfung der Tabelle.
+    /// Delegation an die Datei-Verwaltung. Anschließend läuft die
+    /// Master-Prüfung der Tabelle; die periodische Nachlade- und
+    /// Komplettierungs-Kadenz trägt der Tick der Datei-Verwaltung.
     /// </summary>
     public override bool BeSureToBeUpToDate(bool firstTime) {
         if (!base.BeSureToBeUpToDate(firstTime)) { return false; }
 
         var ok = Saveable.Refresh(firstTime);
 
-        // Master-Prüfung nur alle MasterCheckIntervalMinutes Minuten durchführen,
-        // sofern man Master werden kann. Beim ersten Mal (Init) sofort prüfen.
-        if (ok && (firstTime || DateTime.UtcNow.Subtract(_lastMasterAttemptUtc).TotalMinutes >= MasterCheckIntervalMinutes)) {
-            _lastMasterAttemptUtc = DateTime.UtcNow;
-            TryToSetMeTemporaryMaster();
-        }
+        if (ok) { TryToSetMeTemporaryMaster(); }
 
         return ok;
     }

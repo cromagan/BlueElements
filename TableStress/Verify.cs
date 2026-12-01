@@ -203,7 +203,7 @@ public static class Verify {
             // Nur Daten-Ordner und der Haupt-Chunk müssen Inhalt tragen; andere
             // System-Ordner (z. B. _master vor dem ersten Master) dürfen leer sein.
             // Leere Daten-Ordner entstehen, wenn ein Chunk-Wert nur angesprochen
-            // wurde — sie räumt DeleteOrphanedChunkFolders später weg.
+            // wurde — sie räumt Reorganize der SaveableFile später weg.
             if (files.Length == 0 && name.Equals("_maindata", StringComparison.OrdinalIgnoreCase)) {
                 Fehler($"Haupt-Chunk-Ordner leer: {dir}");
             } else if (files.Length == 0 && name[0] != '_') {
@@ -238,11 +238,11 @@ public static class Verify {
         }
 
         // Leere Daten-Ordner entstehen gezielt als „Chunk bekannt, leer“-Marker beim
-        // Nachladen; DeleteOrphanedChunkFolders räumt verwaiste später weg. Diese
-        // Sammelzeile hält den Bericht kompakt.
+        // Nachladen; das Reorganize der SaveableFile räumt verwaiste später weg.
+        // Diese Sammelzeile hält den Bericht kompakt.
         if (leereDatenOrdner.Count > 0) {
             var beispiele = string.Join(",", [.. leereDatenOrdner.OrderBy(n => n, StringComparer.Ordinal).Take(5)]);
-            Warnung($"Leere Daten-Ordner={leereDatenOrdner.Count} (Marker/Nachläufer, Aufräumarbeit durch DeleteOrphanedChunkFolders) Beispiele={beispiele}");
+            Warnung($"Leere Daten-Ordner={leereDatenOrdner.Count} (Marker/Nachläufer, Aufräumarbeit durch Reorganize) Beispiele={beispiele}");
         }
 
         // Kopf-Dateien (Snapshots und Journale, neues Format und Legacy) liegen im
@@ -416,8 +416,9 @@ public static class Verify {
             PruefeUndos(tbl, "LADEN");
 
             // Speichern-Laden-Rundtrip: Stand sichern, freigeben, neu laden, vergleichen.
+            // Nur das neue Fragment-Format wird gespeichert; Legacy-Formate sind nur noch lesbar.
             var snap1 = Snapshot(tbl);
-            var opr = tbl is TableFileNew tfn1 ? tfn1.Save() : (tbl as TableFile)?.Save() ?? OperationResult.Success;
+            var opr = tbl is TableFileNew tfn1 ? tfn1.Save() : OperationResult.Success;
             Write("SPEICHERN", opr.IsFailed ? "FEHLER: " + opr.FailedReason : "ok");
             if (opr.IsFailed) { Fehler("Save fehlgeschlagen: " + opr.FailedReason); }
 

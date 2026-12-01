@@ -20,7 +20,7 @@ namespace BlueTable.Classes;
 
 /// <summary>
 /// Legacy-Basisklasse einer Tabelle: reiner In-Memory-Stand mit dem klassischen
-/// Binärformat (Parse/Routinen). Undo und Dateizugriff liegen bei TableFile;
+/// Binärformat (Parse/Routinen). Dateizugriff liegt bei TableFile;
 /// das binäre Fragment-Format (SerializeCore/DeserializeThis/FragmentChanged)
 /// implementiert die Klasse selbst, die Ableitung TableFileNew hängt die
 /// Datei-Verwaltung (SaveableFile) daran an.
@@ -86,8 +86,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     private string _temporaryTableMasterTimeUtc = string.Empty;
 
     private string _temporaryTableMasterUser = string.Empty;
-
-    private int _timerPaused;
 
     private readonly UniqueValueCollection _uniqueValues;
 
@@ -708,12 +706,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
     }
 
-    /// <summary>
-    /// Gibt an, ob der Instanz-Timer dieser Tabelle pausiert ist (Zähler &gt; 0).
-    /// Wird vom statischen TableFile-Update-Timer ausgewertet, damit während
-    /// kritischer Bereiche (z.B. SaveInternal) kein Reload angestoßen wird.
-    /// </summary>
-    internal bool IsTimerPaused => _timerPaused > 0;
 
     protected internal string LoadedVersion { get; protected set; }
 
@@ -789,20 +781,19 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public static Table Create(string key) => CreateInstance(key);
 
     /// <summary>
-    /// Legt eine neue Tabellendatei an: .btb über TableFileNew mit der
-    /// Datei-Verwaltung (der Layout-Kopf der Kopf-Datei wird sofort geschrieben),
-    /// alle übrigen Endungen über TableFile.Create.
+    /// Legt eine neue Tabellendatei an: ausschließlich .btb über TableFileNew
+    /// mit der Datei-Verwaltung (der Layout-Kopf der Kopf-Datei wird sofort geschrieben).
     /// </summary>
     public static OperationResult Create(string targetPath, Table? source) {
-        if (targetPath.FileSuffix().Equals(TableFileNew.SuffixMainFile, StringComparison.OrdinalIgnoreCase)) {
-            var saveable = new SaveableFile(targetPath);
-
-            var tbl = new TableFileNew(targetPath, source, saveable, true);
-            saveable.WriteHeadFile();
-            return tbl.Save();
+        if (!targetPath.FileSuffix().Equals(TableFileNew.SuffixMainFile, StringComparison.OrdinalIgnoreCase)) {
+            return OperationResult.Failed("Zieldatei-Erweiterung wird nicht unterstützt. Erlaubt: ." + TableFileNew.SuffixMainFile);
         }
 
-        return TableFile.Create(targetPath, source);
+        var saveable = new SaveableFile(targetPath);
+
+        var tbl = new TableFileNew(targetPath, source, saveable, true);
+        saveable.WriteHeadFile();
+        return tbl.Save();
     }
 
     public static void FreezeAll(string reason) {
@@ -1079,16 +1070,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         var count = 0;
         foreach (var thisFile in snapshot) {
-            switch (thisFile) {
-                case TableFile tbf:
-                    Develop.EndLog($"Table.SaveAll: Save '{tbf.KeyName}' angestoßen");
-                    if (tbf.Save().IsSuccessful) { count++; }
-                    break;
-                case TableFileNew tfn:
-                    Develop.EndLog($"Table.SaveAll: Save '{tfn.KeyName}' angestoßen");
-                    if (tfn.Saveable.Save().IsSuccessful) { count++; }
-                    break;
-            }
+            if (thisFile is not TableFileNew tfn) { continue; }
+
+            Develop.EndLog($"Table.SaveAll: Save '{tfn.KeyName}' angestoßen");
+            if (tfn.Saveable.Save().IsSuccessful) { count++; }
         }
 
         Develop.EndLog($"Table.SaveAll: {count} Speicher-Tasks angestoßen");
@@ -1107,10 +1092,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
 
         foreach (var thisFile in snapshot) {
-            switch (thisFile) {
-                case TableFile tbf: tbf.WaitDiskOperationFinished(); break;
-                case TableFileNew tfn: tfn.Saveable.WaitDiskOperationFinished(); break;
-            }
+            if (thisFile is TableFileNew tfn) { tfn.Saveable.WaitDiskOperationFinished(); }
         }
     }
 
@@ -1671,6 +1653,12 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // Vorab-Prüfungen
         var f = ExternalAbortScriptReason(script.EventTypes, extended);
         if (!string.IsNullOrEmpty(f) && produktivphase) { return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {f}", false, false, script.KeyName); }
+
+        // Automatische Prozesse führen Skripte, deren geschätzte Dauer über der Toleranz liegt, erst gar nicht aus
+        if (produktivphase && script.StoppedTimeCount > 20 && script.AverageRunTime > Script.MaxDurationMs) {
+            var reason2 = $"'{script.KeyName}' dauert voraussichtlich {script.AverageRunTime / 1000.0:N1} Sekunden.";
+            return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {reason2}", false, false, script.KeyName);
+        }
 
         f = IsGenericEditable(false);
         if (!string.IsNullOrEmpty(f)) { return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {f}", false, false, script.KeyName); }
@@ -2339,13 +2327,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(TableVersion.Replace(".", string.Empty))) { Freeze("Tabelleversions-Konflikt"); }
     }
 
-    /// <summary>
-    /// Hält den periodischen Skript-Prüftimer an (z. B. für Bit-Vergleiche im
-    /// Batch-Betrieb, bei denen veraltete Zeilen nicht neu gestempelt werden dürfen).
-    /// Muss über ResumeTimer wieder aufgehoben werden.
-    /// </summary>
-    public void PauseTimer() => Interlocked.Increment(ref _timerPaused);
-
     public bool PermissionCheck(IList<string>? allowed, RowItem? row, bool adminValue) {
         try {
             if (IsAdministrator() || PowerEdit) { return adminValue; }
@@ -2519,7 +2500,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         OnInvalidateView();
     }
 
-    public void ResumeTimer() => Interlocked.Decrement(ref _timerPaused);
 
     /// <summary>
     /// Liefert die nicht-disposed Zeilen dieser Tabelle in der Reihenfolge,
@@ -2746,7 +2726,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     protected virtual void Checker_Tick(object? state) {
         if (Ending) { return; }
-        if (_timerPaused > 0) { return; }
+
+        // Script-Läufe pausieren, solange eine Tabelle lädt/speichert und 30 Sekunden danach.
+        if (SaveableFile.AnyLoadSaveActiveOrRecent()) { return; }
 
         // Grundlegende Überprüfungen
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
@@ -3081,9 +3063,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 break;
 
             case TableDataType.Undo:
-                // Undo-Journal-Sätze des Classic-Formats: Beim Parsen von Classic-Inhalten
-                // (Legacy-Konvertierung) bewusst nicht übernehmen — die Classic-Lader
-                // fassen sie in ihrer eigenen Historie, bevor die Basis erreicht wird.
+                // Undo-Sätze des Classic-Formats: Beim Parsen von Classic-Inhalten
+                // (Legacy-Konvertierung) bewusst nicht übernehmen.
                 break;
 
             case TableDataType.EOF:
@@ -3123,7 +3104,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         return IsGenericEditable(false);
     }
 
-    private static Table CreateInstance(string key) {
+    private static TableFileNew CreateInstance(string key) {
         // Suchpfade sammeln: explizit vom Aufrufer (thread-static) plus
         // die Pfade bereits geladener Tabellen.
         var folder = new List<string>(AdditionalSearchPathsOnThisThread);
@@ -3142,11 +3123,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         foreach (var thisfolder in folder) {
             var f = thisfolder + key;
 
-            // Neues Fragment-Format vor den klassischen Formaten prüfen:
-            // TableFileNew ist keine TableFile-Ableitung; die Kopf-Datei muss
-            // ein gültiger Fragment-Baum sein. Bestände ohne gültigen Layout-Kopf
-            // (leere Head-Dummies und Komplettstände vor dem Kopf-Datei-Muster)
-            // werden bewusst nicht mehr geraten.
+            // Neues Fragment-Format: TableFileNew ist keine TableFile-Ableitung;
+            // die Kopf-Datei muss ein gültiger Fragment-Baum sein. Bestände ohne
+            // gültigen Layout-Kopf (leere Head-Dummies und Komplettstände vor dem
+            // Kopf-Datei-Muster) werden bewusst nicht mehr geraten. Legacy-Formate
+            // (.bdb/.nbdb/.mbdb/.tblh) öffnet nur noch die Chunk-Konvertierung.
             var fsFragment = f + "." + TableFileNew.SuffixMainFile;
 
             if (FileExists(fsFragment)) {
@@ -3162,33 +3143,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                     LoadingOnThisThread.Pop();
                 }
                 return tfn;
-            }
-
-            foreach (var (suffix, type) in TableFile.LoadableFileTypes.Value) {
-                var fs = f + suffix;
-
-                if (!FileExists(fs)) { continue; }
-
-                if (!TableFile.IsFileAllowedToLoad(fs)) {
-                    // Datei wird bereits von einer anderen Instanz geladen:
-                    // Rekursion auf Get, um die bestehende Instanz zurückzugeben.
-                    var existingTb = Get(fs);
-                    if (existingTb is not null) { return existingTb; }
-                    continue;
-                }
-
-                if (Activator.CreateInstance(type, key) is not TableFile tb) {
-                    throw new InvalidOperationException($"Konnte keine Instanz erzeugen für {type.Name} mit Key '{key}'.");
-                }
-
-                LoadingOnThisThread.Push(tb);
-                try {
-                    tb.LoadFromFile(fs, string.Empty);
-                } finally {
-                    LoadingOnThisThread.Pop();
-                }
-
-                return tb;
             }
         }
 
@@ -3291,7 +3245,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     private void InitDummyTable() {
         DropMessages = false;
 
-        PauseTimer();
 
         OnLoading();
 
@@ -3305,7 +3258,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         CreateWatcher();
 
-        ResumeTimer();
     }
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);

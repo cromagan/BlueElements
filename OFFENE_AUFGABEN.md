@@ -196,27 +196,6 @@ Dann muss der ColumnEditor bei Inkonsistenz einen Fehler ausgeben.
 ## Aufgabe
 Mache CellCollection als Statisch. Verlager das Dictionory in das RowItem. Key: ColumnEditor
 
-## Aufgabe (WICHTIG)
-FragmentEventExtension muss entfernt werden:
-FragmentEventExtension verstehe ich nicht. Es sollen ganz einfach die ausgelösten Events des Childs von Parent aboneriert werdem-
-
-Zusätzlich soll das Parent  das Dispose vom Child abbniren und die Verbindung dann kappen.
-Aber alles ohneneuer klassen FragmentEventExtension, FragmentRegistration und ohne     private static readonly Dictionary<IFragmentStoreable, ParentRegistration> Registered = [];
-
-## Aufgabe
-Der Befehl geht nicht, es kommt die meldung Der Befehl 'String(numeral)' ist in diesem Skript nicht erlaubt.
-var tlg = [string(K200_B_08_RAND01);string(K200_B_08_RAND02),string(K200_B_08_RAND03),string(K200_B_08_RAND04)]
-
-Das geht aber: var x = string(K200_B_08_RAND01);
-
-## Aufgabe
-füge eine Prüfung hinzu, die bei List Element Variablen wie SP01 verbietet.
-
-## Aufgabe
-Mach VarTemp als ScriptCommand.
-Legt die Variable an, wenn nicht vorhanden. Wenn vorhanden, wird der Befehl ignoriert.
-
-
 ## Aufgabe
 Aufräumen von Fragmenten in einen Eigenen Prozess
 
@@ -228,18 +207,7 @@ Wenn Scripte ausgeführt werden, wird in TableView der filter zurückgesetzt.
 Besonders bei Zeilenfiltern in TableViewForm ist es mir aufegfallen
 
 ## Aufgabe
-Das Undo in TableView repariren, dass es mit dem neuen TableFileNew funktioniert
-
-## Aufgabe
 Tablechunk, TableFragment und TableFile löschen
-
-## Aufgabe
-Mach das Undo und chunk insight so, dass nicht pro Stufe eine Zeile gezeigt wird, sondern kombiniert.
-Beispiel:
-Spalte [Name] -> Multiline
-
-## Aufgabe
-werden bei CFO und BCR die Dateien richtig komplettiert
 
 ## Aufgabe
 Ergänze den TableConverter, dass auch CFO und BCR automatisch konvertiert
@@ -249,12 +217,6 @@ Einen Chache Ordner definieren, wo SaveableFiles schneller geladen werden könne
 
 ## Aufgabe
 Einzigartig / Nicht einziartig Filter über TableView sollen alls 2 Sekunden einen Fortschritt ausgeben.
-
-## Aufgabe
-Führe bei Scripten eine neue Messung ein: Ob ein Befehl benutzt wird, der den Benutzer wirklich stört.
-
-## Aufgabe
-Führe bei Scripten eine neue Messung ein: wie viele Invalidierte Zeilen im Script durschnittlich erstellt werden.
 
 ## Aufgabe
 Scripte, die den benutzer nicht stören, sollen ständig in einem separaten Prozess ausgeführt werden.
@@ -267,20 +229,4 @@ Will der invalidatet Row manager loslegen, überschlage die Zeit aller Zeilen. J
 Die zeilen nicht aus dem Manager löschen. Und dann für 10 Minten nix tun. kleines Hintertürchen, wenn einer davon unter der Toleranz benötigt, führee den einen aus, bevor die Frage kommt.
 
 ## Aufgabe
-SenderConrolItem: Manche generieren einen ausgehenden Filter. Mach eine neue Option, dass doppelte automatisch repariert werden können, ähnlich wie es bei den Unique Definitionen schon ist.
-
-## Aufgabe
-Automatische Scripte dürfen nicht loslegen, solange eine Tabelle geladen / gespeichert wird und 30 Sekunden danach.
-Auch Maus Bewegungen 30 Skunden pause. das ist schon implementiert.
-
-## Aufgabe
-Werden chunks nachgeladen, ändert die TableView nicht die Splatenbreite
-
-## Aufgabe
 Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
-
-## Aufgabe
-TableFileNew haben keinen Editor
-
-
-

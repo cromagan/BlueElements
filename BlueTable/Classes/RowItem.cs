@@ -1477,9 +1477,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     }
 
     /// <summary>
-    /// Pfad-Typen der Zeile im binären Fragment-Format. Nur der Zeile selbst bekannt.
+    /// Pfad-Typen der Zeile im binären Fragment-Format; intern sichtbar, damit
+    /// der Änderungspfad der Undo-Einträge lesbar gebaut werden kann.
     /// </summary>
-    private enum RowNavigationType : byte {
+    internal enum RowNavigationType : byte {
 
         /// <summary>
         /// Blatt-Satz: benennt die Zeile (Content = RowKey); er öffnet den

@@ -4,9 +4,7 @@ using BlueControls.Editoren;
 using BlueControls.Renderer;
 using BlueTable.ColumnFormats;
 using BlueTable.EventArgs;
-using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace BlueControls.BlueTableDialogs;
@@ -109,15 +107,14 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
     }
 
     /// <summary>
-    /// Typbezeichner der Zeile: Der Kette-Schluss wird über die Vorfahren benannt
-    /// (empfangender Zahlraum) bzw. als roher Wert.
+    /// Typ-Bezeichner des Kopf-Satzes „Typ“ der Datei; leer bei Journal-Listen.
     /// </summary>
-    private static string TypeText(ReadOnlySpan<FragmentRecord> path, string layoutTypeName) {
-        // Objekt-Raum der verwalteten Datei: Nur Tabellen-Pfade erhalten echte
-        // Typ-Namen, fremde Zahlräume zeigen die Zahl.
-        return layoutTypeName.Contains(nameof(Table), StringComparison.OrdinalIgnoreCase)
-            ? Table.GetNameOf(path)
-            : path[^1].LeafType.ToString1();
+    private static string LayoutTypeName(List<FragmentRecord> records) {
+        foreach (var record in records) {
+            if (record.TagType == FragmentTagType.Type) { return record.StringContent; }
+        }
+
+        return string.Empty;
     }
 
     private void EnsureTable() {
@@ -180,98 +177,55 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
 
         tb.RepairAfterParse();
 
-        // Die Anzeige-Tabelle färbt jede Zeile je Tiefe-Stufe 10 % dunkler.
-        tb.EventScript = new TableScriptCollection(tb, [RowColorScript(tb)]);
-
         tblFragments.Table = tb;
         tblFragments.Arrangement = string.Empty;
         tblFragments.ColumnMoveAllowed = false;
         tblFragments.SortDefinitionTemporary = new RowSortDefinition(tb, cNr, false);
     }
 
-    /// <summary>
-    /// Zeilen-Skript der Anzeige-Tabelle: färbt die Zeile je Tiefe-Stufe 10 % dunkler
-    /// (Stufe 0 = weiß, Stufe 2 = 20 % Grau) als HexCode.
-    /// </summary>
-    private static TableScriptDescription RowColorScript(Table tb) {
-        List<string> zeilen = [];
-
-        for (var stufe = 0; stufe <= 10; stufe++) {
-            var hell = (int)(255L * (10 - stufe) / 10);
-            var hex = hell.ToString("X2", CultureInfo.InvariantCulture);
-            zeilen.Add($"If(Tiefe=={stufe}) {{ RowColor=\"{hex}{hex}{hex}\"; }}");
-        }
-
-        return new TableScriptDescription(
-            tb,
-            "RowColor",
-            string.Join("\r\n", zeilen),
-            string.Empty,
-            "Färbt die Zeile je Tiefe-Stufe 10 % dunkler.",
-            string.Empty,
-            new System.Collections.ObjectModel.ReadOnlyCollection<string>([]),
-            ScriptEventTypes.prepare_formula,
-            true,
-            true,
-            string.Empty,
-            null,
-            0,
-            0,
-            0.0);
-    }
 
     private void FillRows() {
         if (tblFragments.Table is not { IsDisposed: false } tb) { return; }
+
+        // Wert-Einträge über die allgemeine Fragment-Auswertung; Tabellen-Pfade
+        // benennt die Tabelle selbst, fremde Zahlräume ihre Tags bzw. Zahlen.
+        var layoutTypeName = LayoutTypeName(_records);
+        var einträge = layoutTypeName is not { Length: > 0 } || layoutTypeName.Contains(nameof(Table), StringComparison.OrdinalIgnoreCase)
+            ? FragmentChanges.Of<Table>(_records, null)
+            : FragmentChanges.Of(_records, null);
 
         tb.SuppressEvents();
         try {
             tb.Row.Clear(string.Empty);
 
-            // Kette der Sätze: Die Vorfahren bestimmen den Zahlraum der Typ-Spalte,
-            // der Schluss ist der gerade benannte Satz. Kopf-Dateien tragen nur
-            // Tags, Journal- und Chunk-Dateien beginnen direkt im Tabellen-Raum.
-            List<FragmentRecord> path = [];
-            var layoutTypeName = string.Empty;
-
-            for (var i = 0; i < _records.Count; i++) {
-                var record = _records[i];
-                var r = tb.Row.GenerateAndAdd((i + 1).ToString1(), string.Empty);
-                if (r is not { IsDisposed: false }) { continue; }
-
-                // Vorfahren enden am ersten Satz gleicher oder geringerer Tiefe.
-                while (path.Count > 0 && path[^1].Depth >= record.Depth) {
-                    path.RemoveAt(path.Count - 1);
-                }
-
-                string typeText;
-                if (record.IsTag) {
-                    if (record.TagType == FragmentTagType.Type) { layoutTypeName = record.StringContent; }
-
-                    // ItemPath/ItemList/ItemListChunk benennen den Zahlraum der Folge-Sätze und bleiben in der Kette.
-                    if (record.TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk) { path.Add(record); }
-
-                    typeText = record.TagType.ToString();
-                } else {
-                    // Daten-Sätze schließen die Kette ab und werden aus ihr benannt.
-                    path.Add(record);
-                    typeText = TypeText(CollectionsMarshal.AsSpan(path), layoutTypeName);
-                }
-
-                r.CellSet("Tiefe", record.Depth, string.Empty);
-                r.CellSet("Typ", typeText, string.Empty);
-                r.CellSet("Datentyp", record.DataType.ToString(), string.Empty);
-                r.CellSet("Wert", record.ReadableContent(), string.Empty);
-                r.CellSet("Benutzer", record.User, string.Empty);
-                if (record.HasMeta) { r.CellSet("Zeit", record.DateTimeUtc, string.Empty); }
-                r.CellSet("Kommentar", record.Comment, string.Empty);
-                r.CellSet("Symbol", SymbolFor(record), string.Empty);
-                r.CellSet("Quelle", i, string.Empty);
+            var nr = 0;
+            foreach (var eintrag in einträge) {
+                nr++;
+                AddEntryRow(tb, nr, eintrag, _records[eintrag.Leaf]);
             }
         } finally {
             tb.ResumeEvents();
         }
 
         tb.RepairAfterParse();
+    }
+
+    /// <summary>
+    /// Eine Zeile je Wert-Eintrag: Der Änderungspfad steht in der Typ-Spalte, Wert und
+    /// Meta kommen vom Blatt-Satz.
+    /// </summary>
+    private static void AddEntryRow(Table tb, int nr, (int Start, int Leaf, string Pfad, string Wert, string Benutzer, DateTime ZeitUtc, string Kommentar) eintrag, FragmentRecord blatt) {
+        var r = tb.Row.GenerateAndAdd(nr.ToString1(), string.Empty);
+        if (r is not { IsDisposed: false }) { return; }
+
+        r.CellSet("Typ", eintrag.Pfad, string.Empty);
+        r.CellSet("Datentyp", blatt.DataType.ToString(), string.Empty);
+        r.CellSet("Wert", eintrag.Wert, string.Empty);
+        r.CellSet("Benutzer", eintrag.Benutzer, string.Empty);
+        if (blatt.HasMeta) { r.CellSet("Zeit", eintrag.ZeitUtc, string.Empty); }
+        r.CellSet("Kommentar", eintrag.Kommentar, string.Empty);
+        r.CellSet("Symbol", SymbolFor(blatt), string.Empty);
+        r.CellSet("Quelle", eintrag.Leaf, string.Empty);
     }
 
     private void LoadFragments(List<FragmentRecord> fragments) {

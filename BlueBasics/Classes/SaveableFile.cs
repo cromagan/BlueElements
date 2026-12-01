@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -115,6 +116,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private const int MinimumContentSize = 200;
 
     /// <summary>
+    /// Anzahl der Watcher-Ticks (2-Sekunden-Takt) zwischen den Tick-Nachladen
+    /// von Instanzen mit RefreshOnTick: alle 3 Minuten.
+    /// </summary>
+    private const int RefreshOnTickTicks = 90;
+
+    /// <summary>
+    /// Nachlaufzeit in Sekunden, die automatische Scripte nach dem Ende eines
+    /// Lade- oder Speichervorgangs warten.
+    /// </summary>
+    private const int LoadSaveCooldownSeconds = 30;
+
+    /// <summary>
     /// Zuletzt vergebener Zeitstempel für Undo-Einträge; garantiert eindeutigen Millisekunden-Abstand.
     /// </summary>
     private DateTime _lastUndoStampUtc = DateTime.MinValue;
@@ -145,6 +158,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Alle lebenden Instanzen; der statische Watcher tickt sie periodisch.
     /// </summary>
     private static readonly ConcurrentDictionary<SaveableFile, byte> Instances = new();
+
+    /// <summary>
+    /// UTC-Ticks des letzten beendeten Lade- oder Speichervorgangs irgendeiner
+    /// Instanz; Basis für die Nachlauf-Sperre automatischer Scripte.
+    /// </summary>
+    private static long _lastLoadSaveFinishedUtcTicks;
 
     /// <summary>
     /// Statischer Watcher (2-Sekunden-Takt), der CheckerTick aller Instanzen antreibt.
@@ -300,6 +319,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private int _checkerTickCount = -5;
 
+    /// <summary>
+    /// Zähler der Watcher-Ticks seit dem letzten Tick-Nachladen.
+    /// </summary>
+    private int _refreshTickCount;
+
     #endregion
 
     #region Constructors
@@ -336,7 +360,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Sperre für alle Zugriffe auf die Änderungs-Historie.
     /// </summary>
-    public object UndoLock { get; } = new();
+    private object UndoLock { get; } = new();
 
     /// <summary>
     /// Änderungs-Historie als Fragment-Sätze (Basis-Tiefe 0): je Eintrag eine
@@ -344,7 +368,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Beim Speichern läuft sie komplett ins Kopf-Fragment und wird auf die
     /// neuesten MaxUndos Sätze gekürzt.
     /// </summary>
-    public List<FragmentRecord> Undos { get; } = [];
+    private readonly List<FragmentRecord> _undos = [];
+
+    /// <summary>
+    /// Schreibgeschützte Ansicht der Änderungs-Historie.
+    /// </summary>
+    public IReadOnlyList<FragmentRecord> Undos => _undos;
 
     /// <summary>
     /// Fingerabdrücke der verbuchten Undo-Einträge; Basis der Dubletten-Erkennung
@@ -461,12 +490,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// True, wenn die letzte Komplettierung zu lange zurückliegt.
     /// </summary>
     public bool MasterNeeded { get; private set; }
-
-    /// <summary>
-    /// Multi-User-Zugriff ist über das Fragment-Journal möglich: Jeder Benutzer
-    /// führt sein eigenes Journale, Komplettierung und Chunks regelt die Verwaltung.
-    /// </summary>
-    public bool MultiUserPossible => true;
 
     /// <summary>
     /// True, wenn diese Instanz den Master-Stempel trägt.
@@ -707,7 +730,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private void AddUndoEntry(IReadOnlyList<FragmentRecord> entry) {
         if (!_undoEntryHashes.Add(UndoEntryHash(entry))) { return; }
 
-        Undos.AddRange(entry);
+        _undos.AddRange(entry);
     }
 
     /// <summary>
@@ -735,9 +758,28 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     public void ClearUndos() {
         lock (UndoLock) {
-            Undos.Clear();
+            _undos.Clear();
             _undoEntryHashes.Clear();
         }
+    }
+
+    /// <summary>
+    /// Verständlicher Pfad eines Wert-Eintrags, universell für alle Domänen: je Stufe
+    /// der über GetNameOf dynamisch gelieferte Name des Zahlraums und ihr Schlüssel,
+    /// z. B. „Rows -> ItemPath [R1] -> ColumnKey [Preis] -> UTF8Value_withoutSizeData“.
+    /// </summary>
+    public static string ChangePathOf<T>(List<FragmentRecord> entry) where T : IFragmentStoreable {
+        List<string> stufen = [];
+
+        for (var i = 0; i < entry.Count; i++) {
+            var record = entry[i];
+            var key = !record.HasMeta && record.DataType == FragmentDataType.String ? record.StringContent : string.Empty;
+            var name = T.GetNameOf(CollectionsMarshal.AsSpan(entry)[..(i + 1)]);
+
+            stufen.Add(key is { Length: > 0 } ? name + " [" + key + "]" : name);
+        }
+
+        return string.Join(" -> ", stufen);
     }
 
     /// <summary>
@@ -1445,15 +1487,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// neuere Dateien geprüft.
     /// </summary>
     public bool Refresh(bool firstTime) {
-        if (!RefreshHeadJournals(firstTime)) { return false; }
-
-        if (IsDisposed || string.IsNullOrEmpty(Filename)) { return true; }
-
-        // Reentrancy-Sperre: Timer sowie UI-Aktionen können Refresh zeitgleich
-        // aufrufen. Ohne Sperre würden sich die Aufrufe überlappen.
-        if (Interlocked.CompareExchange(ref _isRefreshingChunks, 1, 0) != 0) { return true; }
+        // Reentrancy-Sperre: Tick, Ansichten und UI-Aktionen können Refresh
+        // zeitgleich aufrufen. Ohne Sperre würden sich die Aufrufe überlappen.
+        if (Interlocked.CompareExchange(ref _isRefreshing, 1, 0) != 0) { return true; }
 
         try {
+            if (!RefreshHeadJournals(firstTime)) { return false; }
+
+            if (IsDisposed || string.IsNullOrEmpty(Filename)) { return true; }
+
             bool loaded;
 
             PauseDataReload();
@@ -1471,7 +1513,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             return true;
         } finally {
-            Interlocked.Exchange(ref _isRefreshingChunks, 0);
+            Interlocked.Exchange(ref _isRefreshing, 0);
         }
     }
 
@@ -2207,7 +2249,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         List<FragmentRecord> undos;
         lock (UndoLock) {
-            undos = Undos.TrimUndos();
+            undos = _undos.TrimUndos();
         }
 
         var source = GenerateContentToSave(undos).ToArray();
@@ -3329,9 +3371,19 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     #region Periodischer Tick
 
     /// <summary>
-    /// Periodischer Tick: speichert nach Inaktivität oder Vielzahl von Ticks.
+    /// Periodischer Tick: lädt bei RefreshOnTick fremde Journale nach und
+    /// speichert nach Inaktivität oder Vielzahl von Ticks.
     /// </summary>
     public void CheckerTick() {
+        // Tick-Nachladen: Instanzen ohne eigene periodische Nachlade-Quelle
+        // kommen so an fremde Änderungen und bleiben komplettierungsfähig.
+        _refreshTickCount = Math.Min(_refreshTickCount + 1, RefreshOnTickTicks);
+
+        if (MaySaveNow && _refreshTickCount >= RefreshOnTickTicks) {
+            _refreshTickCount = 0;
+            _ = Refresh(false);
+        }
+
         if (!SaveRequired || !MaySaveNow) {
             _checkerTickCount = 0;
             return;
@@ -3361,9 +3413,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private void PauseTimer() => Interlocked.Increment(ref _timerPaused);
 
     /// <summary>
-    /// Gibt den Reentrancy-Zähler für Lade- und Speichervorgänge frei.
+    /// Gibt den Reentrancy-Zähler für Lade- und Speichervorgänge frei und
+    /// startet die Nachlauf-Sperre für automatische Scripte.
     /// </summary>
-    private void ResumeTimer() => Interlocked.Decrement(ref _timerPaused);
+    private void ResumeTimer() {
+        Interlocked.Decrement(ref _timerPaused);
+        RegisterLoadSaveFinished();
+    }
 
     /// <summary>
     /// Setzt den Zähler für kritische Daten-Einspielungen; in diesem Fenster
@@ -3423,6 +3479,25 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 Develop.Message(ErrorType.Warning, instance, ImageCode.Tabelle, $"CheckerTick fehlgeschlagen: {ex.GetType().Name} {ex.Message} Aufrufstack={Develop.DiagStack()}");
             }
         }
+    }
+
+    /// <summary>
+    /// Meldet das Ende eines Lade- oder Speichervorgangs und startet damit
+    /// die Nachlauf-Sperre automatischer Scripte.
+    /// </summary>
+    public static void RegisterLoadSaveFinished() => Interlocked.Exchange(ref _lastLoadSaveFinishedUtcTicks, DateTime.UtcNow.Ticks);
+
+    /// <summary>
+    /// True, solange eine Instanz lädt oder speichert oder der letzte Lade-/
+    /// Speichervorgang weniger als 30 Sekunden zurückliegt. Automatische
+    /// Scripte warten in diesem Fenster.
+    /// </summary>
+    public static bool AnyLoadSaveActiveOrRecent() {
+        if (DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastLoadSaveFinishedUtcTicks) < LoadSaveCooldownSeconds * TimeSpan.TicksPerSecond) { return true; }
+        foreach (var instance in Instances.Keys) {
+            if (instance._timerPaused > 0) { return true; }
+        }
+        return false;
     }
 
     #endregion

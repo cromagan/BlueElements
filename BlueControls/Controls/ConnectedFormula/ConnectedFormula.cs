@@ -316,7 +316,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         EnsureCreateStamps();
 
-            RunRepairs();
+        RunRepairs();
 
         return s.Save();
     }
@@ -715,6 +715,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         var newSaveable = new SaveableFile(Filename);
         newSaveable.Bind(this);
+
         newSaveable.Loading += Saveable_Loading;
         newSaveable.Loaded += Saveable_Loaded;
         newSaveable.InvalidateView += Saveable_InvalidateView;

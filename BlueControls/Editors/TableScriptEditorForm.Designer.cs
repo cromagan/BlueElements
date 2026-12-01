@@ -5,7 +5,6 @@ using BlueControls.Editoren;
 using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
-using Button = BlueControls.Controls.Button;
 
 namespace BlueControls.BlueTableDialogs {
     public sealed partial class TableScriptEditorForm {
@@ -16,7 +15,6 @@ namespace BlueControls.BlueTableDialogs {
         private void InitializeComponent() {
             tableScriptEditor = new TableScriptEditor();
             lstEventScripts = new EditorForIEnumerable();
-            btnVerlauf = new Button();
             SuspendLayout();
             // 
             // tableScriptEditor
@@ -45,23 +43,10 @@ namespace BlueControls.BlueTableDialogs {
             lstEventScripts.AddClicked += LstEventScripts_AddClicked;
             lstEventScripts.ListBuilt += LstEventScripts_ListBuilt;
             // 
-            // btnVerlauf
-            // 
-            btnVerlauf.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnVerlauf.ImageCode = "Undo|16";
-            btnVerlauf.Location = new Point(1148, 8);
-            btnVerlauf.Name = "btnVerlauf";
-            btnVerlauf.QuickInfo = "Zeigt den Verlauf in einem separatem Fenster an";
-            btnVerlauf.Size = new Size(100, 24);
-            btnVerlauf.TabIndex = 2;
-            btnVerlauf.Text = "Verlauf";
-            btnVerlauf.Click += btnVerlauf_Click;
-            // 
             // TableScriptEditorForm
             // 
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(1252, 610);
-            Controls.Add(btnVerlauf);
             Controls.Add(tableScriptEditor);
             Controls.Add(lstEventScripts);
             MinimumSize = new Size(600, 400);
@@ -74,6 +59,5 @@ namespace BlueControls.BlueTableDialogs {
 
         private TableScriptEditor tableScriptEditor;
         private EditorForIEnumerable lstEventScripts;
-        private Button btnVerlauf;
     }
 }

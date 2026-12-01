@@ -7,7 +7,7 @@ using static BlueBasics.ClassesStatic.IO;
 namespace BlueTable.ClassesStatic;
 
 /// <summary>
-/// Konvertiert Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh — .tblh und .mbdb sind die
+/// Konvertiert Legacy-Tabellen (.bdb/.nbdb/.tblh — .nbdb und .tblh sind die
 /// Multi-User-Köpfe) in das neue Tabellen-Format (.btb). Der Verzeichnis-Baum läuft in
 /// einem einzigen Durchlauf: je Ordner genau ein GetFiles (converted.txt-Marker-Check und
 /// Kopf-Konvertierung daraus) und genau ein GetDirectories, dessen Unterordner einmal
@@ -55,7 +55,7 @@ public static class TableFileConverter {
     /// <summary>
     /// Suffixe der Legacy-Tabellen-Formate.
     /// </summary>
-    public static readonly string[] LegacySuffixes = ["bdb", "nbdb", "mbdb", "tblh"];
+    public static readonly string[] LegacySuffixes = ["bdb", "nbdb", "tblh"];
 
     #endregion
 
@@ -135,6 +135,13 @@ public static class TableFileConverter {
             if (result.StartsWith("Fehler", StringComparison.Ordinal) && fehlerNamen.Add(head.FileNameWithoutSuffix())) { fehler++; }
         }
 
+        // .mbdb wird nicht mehr konvertiert — klar melden, damit kein Bestand still liegen bleibt.
+        foreach (var head in files) {
+            if (head.FileSuffix().Equals("mbdb", StringComparison.OrdinalIgnoreCase)) {
+                log?.Invoke(head.FileNameWithSuffix() + ": übersprungen — .mbdb wird nicht mehr unterstützt.");
+            }
+        }
+
         List<string> subs = [.. GetDirectories(folder)];
         subs.Shuffle();
 
@@ -187,8 +194,7 @@ public static class TableFileConverter {
     /// Liefert die Row-Chunk-Ordner des Arbeitsverzeichnisses in zufälliger
     /// Reihenfolge. Das Arbeitsverzeichnis wird genau einmal ausgelesen; ob ein
     /// Ordner noch offene .tblc enthält, prüft der jeweilige Vergleich selbst.
-    /// Nur .tblh-Tabellen besitzen Row-Chunk-Ordner — .mbdb hat keine Chunks
-    /// (ihre Fragment-Dateien lädt der Kopf selbst). Mit converted.txt-Markierung
+    /// Nur .tblh-Tabellen besitzen Row-Chunk-Ordner. Mit converted.txt-Markierung
     /// wird das Verzeichnis nicht ausgelesen.
     /// </summary>
     /// <param name="headPath">Vollständiger Pfad der Legacy-Tabellen-Datei.</param>
@@ -464,9 +470,6 @@ public static class TableFileConverter {
             switch (suffix) {
                 case "tblh":
                     legacy = new TableChunk(headPath.FileNameWithoutSuffix());
-                    break;
-                case "mbdb":
-                    legacy = new TableFragments(headPath.FileNameWithoutSuffix());
                     break;
                 default:
                     legacy = new TableFile(headPath.FileNameWithoutSuffix());
