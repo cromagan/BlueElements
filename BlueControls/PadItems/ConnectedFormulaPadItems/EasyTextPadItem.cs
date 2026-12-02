@@ -16,6 +16,15 @@ namespace BlueControls.PadItems.FunktionsItems_Formular;
 /// </summary>
 public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHasFieldVariable {
 
+    #region Fields
+
+    /// <summary>
+    /// Letzter per Skript gesetzter Feldwert; nur Laufzeit, bewusst nicht serialisiert.
+    /// </summary>
+    private string? _runtimeValue;
+
+    #endregion
+
     #region Constructors
 
     public EasyTextPadItem() : this(string.Empty, null) { }
@@ -142,7 +151,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             Buttonleiste = Buttonleiste,
             FormatKey = FormatKey,
             AutoNext = AutoNext,
-            DefaultValue = DefaultValue
+            DefaultValue = _runtimeValue ?? DefaultValue
         };
 
         con.DoDefaultSettings(parent, this, mode);
@@ -150,19 +159,25 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
     }
 
     /// <summary>
-    /// Liefert die Feld-Variable für Skripte. Im Editor erscheint sie mit dem Standardwert des Feldes.
+    /// Liefert die Feld-Variable für Skripte: der zuletzt per Skript gesetzte Wert, sonst der Standardwert des Feldes.
     /// </summary>
     public ScriptVariable? GetFieldVariable() {
         var fn = FieldName;
 
         if (!string.IsNullOrEmpty(fn)) {
-            return new StringScriptVariable(fn, DefaultValue, false, "Wert des Formular-Feldes");
+            return new StringScriptVariable(fn, _runtimeValue ?? DefaultValue, false, "Wert des Formular-Feldes");
         }
 
         return null;
     }
 
-    public void SetValueFromVariable(ScriptVariable v) => DefaultValue = v.ValueForCell;
+    /// <summary>
+    /// Übernimmt einen Skript-Wert als Laufzeit-Wert, ohne das Dokument als geändert zu markieren.
+    /// </summary>
+    public void SetValueFromVariable(ScriptVariable v) {
+        _runtimeValue = v.ValueForCell;
+        this.RaiseVersion();
+    }
 
     public override string ErrorReason() {
         if (base.ErrorReason() is { Length: > 0 } f) { return f; }

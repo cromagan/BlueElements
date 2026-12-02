@@ -934,8 +934,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Stellt sicher, dass der Chunk zum Chunk-Wert geladen ist.
     /// </summary>
-    public OperationResult EnsureLoaded(string chunk, bool trustProcessedFile) =>
-        LoadChunkWithChunkId(IHasChunkValueExtension.ChunkId(chunk), trustProcessedFile);
+    public OperationResult EnsureLoaded(string chunk, bool trustProcessedFile) {
+        var result = LoadChunkWithChunkId(IHasChunkValueExtension.ChunkId(chunk), trustProcessedFile);
+
+        // Bei neuen Daten die Ansichten informieren (u. a. Spaltenbreiten neu berechnen).
+        if (result.Value is true) { OnInvalidateView(); }
+
+        return result;
+    }
 
     /// <summary>
     /// Prüft die Edit-Sperre des Chunks des Chunk-Werts; ohne Wert entfällt die Prüfung.

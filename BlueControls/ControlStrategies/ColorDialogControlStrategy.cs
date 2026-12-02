@@ -19,19 +19,13 @@ public class ColorDialogControlStrategy : ControlStrategy {
 
     public override string KeyName => ClassId;
 
+    public override bool SupportsMultiline => false;
+
     protected override System.Windows.Forms.Control? ControlCore => null;
 
     #endregion
 
     #region Methods
-
-    /// <summary>
-    /// Die Spalte darf nicht mehrzeilig sein.
-    /// </summary>
-    public override string ErrorReason(bool mayHaveDropDown, bool multiLine) {
-        if (multiLine) { return ColumnErrorConstants.NoMultilineAllowed; }
-        return string.Empty;
-    }
 
     /// <summary>
     /// Die Farbauswahl funktioniert unabhängig von Texteditierbarkeit oder Dropdown-Items der Spalte.

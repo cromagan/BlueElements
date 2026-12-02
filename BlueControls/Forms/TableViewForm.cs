@@ -3,6 +3,7 @@
 using BlueControls.BlueTableDialogs;
 using BlueControls.Editoren;
 using BlueControls.EventArgs;
+using BlueScript.Classes;
 using BlueTable.EventArgs;
 using BlueTable.Interfaces;
 using System.Windows.Forms;
@@ -32,7 +33,10 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
         if (!adminTabVisible) {
             grpAdminAllgemein.Visible = false;
+            grpAdminSkript.Visible = false;
         }
+
+        txtMaxSkriptLaufzeit.Text = ((int)(Script.MaxDurationMs / 1000)).ToString1();
 
         if (!loadTabVisible) {
             ribMain.Controls.Remove(tabFile);
@@ -553,6 +557,12 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         }
     }
 
+    private void txtMaxSkriptLaufzeit_TextChanged(object sender, System.EventArgs e) {
+        if (int.TryParse(txtMaxSkriptLaufzeit.Text, out var sekunden) && sekunden > 0) {
+            Script.MaxDurationMs = sekunden * 1000L;
+        }
+    }
+
     private void btnSaveAs_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
@@ -722,6 +732,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         grpImport.Enabled = combi;
         grpAdminZeilen.Enabled = combi;
         grpAdminBearbeiten.Enabled = combi;
+        grpAdminSkript.Enabled = combi;
 
         btnNeuDB.Enabled = true;
         btnOeffnen.Enabled = true;

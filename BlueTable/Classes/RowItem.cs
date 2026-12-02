@@ -673,11 +673,18 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         if (!tb.HasValueChangedScript) { return false; }
 
+        return IsNewRow();
+    }
+
+    /// <summary>
+    /// True, solange die Zeile noch nie initialisiert wurde (SysRowState leer oder 0).
+    /// </summary>
+    private bool IsNewRow() {
+        if (Table is not { IsDisposed: false } tb) { return false; }
+
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return false; }
 
-        var dts = CellGetStringCore(srs);
-
-        return string.IsNullOrEmpty(dts) || dts == "0";
+        return CellGetStringCore(srs) is "" or "0";
     }
 
     /// <summary>
@@ -686,16 +693,15 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// <returns></returns>
     public bool NeedsRowUpdate() {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
+
         if (!tb.HasValueChangedScript && !tb.HasPrepareFormulaScript) { return false; }
 
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return false; }
 
-        var dts = CellGetStringCore(srs);
-        if (string.IsNullOrEmpty(dts)) { return true; }
+        // Leer oder ohne gültigen Zeitstempel: noch nie berechnet, sofort aktualisieren
+        if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) { return true; }
 
-        if (!DateTimeTryParse(dts, out var dt)) { return true; }
-
-        return dt < Table.EventScriptVersion;
+        return dt < tb.EventScriptVersion;
     }
 
     /// <summary>
@@ -1093,23 +1099,40 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         InvalidateRowState(column, comment, datetimeutc, user, ChangeFlags.None);
     }
 
-    internal bool IsMyRow(double maxminutes, bool mastertoo) {
+    /// <summary> Sekunden, die eine neue Zeile ohne Zeitsperre sofort initialisiert werden darf. </summary>
+    private const double NewRowGraceSeconds = 20;
+
+    /// <summary>
+    /// True, wenn diese Instanz die Zeile jetzt berechnen darf: innerhalb des Zeitfensters nach der letzten Änderung.
+    /// masterToo: Ein Master darf verwaiste Zeilen (älter als MyRowLost) unabhängig vom letzten Benutzer übernehmen.
+    /// </summary>
+    internal bool IsMyRow(double maxMinutes, bool masterToo) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
-        if (tb is not TableFileNew tbf) { return true; }
-        if (mastertoo && !tbf.MultiUserPossible) { return true; }
+
+        if (tb is not TableFileNew tbf) { return true; } // Ohne Mehrbenutzer-Verwaltung gibt es keine Zeitsperre
+
+        if (masterToo && !tbf.MultiUserPossible) { return true; }
+
         if (tbf.Column.SysRowChanger is not { IsDisposed: false } src) { return false; }
         if (tbf.Column.SysRowChangeDate is not { IsDisposed: false } srcd) { return false; }
 
         if (IsDisposed) { return false; } // Zeile kann seit dem Eingangscheck zwischendurch disposed worden sein
 
         var t = DateTime.UtcNow.Subtract(CellGetDateTime(srcd));
-        if (mastertoo && tbf.AmITemporaryMaster(MasterTry, MasterUntil, true) && t.TotalMinutes > MyRowLost) { return true; }
+
+        if (masterToo && tbf.AmITemporaryMaster(MasterTry, MasterUntil, true) && t.TotalMinutes > MyRowLost) { return true; }
 
         if (IsDisposed) { return false; } // Zweite Prüfung, da weiterer Zellzugriff folgt
 
         if (!string.Equals(CellGetString(src), UserName, StringComparison.OrdinalIgnoreCase)) { return false; }
 
-        return t.TotalSeconds > 3 && t.TotalMinutes < maxminutes; // 3 Sekunde deswegen, weil machne Routinen gleich die Prüfung machen und ansonsten die Routine reingrätscht
+        // Neue Zeilen ausnehmen: Eine frisch angelegte, noch nicht initialisierte Zeile darf ihr
+        // Erzeuger sofort aufbauen, statt die Zeitsperren abzuwarten.
+        if (IsNewRow() && t.TotalSeconds < NewRowGraceSeconds) { return true; }
+
+        // Zeitsperre: Zu frisch nicht anfassen (direkt nach der Änderung laufen noch Prüf-Routinen),
+        // zu alt ist die Zeile nicht mehr im eigenen Fenster
+        return t.TotalSeconds > 3 && t.TotalMinutes < maxMinutes;
     }
 
     internal void RelationTextNameChanged(ColumnItem columnToRepair, string rowKey, string oldValue, string newValue) {

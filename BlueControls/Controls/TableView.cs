@@ -4141,8 +4141,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     /// Erstes sichtbares RowListItem ab startIndex mit der Schrittweite step.
     /// </summary>
     private RowTableElement? FindVisibleRowListItem(int startIndex, int step) {
-        for (var i = startIndex; i >= 0 && i < _sortedViewItems.Count; i += step) {
-            if (_sortedViewItems[i] is RowTableElement rli && rli.Visible) { return rli; }
+        // Snapshot wie ItemAtPosition: Das Feld kann mitten im Durchlauf ersetzt werden.
+        List<TableElement> items = _sortedViewItems;
+        for (var i = startIndex; i >= 0 && i < items.Count; i += step) {
+            if (items[i] is RowTableElement rli && rli.Visible) { return rli; }
         }
         return null;
     }
@@ -4232,10 +4234,11 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     }
 
     private TableElement? ItemAtPosition(int controlY, bool ignoreYOffset) {
-        if (_sortedViewItems.Count == 0) { return null; }
-
-        for (var i = _sortedViewItems.Count - 1; i >= 0; i--) {
-            var thisItem = _sortedViewItems[i];
+        // Snapshot: Das Feld wird beim Neuaufbau als neue Liste eingesetzt und kann
+        // zwischen den Zugriffen kleiner werden — der Index muss gegen eine feste Instanz laufen.
+        List<TableElement> items = _sortedViewItems;
+        for (var i = items.Count - 1; i >= 0; i--) {
+            var thisItem = items[i];
             if (thisItem is { Visible: true } && thisItem.IgnoreYOffset == ignoreYOffset &&
                 thisItem.ControlPosition(Zoom, OffsetX, OffsetY).Contains(1, controlY)) {
                 return thisItem;
@@ -4412,6 +4415,18 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
     private void Table_InvalidateView(object? sender, System.EventArgs e) {
         if (IsDisposed) { return; }
+
+        if (InvokeRequired) {
+            BeginInvoke(new Action(() => Table_InvalidateView(sender, e)));
+            return;
+        }
+
+        // Nachgeladene Daten (z. B. ein Chunk) können breitere Zellinhalte bringen:
+        // Gemessene Spaltenbreiten verwerfen, damit beim nächsten Zeichnen neu berechnet wird.
+        if (CurrentArrangement is { IsDisposed: false } ca) {
+            foreach (var item in ca) { item.Invalidate_CanvasContentWidth(); }
+        }
+
         Invalidate();
     }
 

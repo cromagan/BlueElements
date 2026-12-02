@@ -98,10 +98,11 @@ public static class TableFileConverter {
     /// <param name="rootDirectory">Das zu durchsuchende Verzeichnis.</param>
     /// <param name="log">Nimmt Zeilen für das Fortschritts-Protokoll entgegen.</param>
     /// <param name="abbruch">Liefert true, wenn der Lauf abgebrochen werden soll.</param>
-    public static (bool Abgebrochen, int Tabellen, int Fehler) ConvertFolder(string rootDirectory, Action<string>? log, Func<bool>? abbruch) {
+    /// <param name="progress">Wird je Chunk-Ordner mit aktueller Datei und Gesamtanzahl aufgerufen.</param>
+    public static (bool Abgebrochen, int Tabellen, int Fehler) ConvertFolder(string rootDirectory, Action<string>? log, Func<bool>? abbruch, Action<int, int>? progress) {
         if (!DirectoryExists(rootDirectory)) { return (false, 0, 0); }
 
-        return ConvertFolderRecursive(rootDirectory, log, abbruch);
+        return ConvertFolderRecursive(rootDirectory, log, abbruch, progress);
     }
 
     /// <summary>
@@ -110,7 +111,7 @@ public static class TableFileConverter {
     /// je Unterordner entweder direkt hinein (Arbeitsordner) oder rekursiv als
     /// neuer Root-Ordner.
     /// </summary>
-    private static (bool Abgebrochen, int Tabellen, int Fehler) ConvertFolderRecursive(string folder, Action<string>? log, Func<bool>? abbruch) {
+    private static (bool Abgebrochen, int Tabellen, int Fehler) ConvertFolderRecursive(string folder, Action<string>? log, Func<bool>? abbruch, Action<int, int>? progress) {
         if (abbruch?.Invoke() == true) { return (true, 0, 0); }
 
         var files = GetFiles(folder);
@@ -154,7 +155,7 @@ public static class TableFileConverter {
 
             // Kein Arbeitsordner — als neuen Root-Ordner rekursiv behandeln.
             if (!namesWithoutSuffix.Contains(subName)) {
-                var (abgebrochen, subTabellen, subFehler) = ConvertFolderRecursive(sub, log, abbruch);
+                var (abgebrochen, subTabellen, subFehler) = ConvertFolderRecursive(sub, log, abbruch, progress);
 
                 tabellen += subTabellen;
                 fehler += subFehler;
@@ -168,7 +169,7 @@ public static class TableFileConverter {
             // scheitern alle Chunks am fehlenden oder beschädigten Ziel-Kopf.
             if (fehlerNamen.Contains(subName)) { continue; }
 
-            var (abgebrochenChunk, chunkFehler) = ConvertChunkFolders(sub, log, abbruch);
+            var (abgebrochenChunk, chunkFehler) = ConvertChunkFolders(sub, log, abbruch, progress);
 
             if (chunkFehler) {
                 fehlerNamen.Add(subName);
@@ -235,12 +236,13 @@ public static class TableFileConverter {
     /// <param name="headPath">Vollständiger Pfad der Tabellen-Datei.</param>
     /// <param name="log">Nimmt Zeilen für das Fortschritts-Protokoll entgegen.</param>
     /// <param name="abbruch">Liefert true, wenn der Lauf abgebrochen werden soll.</param>
-    public static (bool Abgebrochen, bool Fehler) ConvertTableChunks(string headPath, Action<string>? log, Func<bool>? abbruch) {
+    /// <param name="progress">Wird je Chunk-Ordner mit aktueller Datei und Gesamtanzahl aufgerufen.</param>
+    public static (bool Abgebrochen, bool Fehler) ConvertTableChunks(string headPath, Action<string>? log, Func<bool>? abbruch, Action<int, int>? progress) {
         var workFolder = ChunkWorkFolder(headPath);
 
         if (!DirectoryExists(workFolder)) { return (false, false); }
 
-        return ConvertChunkFolders(workFolder, log, abbruch);
+        return ConvertChunkFolders(workFolder, log, abbruch, progress);
     }
 
     /// <summary>
@@ -249,7 +251,11 @@ public static class TableFileConverter {
     /// konvertieren, bis alle abgearbeitet sind. Liefert Abbruch und ob ein Chunk
     /// fehlgeschlagen ist.
     /// </summary>
-    private static (bool Abgebrochen, bool Fehler) ConvertChunkFolders(string workFolder, Action<string>? log, Func<bool>? abbruch) {
+    /// <param name="workFolder">Der Arbeitsordner der Tabelle.</param>
+    /// <param name="log">Nimmt Zeilen für das Fortschritts-Protokoll entgegen.</param>
+    /// <param name="abbruch">Liefert true, wenn der Lauf abgebrochen werden soll.</param>
+    /// <param name="progress">Wird je Chunk-Ordner mit aktueller Datei und Gesamtanzahl aufgerufen.</param>
+    private static (bool Abgebrochen, bool Fehler) ConvertChunkFolders(string workFolder, Action<string>? log, Func<bool>? abbruch, Action<int, int>? progress) {
         var files = GetFiles(workFolder);
 
         // Fertig markierter Arbeitsordner: sofort wieder raus.
@@ -260,10 +266,12 @@ public static class TableFileConverter {
 
         var fehler = false;
 
-        foreach (var chunkFolder in chunkFolders) {
+        for (var i = 0; i < chunkFolders.Count; i++) {
             if (abbruch?.Invoke() == true) { return (true, fehler); }
 
-            if (!ConvertChunkFolder(workFolder, chunkFolder, log)) { fehler = true; }
+            progress?.Invoke(i + 1, chunkFolders.Count);
+
+            if (!ConvertChunkFolder(workFolder, chunkFolders[i], log)) { fehler = true; }
         }
 
         return (false, fehler);

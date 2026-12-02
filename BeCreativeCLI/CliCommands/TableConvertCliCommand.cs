@@ -50,7 +50,7 @@ public class TableConvertCliCommand : CliCommand {
             if (result.StartsWith("Fehler", StringComparison.Ordinal)) {
                 fehler = 1;
             } else {
-                var (_, chunkFehler) = TableFileConverter.ConvertTableChunks(path, l => Console.Out.WriteLine("  " + l), null);
+                var (_, chunkFehler) = TableFileConverter.ConvertTableChunks(path, l => Console.Out.WriteLine("  " + l), null, null);
 
                 if (chunkFehler) {
                     fehler = 1;
@@ -61,7 +61,7 @@ public class TableConvertCliCommand : CliCommand {
         } else if (DirectoryExists(path)) {
             // Kompletter Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
             // Auslesen, die Unterordner in zufälliger Reihenfolge.
-            var (_, laufTabellen, laufFehler) = TableFileConverter.ConvertFolder(path, l => Console.Out.WriteLine(l), null);
+            var (_, laufTabellen, laufFehler) = TableFileConverter.ConvertFolder(path, l => Console.Out.WriteLine(l), null, null);
             tabellen = laufTabellen;
             fehler = laufFehler;
         } else {

@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueScript.Classes;
 using BlueTable.EventArgs;
 using System.Collections.Concurrent;
 using System.ComponentModel;
@@ -23,7 +24,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Zahlraum der Zeile ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return ((FragmentTagType)path[0].ValueId).ToString(); }
+        if (path.Length == 1) { return StufenNameOf(path[0]); }
 
         return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
             ? RowItem.GetNameOf(path[1..])
@@ -31,6 +32,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     #region Fields
+
+    /// <summary> Minuten-Fenster der Stufe 1: frisch geänderte eigene Zeilen werden vorrangig nachgeführt. </summary>
+    private const double QuickUpdateMinutes = 0.5;
 
     public static readonly ConcurrentDictionary<RowItem, FailedRowEntry> FailedRows = [];
 
@@ -235,7 +239,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             if (l.Count == 0) { return; }
             var tim = Stopwatch.StartNew();
 
-            while (NextRowToCeck() is { IsDisposed: false } row) {
+            while (NextCheckableRowOfAllTables() is { IsDisposed: false } row) {
                 if (row.IsDisposed || row.Table is not { IsDisposed: false } tbl) { break; }
 
                 if (AllowProcessingAborts && tbl.ChangedScriptMayAffectUser) {
@@ -305,7 +309,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Prüft alle Tabellen im Speicher und gibt die dringenste Update-Aufgabe aller Tabellen zurück.
     /// </summary>
     /// <returns></returns>
-    public static RowItem? NextRowToCeck() {
+    public static RowItem? NextCheckableRowOfAllTables() {
         try {
             List<Table> allfiles = [.. Table.AllInstances()];
 
@@ -334,7 +338,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                     }
                 }
             }
-        } catch { /* NextRowToCeck: Fehler beim Abrufen der nächsten Zeile wird ignoriert */ }
+        } catch { /* NextCheckableRowOfAllTables: Fehler beim Abrufen der nächsten Zeile wird ignoriert */ }
 
         return null;
     }
@@ -742,11 +746,11 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Gibt Zeilen Zurück, die ein Update benötigen.
-    /// wenn oldestTo=True ist, wird nach den dringenen Updates die älteste Zeile zurückgegeben, Benutzerunabhängig
+    /// Liefert die nächste Zeile, die von dieser Instanz geprüft werden darf (aktualisieren oder initialisieren).
+    /// Dringlichkeit zuerst: frisch geänderte Zeilen, dann neue Zeilen, dann übrige Aktualisierungen.
+    /// Mit oldestTo wird danach die älteste fällige Zeile gesucht (Master darf übernehmen).
     /// </summary>
-    /// <param name="oldestTo"></param>
-    /// <returns></returns>
+    /// <param name="oldestTo">True: Zusätzlich die älteste fällige Zeile zurückgeben, wenn keine dringende gefunden wurde.</param>
     public RowItem? NextRowToCheck(bool oldestTo) {
         if (Table is not { IsDisposed: false } tb) { return null; }
 
@@ -754,30 +758,97 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         RemoveExpiredFailedRows();
 
-        var rowToCheck = tb.Row.FirstOrDefault(r => r.NeedsRowUpdate() && !FailedRows.ContainsKey(r) && r.IsMyRow(0.5, false));
-        if (rowToCheck is not null) { return rowToCheck; }
-
-        rowToCheck = tb.Row.FirstOrDefault(r => r.NeedsRowInitialization() && !FailedRows.ContainsKey(r) && r.IsMyRow(NewRowTolerance, true));
-        if (rowToCheck is not null) { return rowToCheck; }
-
-        rowToCheck = tb.Row.FirstOrDefault(r => r.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !r.NeedsRowInitialization()) && !FailedRows.ContainsKey(r) && r.IsMyRow(TableFile.MyRowLost - 3, true));
+        var rowToCheck = FindQuickUpdate() ?? FindNewRow() ?? FindPendingUpdate();
         if (rowToCheck is not null) { return rowToCheck; }
 
         if (!oldestTo) { return null; }
 
-        if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return null; }
-        var datefoundmax = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        RowItem? foundrow = null;
+        return FindOldestUpdate();
+    }
 
-        foreach (var thisRow in tb.Row) {
-            var dateofmyrow = thisRow.CellGetDateTime(srs);
-            if (dateofmyrow < datefoundmax && thisRow.NeedsRowUpdate() && !FailedRows.ContainsKey(thisRow) && thisRow.IsMyRow(TableFile.MyRowLost - 3, true)) {
-                datefoundmax = dateofmyrow;
-                foundrow = thisRow;
+    /// <summary>
+    /// Stufe 1: Eigene, frisch geänderte Zeilen sofort nachführen — nichts hat Vorrang davor.
+    /// </summary>
+    private RowItem? FindQuickUpdate() {
+        foreach (var thisRow in this) {
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, QuickUpdateMinutes, false)) { return thisRow; }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Stufe 2: Neue Zeilen initialisieren — eigene frische Zeilen sofort (Grace in IsMyRow), verwaiste übernimmt der Master.
+    /// </summary>
+    private RowItem? FindNewRow() {
+        foreach (var thisRow in this) {
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowInitialization() && IsCheckable(thisRow, NewRowTolerance, true)) { return thisRow; }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Stufe 3: Übrige eigene Aktualisierungen; bei benutzerwirksamen Skripten sind Initialisierungs-Kandidaten ausgeschlossen.
+    /// Das Fenster endet bewusst vor der Master-Übernahme (MyRowLost), damit Besitzer und Master sich nicht in die Quere kommen.
+    /// </summary>
+    private RowItem? FindPendingUpdate() {
+        if (Table is not { IsDisposed: false } tb) { return null; }
+
+        foreach (var thisRow in this) {
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !thisRow.NeedsRowInitialization()) && IsCheckable(thisRow, TableFile.MyRowLost - 3, true)) { return thisRow; }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Stufe 4 (oldestTo): Die älteste fällige Zeile, benutzerunabhängig — Master übernimmt verwaiste Zeilen.
+    /// </summary>
+    private RowItem? FindOldestUpdate() {
+        if (Table is not { IsDisposed: false } tb) { return null; }
+
+        if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return null; }
+
+        RowItem? foundRow = null;
+        var oldest = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        foreach (var thisRow in this) {
+            if (thisRow is not { IsDisposed: false }) { continue; }
+
+            // Älteste fällige Zeile suchen: Zustandsdatum vergleichen, Kriterien wie in Stufe 3
+            var dateOfState = thisRow.CellGetDateTime(srs);
+            if (dateOfState < oldest && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, TableFile.MyRowLost - 3, true)) {
+                oldest = dateOfState;
+                foundRow = thisRow;
             }
         }
 
-        return foundrow;
+        return foundRow;
+    }
+
+    /// <summary>
+    /// Gemeinsame Kriterien aller Stufen: keine Fehlersperre, Besitz und Zeitfenster passen, Skript wäre nicht zu lang.
+    /// </summary>
+    private static bool IsCheckable(RowItem row, double maxMinutes, bool masterToo) {
+        return !FailedRows.ContainsKey(row) && row.IsMyRow(maxMinutes, masterToo) && !WouldRunExtendedScript(row);
+    }
+
+    /// <summary>
+    /// True, wenn die Zeile das value_changed-Skript im erweiterten Modus ausführen würde —
+    /// für automatische Verarbeitung zu lang. NextRowToCheck und InvalidatedRowsManager überspringen diese Zeilen.
+    /// </summary>
+    internal static bool WouldRunExtendedScript(RowItem row) {
+        if (row.Table is not { IsDisposed: false } tb) { return false; }
+
+        // Nur ein einziges value_changed-Skript kann bewertet werden; sonst gilt als unkritisch
+        var valueChanged = tb.EventScript.Get(ScriptEventTypes.value_changed);
+        if (valueChanged.Count != 1 || valueChanged[0] is not { IsDisposed: false } sc) { return false; }
+
+        if (sc.StoppedTimeCount <= 20 || sc.AverageRunTime <= Script.MaxDurationMs) { return false; }
+
+        // Gleiche Extended-Entscheidung wie RowItem.UpdateRow -> Table.ExecuteScript in der Produktivphase
+        return row.NeedsRowInitialization() || !sc.MayAffectUser;
     }
 
     public OperationResult Remove(FilterItem fi, string comment) =>

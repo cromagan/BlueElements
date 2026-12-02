@@ -500,6 +500,11 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
     public virtual bool SupportsWordHighlighting => false;
 
     /// <summary>
+    /// True, wenn die Strategie mit mehrzeiligen Spalten (Werte mit Zeilenumbrüchen) umgehen kann. Default <c>true</c>.
+    /// </summary>
+    public virtual bool SupportsMultiline => true;
+
+    /// <summary>
     /// Erlaubt die direkte Texteingabe ins Control.
     /// </summary>
     public bool TextInputAllowed {
@@ -762,11 +767,15 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
     /// <summary>
     /// Meldung, warum die Strategie für eine Spalte mit den übergebenen
     /// Eigenschaften ungültig ist. Leer, wenn sie gültig ist.
-    /// Strategien prüfen nur die Werte, die sie benötigen.
+    /// Prüft zentral, ob die Strategie mehrzeilige Spalten unterstützt;
+    /// strategienspezifische Prüfungen in Überschreibungen ergänzen.
     /// </summary>
     /// <param name="mayHaveDropDown">Die Spalte hat auswählbare Werte (Dropdown-Items, Zellwerte oder Beziehung).</param>
     /// <param name="multiLine">Die Spalte darf mehrzeilig sein.</param>
-    public virtual string ErrorReason(bool mayHaveDropDown, bool multiLine) => ErrorReason();
+    public virtual string ErrorReason(bool mayHaveDropDown, bool multiLine) {
+        if (multiLine && !SupportsMultiline) { return ColumnErrorConstants.NoMultilineAllowed; }
+        return ErrorReason();
+    }
 
     /// <summary>
     /// Setzt den Fokus auf das werttragende Control — bei aktivem Rahmen

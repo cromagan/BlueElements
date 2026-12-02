@@ -24,6 +24,11 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
     /// </summary>
     private string _rawImageBase64 = string.Empty;
 
+    /// <summary>
+    /// Bild, das per Platzhalter-Variable zur Laufzeit eingesetzt wurde; nur Laufzeit, bewusst nicht serialisiert.
+    /// </summary>
+    private Bitmap? _runtimeBitmap;
+
     #endregion
 
     #region Constructors
@@ -77,6 +82,11 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.RawImage, value));
         }
     }
+
+    /// <summary>
+    /// Das anzuzeigende Bild: das per Variable eingesetzte Laufzeit-Bild, sonst das gespeicherte.
+    /// </summary>
+    private Bitmap? AnzeigeBitmap => _runtimeBitmap ?? BitmapValue;
 
     public BlueFont? Font { get; set; }
 
@@ -278,6 +288,9 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
 
     public override string ReadableText() => "Bild";
 
+    /// <summary>
+    /// Setzt das Bild der Variable in den Laufzeit-Slot ein, ohne das Dokument als geändert zu markieren.
+    /// </summary>
     public bool ReplaceVariable(ScriptVariable variable) {
         if (IsDisposed) { return false; }
         if (string.IsNullOrEmpty(Platzhalter_Für_Layout)) { return false; }
@@ -286,14 +299,14 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         switch (variable) {
             case BitmapScriptVariable vbmp:
                 if (vbmp.ValueBitmap is { } bmp1) {
-                    BitmapValue = bmp1;
+                    _runtimeBitmap = bmp1;
                     return true;
                 }
                 return false;
 
             case StringScriptVariable filn:
                 if (FileExists(filn.ValueString) && Image_FromFile(filn.ValueString) is Bitmap bmp2) {
-                    BitmapValue = bmp2;
+                    _runtimeBitmap = bmp2;
                     return true;
                 }
                 return false;
@@ -303,10 +316,13 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         }
     }
 
+    /// <summary>
+    /// Räumt den Laufzeit-Slot auf; das gespeicherte Bild bleibt unverändert.
+    /// </summary>
     public bool ResetVariables() {
         if (IsDisposed) { return false; }
-        if (!string.IsNullOrEmpty(Platzhalter_Für_Layout) && BitmapValue is not null) {
-            BitmapValue = null;
+        if (!string.IsNullOrEmpty(Platzhalter_Für_Layout) && _runtimeBitmap is not null) {
+            _runtimeBitmap = null;
             return true;
         }
         return false;
@@ -338,9 +354,10 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         var r2 = new RectangleF();
         var r3 = new RectangleF();
         var tmpPixelPerfekt = PixelGenau;
+        var bmp = AnzeigeBitmap;
 
-        if (BitmapValue is not null) {
-            r3 = new RectangleF(0, 0, BitmapValue.Width, BitmapValue.Height);
+        if (bmp is not null) {
+            r3 = new RectangleF(0, 0, bmp.Width, bmp.Height);
             switch (Bild_Modus) {
                 case SizeModes.Verzerren: {
                         r2 = positionControl;
@@ -349,18 +366,18 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
                     }
 
                 case SizeModes.BildAbschneiden: {
-                        var scale2 = Math.Max(positionControl.Width / BitmapValue.Width, positionControl.Height / BitmapValue.Height);
+                        var scale2 = Math.Max(positionControl.Width / bmp.Width, positionControl.Height / bmp.Height);
                         var tmpw = positionControl.Width / scale2;
                         var tmph = positionControl.Height / scale2;
-                        r3 = new RectangleF((BitmapValue.Width - tmpw) / 2, (BitmapValue.Height - tmph) / 2, tmpw, tmph);
+                        r3 = new RectangleF((bmp.Width - tmpw) / 2, (bmp.Height - tmph) / 2, tmpw, tmph);
                         r2 = positionControl;
                         tmpPixelPerfekt = tmpPixelPerfekt && scale2 > 1f;
                         break;
                     }
                 default: // Is = enSizeModes.WeißerRand
                 {
-                        var scale2 = Math.Min(positionControl.Width / BitmapValue.Width, positionControl.Height / BitmapValue.Height);
-                        r2 = new RectangleF((positionControl.Width - BitmapValue.Width.CanvasToControl(scale2)) / 2 + positionControl.Left, (positionControl.Height - BitmapValue.Height.CanvasToControl(scale2)) / 2 + positionControl.Top, BitmapValue.Width.CanvasToControl(scale2), BitmapValue.Height.CanvasToControl(scale2));
+                        var scale2 = Math.Min(positionControl.Width / bmp.Width, positionControl.Height / bmp.Height);
+                        r2 = new RectangleF((positionControl.Width - bmp.Width.CanvasToControl(scale2)) / 2 + positionControl.Left, (positionControl.Height - bmp.Height.CanvasToControl(scale2)) / 2 + positionControl.Top, bmp.Width.CanvasToControl(scale2), bmp.Height.CanvasToControl(scale2));
                         tmpPixelPerfekt = tmpPixelPerfekt && scale2 > 1f;
                         break;
                     }
@@ -375,7 +392,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             gr.FillRectangle(Brushes.White, r1);
         }
         try {
-            if (BitmapValue is not null) {
+            if (bmp is not null) {
                 if (tmpPixelPerfekt) {
                     gr.InterpolationMode = InterpolationMode.NearestNeighbor;
                     gr.PixelOffsetMode = PixelOffsetMode.Half;
@@ -386,7 +403,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
                     gr.InterpolationMode = InterpolationMode.Low;
                     gr.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                 }
-                gr.DrawImage(BitmapValue, r2, r3, GraphicsUnit.Pixel);
+                gr.DrawImage(bmp, r2, r3, GraphicsUnit.Pixel);
             }
         } catch {
             CollectGarbage();

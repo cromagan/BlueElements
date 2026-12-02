@@ -14,40 +14,53 @@ namespace BeCreative {
         //Das Bearbeiten mit dem Code-Editor ist nicht möglich.
         [DebuggerStepThrough()]
         private void InitializeComponent() {
-            components = new System.ComponentModel.Container();
+            folderBrowserDialog = new FolderBrowserDialog();
             pnlTop = new Panel();
             txtVerzeichnis = new TextBox();
             btnVerzeichnis = new Button();
             btnStart = new Button();
-            folderBrowserDialog = new FolderBrowserDialog();
             capStatus = new Caption();
             txtLog = new TextBox();
-            components.Add(folderBrowserDialog);
+            pnlStatusBar.SuspendLayout();
             pnlTop.SuspendLayout();
             SuspendLayout();
-            //
+            // 
+            // capStatusBar
+            // 
+            capStatusBar.Size = new Size(800, 24);
+            // 
+            // pnlStatusBar
+            // 
+            pnlStatusBar.Location = new Point(0, 476);
+            pnlStatusBar.Size = new Size(800, 24);
+            // 
+            // folderBrowserDialog
+            // 
+            folderBrowserDialog.Description = "Verzeichnis mit den zu konvertierenden Tabellen wählen";
+            folderBrowserDialog.ShowNewFolderButton = false;
+            // 
             // pnlTop
-            //
+            // 
             pnlTop.Controls.Add(txtVerzeichnis);
             pnlTop.Controls.Add(btnVerzeichnis);
             pnlTop.Controls.Add(btnStart);
             pnlTop.Dock = DockStyle.Top;
-            pnlTop.Location = new Point(0, 0);
+            pnlTop.Location = new Point(0, 24);
             pnlTop.Name = "pnlTop";
             pnlTop.Size = new Size(800, 31);
             pnlTop.TabIndex = 0;
-            //
+            // 
             // txtVerzeichnis
-            //
+            // 
             txtVerzeichnis.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             txtVerzeichnis.CausesValidation = false;
             txtVerzeichnis.Location = new Point(8, 4);
             txtVerzeichnis.Name = "txtVerzeichnis";
             txtVerzeichnis.Size = new Size(560, 24);
             txtVerzeichnis.TabIndex = 0;
-            //
+            // 
             // btnVerzeichnis
-            //
+            // 
             btnVerzeichnis.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnVerzeichnis.ImageCode = "Ordner|16";
             btnVerzeichnis.Location = new Point(576, 4);
@@ -57,9 +70,9 @@ namespace BeCreative {
             btnVerzeichnis.TabIndex = 1;
             btnVerzeichnis.Text = "Verzeichnis...";
             btnVerzeichnis.Click += BtnVerzeichnis_Click;
-            //
+            // 
             // btnStart
-            //
+            // 
             btnStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnStart.ImageCode = "Pfeil_Rechts|16";
             btnStart.Location = new Point(694, 4);
@@ -68,48 +81,45 @@ namespace BeCreative {
             btnStart.TabIndex = 2;
             btnStart.Text = "Konvertieren";
             btnStart.Click += BtnStart_Click;
-            //
-            // folderBrowserDialog
-            //
-            folderBrowserDialog.Description = "Verzeichnis mit den zu konvertierenden Tabellen wählen";
-            folderBrowserDialog.ShowNewFolderButton = false;
-            //
+            // 
             // capStatus
-            //
+            // 
             capStatus.CausesValidation = false;
             capStatus.Dock = DockStyle.Top;
-            capStatus.Location = new Point(0, 31);
+            capStatus.Location = new Point(0, 0);
             capStatus.Name = "capStatus";
             capStatus.Size = new Size(800, 24);
-            capStatus.TabIndex = 1;
             capStatus.Text = "Keine Tabelle konvertiert";
             capStatus.Translate = false;
-            //
+            // 
             // txtLog
-            //
+            // 
             txtLog.CausesValidation = false;
             txtLog.Dock = DockStyle.Fill;
-            txtLog.Location = new Point(0, 55);
+            txtLog.Location = new Point(0, 0);
             txtLog.MultiLine = true;
             txtLog.Name = "txtLog";
-            txtLog.Size = new Size(800, 445);
+            txtLog.Size = new Size(800, 476);
             txtLog.TabIndex = 2;
-            //
+            // 
             // TableConverter
-            //
+            // 
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(800, 500);
-            Controls.Add(txtLog);
-            Controls.Add(capStatus);
             Controls.Add(pnlTop);
+            Controls.Add(capStatus);
+            Controls.Add(txtLog);
+            GlobalMenuHeight = 24;
             MinimumSize = new Size(600, 380);
             Name = "TableConverter";
             StartPosition = FormStartPosition.CenterScreen;
             Tag = "";
             Text = "Tabellen-Konverter";
+            Controls.SetChildIndex(pnlStatusBar, 0);
+            Controls.SetChildIndex(txtLog, 0);
+            Controls.SetChildIndex(capStatus, 0);
             Controls.SetChildIndex(pnlTop, 0);
-            Controls.SetChildIndex(capStatus, 1);
-            Controls.SetChildIndex(txtLog, 2);
+            pnlStatusBar.ResumeLayout(false);
             pnlTop.ResumeLayout(false);
             ResumeLayout(false);
 

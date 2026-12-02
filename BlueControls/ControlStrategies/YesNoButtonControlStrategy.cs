@@ -20,6 +20,7 @@ public class YesNoButtonControlStrategy : ControlStrategy {
     public static string ClassId => "YesNoButton";
 
     public override string KeyName => ClassId;
+    public override bool SupportsMultiline => false;
     protected override System.Windows.Forms.Control? ControlCore => _control;
 
     #endregion
@@ -30,14 +31,6 @@ public class YesNoButtonControlStrategy : ControlStrategy {
     /// Der Ja/Nein-Knopf funktioniert unabhängig von Texteditierbarkeit oder Dropdown-Items der Spalte.
     /// </summary>
     public override bool IsAllowed(bool textEditable, bool mayHaveDropdownItems) => true;
-
-    /// <summary>
-    /// Die Spalte darf nicht mehrzeilig sein.
-    /// </summary>
-    public override string ErrorReason(bool mayHaveDropDown, bool multiLine) {
-        if (multiLine) { return ColumnErrorConstants.NoMultilineAllowed; }
-        return string.Empty;
-    }
 
     public override string ReadableText() => "Ja/Nein-Knopf";
 

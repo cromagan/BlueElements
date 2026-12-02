@@ -20,6 +20,8 @@ public class CycleValueControlStrategy : ControlStrategy {
 
     public override string KeyName => ClassId;
 
+    public override bool SupportsMultiline => false;
+
     protected override System.Windows.Forms.Control? ControlCore => null;
 
     #endregion
@@ -27,12 +29,11 @@ public class CycleValueControlStrategy : ControlStrategy {
     #region Methods
 
     /// <summary>
-    /// Die Spalte braucht auswählbare Werte und darf nicht mehrzeilig sein.
+    /// Die Spalte braucht auswählbare Werte; Multiline wird zentral geprüft.
     /// </summary>
     public override string ErrorReason(bool mayHaveDropDown, bool multiLine) {
         if (!mayHaveDropDown) { return ColumnErrorConstants.NoDropdownItems; }
-        if (multiLine) { return ColumnErrorConstants.NoMultilineAllowed; }
-        return string.Empty;
+        return base.ErrorReason(mayHaveDropDown, multiLine);
     }
 
     public override string ReadableText() => "Zyklus-Knopf";

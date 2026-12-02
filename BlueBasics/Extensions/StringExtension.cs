@@ -40,9 +40,16 @@ public static partial class Extensions {
             case SortierTyp.ZahlenwertInt:
                 if (string.IsNullOrEmpty(isValue)) { return $"{compareKeySNok}A0000000000"; }
                 if (int.TryParse(isValue, out var w)) {
-                    return w >= 0
-                        ? $"{compareKeySOk}A{w.ToString10()}"
-                        : $"{compareKeySOk}{w.ToString10()}";
+                    if (w >= 0) { return $"{compareKeySOk}A{w.ToString10()}"; }
+
+                    // Negative Werte: Ziffern 9-komplementieren, damit der Textvergleich aufsteigend bleibt.
+                    var t = w.ToString10();
+                    Span<char> chars = stackalloc char[t.Length - 1];
+                    for (var i = 0; i < chars.Length; i++) {
+                        chars[i] = (char)('0' + ('9' - t[i + 1]));
+                    }
+
+                    return $"{compareKeySOk}-{chars}";
                 }
 
                 return compareKeySNok + isValue;

@@ -11,6 +11,7 @@ using ComboBox = BlueControls.Controls.ComboBox;
 using GroupBox = BlueControls.Controls.GroupBox;
 using ListBox = BlueControls.Controls.ListBox;
 using TabControl = BlueControls.Controls.TabControl;
+using TextBox = BlueControls.Controls.TextBox;
 
 namespace BlueControls.Forms {
     partial class TableViewForm {
@@ -60,6 +61,9 @@ namespace BlueControls.Forms {
             btnEinstellungen = new ComboBox();
             btnSuchFenster = new Button();
             tabAdmin = new TabPage();
+            grpAdminSkript = new GroupBox();
+            capMaxSkriptLaufzeit = new Caption();
+            txtMaxSkriptLaufzeit = new TextBox();
             grpAdminZeilen = new GroupBox();
             btnAufräumen = new Button();
             btnSuchenUndErsetzen = new Button();
@@ -102,6 +106,7 @@ namespace BlueControls.Forms {
             grpAnsicht.SuspendLayout();
             grpHilfen.SuspendLayout();
             tabAdmin.SuspendLayout();
+            grpAdminSkript.SuspendLayout();
             grpAdminZeilen.SuspendLayout();
             grpAdminAllgemein.SuspendLayout();
             grpAdminBearbeiten.SuspendLayout();
@@ -408,6 +413,7 @@ namespace BlueControls.Forms {
             // tabAdmin
             // 
             tabAdmin.BackColor = Color.FromArgb(244, 245, 246);
+            tabAdmin.Controls.Add(grpAdminSkript);
             tabAdmin.Controls.Add(grpAdminZeilen);
             tabAdmin.Controls.Add(grpAdminAllgemein);
             tabAdmin.Controls.Add(grpAdminBearbeiten);
@@ -416,6 +422,40 @@ namespace BlueControls.Forms {
             tabAdmin.Size = new Size(1321, 81);
             tabAdmin.TabIndex = 0;
             tabAdmin.Text = "Administration";
+            // 
+            // grpAdminSkript
+            // 
+            grpAdminSkript.BackColor = Color.FromArgb(244, 245, 246);
+            grpAdminSkript.CausesValidation = false;
+            grpAdminSkript.Controls.Add(capMaxSkriptLaufzeit);
+            grpAdminSkript.Controls.Add(txtMaxSkriptLaufzeit);
+            grpAdminSkript.Dock = DockStyle.Left;
+            grpAdminSkript.GroupBoxStyle = GroupBoxStyle.RibbonBar;
+            grpAdminSkript.Location = new Point(796, 0);
+            grpAdminSkript.Name = "grpAdminSkript";
+            grpAdminSkript.Size = new Size(141, 81);
+            grpAdminSkript.TabIndex = 10;
+            grpAdminSkript.TabStop = false;
+            grpAdminSkript.Text = "Skripte";
+            // 
+            // capMaxSkriptLaufzeit
+            // 
+            capMaxSkriptLaufzeit.CausesValidation = false;
+            capMaxSkriptLaufzeit.Location = new Point(8, 2);
+            capMaxSkriptLaufzeit.Name = "capMaxSkriptLaufzeit";
+            capMaxSkriptLaufzeit.Size = new Size(122, 22);
+            capMaxSkriptLaufzeit.Text = "<u>Max. Skript-Laufzeit:";
+            // 
+            // txtMaxSkriptLaufzeit
+            // 
+            txtMaxSkriptLaufzeit.Cursor = Cursors.IBeam;
+            txtMaxSkriptLaufzeit.Location = new Point(8, 24);
+            txtMaxSkriptLaufzeit.Name = "txtMaxSkriptLaufzeit";
+            txtMaxSkriptLaufzeit.QuickInfo = "Maximale Laufzeit eines Skripts in Sekunden. Skripte mit höherer geschätzter Dauer werden in der Produktivphase nicht gestartet.";
+            txtMaxSkriptLaufzeit.Size = new Size(122, 22);
+            txtMaxSkriptLaufzeit.Suffix = "Sek.";
+            txtMaxSkriptLaufzeit.TabIndex = 0;
+            txtMaxSkriptLaufzeit.TextChanged += txtMaxSkriptLaufzeit_TextChanged;
             // 
             // grpAdminZeilen
             // 
@@ -426,7 +466,7 @@ namespace BlueControls.Forms {
             grpAdminZeilen.Controls.Add(btnZeileLöschen);
             grpAdminZeilen.Dock = DockStyle.Left;
             grpAdminZeilen.GroupBoxStyle = GroupBoxStyle.RibbonBar;
-            grpAdminZeilen.Location = new Point(744, 0);
+            grpAdminZeilen.Location = new Point(564, 0);
             grpAdminZeilen.Name = "grpAdminZeilen";
             grpAdminZeilen.Size = new Size(232, 81);
             grpAdminZeilen.TabIndex = 8;
@@ -481,7 +521,7 @@ namespace BlueControls.Forms {
             grpAdminAllgemein.GroupBoxStyle = GroupBoxStyle.RibbonBar;
             grpAdminAllgemein.Location = new Point(312, 0);
             grpAdminAllgemein.Name = "grpAdminAllgemein";
-            grpAdminAllgemein.Size = new Size(432, 81);
+            grpAdminAllgemein.Size = new Size(252, 81);
             grpAdminAllgemein.TabIndex = 7;
             grpAdminAllgemein.TabStop = false;
             grpAdminAllgemein.Text = "Allgemein";
@@ -801,13 +841,13 @@ namespace BlueControls.Forms {
             // 
             // LoadTab
             // 
-            LoadTab.Filter = "Tabellen (*.BTB;*.BDB;*.NBDB;*.MBDB;*.TBLH)|*.BTB;*.BDB;*.NBDB;*.MBDB;*.TBLH|Alle Dateien (*.*)|*.*";
+            LoadTab.Filter = "Tabellen (*.BTB)|*.BTB";
             LoadTab.Title = "Bitte Tabelle laden!";
             LoadTab.FileOk += LoadTab_FileOk;
             // 
             // SaveTab
             // 
-            SaveTab.Filter = resources.GetString("SaveTab.Filter");
+            SaveTab.Filter = "Tabellen (*.BTB)|*.BTB";
             SaveTab.Title = "Bitte neuen Dateinamen der Tabelle wählen.";
             // 
             // TableViewForm
@@ -833,6 +873,7 @@ namespace BlueControls.Forms {
             grpAnsicht.ResumeLayout(false);
             grpHilfen.ResumeLayout(false);
             tabAdmin.ResumeLayout(false);
+            grpAdminSkript.ResumeLayout(false);
             grpAdminZeilen.ResumeLayout(false);
             grpAdminAllgemein.ResumeLayout(false);
             grpAdminBearbeiten.ResumeLayout(false);
@@ -868,6 +909,9 @@ namespace BlueControls.Forms {
         private GroupBox grpAdminZeilen;
         private GroupBox grpAdminBearbeiten;
         private GroupBox grpAdminAllgemein;
+        private GroupBox grpAdminSkript;
+        private Caption capMaxSkriptLaufzeit;
+        private TextBox txtMaxSkriptLaufzeit;
         protected TabControl tbcSidebar;
         private Caption capZeilen2;
         protected TabPage tabAllgemein;

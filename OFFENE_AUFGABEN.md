@@ -149,23 +149,7 @@ Alle ListItemAbstract Ableitungen komplett entfernen. Nur noch ein List-Item. Da
 Varibalen werden oft so ~variable~ angegeben. Mach einen neuen ExtTextBausetein für Spalten.
 
 ## Aufgabe
-Alle Json wie diese json["type"] = MyClassId; zu json.Set (Hilfemethode) ändern.
-
-Alle  public void ParseJson(JsonObject json) 
-Alle Aufrufe so apassen, das sie ohne If auskommen uns sinngemäß so aufgerufen werden. Also mit Default Wert
-KeyName = json.GetString("key", KeyName);
-
-Alle json Keys in kleinschreibung.
-
-## Aufgabe
-Ich denke, LogData ist nicht mehr nötig und einfach zu ersetzen.
-Was meinst du?
-
-## Aufgabe
-Ist in TableViewForm ZWEIMAL der Tab mit gleichen Namen, geht das umschalten nicht.
-
-## Aufgabe
-Umbennennen in Explorer Soll eine Textbox IM angezeigten Explorer Fenster gehen.
+Umbennenen in Explorer Soll eine Textbox IM angezeigten Explorer Fenster gehen.
 Zudem fehlt der Befehl Neuer Ordner
 Und F2, F5 und Entfernen muss funktionieren
 
@@ -190,10 +174,6 @@ Wie schaffe ich es, dass je nach TableView ein anderes Script ausgeführt wird?
 Ich will im Script irgendwie Feldvariablen benutzen. Aber die werden von einem anderen Ort gesetzt.
 
 ## Aufgabe
-ControlStrategies benötigen einen Check, ob sie Multiline Unterstützen.
-Dann muss der ColumnEditor bei Inkonsistenz einen Fehler ausgeben.
-
-## Aufgabe
 Mache CellCollection als Statisch. Verlager das Dictionory in das RowItem. Key: ColumnEditor
 
 ## Aufgabe
@@ -203,14 +183,7 @@ Aufräumen von Fragmenten in einen Eigenen Prozess
 Komplettieren von Tabellen in einen eignenen Prozess
 
 ## Aufgabe
-Wenn Scripte ausgeführt werden, wird in TableView der filter zurückgesetzt.
-Besonders bei Zeilenfiltern in TableViewForm ist es mir aufegfallen
-
-## Aufgabe
 Tablechunk, TableFragment und TableFile löschen
-
-## Aufgabe
-Ergänze den TableConverter, dass auch CFO und BCR automatisch konvertiert
 
 ## Aufgabe
 Einen Chache Ordner definieren, wo SaveableFiles schneller geladen werden können
@@ -227,46 +200,15 @@ Nicht gespeichert, nur ein globales Property in Sctipt. Automatische Prozesse f�
 Startet ein benutzer ein Script manuell, kommt eine Warnung, ob das wirklich gemacht werden soll mit Zeitangabe. Ein Ähnlicher Dialog ist schon vorhanden
 Will der invalidatet Row manager loslegen, überschlage die Zeit aller Zeilen. Jedes mal. Wenn die zeit über der Toleranz ist, frag nach. und pausiere den manager.
 Die zeilen nicht aus dem Manager löschen. Und dann für 10 Minten nix tun. kleines Hintertürchen, wenn einer davon unter der Toleranz benötigt, führee den einen aus, bevor die Frage kommt.
-
+invalidatet Row manager
 ## Aufgabe
 Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
 
-## Aufgabe
-Wird ein chunk nachgeladen, passen sich die spaltenbreiten nicht an.
 
-## Aufgabe
-        //// Automatische Prozesse führen Skripte, deren geschätzte Dauer über der Toleranz liegt, erst gar nicht aus
-        //if (produktivphase && script.StoppedTimeCount > 20 && script.AverageRunTime > Script.MaxDurationMs) {
-        //    var reason2 = $"'{script.KeyName}' dauert voraussichtlich {script.AverageRunTime / 1000.0:N1} Sekunden.";
-        //    return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {reason2}", false, false, script.KeyName);
-        //}
+
 		
-## Aufgabe
-Werden BCR Dokumente, wenn Variablen geändert werden, NICHT gespeichert?
 
-## Aufgabe
-Weitere Informationen zum Aufrufen des 
-JIT-Debuggens finden Sie am Ende dieser Nachricht, anstelle dieses Dialogfelds.
 
-************** Ausnahmetext **************
-System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')
-   at System.Collections.Generic.List`1.get_Item(Int32 index)
-   at BlueControls.Controls.TableView.ItemAtPosition(Int32 controlY, Boolean ignoreYOffset)
-   at BlueControls.Controls.TableView.RowItemAtPosition(Int32 controlY)
-   at BlueControls.Controls.TableView.CellOnCoordinate(ColumnViewCollection ca, CanvasMouseEventArgs e)
-   at BlueControls.Controls.TableView.OnMouseMove(CanvasMouseEventArgs e)
-   at BlueControls.Controls.ZoomPad.OnMouseMove(MouseEventArgs e)
-   at System.Windows.Forms.Control.WmMouseMove(Message& m)
-   at System.Windows.Forms.Control.WndProc(Message& m)
-   at BlueControls.Controls.GenericControl.WndProc(Message& m)
-   at BlueControls.Controls.TableView.WndProc(Message& m)
-   at System.Windows.Forms.NativeWindow.Callback(HWND hWnd, UInt32 msg, WPARAM wparam, LPARAM lparam)
-   
-## Aufgabe
-Maus Jiggler bei convert
-
-## Aufgabe
-Zeilen-int Sortierung geht nicht, wenn - und + werte gemischt sind.
 
    
 

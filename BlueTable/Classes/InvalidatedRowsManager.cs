@@ -178,8 +178,8 @@ public class InvalidatedRowsManager {
                             totalProcessedCount++;
                             OnRowChecked(new RowEventArgs(row));
                         } else {
-                            // Noch nicht bearbeitbar (z.B. Initialisierung nötig): zurück in die
-                            // Warteschlange, dieser Durchlauf versucht es nicht erneut
+                            // Noch nicht bearbeitbar (z. B. Initialisierung nötig oder Skript zu lang):
+                            // zurück in die Warteschlange, dieser Durchlauf versucht es nicht erneut
                             _ = _invalidatedRows.TryAdd(key, row);
                             deferredKeys.Add(key);
                         }
@@ -226,22 +226,34 @@ public class InvalidatedRowsManager {
     private bool ProcessSingleRow(RowItem row, RowItem? masterRow, bool extendedAllowed, int currentIndex) {
         if (row.Table is not { IsDisposed: false } tb) { return true; }
 
+        // Status-Meldungen nur, wenn die Tabelle der Master-Zeile sie ausgibt
+        RowItem? msgRow = masterRow is { IsDisposed: false } mr && mr.Table is { IsDisposed: false } mrtb && mrtb.DropMessages ? mr : null;
+
         if (!extendedAllowed && row.NeedsRowInitialization()) {
-            if (masterRow is { IsDisposed: false } mr && mr.Table is { IsDisposed: false } mrtb && mrtb.DropMessages) {
-                Develop.Message(ErrorType.Info, mr, ImageCode.Zeile, $"Nr. {currentIndex}  (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} abbruch, benötigt Initialisierung");
+            if (msgRow is not null) {
+                Develop.Message(ErrorType.Info, msgRow, ImageCode.Zeile, $"Nr. {currentIndex}  (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} abbruch, benötigt Initialisierung");
             }
             return false;
         }
 
         if (!row.NeedsRowUpdate()) {
-            if (masterRow is { IsDisposed: false } mr2 && mr2.Table is { IsDisposed: false } mrtb2 && mrtb2.DropMessages) {
-                Develop.Message(ErrorType.Info, mr2, ImageCode.Zeile, $"Nr. {currentIndex} (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} bereits aktuell");
+            if (msgRow is not null) {
+                Develop.Message(ErrorType.Info, msgRow, ImageCode.Zeile, $"Nr. {currentIndex} (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} bereits aktuell");
             }
             return true;
         }
 
-        if (masterRow is { IsDisposed: false } mr3 && mr3.Table is { IsDisposed: false } mrtb3 && mrtb3.DropMessages) {
-            Develop.Message(ErrorType.Info, mr3, ImageCode.Zeile, $"Nr. {currentIndex} (Offen: {_invalidatedRows.Count + 1}): Aktualisiere {tb.Caption} / {row.ReadableText()}");
+        // Zu lang laufende Extended-Skripte nicht automatisch abarbeiten: Wiedervorlage,
+        // erledigt werden sie nur über den Extended-Pfad (Benutzeraktion)
+        if (!extendedAllowed && RowCollection.WouldRunExtendedScript(row)) {
+            if (msgRow is not null) {
+                Develop.Message(ErrorType.Info, msgRow, ImageCode.Zeile, $"Nr. {currentIndex} (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} übersprungen, value_changed-Skript zu lang");
+            }
+            return false;
+        }
+
+        if (msgRow is not null) {
+            Develop.Message(ErrorType.Info, msgRow, ImageCode.Zeile, $"Nr. {currentIndex} (Offen: {_invalidatedRows.Count + 1}): Aktualisiere {tb.Caption} / {row.ReadableText()}");
         }
 
         DoUpdateRow?.Invoke(masterRow, row, extendedAllowed);

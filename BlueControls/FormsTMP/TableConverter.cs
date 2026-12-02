@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Text;
 using BlueControls.Controls.ConnectedFormula;
 using BlueTable.ClassesStatic;
 using static BlueBasics.ClassesStatic.Develop;
@@ -19,9 +20,24 @@ public sealed partial class TableConverter : FormWithStatusBar {
     #region Fields
 
     /// <summary>
-    /// Die Progressbar des laufenden Konvertier-Laufs; Grundlage der Abbruch-Abfrage.
+    /// Ordner, in dem die Einstellungsdatei liegt.
     /// </summary>
-    private Progressbar? _progressbar;
+    private static readonly string SettingsFolder = AppPath() + "Settings\\";
+
+    /// <summary>
+    /// Die Einstellungsdatei mit dem zuletzt verwendeten Verzeichnis.
+    /// </summary>
+    private static readonly string SettingsFile = SettingsFolder + "TableConverter.json";
+
+    /// <summary>
+    /// True, während ein Konvertier-Lauf läuft; der Start-Knopf dient dann als Abbrechen.
+    /// </summary>
+    private bool _laufLaeuft;
+
+    /// <summary>
+    /// Vom Benutzer während des Laufs per Knopf angeforderter Abbruch.
+    /// </summary>
+    private bool _cancelRequested;
 
     /// <summary>
     /// Suffixe der Legacy-Formular- und Legacy-Layout-Dateien.
@@ -32,7 +48,10 @@ public sealed partial class TableConverter : FormWithStatusBar {
 
     #region Constructors
 
-    public TableConverter() : base() => InitializeComponent();
+    public TableConverter() : base() {
+        InitializeComponent();
+        LoadSettings();
+    }
 
     #endregion
 
@@ -48,6 +67,12 @@ public sealed partial class TableConverter : FormWithStatusBar {
     }
 
     private void BtnStart_Click(object sender, System.EventArgs e) {
+        // Zweiter Klick während des Laufs: Abbruch anfordern.
+        if (_laufLaeuft) {
+            _cancelRequested = true;
+            return;
+        }
+
         if (!IsAdministrator()) { return; }
 
         var dir = txtVerzeichnis.Text.Trim();
@@ -57,43 +82,85 @@ public sealed partial class TableConverter : FormWithStatusBar {
             return;
         }
 
-        btnStart.Enabled = false;
+        SaveSettings(dir);
+
+        // Lauf starten: Verzeichnis-Eingaben sperren, den Knopf zum Abbrechen umschalten.
+        _laufLaeuft = true;
+        _cancelRequested = false;
+        btnVerzeichnis.Enabled = false;
+        txtVerzeichnis.Enabled = false;
+        btnStart.Text = "Abbrechen";
         txtLog.Text = string.Empty;
 
-        // Die Gesamtanzahl ist vorab unbekannt — der Lauf zählt die Tabellen selbst;
-        // die Progressbar dient dem Abbruch.
-        var p = Progressbar.Show("Konvertiere Tabellen und Formulare...");
-        p.CancelSupported = true;
-        _progressbar = p;
+        // Während des Laufs die Maus im Minuten-Abstand bewegen, damit der Rechner nicht in den Idle-Modus geht.
+        var jiggler = new MouseJiggler();
+        jiggler.Start();
 
-        bool Abbruch() {
-            DoEvents();
-            return IsClosing || IsClosed || IstAbgebrochen();
+        try {
+            bool Abbruch() {
+                DoEvents();
+                return IsClosing || IsClosed || _cancelRequested;
+            }
+
+            // Der komplette Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
+            // Auslesen, die Unterordner in zufälliger Reihenfolge.
+            var (abgebrochen, tabellen, fehler) = TableFileConverter.ConvertFolder(dir, LogLine, Abbruch, Fortschritt);
+
+            // Formulare und Layouts (.cfo/.bcr) im selben Verzeichnis-Baum nachziehen.
+            var formulare = 0;
+
+            if (!abgebrochen) {
+                var (formularAbgebrochen, formularAnzahl, formularFehler) = ConvertFormulaFolder(dir);
+
+                abgebrochen = formularAbgebrochen;
+                formulare = formularAnzahl;
+                fehler += formularFehler;
+            }
+
+            capStatus.Text = "Fertig: " + tabellen.ToString1() + " Tabellen, " + formulare.ToString1() + " Formulare"
+                + (fehler > 0 ? ", Fehler: " + fehler.ToString1() : string.Empty)
+                + (abgebrochen ? " (abgebrochen)" : string.Empty);
+        } finally {
+            jiggler.Stop();
+
+            // Lauf beendet: Eingaben wieder freigeben, den Knopf zum Starten zurückschalten.
+            _laufLaeuft = false;
+            _cancelRequested = false;
+            btnVerzeichnis.Enabled = true;
+            txtVerzeichnis.Enabled = true;
+            btnStart.Text = "Konvertieren";
         }
+    }
 
-        // Der komplette Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
-        // Auslesen, die Unterordner in zufälliger Reihenfolge.
-        var (abgebrochen, tabellen, fehler) = TableFileConverter.ConvertFolder(dir, LogLine, Abbruch);
-
-        // Formulare und Layouts (.cfo/.bcr) im selben Verzeichnis-Baum nachziehen.
-        var formulare = 0;
-
-        if (!abgebrochen) {
-            var (formularAbgebrochen, formularAnzahl, formularFehler) = ConvertFormulaFolder(dir);
-
-            abgebrochen = formularAbgebrochen;
-            formulare = formularAnzahl;
-            fehler += formularFehler;
+    /// <summary>
+    /// Lädt das zuletzt verwendete Verzeichnis; ohne Datei bleibt das Feld leer.
+    /// </summary>
+    private void LoadSettings() {
+        if (IO.FileExists(SettingsFile)) {
+            txtVerzeichnis.Text = IO.ReadAllText(SettingsFile).ParseAsJsonObject().GetString("Verzeichnis");
         }
+    }
 
-        _progressbar = null;
-        p.Close();
+    /// <summary>
+    /// Zeigt im Status, welche Chunk-Datei des Ordners gerade konvertiert wird.
+    /// </summary>
+    private void Fortschritt(int datei, int gesamt) {
+        if (IsDisposed || IsClosing) { return; }
 
-        capStatus.Text = "Fertig: " + tabellen.ToString1() + " Tabellen, " + formulare.ToString1() + " Formulare"
-            + (fehler > 0 ? ", Fehler: " + fehler.ToString1() : string.Empty)
-            + (abgebrochen ? " (abgebrochen)" : string.Empty);
+        capStatus.Text = "Datei " + datei.ToString1() + " von " + gesamt.ToString1();
+        capStatus.Refresh();
+    }
 
-        btnStart.Enabled = true;
+    /// <summary>
+    /// Schreibt das aktuelle Verzeichnis in die Einstellungsdatei.
+    /// </summary>
+    private static void SaveSettings(string verzeichnis) {
+        var json = new JsonObject();
+        json.Set("Verzeichnis", verzeichnis);
+
+        var options = new JsonSerializerOptions { WriteIndented = true };
+        IO.CreateDirectory(SettingsFolder);
+        _ = IO.WriteAllText(SettingsFile, json.ToJsonString(options), new UTF8Encoding(true), false);
     }
 
     /// <summary>
@@ -109,7 +176,7 @@ public sealed partial class TableConverter : FormWithStatusBar {
         var fehler = 0;
 
         foreach (var file in GetFiles(folder)) {
-            if (IstAbgebrochen()) { return (true, formulare, fehler); }
+            if (_cancelRequested) { return (true, formulare, fehler); }
 
             if (!LegacyFormulaSuffixes.Contains(file.FileSuffix(), StringComparer.OrdinalIgnoreCase)) { continue; }
 
@@ -137,7 +204,7 @@ public sealed partial class TableConverter : FormWithStatusBar {
         }
 
         foreach (var sub in GetDirectories(folder)) {
-            if (IstAbgebrochen()) { return (true, formulare, fehler); }
+            if (_cancelRequested) { return (true, formulare, fehler); }
 
             var (subAbgebrochen, subFormulare, subFehler) = ConvertFormulaFolder(sub);
 
@@ -179,11 +246,6 @@ public sealed partial class TableConverter : FormWithStatusBar {
             cf?.Dispose();
         }
     }
-
-    /// <summary>
-    /// True, sobald der Benutzer den Abbrechen-Button der Progressbar geklickt hat.
-    /// </summary>
-    private bool IstAbgebrochen() => _progressbar?.IsCancelRequested == true;
 
     /// <summary>
     /// Schreibt eine Zeile oben in das Protokoll (neueste zuerst); auf 400 Zeilen begrenzt.

@@ -747,6 +747,17 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             solutions.Add(CreateSolution("Mehrzeilig deaktivieren", () => chkMultiline.Checked = false, chkMultiline));
         }
 
+        if (fehler == NoMultilineAllowed) {
+            // Alle mehrzeiligen Strategien, die laut IsAllowed zur aktuellen Konfiguration passen.
+            var textEditable = btnEditableStandard.Checked;
+            var mayHave = MayHaveDropdownItems();
+
+            foreach (var thiss in ControlStrategy.AllStrategies.Instances.Where(s => s.SupportsMultiline && s.IsAllowed(textEditable, mayHave)).OrderBy(s => s.ReadableText())) {
+                var strategy = thiss;
+                solutions.Add(CreateSolution(strategy.ReadableText() + " wählen", () => cbxControlStrategy.Text = strategy.KeyName, cbxControlStrategy));
+            }
+        }
+
         if (fehler == FixedWidthRequired) {
             solutions.Add(CreateSolution("Feste Spaltenbreite setzen", () => txbFixedColumnWidth.Text = "100", txbFixedColumnWidth));
         }
