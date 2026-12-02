@@ -47,8 +47,16 @@ internal static class Watchdog {
             StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} nach 11 Minuten getötet.");
             return 0;
         } catch (Exception ex) {
-            StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} konnte nicht getötet werden: {ex.Message}");
-            return 1;
+            // Der Baum-Kill kann scheitern (z. B. Zugriffs-/Tree-Fehler); der Einzel-Kill
+            // ist der Fallback — hängt nur der Eltern-Prozess, reicht er vollständig aus.
+            try {
+                parent.Kill(false);
+                StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} nach 11 Minuten getötet (Einzel-Kill nach Baum-Fehler: {ex.GetType().Name}).");
+                return 0;
+            } catch (Exception ex2) {
+                StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} konnte nicht getötet werden: Baum={ex.GetType().Name} Einzel={ex2.GetType().Name} {ex2.Message}");
+                return 1;
+            }
         }
     }
 

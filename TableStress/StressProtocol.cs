@@ -29,8 +29,11 @@ public sealed class StressProtocol : IDisposable {
 
     private StressProtocol(string fullPath) {
         FullPath = fullPath;
-        writer = new StreamWriter(fullPath, false, Utf8Bom) { AutoFlush = true };
-    }
+
+        // Freigabe für gleichzeitige Leser und den Watchdog-Anhang: Die Datei bleibt
+        // für den ganzen Lauf offen, der Watchdog hängt seine Zeile per eigenem Handle an.
+        var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        writer = new StreamWriter(stream, Utf8Bom) { AutoFlush = true };    }
 
     #endregion
 
@@ -45,14 +48,19 @@ public sealed class StressProtocol : IDisposable {
     #region Methods
 
     /// <summary>
-    /// Hängt eine Watchdog-Zeile an, ohne das Protokoll offen zu halten.
+    /// Hängt eine Watchdog-Zeile an, ohne das Protokoll offen zu halten. Die Datei
+    /// wird mit Freigabe für gleichzeitige Leser/Schreiber geöffnet — der Stresstest
+    /// hält sie während des gesamten Laufs offen, ein normales Append würde sonst
+    /// an der Freigabe-Sperre scheitern und die Zeile verlieren.
     /// </summary>
     public static void AppendWatchdog(string protocolFile, string detail) {
         var line = $"{Path.GetFileName(protocolFile)}|{DateTime.Now:HH:mm:ss.fff}|WATCHDOG|{detail}";
 
         for (var attempt = 0; attempt < 5; attempt++) {
             try {
-                File.AppendAllText(protocolFile, line + "\r\n", Utf8Bom);
+                using var stream = new FileStream(protocolFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                using var zeile = new StreamWriter(stream, Utf8Bom) { AutoFlush = true };
+                zeile.Write(line + "\r\n");
                 return;
             } catch (IOException) {
                 // Der Stresstest schreibt noch — kurz warten und erneut versuchen.

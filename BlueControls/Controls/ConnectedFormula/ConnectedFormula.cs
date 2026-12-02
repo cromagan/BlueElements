@@ -43,8 +43,9 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// true: Legacy-Dateien (.cfo/.bcr) werden beim Laden ohne Rückfrage automatisch konvertiert.
+    /// Schalter für Nicht-UI-Hosts (Stresstest, CLI, Batch); die App fragt den Benutzer.
     /// </summary>
-    internal static bool ConvertLegacyAutomatically { get; set; }
+    public static bool ConvertLegacyAutomatically { get; set; }
 
     private readonly PageCollection _pages;
 

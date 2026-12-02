@@ -1724,7 +1724,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Nach einer erfolgreichen Komplettierung ist die Liste geleert -
         // dann greift ausschließlich die Zeitstempel-Prüfung.
         if (_filesNotIncluded.Count != 0) {
-            foreach (var thisch in _filesNotIncluded) {
+            // Snapshot statt Direkt-Enumeration: Die Fire-and-Forget-Komplettierung
+            // leert die Liste parallel — das Live-Enumerieren wirft sonst
+            // "Collection was modified". Ein veralteter Snapshot schützt Dateien
+            // bewusst zu konservativ, statt sie zu früh zu löschen.
+            foreach (var thisch in _filesNotIncluded.ToList()) {
                 fragmentFiles.Remove(thisch);
             }
         }
@@ -2475,9 +2479,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Bestand dieses Chunks angleicht — leere verteilte Chunks räumen so ihren
     /// Altbestand selbst ab.
     /// </summary>
-    private List<byte> BuildChunkContent(string chunkId, byte[] source, Dictionary<string, string> itemIds) {
-        var records = ParseRecords(source);
-
+    /// <summary>
+    /// Schneidet den Inhalt eines Chunks aus dem vorab zerlegten Quell-Baum:
+    /// Datei-Stempel am Kopf, danach nur die Items dieses Chunks mit Scoped
+    /// Listen-Kopf; der Rest der Wurzel-Ebene wird übersprungen.
+    /// </summary>
+    private List<byte> BuildChunkContent(string chunkId, byte[] source, List<(int Start, int End, FragmentRecord Record)> records, Dictionary<string, string> itemIds) {
         var result = new List<byte>();
         var i = 0;
 
@@ -2690,6 +2697,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         if (x != LastChangeUtc) { return "Daten wurden während der Speicherung geändert."; }
 
+        // Der Quell-Baum wird genau einmal zerlegt und von allen Chunks nur lesend
+        // genutzt — ein Parse je Chunk skaliert mit der Zahl der Chunk-Ordner und
+        // hat Speichervorgänge großer Tabellen in Minutenfestplatten verwandelt.
+        var sourceRecords = ParseRecords(source);
+
         // path → vollständiger Inhalt, fertig zum Schreiben
         var chunkData = new ConcurrentDictionary<string, List<byte>>(StringComparer.OrdinalIgnoreCase);
         // chunkId (lowercase) → Hash des Voll-Inhalts, aktualisiert nach erfolgreichem Speichern
@@ -2720,7 +2732,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             }
 
             // Vollständigen Inhalt aufbauen (inkl. Stempel und Abschluss-Marker)
-            var fullContent = BuildChunkContent(idLower, source, itemIds);
+            var fullContent = BuildChunkContent(idLower, source, sourceRecords, itemIds);
             if (fullContent.Count == 0) { return; }
 
             var fullHash = Generic.GetSHA256HashString(ChunkCompareBasis([.. fullContent]));

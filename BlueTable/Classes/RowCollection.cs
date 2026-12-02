@@ -661,10 +661,17 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         if (GetByKey(s) is not { } nRow) { return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen, Zeile nicht gefunden: {s}"); }
 
-        // Sichere Setzung der Initial-Werte mit Fehlerbehandlung
+        // Sichere Setzung der Initial-Werte mit Fehlerbehandlung.
+        // Die Chunk-Spalte zuletzt: Sie ist per ColumnsIncludingChunk in jeder
+        // Unique-Definition — ein Chunk-Set mit noch leeren Unique-Spalten würde
+        // fälschlich gegen bestehende Zeilen mit eben solchen Leer-Werten laufen.
+        List<ColumnItem> setOrder = [.. orderedColumns.Where(c => c.Value_for_Chunk == ChunkType.None)];
+
+        if (tb.Column.ChunkValueColumn is { IsDisposed: false } setChunkLast) { setOrder.Add(setChunkLast); }
+
         var initErrors = new List<string>();
 
-        foreach (var thisColumn in orderedColumns) {
+        foreach (var thisColumn in setOrder) {
             if (thisColumn is not { IsDisposed: false } || initValues[thisColumn] is not { } val) { continue; }
             try {
                 var cellResult = nRow.CellSet(thisColumn, val, "Initialwert neuer Zeile");

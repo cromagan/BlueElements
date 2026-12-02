@@ -41,6 +41,7 @@
     <ProjectReference Include="..\BlueBasics\BlueBasics.csproj" />
     <ProjectReference Include="..\BlueScript\BlueScript.csproj" />
     <ProjectReference Include="..\BlueTable\BlueTable.csproj" />
+    <ProjectReference Include="..\BlueControls\BlueControls.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -56,6 +57,10 @@
     <Using Include="BlueTable.Classes" />
     <Using Include="BlueTable.ClassesStatic" />
     <Using Include="BlueTable.Enums" />
+    <Using Include="BlueControls.Controls.ConnectedFormula" />
+    <Using Include="BlueControls.PadItems" />
+    <Using Include="BlueControls.PadItems.Abstract" />
+    <Using Include="BlueControls.PadItems.FunktionsItems_Formular" />
     <Using Include="BlueBasics.ClassesStatic.Develop" Static="true" />
     <Using Include="BlueBasics.ClassesStatic.Generic" Static="true" />
     <Using Include="BlueBasics.ClassesStatic.Constants" Static="true" />

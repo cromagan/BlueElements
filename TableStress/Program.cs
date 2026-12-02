@@ -32,6 +32,16 @@ internal static class Program {
             return ChunkSetup(args[1].Trim());
         }
 
+        // Formular-Modus: Stresstest auf einer .cfo/.bcr-Datei statt auf einer Tabelle.
+        if (args.Length == 3 && args[0].Equals("--formula", StringComparison.OrdinalIgnoreCase)) {
+            if (!int.TryParse(args[2].Trim(), out var formelUser)) {
+                Console.Error.WriteLine("Benutzung: TableStress --formula <pfad-zur-formulardatei> <usernummer>");
+                return 2;
+            }
+
+            return FormulaMode(args[1].Trim(), formelUser);
+        }
+
         // Chunk-Modus: --chunk stellt sicher, dass eine Chunk-Spalte existiert,
         // --nochunk sicher, dass keine existiert; ohne Schalter bleibt die
         // Tabelle, wie sie ist.
@@ -222,6 +232,66 @@ internal static class Program {
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine($"ChunkSetup fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Führt den Formular-Stresstest auf einer .cfo/.bcr-Datei aus: Protokoll und
+    /// Watchdog wie beim Tabellen-Modus, danach zehn Minuten Zufalls-Aktionen.
+    /// Rückgabe ist der Exit-Code.
+    /// </summary>
+    private static int FormulaMode(string formularPath, int userNummer) {
+        var path = Path.IsPathRooted(formularPath) ? formularPath : Path.GetFullPath(formularPath);
+
+        Develop.StartService();
+
+        // Das von StartService in Temp gestartete Debug-Protokoll beenden.
+        Develop.TraceLogging_End();
+
+        var user = "B" + userNummer;
+        Generic.UserName = user;
+        Develop.DiagFlag = true;
+
+        // Legacy-Dateien (.cfo/.bcr) ohne Rückfrage ins Fragment-Format übernehmen.
+        ConnectedFormula.ConvertLegacyAutomatically = true;
+
+        // Debug-Protokoll neu starten, direkt im Verzeichnis des Stresstests.
+        var traceName = $"Trace-{user}-{DateTime.Now:HH-mm-ss}";
+        var traceFile = Path.Combine(Develop.AppPath(), traceName + ".html");
+        if (File.Exists(traceFile)) { traceFile = Path.Combine(Develop.AppPath(), $"{traceName}-{DateTime.Now:fff}.html"); }
+        Develop.TraceLogging_Start(traceFile);
+
+        // Protokoll umschreiben und in den Ordner der Formulardatei leiten.
+        using var prot = StressProtocol.Create(path, user);
+        prot.Write("DEBUGLOG", traceFile);
+        prot.Write("START", $"Benutzer={user} Formular={path} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
+
+        var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
+        prot.Write("START", watchdog is null ? "Watchdog konnte nicht gestartet werden" : $"Watchdog gestartet PID={watchdog.Id}");
+
+        try {
+            // Sicherungskopie der Kopf-Datei; die Daten-Dateien des Arbeitsordners sind
+            // write-once, damit bleibt der bisherige Stand rekonstruierbar.
+            if (File.Exists(path)) { _ = FileCopy(path, path + ".stressbak", true); }
+
+            var cf = ConnectedFormula.Get(path);
+
+            if (cf is not { IsDisposed: false }) {
+                prot.Write("FEHLER", $"Formular nicht ladbar: {path}");
+                return 1;
+            }
+
+            if (cf.Saveable is null) {
+                prot.Write("FEHLER", $"Formular {cf.KeyName} hat keine Datei-Verwaltung (Legacy nicht konvertierbar)");
+                cf.Dispose();
+                return 1;
+            }
+
+            var runner = new FormulaStressRunner(cf, prot, user);
+            return runner.Run();
+        } catch (Exception ex) {
+            prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;
         }
     }

@@ -156,7 +156,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var failed = row.CellSet(spalte, neu, $"StressTest {user} Chunk wechseln");
 
         prot.Write("CHUNK-WECHSEL", failed is { Length: > 0 }
-            ? $"Key={row.KeyName} FEHLER: {failed}"
+            ? $"Key={row.KeyName} {ZellDetail(failed)}"
             : $"Key={row.KeyName} Wert='{Logtext(alt)}'→'{neu}' Id={IHasChunkValueExtension.ChunkId(alt)}→{IHasChunkValueExtension.ChunkId(neu)} ok");
     }
 
@@ -335,7 +335,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var opr = NeueMussZeile($"StressTest {user} Neue Zeile");
 
         if (opr.IsFailed || opr.Value is not RowItem row) {
-            prot.Write("NEUEZEILE", "Fehlgeschlagen: " + opr.FailedReason + SkriptDiagnoseBei(opr.FailedReason));
+            prot.Write("NEUEZEILE", ZeilenAnlageDetail(opr.FailedReason));
             return;
         }
 
@@ -737,6 +737,13 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (failed is { Length: > 0 }) {
             var erhalten = string.Equals(ziel.CellGetString(spalte), zielWert, StringComparison.Ordinal);
 
+            // Eine fremde Edit-Sperre ist kein Unique-Nachweis: Der Wert bleibt zwar
+            // erhalten, aber über die Sperre — nicht über den Unique-Schutz.
+            if (IstFremdeSperre(failed)) {
+                prot.Write("UNIQUE-NEG", $"Key={ziel.KeyName} Spalte={spalte.KeyName} Sperre: {Logtext(failed)} — Stichprobe neutral");
+                return;
+            }
+
             prot.Write("UNIQUE-NEG", $"Key={ziel.KeyName} Quelle={quelle.KeyName} Spalte={spalte.KeyName} verweigert ({Logtext(failed)}){(erhalten ? ", alter Wert erhalten" : string.Empty)}");
 
             if (!erhalten) { prot.Write("FEHLER", $"UNIQUE-NEG Verweigerung hat den alten Wert nicht erhalten: Key={ziel.KeyName} Spalte={spalte.KeyName}"); }
@@ -797,8 +804,15 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var opr = tbl.Row.GenerateAndAdd([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName}");
 
+        // Kollision im Get-or-Create-Rennen oder eine kurzlebige Chunk-Sperre:
+        // Ein Zweitversuch findet die gewinnende Zeile bzw. trifft auf ein freies Chunk-Fenster.
+        if (opr.IsRetryable && opr.FailedReason is { Length: > 0 } dupGrund && (dupGrund.Contains("einzigartig", StringComparison.OrdinalIgnoreCase) || IstFremdeSperre(dupGrund))) {
+            Thread.Sleep(250);
+            opr = tbl.Row.GenerateAndAdd([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName} (Zweitversuch)");
+        }
+
         if (opr.IsFailed || opr.Value is not RowItem neu) {
-            prot.Write("ZEILE-DUP", "Fehlgeschlagen: " + opr.FailedReason + SkriptDiagnoseBei(opr.FailedReason));
+            prot.Write("ZEILE-DUP", ZeilenAnlageDetail(opr.FailedReason));
             return;
         }
 
@@ -813,7 +827,14 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var row = rows[random.Next(rows.Length)];
         var opr = RowCollection.Remove(row, $"StressTest {user} Zeile löschen");
 
-        prot.Write("LÖSCHEN", opr.IsFailed ? $"Key={row.KeyName} FEHLER: {opr.FailedReason}" : $"Key={row.KeyName} ok");
+        if (opr.IsSuccessful) {
+            prot.Write("LÖSCHEN", $"Key={row.KeyName} ok");
+            return;
+        }
+
+        prot.Write("LÖSCHEN", IstFremdeSperre(opr.FailedReason)
+            ? $"Key={row.KeyName} Sperre: {Logtext(opr.FailedReason)}"
+            : $"Key={row.KeyName} FEHLER: {opr.FailedReason}");
     }
 
     /// <summary>
@@ -829,7 +850,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             var opr = NeueMussZeile($"StressTest {user} Zeilen-Schub {i + 1}");
 
             if (opr.IsFailed || opr.Value is not RowItem row) {
-                prot.Write("ZEILEN-SCHUB", $"Anlegen {i + 1} fehlgeschlagen: {Logtext(opr.FailedReason)} BereitsAngelegt={angelegt.Count}{SkriptDiagnoseBei(opr.FailedReason)}");
+                prot.Write("ZEILEN-SCHUB", $"Anlegen {i + 1} {ZeilenAnlageDetail(opr.FailedReason)} BereitsAngelegt={angelegt.Count}");
                 break;
             }
 
@@ -842,7 +863,8 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             var opr = RowCollection.Remove(row, $"StressTest {user} Zeilen-Schub löschen");
 
             if (opr.IsFailed) {
-                prot.Write("FEHLER", $"ZEILEN-SCHUB Löschen fehlgeschlagen: Key={row.KeyName} {opr.FailedReason}");
+                if (!IstFremdeSperre(opr.FailedReason)) { prot.Write("FEHLER", $"ZEILEN-SCHUB Löschen fehlgeschlagen: Key={row.KeyName} {opr.FailedReason}"); }
+
                 continue;
             }
 
@@ -891,7 +913,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var failed = row.CellSet(column, value, $"StressTest {user} Zelle ändern");
 
         prot.Write("ZELLE", failed is { Length: > 0 }
-            ? $"Key={row.KeyName} Spalte={column.KeyName} FEHLER: {failed}"
+            ? $"Key={row.KeyName} Spalte={column.KeyName} {ZellDetail(failed)}"
             : $"Key={row.KeyName} Spalte={column.KeyName} Wert={value} ok");
     }
 
@@ -915,7 +937,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var failed = row.CellSet(column, value, $"StressTest {user} Sonderzeichen");
 
         prot.Write("ZELLE-SPEZIAL", failed is { Length: > 0 }
-            ? $"Key={row.KeyName} Spalte={column.KeyName} FEHLER: {failed}"
+            ? $"Key={row.KeyName} Spalte={column.KeyName} {ZellDetail(failed)}"
             : $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(value)} ok");
     }
 
@@ -1045,6 +1067,37 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private static string Logtext(string text) => (text.Length > 80 ? text[..60] + "..." : text).Replace('|', '/');
 
     /// <summary>
+    /// Detail-Text für eine nicht erfolgte Zell-Änderung: Fremde Edit-Sperren und
+    /// Unique-Verweigerungen sind erwartete Schutzzustände des Mehrbenutzer-Betriebs
+    /// und kein FEHLER; alles andere bleibt ein FEHLER-Detail.
+    /// </summary>
+    private static string ZellDetail(string failed) {
+        if (failed.StartsWith("Der Chunk '", StringComparison.Ordinal)) { return "Sperre: " + Logtext(failed); }
+        if (failed.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) { return "Verweigert (Unique): " + Logtext(failed); }
+        return "FEHLER: " + Logtext(failed);
+    }
+
+    /// <summary>
+    /// True, wenn der Grund einer Verweigerung eine fremde Edit-Sperre ist —
+    /// ein legitimer Nebenläufigkeitsfall, kein Fehler. Der Sperrentext kann
+    /// je Pfad mit einem Präfix stehen (z. B. "Neue Zeilen nicht möglich: …").
+    /// </summary>
+    private static bool IstFremdeSperre(string? reason) => reason is { Length: > 0 } r && r.Contains("Der Chunk '", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Detail für eine abgelehnte Zeilen-Anlage: Fremde Edit-Sperren und
+    /// Unique-Verweigerungen sind erwartete Schutzzustände des Mehrbenutzer-Betriebs;
+    /// alles andere bleibt ein FEHLER-Detail samt Skript-Diagnose.
+    /// </summary>
+    private string ZeilenAnlageDetail(string? failedReason) {
+        if (IstFremdeSperre(failedReason)) { return "Sperre: " + Logtext(failedReason ?? string.Empty); }
+
+        if (failedReason is { Length: > 0 } f && f.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) { return "Verweigert (Unique): " + Logtext(f); }
+
+        return "Fehlgeschlagen: " + failedReason + SkriptDiagnoseBei(failedReason ?? string.Empty);
+    }
+
+    /// <summary>
     /// True, wenn die Master-Zeit (erste 2 Minuten) abgelaufen ist: Master setzen und Komplettierung laufen dann als Idle.
     /// </summary>
     private bool MasterIdle() => DateTime.UtcNow.Subtract(startUtc) >= masterTime;
@@ -1058,16 +1111,39 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
     /// <summary>
     /// Muss-Spalten-Wert beim Zeilen-Anlegen: die Chunk-Spalte erhält einen
-    /// Pool-Wert, alles andere einen Zufallswert mit Benutzer-Stempel.
+    /// Pool-Wert, alles andere den AutoCorrect-geprüften Zufallswert mit
+    /// Benutzer-Stempel. Der Wert wird bewusst so übernommen, wie das System
+    /// ihn speichern würde — kollabiert AutoCorrect das Format (z. B. zu leer),
+    /// liefert der Get-or-Create-Pfad die bestehende Zeile statt einer Verweigerung.
     /// </summary>
-    private string MussWert(ColumnItem column, ColumnItem? chunkSpalte) => column == chunkSpalte ? ZufallsChunk() : RandomValue();
+    private string MussWert(ColumnItem column, ColumnItem? chunkSpalte) {
+        if (column == chunkSpalte) { return ZufallsChunk(); }
+
+        return column.AutoCorrect(RandomValue(), true);
+    }
 
     /// <summary>
     /// Legt eine Zeile an und füllt die Muss-Spalten (Erstspalte, Chunk- und
     /// Unique-Spalten) per Istgleich-Filter; die Chunk-Spalte wird vor den
-    /// Unique-Spalten geprüft. Rückgabe ist das Ergebnis mit der neuen Zeile.
+    /// Unique-Spalten geprüft. Kollidiert die Anlage im Get-or-Create-Rennen
+    /// zweier Benutzer, findet ein Zweitversuch die gewinnende Zeile. Rückgabe
+    /// ist das Ergebnis mit der neuen bzw. gefundenen Zeile.
     /// </summary>
     private OperationResult NeueMussZeile(string kommentar) {
+        var opr = NeueMussZeileCore(kommentar);
+
+        if (opr.IsRetryable && opr.FailedReason is { Length: > 0 } grund && grund.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) {
+            Thread.Sleep(250);
+            opr = NeueMussZeileCore(kommentar);
+        }
+
+        return opr;
+    }
+
+    /// <summary>
+    /// Ein Anlage-Versuch: Muss-Spalten-Filter bauen und GenerateAndAdd rufen.
+    /// </summary>
+    private OperationResult NeueMussZeileCore(string kommentar) {
         var chunkSpalte = ChunkSpalte();
         var ordered = tbl.Column.ToList();
 

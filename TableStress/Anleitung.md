@@ -13,6 +13,7 @@ Wenn das Programm nicht funktioniert wie es soll oder du nicht weiterkommst, bau
 
 ```
 TableStress.exe <pfad-zur-tabelle> <usernummer> [--chunk | --nochunk]
+TableStress.exe --formula <pfad-zur-formulardatei> <usernummer>
 ```
 
 - `<pfad-zur-tabelle>`: vollständiger Pfad **mit Dateiendung** (z. B. `C:\Test\TEST.mbdb`).
@@ -20,6 +21,23 @@ TableStress.exe <pfad-zur-tabelle> <usernummer> [--chunk | --nochunk]
 - `--chunk`: stellt sicher, dass eine Chunk-Spalte existiert; fehlt sie, wird `CHUNK` (ChunkType.ByName) angelegt — damit übt der Test die Chunk-Verteilung. Für das explizite Anlegen **vor** der Runde (bevorzugt, weil dann der komplette Lauf inkl. Neuanlage von Zeilen mit Chunk-Werten übt): `bcr table-addcolumn <tabelle> CHUNK --chunk`.
 - `--nochunk`: stellt sicher, dass **keine** Chunk-Spalte existiert; es wird nichts angelegt. Existiert doch eine, meldet das Protokoll einen `FEHLER` und der Lauf endet (ExitCode 1), statt still falsch zu testen.
 - Ohne Schalter: die Tabelle bleibt, wie sie ist (keine automatische Erstellung mehr).
+
+### Formular-Modus (--formula)
+
+```
+TableStress.exe --formula <pfad-zur-formulardatei> <usernummer>
+```
+
+Stresstest für Formular- und Layout-Dateien (.cfo/.bcr) im Fragment-Format: dieselbe
+Mechanik wie der Tabellen-Test (10 Minuten, 2-Sekunden-Timer, Watchdog, Protokoll
+im Ordner der Datei), aber auf Seiten und Textfeldern. Fehlt die Datei, wird sie
+neu angelegt; Legacy-Dateien werden ohne Rückfrage konvertiert (Kopie als
+`.stressbak`, Daten-Dateien des Arbeitsordners bleiben write-once). Änderungen
+betreffen nur eigene `STRESS_B<n>_`-Artefakte (Stress-Seiten und Stress-Textfelder);
+der echte Formularinhalt wird nur lesend geprüft. Aktionen: `SEITE-NEU`,
+`SEITE-META`, `ITEM-NEU`, `ITEM-META`, `ITEM-WEG`, `EBENE`, `ZELLE-SPEZIAL`,
+`PRÜFUNG`, `NEU-LADEN`, `NACHLADEN`, `SPEICHERSTAND`, `SPEICHERN`, `FRAGMENTE`,
+`FEHLER`, `ENDE`, `WATCHDOG`.
 
 Beim Start startet sich dieselbe exe zusätzlich als **Watchdog-Prozess** (`--watchdog <pid> <protokoll>`). Der Watchdog tötet das Programm nach 11 Minuten (Laufzeit + 1 Minute) hart und schreibt dann einen Eintrag ins Protokoll — er schlägt also nur zu, wenn das Programm hängt; endet das Programm regulär, beendet sich der Watchdog selbst.
 
@@ -85,8 +103,10 @@ Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Verzeichnis des 
 
 ## Projektstruktur
 
-- `Program.cs` — Einstieg, Argumente, Watchdog-Start; Chunk-Modus per `--chunk` (Chunk-Spalte sicherstellen) oder `--nochunk` (FEHLER bei vorhandener Chunk-Spalte); ohne Schalter keine automatische Spalten-Erstellung
+- `Program.cs` — Einstieg, Argumente, Watchdog-Start; Chunk-Modus per `--chunk` (Chunk-Spalte sicherstellen) oder `--nochunk` (FEHLER bei vorhandener Chunk-Spalte); ohne Schalter keine automatische Spalten-Erstellung; Formular-Modus per `--formula`
 - `StressRunner.cs` — Timer, Zufalls-Aktionen, Speichern
+- `FormulaStressRunner.cs` — Formular-Stresstest (.cfo/.bcr) mit denselben Mechaniken
+- `FormulaAction.cs` — Enum der Formular-Aktionen
 - `StressProtocol.cs` — Protokolldatei, Develop-Umleitung, Watchdog-Anhang
 - `Watchdog.cs` — eigener Prozess derselben exe
 - `StressAction.cs` — Enum der Aktionen
