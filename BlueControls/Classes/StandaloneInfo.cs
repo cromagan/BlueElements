@@ -34,6 +34,12 @@ public class StandaloneInfo : Attribute {
 
     #region Properties
 
+    /// <summary>
+    /// True: Der Start erfolgt über FormManager.OpenInOwnThread im eigenen UI-Thread
+    /// mit eigener Message-Loop. Wird per benanntem Argument gesetzt.
+    /// </summary>
+    public bool EigenerThread { get; set; }
+
     public QuickImage Image { get; }
     public string Kategorie { get; }
     public string Name { get; }

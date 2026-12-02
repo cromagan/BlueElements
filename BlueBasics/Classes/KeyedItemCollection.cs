@@ -712,4 +712,24 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     #endregion
+
+    #region Fragment-Pfad-Namen
+
+    /// <summary>
+    /// Verständlicher Name einer Einzel-Stufe des Sammlungs-Zahlraums: Der ItemPath-Satz
+    /// benennt den Eintrag mit dem Item-Namen (z. B. „Row“ statt „ItemPath“), übrige
+    /// Sätze mit ihrem Tag bzw. ihrer Zahl.
+    /// </summary>
+    protected static string StageNameOf(FragmentRecord record) => (FragmentTagType)record.ValueId == FragmentTagType.ItemPath ? ItemNameOf() : ((FragmentTagType)record.ValueId).ToString();
+
+    /// <summary>
+    /// Lesbarer Name des Item-Typs der Sammlung: Klassen-Name ohne „Item“-Endung,
+    /// z. B. „RowItem“ → „Row“.
+    /// </summary>
+    protected static string ItemNameOf() {
+        var name = typeof(TItem).Name;
+        return name.EndsWith("Item", StringComparison.Ordinal) ? name[..^"Item".Length] : name;
+    }
+
+    #endregion
 }

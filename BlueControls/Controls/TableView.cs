@@ -613,11 +613,11 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         // Nur das Fragment-Format (TableFileNew) führt eine auswertbare Änderungs-Historie.
         if (column.Table is not TableFileNew { IsDisposed: false } tbl) { return; }
 
-        // Zell-Kette des Pfades: Zeilen → Zeile [RowKey] → Spalte [ColumnKey]; das
+        // Zell-Kette des Pfades: Zeile [RowKey] -> Spalte [ColumnKey]; das
         // Blatt liefert Wert und Meta. Neueste Einträge zuerst.
         List<(string Typ, string Key)> kette = [
             ("Rows", string.Empty),
-            ("ItemPath", row.KeyName),
+            ("Row", row.KeyName),
             ("ColumnKey", column.KeyName)
         ];
         var changes = FragmentChanges.Of<Table>(tbl.Saveable.Undos, kette);

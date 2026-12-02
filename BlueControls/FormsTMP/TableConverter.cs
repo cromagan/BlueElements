@@ -57,7 +57,7 @@ public sealed partial class TableConverter : FormWithStatusBar {
 
     #region Methods
 
-    [StandaloneInfo("Tabellen-Konverter", ImageCode.Tabelle, "Admin", "Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) ins neue Format (.btb) und Formulare/Layouts (.cfo/.bcr) ins Fragment-Format konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900)]
+    [StandaloneInfo("Tabellen-Konverter", ImageCode.Tabelle, "Admin", "Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) ins neue Format (.btb) und Formulare/Layouts (.cfo/.bcr) ins Fragment-Format konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900, EigenerThread = true)]
     public static System.Windows.Forms.Form Start() => new TableConverter();
 
     private void BtnVerzeichnis_Click(object sender, System.EventArgs e) {

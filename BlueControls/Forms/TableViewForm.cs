@@ -558,7 +558,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     }
 
     private void txtMaxSkriptLaufzeit_TextChanged(object sender, System.EventArgs e) {
-        if (int.TryParse(txtMaxSkriptLaufzeit.Text, out var sekunden) && sekunden > 0) {
+        if (int.TryParse(txtMaxSkriptLaufzeit.Text, out var sekunden) && sekunden >= 0) {
             Script.MaxDurationMs = sekunden * 1000L;
         }
     }
@@ -705,9 +705,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (!affectingHead) { return; }
 
         if (isEditable) {
-            var f = new List<System.Windows.Forms.Form>(FormManager.Forms);
-
-            foreach (var thisf in f) {
+            foreach (var thisf in FormManager.Forms) {
                 if (thisf is IHasTable iht && iht.Table == tb && thisf is IIsEditor) {
                     isEditable = false;
                     break;

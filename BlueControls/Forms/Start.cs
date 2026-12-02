@@ -72,6 +72,13 @@ public partial class Start : FormWithStatusBar, IUniqueWindow {
             var methodInfo = GetMethodWithAttribute<StandaloneInfo>().FirstOrDefault(m =>
                 (m.DeclaringType?.FullName ?? m.DeclaringType?.Name ?? string.Empty) + "." + m.Name == bli.KeyName);
             if (methodInfo is { } mi) {
+                // EigenerThread: eigener UI-Thread, damit blockierte oder pausierende andere Tasks das Fenster nicht einfrieren.
+                if (mi.GetCustomAttribute<StandaloneInfo>() is { EigenerThread: true }) {
+                    FormManager.OpenInOwnThread(mi);
+                    Close();
+                    return;
+                }
+
                 var result = mi.Invoke(null, null);
                 if (result is Form form) {
                     FormManager.RegisterForm(form);

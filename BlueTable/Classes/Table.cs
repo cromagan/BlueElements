@@ -1239,7 +1239,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         while (HasActiveThreadsExcept(myThread)) {
             try {
-                RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
+                // Automatischer Nebenlauf beim Warten: Zu lang laufende Extended-Skripte bleiben Wiedervorlage
+                RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, false, null);
                 Pause(1, true);
                 var newRunTimeID = string.Join('\r', ExecutingScriptThreadsAnyTable);
 
@@ -1770,7 +1771,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             if (!produktivphase) { return scf; }
 
             if (ExecutingScriptThreadsAnyTable.Count == 0) {
-                RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(row, extended, null);
+                // Automatischer Nachlauf: Zu lang laufende Extended-Skripte bleiben Wiedervorlage (Benutzeraktion oder oldestToo erledigt sie)
+                RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(row, false, null);
             }
 
             return scf;

@@ -451,7 +451,7 @@ namespace BlueControls.Forms {
             txtMaxSkriptLaufzeit.Cursor = Cursors.IBeam;
             txtMaxSkriptLaufzeit.Location = new Point(8, 24);
             txtMaxSkriptLaufzeit.Name = "txtMaxSkriptLaufzeit";
-            txtMaxSkriptLaufzeit.QuickInfo = "Maximale Laufzeit eines Skripts in Sekunden. Skripte mit höherer geschätzter Dauer werden in der Produktivphase nicht gestartet.";
+            txtMaxSkriptLaufzeit.QuickInfo = "Maximale Laufzeit eines Skripts in Sekunden. Skripte mit höherer geschätzter Dauer werden in der Produktivphase nicht gestartet. 0 = unbegrenzt.";
             txtMaxSkriptLaufzeit.Size = new Size(122, 22);
             txtMaxSkriptLaufzeit.Suffix = "Sek.";
             txtMaxSkriptLaufzeit.TabIndex = 0;

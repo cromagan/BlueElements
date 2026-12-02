@@ -24,7 +24,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Zahlraum der Zeile ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StufenNameOf(path[0]); }
+        if (path.Length == 1) { return StageNameOf(path[0]); }
 
         return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
             ? RowItem.GetNameOf(path[1..])
@@ -771,7 +771,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     private RowItem? FindQuickUpdate() {
         foreach (var thisRow in this) {
-            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, QuickUpdateMinutes, false)) { return thisRow; }
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, QuickUpdateMinutes, false, false)) { return thisRow; }
         }
 
         return null;
@@ -782,7 +782,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     private RowItem? FindNewRow() {
         foreach (var thisRow in this) {
-            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowInitialization() && IsCheckable(thisRow, NewRowTolerance, true)) { return thisRow; }
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowInitialization() && IsCheckable(thisRow, NewRowTolerance, true, false)) { return thisRow; }
         }
 
         return null;
@@ -796,7 +796,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (Table is not { IsDisposed: false } tb) { return null; }
 
         foreach (var thisRow in this) {
-            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !thisRow.NeedsRowInitialization()) && IsCheckable(thisRow, TableFile.MyRowLost - 3, true)) { return thisRow; }
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !thisRow.NeedsRowInitialization()) && IsCheckable(thisRow, TableFile.MyRowLost - 3, true, false)) { return thisRow; }
         }
 
         return null;
@@ -804,6 +804,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     /// <summary>
     /// Stufe 4 (oldestTo): Die älteste fällige Zeile, benutzerunabhängig — Master übernimmt verwaiste Zeilen.
+    /// Als einzige Stufe auch zu lang laufende Extended-Skripte (Ausnahme der Dauerbegrenzung).
     /// </summary>
     private RowItem? FindOldestUpdate() {
         if (Table is not { IsDisposed: false } tb) { return null; }
@@ -816,9 +817,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         foreach (var thisRow in this) {
             if (thisRow is not { IsDisposed: false }) { continue; }
 
-            // Älteste fällige Zeile suchen: Zustandsdatum vergleichen, Kriterien wie in Stufe 3
+            // Älteste fällige Zeile suchen: Zustandsdatum vergleichen, Kriterien wie in Stufe 3, aber mit Extended-Erlaubnis
             var dateOfState = thisRow.CellGetDateTime(srs);
-            if (dateOfState < oldest && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, TableFile.MyRowLost - 3, true)) {
+            if (dateOfState < oldest && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, TableFile.MyRowLost - 3, true, true)) {
                 oldest = dateOfState;
                 foundRow = thisRow;
             }
@@ -829,9 +830,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     /// <summary>
     /// Gemeinsame Kriterien aller Stufen: keine Fehlersperre, Besitz und Zeitfenster passen, Skript wäre nicht zu lang.
+    /// allowExtended: Nur Stufe 4 (oldestTo) darf zu lang laufende Extended-Skripte ausführen.
     /// </summary>
-    private static bool IsCheckable(RowItem row, double maxMinutes, bool masterToo) {
-        return !FailedRows.ContainsKey(row) && row.IsMyRow(maxMinutes, masterToo) && !WouldRunExtendedScript(row);
+    private static bool IsCheckable(RowItem row, double maxMinutes, bool masterToo, bool allowExtended) {
+        return !FailedRows.ContainsKey(row) && row.IsMyRow(maxMinutes, masterToo) && (allowExtended || !WouldRunExtendedScript(row));
     }
 
     /// <summary>
@@ -845,7 +847,8 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         var valueChanged = tb.EventScript.Get(ScriptEventTypes.value_changed);
         if (valueChanged.Count != 1 || valueChanged[0] is not { IsDisposed: false } sc) { return false; }
 
-        if (sc.StoppedTimeCount <= 20 || sc.AverageRunTime <= Script.MaxDurationMs) { return false; }
+        // MaxDurationMs = 0 bedeutet unbegrenzt
+        if (Script.MaxDurationMs == 0 || sc.StoppedTimeCount <= 20 || sc.AverageRunTime <= Script.MaxDurationMs) { return false; }
 
         // Gleiche Extended-Entscheidung wie RowItem.UpdateRow -> Table.ExecuteScript in der Produktivphase
         return row.NeedsRowInitialization() || !sc.MayAffectUser;

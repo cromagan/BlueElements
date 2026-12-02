@@ -195,13 +195,6 @@ Einzigartig / Nicht einziartig Filter über TableView sollen alls 2 Sekunden ein
 Scripte, die den benutzer nicht stören, sollen ständig in einem separaten Prozess ausgeführt werden.
 
 ## Aufgabe
-Führe eine Maximaldauer von Scripten ein, die ausgeführt werden darf. Die Maximaldauer wird pro Script mit 1,5 Multiplizert, wenn es den benuzter nicht stört.
-Nicht gespeichert, nur ein globales Property in Sctipt. Automatische Prozesse führen das Scrpit einfach nicht aus, wenn es zu lange dauert.
-Startet ein benutzer ein Script manuell, kommt eine Warnung, ob das wirklich gemacht werden soll mit Zeitangabe. Ein Ähnlicher Dialog ist schon vorhanden
-Will der invalidatet Row manager loslegen, überschlage die Zeit aller Zeilen. Jedes mal. Wenn die zeit über der Toleranz ist, frag nach. und pausiere den manager.
-Die zeilen nicht aus dem Manager löschen. Und dann für 10 Minten nix tun. kleines Hintertürchen, wenn einer davon unter der Toleranz benötigt, führee den einen aus, bevor die Frage kommt.
-invalidatet Row manager
-## Aufgabe
 Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
 
 

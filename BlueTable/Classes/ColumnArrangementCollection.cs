@@ -20,7 +20,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// Zahlraum der Ansicht ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return ((FragmentTagType)path[0].ValueId).ToString(); }
+        if (path.Length == 1) { return StageNameOf(path[0]); }
 
         return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
             ? ColumnViewCollection.GetNameOf(path[1..])

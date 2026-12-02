@@ -765,8 +765,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Verständlicher Pfad eines Wert-Eintrags, universell für alle Domänen: je Stufe
-    /// der über GetNameOf dynamisch gelieferte Name des Zahlraums und ihr Schlüssel,
-    /// z. B. „Rows -> ItemPath [R1] -> ColumnKey [Preis] -> UTF8Value_withoutSizeData“.
+    /// der über GetNameOf dynamisch gelieferte Name des Zahlraums und ihr Schlüssel;
+    /// der ItemPath-Eintritt ersetzt den Kopf der Sammlung, z. B.
+    /// „Row [R1] -> ColumnKey [Preis] -> UTF8Value_withoutSizeData“.
     /// </summary>
     public static string ChangePathOf<T>(List<FragmentRecord> entry) where T : IFragmentStoreable {
         List<string> stufen = [];
@@ -775,6 +776,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             var record = entry[i];
             var key = !record.HasMeta && record.DataType == FragmentDataType.String ? record.StringContent : string.Empty;
             var name = T.GetNameOf(CollectionsMarshal.AsSpan(entry)[..(i + 1)]);
+
+            // Eintritt in einen benannten Eintrag (ItemPath mit Schlüssel): Name und
+            // Schlüssel ersetzen den Kopf der Sammlung — „Rows -> ItemPath [R1]“ wird „Row [R1]“.
+            if (record.TagType == FragmentTagType.ItemPath && key is { Length: > 0 } && stufen is { Count: > 0 }) {
+                stufen[^1] = name + " [" + key + "]";
+                continue;
+            }
 
             stufen.Add(key is { Length: > 0 } ? name + " [" + key + "]" : name);
         }

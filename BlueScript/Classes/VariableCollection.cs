@@ -400,7 +400,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     /// Zahlraum der Variable ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return ((BlueBasics.Enums.FragmentTagType)path[0].ValueId).ToString(); }
+        if (path.Length == 1) { return StageNameOf(path[0]); }
 
         return path[0].TagType is BlueBasics.Enums.FragmentTagType.ItemPath or BlueBasics.Enums.FragmentTagType.ItemList or BlueBasics.Enums.FragmentTagType.ItemListChunk
             ? ScriptVariable.GetNameOf(path[1..])

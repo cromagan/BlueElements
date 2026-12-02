@@ -49,7 +49,7 @@ public class Script {
 
     /// <summary>
     /// Globale, nicht persistierte Maximaldauer eines Skripts in Millisekunden.
-    /// Skripte, deren geschätzte Dauer darüber liegt, werden in der Produktivphase nicht gestartet.
+    /// Skripte, deren geschätzte Dauer darüber liegt, werden in der Produktivphase nicht gestartet. 0 = unbegrenzt.
     /// </summary>
     public static long MaxDurationMs { get; set; } = 60 * 1000;
 
