@@ -19,6 +19,23 @@ namespace BlueTable.Classes;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public class TableFileNew : Table {
 
+
+    public override string[]? AllAvailableTables(List<Table>? allreadychecked) {
+        if (string.IsNullOrWhiteSpace(Filename)) { return null; }
+
+        var path = Filename.FilePath();
+
+        if (allreadychecked is not null) {
+            foreach (var thisa in allreadychecked) {
+                if (thisa is TableFile { IsDisposed: false } tbf &&
+                    string.Equals(tbf.Filename.FilePath(), path, StringComparison.Ordinal)) { return null; }
+            }
+        }
+
+        var suffixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "btb" };
+        return IO.GetFiles(path).Where(f => suffixes.Contains(f.FileSuffix())).ToArray();
+    }
+
     #region Fields
 
     /// <summary>

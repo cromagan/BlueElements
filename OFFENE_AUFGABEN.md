@@ -230,3 +230,43 @@ Die zeilen nicht aus dem Manager löschen. Und dann für 10 Minten nix tun. klei
 
 ## Aufgabe
 Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
+
+## Aufgabe
+Wird ein chunk nachgeladen, passen sich die spaltenbreiten nicht an.
+
+## Aufgabe
+        //// Automatische Prozesse führen Skripte, deren geschätzte Dauer über der Toleranz liegt, erst gar nicht aus
+        //if (produktivphase && script.StoppedTimeCount > 20 && script.AverageRunTime > Script.MaxDurationMs) {
+        //    var reason2 = $"'{script.KeyName}' dauert voraussichtlich {script.AverageRunTime / 1000.0:N1} Sekunden.";
+        //    return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {reason2}", false, false, script.KeyName);
+        //}
+		
+## Aufgabe
+Werden BCR Dokumente, wenn Variablen geändert werden, NICHT gespeichert?
+
+## Aufgabe
+Weitere Informationen zum Aufrufen des 
+JIT-Debuggens finden Sie am Ende dieser Nachricht, anstelle dieses Dialogfelds.
+
+************** Ausnahmetext **************
+System.ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')
+   at System.Collections.Generic.List`1.get_Item(Int32 index)
+   at BlueControls.Controls.TableView.ItemAtPosition(Int32 controlY, Boolean ignoreYOffset)
+   at BlueControls.Controls.TableView.RowItemAtPosition(Int32 controlY)
+   at BlueControls.Controls.TableView.CellOnCoordinate(ColumnViewCollection ca, CanvasMouseEventArgs e)
+   at BlueControls.Controls.TableView.OnMouseMove(CanvasMouseEventArgs e)
+   at BlueControls.Controls.ZoomPad.OnMouseMove(MouseEventArgs e)
+   at System.Windows.Forms.Control.WmMouseMove(Message& m)
+   at System.Windows.Forms.Control.WndProc(Message& m)
+   at BlueControls.Controls.GenericControl.WndProc(Message& m)
+   at BlueControls.Controls.TableView.WndProc(Message& m)
+   at System.Windows.Forms.NativeWindow.Callback(HWND hWnd, UInt32 msg, WPARAM wparam, LPARAM lparam)
+   
+## Aufgabe
+Maus Jiggler bei convert
+
+## Aufgabe
+Zeilen-int Sortierung geht nicht, wenn - und + werte gemischt sind.
+
+   
+

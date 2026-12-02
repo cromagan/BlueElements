@@ -1654,11 +1654,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         var f = ExternalAbortScriptReason(script.EventTypes, extended);
         if (!string.IsNullOrEmpty(f) && produktivphase) { return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {f}", false, false, script.KeyName); }
 
-        // Automatische Prozesse führen Skripte, deren geschätzte Dauer über der Toleranz liegt, erst gar nicht aus
-        if (produktivphase && script.StoppedTimeCount > 20 && script.AverageRunTime > Script.MaxDurationMs) {
-            var reason2 = $"'{script.KeyName}' dauert voraussichtlich {script.AverageRunTime / 1000.0:N1} Sekunden.";
-            return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {reason2}", false, false, script.KeyName);
-        }
+        //// Automatische Prozesse führen Skripte, deren geschätzte Dauer über der Toleranz liegt, erst gar nicht aus
+        //if (produktivphase && script.StoppedTimeCount > 20 && script.AverageRunTime > Script.MaxDurationMs) {
+        //    var reason2 = $"'{script.KeyName}' dauert voraussichtlich {script.AverageRunTime / 1000.0:N1} Sekunden.";
+        //    return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {reason2}", false, false, script.KeyName);
+        //}
 
         f = IsGenericEditable(false);
         if (!string.IsNullOrEmpty(f)) { return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {f}", false, false, script.KeyName); }
