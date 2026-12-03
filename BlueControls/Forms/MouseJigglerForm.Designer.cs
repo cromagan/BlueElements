@@ -14,7 +14,17 @@ public sealed partial class MouseJigglerForm {
     [DebuggerStepThrough()]
     private void InitializeComponent() {
         capStatus = new Caption();
+        pnlStatusBar.SuspendLayout();
         SuspendLayout();
+        // 
+        // capStatusBar
+        // 
+        capStatusBar.Size = new Size(50, 24);
+        // 
+        // pnlStatusBar
+        // 
+        pnlStatusBar.Location = new Point(0, 68);
+        pnlStatusBar.Size = new Size(50, 24);
         // 
         // capStatus
         // 
@@ -32,12 +42,18 @@ public sealed partial class MouseJigglerForm {
         ClientSize = new Size(50, 92);
         Controls.Add(capStatus);
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        GlobalMenuHeight = 16;
         MaximizeBox = false;
         MinimumSize = new Size(48, 48);
         Name = "MouseJigglerForm";
+        ShowInTaskbar = false;
+        ShowStatusBar = false;
         Tag = "";
         Text = "Maus-Jiggler";
         TopMost = true;
+        Controls.SetChildIndex(capStatus, 0);
+        Controls.SetChildIndex(pnlStatusBar, 0);
+        pnlStatusBar.ResumeLayout(false);
         ResumeLayout(false);
     }
 

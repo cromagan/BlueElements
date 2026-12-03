@@ -586,7 +586,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// (Blatt-Inhalt bzw. Nav-Schlüssel), typeName der Typ-Anteil. Die Basis
     /// übernimmt nichts; Ableitungen erzeugen das Item idempotent.
     /// </summary>
-    protected virtual bool ApplyItemAdd(string keyName, string typeName) => true; // TODO: Unused: keyName, typeName
+    protected virtual bool ApplyItemAdd(string keyName, string typeName) => true;
 
     /// <summary>
     /// Übernimmt ein deserialisiertes Item aus einem Journal-Add-Blatt: fehlt der

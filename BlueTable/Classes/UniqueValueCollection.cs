@@ -111,7 +111,7 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// daraus rekonstruiert. Löst ein Anteil nicht auf, wird das Blatt konsumiert,
     /// ohne eine unvollständige Definition zu erzeugen.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) { // TODO: Unused: typeName
+    protected override bool ApplyItemAdd(string keyName, string typeName) {
         if (GetByKey(keyName) is { } || Table is not { IsDisposed: false } tb) { return true; }
 
         List<ColumnItem> columns = [];

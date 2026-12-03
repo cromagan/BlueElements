@@ -161,7 +161,7 @@ public static class IO {
 
     public static bool DirectoryMove(string oldName, string newName, bool abortIfFailed) => ProcessFile(TryMoveDirectory, [oldName, newName], abortIfFailed, abortIfFailed ? 60 : 5).IsSuccessful;
 
-    public static bool ExecuteFile(string fileName, string arguments = "", bool waitForExit = false, bool logException = true) {
+    public static bool ExecuteFile(string fileName, string? arguments = "", bool waitForExit = false, bool logException = true) {
         try {
             if (string.IsNullOrEmpty(fileName) && string.IsNullOrEmpty(arguments)) { return false; }
 
@@ -169,7 +169,7 @@ public static class IO {
             // damit Verzeichnisse oder URLs über die Shell (Explorer) geöffnet werden.
             var startInfo = new ProcessStartInfo {
                 FileName = fileName,
-                Arguments = arguments,
+                Arguments = arguments ?? string.Empty,
                 UseShellExecute = true
             };
 

@@ -864,9 +864,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return row.NeedsRowInitialization() || !sc.MayAffectUser;
     }
 
-    public OperationResult Remove(FilterItem fi, string comment) =>
-                //TODO: unbenutzt
-                Remove(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
+    public OperationResult Remove(FilterItem fi, string comment) => Remove(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
 
     public OperationResult RemoveObsoleteRows(IEnumerable<RowItem> posssibleObsoelte, HashSet<string> stillused) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
@@ -938,7 +936,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     public OperationResult UniqueRow(string value, string comment) {
-        //TODO: unbenutzt
         if (string.IsNullOrWhiteSpace(value)) { return OperationResult.Failed("Kein Initialwert angekommen"); }
 
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }

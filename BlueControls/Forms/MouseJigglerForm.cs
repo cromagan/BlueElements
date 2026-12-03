@@ -5,7 +5,7 @@ namespace BlueControls.Forms;
 /// <summary>
 /// Kleines Tool-Fenster, das den Maus-Jiggler anzeigt und aktiv hält; standardmäßig immer im Vordergrund und mit Maus-Icon.
 /// </summary>
-public sealed partial class MouseJigglerForm : Form {
+public sealed partial class MouseJigglerForm : FormWithStatusBar {
 
     #region Fields
 

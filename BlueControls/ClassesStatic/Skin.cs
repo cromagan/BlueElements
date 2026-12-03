@@ -133,48 +133,53 @@ public static class Skin {
 
     public static void Draw_Back_Transparent(Graphics gr, Rectangle r, System.Windows.Forms.Control? control) {
         if (control?.Parent is null) { return; }
+        try {
 
-        switch (control.Parent) {
-            case IBackgroundNone:
-                Draw_Back_Transparent(gr, r, control.Parent);
-                break;
+            switch (control.Parent) {
+                case IBackgroundNone:
+                    Draw_Back_Transparent(gr, r, control.Parent);
+                    break;
 
-            case GenericControl trb:
-                if (trb.BitmapOfControl() is not { } bmp) {
+                case GenericControl trb:
+                    if (trb.BitmapOfControl() is not { } bmp) {
+                        gr.FillRectangle(BackgroundFill.GetBrush(control.Parent.BackColor), r);
+                        return;
+                    }
+                    gr.DrawImage(bmp, r, r with { X = control.Left + r.Left, Y = control.Top + r.Top }, GraphicsUnit.Pixel);
+                    break;
+
+                case Form frm:
+                    gr.FillRectangle(BackgroundFill.GetBrush(frm.BackColor), r);
+                    break;
+
+                case System.Windows.Forms.SplitContainer:
+                    Draw_Back_Transparent(gr, r, control.Parent);
+                    break;
+
+                case System.Windows.Forms.SplitterPanel:
+                    Draw_Back_Transparent(gr, r, control.Parent);
+                    break;
+
+                case System.Windows.Forms.TableLayoutPanel:
+                    Draw_Back_Transparent(gr, r, control.Parent);
+                    break;
+
+                case System.Windows.Forms.TabPage:
                     gr.FillRectangle(BackgroundFill.GetBrush(control.Parent.BackColor), r);
-                    return;
-                }
-                gr.DrawImage(bmp, r, r with { X = control.Left + r.Left, Y = control.Top + r.Top }, GraphicsUnit.Pixel);
-                break;
+                    break;
 
-            case Form frm:
-                gr.FillRectangle(BackgroundFill.GetBrush(frm.BackColor), r);
-                break;
+                case System.Windows.Forms.Panel:
+                    Draw_Back_Transparent(gr, r, control.Parent);
+                    break;
 
-            case System.Windows.Forms.SplitContainer:
-                Draw_Back_Transparent(gr, r, control.Parent);
-                break;
+                default:
+                    gr.FillRectangle(BackgroundFill.GetBrush(control.Parent.BackColor), r);
+                    break;
+            }
 
-            case System.Windows.Forms.SplitterPanel:
-                Draw_Back_Transparent(gr, r, control.Parent);
-                break;
-
-            case System.Windows.Forms.TableLayoutPanel:
-                Draw_Back_Transparent(gr, r, control.Parent);
-                break;
-
-            case System.Windows.Forms.TabPage:
-                gr.FillRectangle(BackgroundFill.GetBrush(control.Parent.BackColor), r);
-                break;
-
-            case System.Windows.Forms.Panel:
-                Draw_Back_Transparent(gr, r, control.Parent);
-                break;
-
-            default:
-                gr.FillRectangle(BackgroundFill.GetBrush(control.Parent.BackColor), r);
-                break;
         }
+        catch { }
+
     }
 
     public static void Draw_Border(Graphics gr, Design vDesign, States vState, Rectangle r) => Draw_Border(gr, DesignOf(vDesign, vState), r);
