@@ -89,7 +89,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
                 .ToList();
 
             if (dateien.Count == 0 || ParseChunkDateiDatum(dateien[0]) is not { } datum) { continue; }
-            if (DateTime.UtcNow.Subtract(datum).TotalSeconds >= TableChunk.EditLockSeconds) { continue; }
+            if (DateTime.UtcNow.Subtract(datum).TotalSeconds >= SaveableFile.EditLockSeconds) { continue; }
             if (IsChunkDateiVonFremdem(dateien[0], currentUser)) { sperren.Add(Path.GetFileName(ordner)); }
         }
 
@@ -634,7 +634,6 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         switch (tbl) {
             case TableFileNew tfnDatei: datei = tfnDatei.Filename; break;
-            case TableFile tfDatei: datei = tfDatei.Filename; break;
             default: datei = string.Empty; break;
         }
 
@@ -1026,7 +1025,6 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             List<string> sperren = [];
 
             if (tbl is TableFileNew tfnn) { sperren = ForeignLockedChunkIds(tfnn.Filename, user); }
-            else if (tbl is TableChunk tch) { sperren = ForeignLockedChunkIds(tch.Filename, user); }
 
             var hinweis = string.Empty;
 

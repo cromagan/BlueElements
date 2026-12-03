@@ -72,7 +72,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
     #region Properties
 
-    // Basisklasse: passt per IsAssignableFrom für alle Formate (TableFile, TableChunk, TableFileNew)
+    // Basisklasse: passt per IsAssignableFrom für alle Formate (TableFileNew)
     public Type? EditorFor => typeof(Table);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -626,9 +626,9 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
         if (string.IsNullOrEmpty(e.Text)) { return; }
 
-        // Spaltenanordnungen liegen im Master-/Headchunk. Ist dieser nicht
+        // Spaltenanordnungen liegen im Tabellenkopf. Ist dieser nicht
         // bearbeitbar, schlägt das Anlegen fehl -> Dropdown offen lassen.
-        if (tb.IsValueEditable(TableDataType.ColumnArrangement, TableChunk.Chunk_Master) is { Length: > 0 }) {
+        if (tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty) is { Length: > 0 }) {
             QuickNote.Show(NoteSymbols.Critical, "Nicht möglich");
             e.Cancel = true;
             return;

@@ -127,7 +127,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     public void Repair() {
         if (_columns.Count == 0) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.UniqueValues, TableChunk.Chunk_Master))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.UniqueValues, string.Empty))) { return; }
 
         _columns.RemoveAll(c => c is not { IsDisposed: false });
 

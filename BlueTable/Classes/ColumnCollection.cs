@@ -308,7 +308,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     //}
     public void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnArrangement, TableChunk.Chunk_Master))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty))) { return; }
 
         GetSystems();
         //for (var s1 = 0; s1 < Count; s1++) {

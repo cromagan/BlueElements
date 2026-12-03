@@ -145,7 +145,7 @@ Diese Klassen sind die bevorzugten Einstiegspunkte für gängige Aufgaben. Niema
 |--------|------------------|
 | **`AssemblyAwareCache<T>`** | Thread-sicherer Cache, der über alle geladenen Assemblies hinweg konkrete `T`-kompatible Typen mit parameterlosem Konstruktor sammelt, Instanzen lazy erzeugt (Key = `IHasKeyName.KeyName` oder voller Typname) und sich bei neu geladenen Assemblies automatisch erneuert. |
 | **`ConcurrentCache<TKey, TValue>`** | Thread-sicherer Cache auf `ConcurrentDictionary`-Basis mit konfigurierbarem Eintragsmaximum; `IDisposable`-Werte werden beim Entfernen/`Trim` automatisch disposed, jede Instanz registriert sich bei `Generic.RegisterCacheTrim` (Reaktion auf Memory-Pressure). |
-| **`LiveInstanceCache<T>`** | Abstrakte CRTP-Basis für Typen mit eigenem Live-Register (z. B. `Chunk`, `ConnectedFormula`, `Table`); liefert statische `LiveInstances`/`AllInstances()`, ein `Added`-Event, das Sync-Root `AllFilesLocker` und eine race-safe `GetOrCreate`-Factory. |
+| **`LiveInstanceCache<T>`** | Abstrakte CRTP-Basis für Typen mit eigenem Live-Register (z. B. `ConnectedFormula`, `Table`); liefert statische `LiveInstances`/`AllInstances()`, ein `Added`-Event, das Sync-Root `AllFilesLocker` und eine race-safe `GetOrCreate`-Factory. |
 | **`ParseableItem`** | Abstrakte Basis für serialisierbare Objekte (`IParseable`/`ICloneable`/`INotifyPropertyChanged`/`IDisposableExtended`) mit `ParseableItems()`/`ParseThis()`/`Parse()` sowie statischen Factories `NewByParsing`/`NewByParsingJson`/`NewByTypeName` anhand der statischen `ClassId`-Property. |
 
 
@@ -165,6 +165,6 @@ Bevor die diese wieder löscht, frag den Benutzer, ob sie gelöscht werden solle
 
 
 ## Aktuelle Bearbeitung, wichtig!
-TableFileNew ist ein neues Tabellenformat, das aktiv im Einsatz ist. Das ist das neue Format. Es gibt keine TableChunk oder TableFile mehr auf Festplatte und wird bald gelöscht.
-Das einzige, es werden noch alte Chunk-Dateien in das neue Format konvertiert.
+TableFileNew ist das einzige Tabellenformat. TableChunk, TableFile und die Legacy-Konverter (TableFileConverter, table-convert) sind entfernt.
+Noch vorhandene alte Chunk-Dateien (.tblc) liest SaveableFile direkt ein und konvertiert sie beim Laden ins neue Format.
 

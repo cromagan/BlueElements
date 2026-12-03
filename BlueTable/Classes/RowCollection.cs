@@ -806,7 +806,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (Table is not { IsDisposed: false } tb) { return null; }
 
         foreach (var thisRow in this) {
-            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !thisRow.NeedsRowInitialization()) && IsCheckable(thisRow, TableFile.MyRowLost - 3, true, false)) { return thisRow; }
+            if (thisRow is { IsDisposed: false } && thisRow.NeedsRowUpdate() && (!tb.ChangedScriptMayAffectUser || !thisRow.NeedsRowInitialization()) && IsCheckable(thisRow, Table.MyRowLost - 3, true, false)) { return thisRow; }
         }
 
         return null;
@@ -829,7 +829,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
             // Älteste fällige Zeile suchen: Zustandsdatum vergleichen, Kriterien wie in Stufe 3, aber mit Extended-Erlaubnis
             var dateOfState = thisRow.CellGetDateTime(srs);
-            if (dateOfState < oldest && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, TableFile.MyRowLost - 3, true, true)) {
+            if (dateOfState < oldest && thisRow.NeedsRowUpdate() && IsCheckable(thisRow, Table.MyRowLost - 3, true, true)) {
                 oldest = dateOfState;
                 foundRow = thisRow;
             }

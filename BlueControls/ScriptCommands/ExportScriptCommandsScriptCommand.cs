@@ -88,19 +88,6 @@ internal class ExportScriptCommandsScriptCommand : TableGenericScriptCommand {
 
         try {
             switch (attvar.ValueStringGet(1).ToUpperInvariant()) {
-                //case "MDB":
-                //case "BDB": {
-                //        if (myTb is not TableFile tbf) {
-                //            return new DoItFeedback("nur bei Dateibasierten Tabellen möglich.", true);
-                //        }
-
-                //        var chunks = TableChunk.GenerateNewChunks(tbf, 100, DateTime.UtcNow, false);
-
-                //        if (chunks?.Count != 1 || chunks[0] is not { } mainchunk) { return new DoItFeedback("Fehler beim Erzeugen der Daten.", true); }
-                //        mainchunk.Save(filn);
-                //        break;
-                //    }
-
                 case "CSV":
                     var t = CsvHelper.ExportCsv(myTb, FirstRow.ColumnInternalName, cu.ListOfUsedColumn(), r);
                     if (string.IsNullOrEmpty(t)) { return new DoItFeedback("Fehler beim Erzeugen der Daten.", true); }

@@ -113,7 +113,7 @@
   <Compile Update="Editors\RowSortDefinitionEditor.cs">
     <SubType>UserControl</SubType>
   </Compile>
-  <Compile Update="FormsTMP\TableConverter.cs">
+  <Compile Update="FormsTMP\FormulaConverter.cs">
     <SubType>Form</SubType>
   </Compile>
 </ItemGroup>

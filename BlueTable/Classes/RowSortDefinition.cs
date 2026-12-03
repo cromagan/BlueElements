@@ -164,7 +164,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     public void Repair() {
         if (_internal.Count == 0) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.SortDefinition, TableChunk.Chunk_Master))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.SortDefinition, string.Empty))) { return; }
 
         // TODO: ggf. OnPropertyChanged(string propertyname) feuern, wenn Spalten entfernt werden.
         _internal.RemoveAll(IsSortColumnInvalid);

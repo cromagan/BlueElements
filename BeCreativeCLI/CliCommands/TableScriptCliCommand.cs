@@ -96,7 +96,7 @@ public class TableScriptCliCommand : CliCommand {
             // Mit --stdout genügt das Skript in der Tabelle; die Skript-Datei wird nicht gebraucht.
             if (action == "EXPORT" && args.Flag("stdout")) { return ExportToStdout(tbl, args); }
 
-            if (tbl is not TableFile fileTable || fileTable.Filename is not { Length: > 0 }) {
+            if (tbl is not TableFileNew fileTable || fileTable.Filename is not { Length: > 0 }) {
                 Console.Error.WriteLine("Die Tabelle ist nicht dateibasiert — Skript-Dateien sind nicht verfügbar.");
                 return 1;
             }
@@ -143,7 +143,7 @@ public class TableScriptCliCommand : CliCommand {
         return 0;
     }
 
-    private static int Compare(TableFile tbl, CliArgs args) {
+    private static int Compare(TableFileNew tbl, CliArgs args) {
         var script = GetScriptOrError(tbl, args);
 
         if (script is null) { return 1; }
@@ -164,7 +164,7 @@ public class TableScriptCliCommand : CliCommand {
     /// <summary>
     /// Liefert das Compare-Ergebnis des Skripts gegen seine Datei im Tabellen-Ordner.
     /// </summary>
-    private static string CompareStateOf(TableFile tbl, TableScriptDescription script) {
+    private static string CompareStateOf(TableFileNew tbl, TableScriptDescription script) {
         var file = ScriptFile(tbl, script.KeyName);
 
         if (!FileExists(file)) { return "Keine Datei"; }
@@ -172,7 +172,7 @@ public class TableScriptCliCommand : CliCommand {
         return ScriptTextOfFile(file) == NormalizeScript(script.Script) ? "Identisch" : "Nicht identisch";
     }
 
-    private static int Export(TableFile tbl, CliArgs args) {
+    private static int Export(TableFileNew tbl, CliArgs args) {
         var script = GetScriptOrError(tbl, args);
 
         if (script is null) { return 1; }
@@ -226,7 +226,7 @@ public class TableScriptCliCommand : CliCommand {
         return script;
     }
 
-    private static int Import(TableFile tbl, CliArgs args) {
+    private static int Import(TableFileNew tbl, CliArgs args) {
         var name = args[2] ?? string.Empty;
         var file = ScriptFile(tbl, name);
 
@@ -290,7 +290,7 @@ public class TableScriptCliCommand : CliCommand {
         return SaveTable(tbl);
     }
 
-    private static int Names(TableFile tbl) {
+    private static int Names(TableFileNew tbl) {
         if (tbl.EventScript.Count == 0) {
             Console.Out.WriteLine("Keine Skripte vorhanden.");
             return 0;
@@ -312,7 +312,7 @@ public class TableScriptCliCommand : CliCommand {
     /// <summary>
     /// Datei eines Skripts im Ordner der Tabelle: &lt;tabelle&gt;.&lt;skript&gt;.txt.
     /// </summary>
-    private static string ScriptFile(TableFile tbl, string scriptName) =>
+    private static string ScriptFile(TableFileNew tbl, string scriptName) =>
         tbl.Filename.FilePath() + tbl.Filename.FileNameWithoutSuffix() + "." + scriptName.ToNonCritical() + ".txt";
 
     /// <summary>

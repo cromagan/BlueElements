@@ -19,9 +19,9 @@ using static BlueScript.Classes.Script;
 namespace BlueTable.Classes;
 
 /// <summary>
-/// Legacy-Basisklasse einer Tabelle: reiner In-Memory-Stand mit dem klassischen
-/// Binärformat (Parse/Routinen). Dateizugriff liegt bei TableFile;
-/// das binäre Fragment-Format (SerializeCore/DeserializeThis/FragmentChanged)
+/// Basisklasse einer Tabelle: reiner In-Memory-Stand mit dem klassischen
+/// Binärformat (Parse/Routinen). Dateizugriff liegt bei TableFileNew bzw. deren
+/// SaveableFile; das binäre Fragment-Format (SerializeCore/DeserializeThis/FragmentChanged)
 /// implementiert die Klasse selbst, die Ableitung TableFileNew hängt die
 /// Datei-Verwaltung (SaveableFile) daran an.
 /// </summary>
@@ -33,6 +33,42 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public const string KeyShortSuccessMessage = "ShortSuccessMessage";
 
     public const string TableVersion = "4.11";
+
+    /// <summary>
+    /// Wert in Minuten. Ist jemand Master in diesen Range, ist kein Master der Tabelle setzen möglich
+    /// </summary>
+    public const int MasterBlockedMax = 180;
+
+    /// <summary>
+    /// Wert in Minuten. Ist jemand Master in diesen Range, ist kein Master der Tabelle setzen möglich.
+    /// Bewusst 0: Die Prüfung greift ab sofort.
+    /// </summary>
+    public const int MasterBlockedMin = 0;
+
+    /// <summary>
+    /// Wert in Minuten. Ist man selbst Master in diesen Range, dann zählt das, dass man ein Master ist
+    /// </summary>
+    public const int MasterCount = 150;
+
+    /// <summary>
+    /// Wert in Minuten. Solange dürfen werden und Masters willkürlich gesetzt.
+    /// </summary>
+    public const int MasterTry = 7;
+
+    /// <summary>
+    /// Wert in Minuten. Solange gilt der gesetzte Master Wert.
+    /// </summary>
+    public const int MasterUntil = 175;
+
+    /// <summary>
+    /// Wert in Minuten. Ab diesen Wert dürfen Master die Zeilenberechnung übernehmen
+    /// </summary>
+    public const int MyRowLost = 15;
+
+    /// <summary>
+    /// So viele Master of Table darf man sein
+    /// </summary>
+    public const int MaxMasterCount = 3;
 
     private static List<string> _allavailableTables = [];
 
@@ -135,7 +171,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     protected Table(string tablename, Table? source) : this(tablename) {
         MainChunkLoadDone = true;
         if (source is not null) {
-            source.LoadTableRows(false, -1); // Statt BeSureToBeUpToDate: lädt bei TableChunk ALLE Row-Chunks
+            source.LoadTableRows(false, -1); // Statt BeSureToBeUpToDate: lädt bei datenbasierten Tabellen ALLE Row-Chunks
             _ = Update(source);
         }
     }
@@ -775,7 +811,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Factory für LiveInstanceCache{T}.GetOrCreate{TDerived}.
     /// Sucht in den konfigurierten Suchpfaden (vom Aufrufer über Get(string),
     /// plus die Pfade bereits geladener Tabellen) nach einer passenden Datei,
-    /// erzeugt über Activator die passende TableFile-Subtyp-Instanz
+    /// erzeugt eine TableFileNew-Instanz
     /// und lädt den Inhalt ohne Passwort-Abfrage. Der Konstruktor trägt die
     /// Instanz selbst in LiveInstanceCache{T}.LiveInstances ein;
     /// das LiveInstanceCache{T}.Added-Event wird von
@@ -918,10 +954,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// True, wenn die Tabelle Chunk-Werte unterstützt: das klassische TableChunk-Format
-    /// oder das neue Fragment-Format (TableFileNew).
+    /// True, wenn die Tabelle Chunk-Werte unterstützt: das neue Fragment-Format (TableFileNew).
     /// </summary>
-    public static bool IsTableChunk(Table? table) => table is TableChunk or TableFileNew;
+    public static bool IsTableChunk(Table? table) => table is TableFileNew;
 
     public static bool IsValidTableName(string tablename) {
         if (string.IsNullOrEmpty(tablename)) { return false; }
@@ -2079,15 +2114,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Diese Routine darf nur aufgerufen werden, wenn die Daten der Tabelle von der Festplatte eingelesen wurden.
     /// </summary>
     public void TryToSetMeTemporaryMaster() {
-        if (AmITemporaryMaster(TableFile.MasterBlockedMin, TableFile.MasterBlockedMax, true)) { return; }
+        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, true)) { return; }
         if (!NewMasterPossible()) { return; }
         MasterMe();
     }
 
     public void UnMasterMe() {
         Develop.EndLog($"UnMasterMe '{KeyName}': START");
-        if (AmITemporaryMaster(TableFile.MasterBlockedMin, TableFile.MasterBlockedMax, false)) {
-            if (AmITemporaryMaster(TableFile.MasterBlockedMin, TableFile.MasterBlockedMax, true)) {
+        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, false)) {
+            if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, true)) {
                 TemporaryTableMasterUser = "Unset: " + UserName;
                 TemporaryTableMasterTimeUtc = DateTime.UtcNow.AddHours(-0.25).ToString5();
             }
@@ -3119,24 +3154,17 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         var folder = new List<string>(AdditionalSearchPathsOnThisThread);
 
         foreach (var thisTb in LiveInstances.Values) {
-            if (thisTb is TableFile { IsDisposed: false } tbf && tbf.Filename.IsValidFilepathAndName()) {
-                folder.AddIfNotExists(tbf.Filename.FilePath());
-            }
-
             if (thisTb is TableFileNew { IsDisposed: false } tbfn && tbfn.Filename.IsValidFilepathAndName()) {
                 folder.AddIfNotExists(tbfn.Filename.FilePath());
             }
-
         }
 
         foreach (var thisfolder in folder) {
             var f = thisfolder + key;
 
-            // Neues Fragment-Format: TableFileNew ist keine TableFile-Ableitung;
-            // die Kopf-Datei muss ein gültiger Fragment-Baum sein. Bestände ohne
+            // Die Kopf-Datei muss ein gültiger Fragment-Baum sein. Bestände ohne
             // gültigen Layout-Kopf (leere Head-Dummies und Komplettstände vor dem
-            // Kopf-Datei-Muster) werden bewusst nicht mehr geraten. Legacy-Formate
-            // (.bdb/.nbdb/.mbdb/.tblh) öffnet nur noch die Chunk-Konvertierung.
+            // Kopf-Datei-Muster) werden bewusst nicht mehr geraten.
             var fsFragment = f + "." + TableFileNew.SuffixMainFile;
 
             if (FileExists(fsFragment)) {
@@ -3222,7 +3250,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         if (TemporaryTableMasterUser.Contains("Unset")) { return true; }
 
         if (DateTimeTryParse(TemporaryTableMasterTimeUtc, out var dt)) {
-            if (DateTime.UtcNow.Subtract(dt).TotalMinutes < TableFile.MasterBlockedMax) { return false; }
+            if (DateTime.UtcNow.Subtract(dt).TotalMinutes < MasterBlockedMax) { return false; }
             if (DateTime.UtcNow.Subtract(dt).TotalDays > 1) { return true; }
         }
 
@@ -3239,9 +3267,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             foreach (var thisTb in snapshot) {
                 if (thisTb is { IsDisposed: false, MultiUserPossible: true } tbf &&
-                    tbf.AmITemporaryMaster(TableFile.MasterBlockedMin, TableFile.MasterCount, false)) {
+                    tbf.AmITemporaryMaster(MasterBlockedMin, MasterCount, false)) {
                     masters++;
-                    if (masters >= TableFile.MaxMasterCount) { return false; }
+                    if (masters >= MaxMasterCount) { return false; }
                 }
             }
         } catch {
@@ -3463,7 +3491,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         if (IsDisposed) { return false; }
 
-        // Kopf-Werte (Reihenfolge wie Classic-GenerateMainChunk)
+        // Kopf-Werte
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TableVersion, TableVersion);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterUser, TemporaryTableMasterUser);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterTimeUTC, TemporaryTableMasterTimeUtc);

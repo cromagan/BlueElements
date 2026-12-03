@@ -92,10 +92,8 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
     /// <summary>
     /// Erzeugt eine Liste von Chunk-Werten für das Dropdown-Menü.
-    /// Chunk-IDs (Hash-Ordnernamen) können nicht verwendet werden, da
-    /// TableChunk.BeSureRowIsLoaded(string, bool) und
-    /// TableChunk.GetChunkId einen Chunk-<b>Wert</b> erwarten
-    /// und diesen erneut hashen würden.
+    /// Chunk-IDs (Ordnernamen) können nicht verwendet werden, da
+    /// BeSureRowIsLoaded(string, bool) einen Chunk-<b>Wert</b> erwartet.
     /// </summary>
     public static List<ListItem> BuildChunkDropdownItems(Table? table) {
         if (table is not { IsDisposed: false } tc || !Table.IsTableChunk(tc)) { return []; }
@@ -121,16 +119,16 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
     /// <summary>
     /// Erzeugt eine Liste von Zeilen für das Dropdown-Menü, gefiltert nach dem Chunk-Wert.
-    /// Bei einer TableChunk werden nur die Zeilen des angegebenen Chunks geladen.
+    /// Bei einer Tabelle mit Chunk-Spalten werden nur die Zeilen des angegebenen Chunks geliefert.
     /// </summary>
     public static List<ListItem> BuildRowDropdownItems(Table? table, string chunkValue) {
         if (table is not { IsDisposed: false }) { return []; }
 
         IEnumerable<RowItem> rows = table.Row.Where(r => r is { IsDisposed: false });
 
-        if (table is TableChunk tc && !string.IsNullOrEmpty(chunkValue)) {
-            var chunkId = TableChunk.GetChunkId(tc, TableDataType.UTF8Value_withoutSizeData, chunkValue);
-            rows = TableChunk.RowsOfChunk(tc, chunkId);
+        if (table is TableFileNew && !string.IsNullOrEmpty(chunkValue)) {
+            var chunkId = IHasChunkValueExtension.ChunkId(chunkValue);
+            rows = rows.Where(r => IHasChunkValueExtension.ChunkId(r.ChunkValue) == chunkId);
         }
 
         var rowList = rows.OrderBy(r => r.ReadableText()).ToList();
@@ -585,7 +583,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
         capChunk.Enabled = isChunk;
         btnChunkDropDown.Enabled = isChunk;
 
-        // Bei TableChunk muss zwingend erst ein Chunk gewählt werden,
+        // Bei Chunk-Tabellen muss zwingend erst ein Chunk gewählt werden,
         // bevor das Zeilen-Dropdown aktiv wird.
         btnTestZeileDropDown.Enabled = !isChunk || !string.IsNullOrEmpty(txbChunk.Text);
         txbTestZeile.Enabled = btnTestZeileDropDown.Enabled;

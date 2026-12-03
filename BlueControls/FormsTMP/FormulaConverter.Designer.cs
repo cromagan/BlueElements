@@ -8,7 +8,7 @@ using Button = BlueControls.Controls.Button;
 using TextBox = BlueControls.Controls.TextBox;
 
 namespace BeCreative {
-    public sealed partial class TableConverter {
+    public sealed partial class FormulaConverter {
         //Hinweis: Die folgende Prozedur ist für den Windows Form-Designer erforderlich.
         //Das Bearbeiten ist mit dem Windows Form-Designer möglich.
         //Das Bearbeiten mit dem Code-Editor ist nicht möglich.
@@ -24,23 +24,23 @@ namespace BeCreative {
             pnlStatusBar.SuspendLayout();
             pnlTop.SuspendLayout();
             SuspendLayout();
-            // 
+            //
             // capStatusBar
-            // 
+            //
             capStatusBar.Size = new Size(800, 24);
-            // 
+            //
             // pnlStatusBar
-            // 
+            //
             pnlStatusBar.Location = new Point(0, 476);
             pnlStatusBar.Size = new Size(800, 24);
-            // 
+            //
             // folderBrowserDialog
-            // 
-            folderBrowserDialog.Description = "Verzeichnis mit den zu konvertierenden Tabellen wählen";
+            //
+            folderBrowserDialog.Description = "Verzeichnis mit den zu konvertierenden Formularen wählen";
             folderBrowserDialog.ShowNewFolderButton = false;
-            // 
+            //
             // pnlTop
-            // 
+            //
             pnlTop.Controls.Add(txtVerzeichnis);
             pnlTop.Controls.Add(btnVerzeichnis);
             pnlTop.Controls.Add(btnStart);
@@ -49,30 +49,30 @@ namespace BeCreative {
             pnlTop.Name = "pnlTop";
             pnlTop.Size = new Size(800, 31);
             pnlTop.TabIndex = 0;
-            // 
+            //
             // txtVerzeichnis
-            // 
+            //
             txtVerzeichnis.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             txtVerzeichnis.CausesValidation = false;
             txtVerzeichnis.Location = new Point(8, 4);
             txtVerzeichnis.Name = "txtVerzeichnis";
             txtVerzeichnis.Size = new Size(560, 24);
             txtVerzeichnis.TabIndex = 0;
-            // 
+            //
             // btnVerzeichnis
-            // 
+            //
             btnVerzeichnis.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnVerzeichnis.ImageCode = "Ordner|16";
             btnVerzeichnis.Location = new Point(576, 4);
             btnVerzeichnis.Name = "btnVerzeichnis";
-            btnVerzeichnis.QuickInfo = "Verzeichnis mit den zu konvertierenden Tabellen wählen";
+            btnVerzeichnis.QuickInfo = "Verzeichnis mit den zu konvertierenden Formularen wählen";
             btnVerzeichnis.Size = new Size(110, 24);
             btnVerzeichnis.TabIndex = 1;
             btnVerzeichnis.Text = "Verzeichnis...";
             btnVerzeichnis.Click += BtnVerzeichnis_Click;
-            // 
+            //
             // btnStart
-            // 
+            //
             btnStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnStart.ImageCode = "Pfeil_Rechts|16";
             btnStart.Location = new Point(694, 4);
@@ -81,19 +81,19 @@ namespace BeCreative {
             btnStart.TabIndex = 2;
             btnStart.Text = "Konvertieren";
             btnStart.Click += BtnStart_Click;
-            // 
+            //
             // capStatus
-            // 
+            //
             capStatus.CausesValidation = false;
             capStatus.Dock = DockStyle.Top;
             capStatus.Location = new Point(0, 0);
             capStatus.Name = "capStatus";
             capStatus.Size = new Size(800, 24);
-            capStatus.Text = "Keine Tabelle konvertiert";
+            capStatus.Text = "Kein Formular konvertiert";
             capStatus.Translate = false;
-            // 
+            //
             // txtLog
-            // 
+            //
             txtLog.CausesValidation = false;
             txtLog.Dock = DockStyle.Fill;
             txtLog.Location = new Point(0, 0);
@@ -101,9 +101,9 @@ namespace BeCreative {
             txtLog.Name = "txtLog";
             txtLog.Size = new Size(800, 476);
             txtLog.TabIndex = 2;
-            // 
-            // TableConverter
-            // 
+            //
+            // FormulaConverter
+            //
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(800, 500);
             Controls.Add(pnlTop);
@@ -111,10 +111,10 @@ namespace BeCreative {
             Controls.Add(txtLog);
             GlobalMenuHeight = 24;
             MinimumSize = new Size(600, 380);
-            Name = "TableConverter";
+            Name = "FormulaConverter";
             StartPosition = FormStartPosition.CenterScreen;
             Tag = "";
-            Text = "Tabellen-Konverter";
+            Text = "Formular-Konverter";
             Controls.SetChildIndex(pnlStatusBar, 0);
             Controls.SetChildIndex(txtLog, 0);
             Controls.SetChildIndex(capStatus, 0);

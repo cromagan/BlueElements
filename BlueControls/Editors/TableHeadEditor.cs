@@ -100,9 +100,9 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         lbxTableAdmin.ItemClear();
 
         // GlobalShowPass ist nur bei TableFileNew erlaubt (Persistierung im Main-Chunk).
-        var isTableFile = tb is TableFileNew;
-        txbKennwort.Enabled = isTableFile;
-        txbKennwort.Set(isTableFile ? tb.GlobalShowPass : string.Empty, () => tb.GlobalShowPass);
+        var isFileBased = tb is TableFileNew;
+        txbKennwort.Enabled = isFileBased;
+        txbKennwort.Set(isFileBased ? tb.GlobalShowPass : string.Empty, () => tb.GlobalShowPass);
 
         // Undo nur bei Tabellen im neuen Fragment-Format anbieten.
         if (tb is not TableFileNew) {
@@ -110,7 +110,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         }
 
         // Chunk-Spalte nur bei Tabellen im Chunk-Format wählen; der Wechsel warnt vor den Folgen.
-        var isChunkTable = tb is TableChunk or TableFileNew;
+        var isChunkTable = tb is TableFileNew;
         capChunkSpalte.Enabled = isChunkTable;
         cbxChunkSpalte.Enabled = isChunkTable;
 
@@ -330,7 +330,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
         tb.BeSureToBeUpToDate(false);
-        (tb as TableFile)?.UnMasterMe();
+        tb.UnMasterMe();
         tb.BeSureToBeUpToDate(false);
     }
 
@@ -434,8 +434,8 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         }
 
         //eventScriptEditor.WriteScriptBack();
-        // GlobalShowPass wird nur bei TableFileNew zurückgeschrieben (siehe TableChunk.GenerateMainChunk).
-        if (Table is TableFile) { Table.GlobalShowPass = txbKennwort.Text; }
+        // GlobalShowPass wird nur bei TableFileNew persistiert.
+        if (Table is TableFileNew) { Table.GlobalShowPass = txbKennwort.Text; }
         Table.Caption = txbCaption.Text;
         //Table.UndoCount = txbUndoAnzahl.Text.IsLong() ? Math.Max(IntParse(txbUndoAnzahl.Text), 5) : 5;
         //if (txbGlobalScale.Text.IsDouble()) {

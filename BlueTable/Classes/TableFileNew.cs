@@ -27,7 +27,7 @@ public class TableFileNew : Table {
 
         if (allreadychecked is not null) {
             foreach (var thisa in allreadychecked) {
-                if (thisa is TableFile { IsDisposed: false } tbf &&
+                if (thisa is TableFileNew { IsDisposed: false } tbf &&
                     string.Equals(tbf.Filename.FilePath(), path, StringComparison.Ordinal)) { return null; }
             }
         }
@@ -233,7 +233,7 @@ public class TableFileNew : Table {
     /// Lesefehlern.
     /// </summary>
     private bool ParseClassicChunkInternal(byte[] content) {
-        if (!TableFile.HasValidEofMarker(content)) { return false; }
+        if (!HasValidEofMarker(content)) { return false; }
 
         var parsedRows = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -264,6 +264,58 @@ public class TableFileNew : Table {
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Prüft, ob Byte-Daten (ggf. gezippt) einen gültigen EOF-Marker enthalten.
+    /// Binäres Fragment-Format: endet auf den 255-EOF-Satz (valueId FF, leerer Content, 0x0D).
+    /// Classic-Format (noch nicht konvertierte .tblc): Der Marker besteht aus
+    /// [0x03 DatenAllgemeinUTF8] [0xFF EOF] [3 Bytes Länge] [UTF8 "END"].
+    /// </summary>
+    public static bool HasValidEofMarker(byte[] rawBytes) {
+        try {
+            if (rawBytes is not { Length: > 8 }) { return false; }
+
+            byte[]? data;
+            if (rawBytes.IsZipped()) {
+                data = rawBytes.UnzipIt();
+                if (data is null) { return false; }
+            } else {
+                data = rawBytes;
+            }
+
+            if (data.Length < 9) { return false; }
+
+            if (data[0] == 0x01) { // Fragment-Format: erster Satz der Wurzel-Ebene, ohne Tab
+                // 255-EOF-Satz: ... 0x20, valueId 0xFF, Content-Typ, 4 Längen-Bytes (leerer Content), 0x0D
+                return data[^7] == (byte)FragmentTagType.Eof
+                    && data[^6] <= FragmentRecord.MaxUserTypeValue
+                    && data[^5] == 0x00
+                    && data[^4] == 0x00
+                    && data[^3] == 0x00
+                    && data[^2] == 0x00
+                    && data[^1] == 0x0D;
+            }
+
+            var offset = data.Length - 8;
+            return data[offset] == 0x03
+                && data[offset + 1] == (byte)FragmentTagType.Eof
+                && data[offset + 2] == 0x00
+                && data[offset + 3] == 0x00
+                && data[offset + 4] == 0x03
+                && data[offset + 5] == 0x45  // 'E'
+                && data[offset + 6] == 0x4E  // 'N'
+                && data[offset + 7] == 0x44; // 'D'
+        } catch {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True, wenn der Datenbereich des Chunk-Werts aktuell geladen ist (geparst wurde) —
+    /// Delegation an die Datei-Verwaltung. Wird für verlinkte Zellen benötigt, um
+    /// sicherzustellen, dass die Zielzeile verfügbar ist.
+    /// </summary>
+    public bool ChunkIsLoaded(string chunkValue) => Saveable.ChunkIsLoaded(chunkValue);
 
     /// <summary>
     /// Prüft, ob die aktuelle Instanz als temporärer Master fungieren darf.

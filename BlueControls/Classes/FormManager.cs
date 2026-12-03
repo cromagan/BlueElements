@@ -121,7 +121,7 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
             } catch { }
 
             Develop.EndLog($"SaveEnd: [{idx}/{allTables.Count}] Vor UnMasterMe '{thisTable.KeyName}'");
-            (thisTable as TableFile)?.UnMasterMe();
+            thisTable.UnMasterMe();
             Develop.EndLog($"SaveEnd: [{idx}/{allTables.Count}] Nach UnMasterMe '{thisTable.KeyName}'");
 
             Develop.EndLog($"SaveEnd: [{idx}/{allTables.Count}] Vor Freeze '{thisTable.KeyName}'");
@@ -131,10 +131,6 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
 
         Develop.EndLog("SaveEnd: Vor ConnectedFormula.DisposeAll()");
         ConnectedFormula.DisposeAll();
-
-        Develop.EndLog("SaveEnd: Vor Chunk.DisposeAll()");
-        Chunk.DisposeAll();
-        Develop.EndLog("SaveEnd: Nach Chunk.DisposeAll()");
 
         Develop.EndLog("SaveEnd: === ENDE ===");
     }

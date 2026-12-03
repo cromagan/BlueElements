@@ -961,6 +961,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
+    /// True, wenn der Chunk des Chunk-Werts aktuell geladen ist (geparst wurde);
+    /// ohne Chunk-Wert true. Es findet kein Nachladen statt.
+    /// </summary>
+    public bool ChunkIsLoaded(string chunk) {
+        if (chunk is not { Length: > 0 }) { return true; }
+
+        return _processedFile.ContainsKey(IHasChunkValueExtension.ChunkId(chunk));
+    }
+
+    /// <summary>
     /// Tiefe Prüfung vor der Bearbeitung des Chunks des Chunk-Werts:
     /// Edit-Sperre prüfen, den Chunk nachladen und per Claim die Rechte
     /// markieren — fremde Instanzen werden ab Bearbeitungsbeginn gesperrt,

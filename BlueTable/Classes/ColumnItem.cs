@@ -216,7 +216,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     private ColumnLineStyle _lineStyleRight;
 
     /// <summary>
-    /// Diese Variable ist der temporäre Wert und wird von _linkedTableFile abgeleitet.
+    /// Der temporäre Wert der verknüpften Tabelle.
     /// </summary>
     private Table? _linkedTable;
 
@@ -1576,7 +1576,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         if (source is not ColumnItem sourceColumn) { return "Quelltyp ungültig"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig"; }
 
-        var error = tb.IsValueEditable(TableDataType.ColumnKey, TableChunk.Chunk_Master);
+        var error = tb.IsValueEditable(TableDataType.ColumnKey, string.Empty);
         if (!string.IsNullOrEmpty(error)) { return error; }
 
         if (sourceColumn.Table is not null) { sourceColumn.Repair(); }
@@ -1625,7 +1625,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     /// </summary>
     public bool CreateLinkedCellUniqueDefinition() {
         if (LinkedTable is not { IsDisposed: false } l_tb) { return false; }
-        if (!string.IsNullOrEmpty(l_tb.IsValueEditable(TableDataType.UniqueValues, TableChunk.Chunk_Master))) { return false; }
+        if (!string.IsNullOrEmpty(l_tb.IsValueEditable(TableDataType.UniqueValues, string.Empty))) { return false; }
 
         var keys = LinkedCellFilterTargetColumnNames(l_tb);
         if (keys.Count == 0) { return false; }
@@ -1795,7 +1795,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
     public void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnKey, TableChunk.Chunk_Master))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnKey, string.Empty))) { return; }
 
         if (!Enum.IsDefined(typeof(ScriptType), _scriptType)) { ScriptType = ScriptType.Nicht_vorhanden; }
 

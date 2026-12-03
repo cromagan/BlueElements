@@ -28,7 +28,7 @@ public sealed class LiveInstanceEventArgs<T> : System.EventArgs {
 
 /// <summary>
 /// Abstrakte Basisklasse für Objekte mit eigenem Register lebender Instanzen
-/// (z. B. <c>Chunk</c>, <c>ConnectedFormula</c>, <c>Table</c>). Stellt pro Typ
+/// (z. B. <c>ConnectedFormula</c>, <c>Table</c>). Stellt pro Typ
 /// das statische LiveInstances-Register (protected), das moderne
 /// Added-Event, einen Snapshot-Zugriff über AllInstances,
 /// das Sync-Root AllFilesLocker sowie die Race-Safe-Factory

@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using static BlueTable.Classes.Table;
-using static BlueTable.Classes.TableFile;
 
 namespace BlueTable.Classes;
 
@@ -571,7 +570,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (result.IsFailed || result.Value is not FilterCollection { } fc) { return (targetColumn, null, result.FailedReason, false); }
         if (fc is not { Count: not 0 }) { return (targetColumn, null, "Filter konnten nicht generiert werden", false); }
 
-        if (linkedTable is TableChunk tcf) {
+        if (linkedTable is TableFileNew tcf) {
             if (!repairallowed && !tcf.ChunkIsLoaded(fc.ChunkVal)) { return (targetColumn, null, "Chunk nicht geladen", true); }
         }
 
@@ -600,7 +599,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // fehlt sie, wird der eigene Wert geleert. Ein Leeren ist aber nur erlaubt, wenn das
         // "nicht gefunden" verlässlich ist: Bei einer Chunk-Tabelle ohne geladenen Chunk kann
         // die Zeile trotzdem existieren — der alte Wert bliebe sonst unwiederbringlich verloren.
-        if (repairallowed && (targetRow is not null || linkedTable is not TableChunk tc || tc.ChunkIsLoaded(fc.ChunkVal))) {
+        if (repairallowed && (targetRow is not null || linkedTable is not TableFileNew tc || tc.ChunkIsLoaded(fc.ChunkVal))) {
             var oldvalue = CellGetStringCore(inputColumn);
             var newvalue = targetRow?.CellGetString(targetColumn) ?? string.Empty;
 

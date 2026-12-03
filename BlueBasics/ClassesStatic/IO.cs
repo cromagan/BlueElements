@@ -270,8 +270,7 @@ public static class IO {
                                             "VCF" => FileFormat.Visitenkarte,
                                             "MP3" or "WAV" or "AAC" => FileFormat.Sound,
                                             "B4A" or "BAS" or "CS" => FileFormat.ProgrammingCode,// case "DLL":
-                                            "BTB" or "DB" or "MDB" or "BDB" or "MBDB" or "TBLH" => FileFormat.Table,
-                                            "TBLC" => FileFormat.TableChunk,
+                                            "BTB" => FileFormat.Table,
                                             "LNK" or "URL" => FileFormat.Link,
                                             "BCR" => FileFormat.BlueCreativeFile,
                                             _ => FileFormat.Unknown

@@ -34,7 +34,6 @@ public static class TestSetup {
 
         // Edit-Sperre aus: Der Test lädt und speichert sofort in derselben Datei
         // weiter; die Multi-User-Sperre würde Row-Chunks als fremd einstufen.
-        TableChunk.EditLockSeconds = 0;
         SaveableFile.EditLockSeconds = 0;
     }
 

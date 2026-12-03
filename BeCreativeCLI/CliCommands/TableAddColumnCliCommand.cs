@@ -19,9 +19,9 @@ public class TableAddColumnCliCommand : CliCommand {
     public override string? HelpDetails =>
             "--caption setzt die Beschriftung, --quickinfo die Quickinfo (ohne Angabe leer). " +
             "--format erwartet einen Format-Key, Standard ist TextOneLine; alle Formate listet bcr table-columnformats. " +
-            "--chunk macht die neue Spalte zur Chunk-Spalte (ChunkType.ByName); die Tabelle muss Chunks unterstützen (.btb oder .tblc). " +
+            "--chunk macht die neue Spalte zur Chunk-Spalte (ChunkType.ByName); die Tabelle muss Chunks unterstützen (.btb). " +
             "stdout: der Key der neuen Spalte. " +
-            "Beispiel: bcr table-addcolumn Test.tblh PREIS --format Double --caption Preis --quickinfo \"Netto in Euro\".";
+            "Beispiel: bcr table-addcolumn Test.btb PREIS --format Double --caption Preis --quickinfo \"Netto in Euro\".";
 
     #endregion
 

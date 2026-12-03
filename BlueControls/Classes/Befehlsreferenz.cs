@@ -21,7 +21,7 @@ public partial class Befehlsreferenz : Form {
         if (thisc.UsesInDB.Count >= max) { return; }
 
         foreach (var thisTb in Table.AllInstances()) {
-            if (!thisTb.IsDisposed && thisTb is TableFile) {
+            if (!thisTb.IsDisposed && thisTb is TableFileNew) {
                 if (thisTb.EventScript.ToString(false).IndexOfWord(thisc.KeyName, 0, System.Text.RegularExpressions.RegexOptions.IgnoreCase) >= 0) {
                     thisc.UsesInDB.AddIfNotExists("Tabelle: " + thisTb.Caption);
                     if (thisc.UsesInDB.Count >= max) { return; }

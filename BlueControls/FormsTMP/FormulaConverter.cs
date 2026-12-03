@@ -2,20 +2,16 @@
 
 using System.Text;
 using BlueControls.Controls.ConnectedFormula;
-using BlueTable.ClassesStatic;
 using static BlueBasics.ClassesStatic.Develop;
 using static BlueBasics.ClassesStatic.IO;
 
 namespace BeCreative;
 
 /// <summary>
-/// Konvertiert alle Legacy-Tabellen (.bdb/.nbdb/.tblh → .btb) und Legacy-Formulare bzw.
-/// -Layouts (.cfo/.bcr) eines Verzeichnisses ins neue Format. Die Tabellen erledigt
-/// <see cref="TableFileConverter"/> — fortsetzbar und parallel auf mehreren Rechnern
-/// ausführbar; die Formulare werden in-place konvertiert, fertige sind am Format-Stempel
-/// der Kopf-Datei erkennbar.
+/// Konvertiert Legacy-Formulare bzw. -Layouts (.cfo/.bcr) eines Verzeichnisses
+/// ins Fragment-Format. Fertige sind am Format-Stempel der Kopf-Datei erkennbar.
 /// </summary>
-public sealed partial class TableConverter : FormWithStatusBar {
+public sealed partial class FormulaConverter : FormWithStatusBar {
 
     #region Fields
 
@@ -27,7 +23,7 @@ public sealed partial class TableConverter : FormWithStatusBar {
     /// <summary>
     /// Die Einstellungsdatei mit dem zuletzt verwendeten Verzeichnis.
     /// </summary>
-    private static readonly string SettingsFile = SettingsFolder + "TableConverter.json";
+    private static readonly string SettingsFile = SettingsFolder + "FormulaConverter.json";
 
     /// <summary>
     /// True, während ein Konvertier-Lauf läuft; der Start-Knopf dient dann als Abbrechen.
@@ -48,7 +44,7 @@ public sealed partial class TableConverter : FormWithStatusBar {
 
     #region Constructors
 
-    public TableConverter() : base() {
+    public FormulaConverter() : base() {
         InitializeComponent();
         LoadSettings();
     }
@@ -57,8 +53,8 @@ public sealed partial class TableConverter : FormWithStatusBar {
 
     #region Methods
 
-    [StandaloneInfo("Tabellen-Konverter", ImageCode.Tabelle, "Admin", "Legacy-Tabellen (.bdb/.nbdb/.mbdb/.tblh) ins neue Format (.btb) und Formulare/Layouts (.cfo/.bcr) ins Fragment-Format konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900, EigenerThread = true)]
-    public static System.Windows.Forms.Form Start() => new TableConverter();
+    [StandaloneInfo("Formular-Konverter", ImageCode.Formel, "Admin", "Legacy-Formulare/Layouts (.cfo/.bcr) ins Fragment-Format konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900, EigenerThread = true)]
+    public static System.Windows.Forms.Form Start() => new FormulaConverter();
 
     private void BtnVerzeichnis_Click(object sender, System.EventArgs e) {
         if (folderBrowserDialog.ShowDialog(this) != System.Windows.Forms.DialogResult.OK) { return; }
@@ -97,27 +93,9 @@ public sealed partial class TableConverter : FormWithStatusBar {
         jiggler.Start();
 
         try {
-            bool Abbruch() {
-                DoEvents();
-                return IsClosing || IsClosed || _cancelRequested;
-            }
+            var (abgebrochen, formulare, fehler) = ConvertFormulaFolder(dir);
 
-            // Der komplette Verzeichnis-Baum in einem Durchlauf: je Ordner genau ein
-            // Auslesen, die Unterordner in zufälliger Reihenfolge.
-            var (abgebrochen, tabellen, fehler) = TableFileConverter.ConvertFolder(dir, LogLine, Abbruch, Fortschritt);
-
-            // Formulare und Layouts (.cfo/.bcr) im selben Verzeichnis-Baum nachziehen.
-            var formulare = 0;
-
-            if (!abgebrochen) {
-                var (formularAbgebrochen, formularAnzahl, formularFehler) = ConvertFormulaFolder(dir);
-
-                abgebrochen = formularAbgebrochen;
-                formulare = formularAnzahl;
-                fehler += formularFehler;
-            }
-
-            capStatus.Text = "Fertig: " + tabellen.ToString1() + " Tabellen, " + formulare.ToString1() + " Formulare"
+            capStatus.Text = "Fertig: " + formulare.ToString1() + " Formulare"
                 + (fehler > 0 ? ", Fehler: " + fehler.ToString1() : string.Empty)
                 + (abgebrochen ? " (abgebrochen)" : string.Empty);
         } finally {
@@ -139,16 +117,6 @@ public sealed partial class TableConverter : FormWithStatusBar {
         if (IO.FileExists(SettingsFile)) {
             txtVerzeichnis.Text = IO.ReadAllText(SettingsFile).ParseAsJsonObject().GetString("Verzeichnis");
         }
-    }
-
-    /// <summary>
-    /// Zeigt im Status, welche Chunk-Datei des Ordners gerade konvertiert wird.
-    /// </summary>
-    private void Fortschritt(int datei, int gesamt) {
-        if (IsDisposed || IsClosing) { return; }
-
-        capStatus.Text = "Datei " + datei.ToString1() + " von " + gesamt.ToString1();
-        capStatus.Refresh();
     }
 
     /// <summary>

@@ -17,7 +17,6 @@ public enum FileFormat {
     Executable,
     HelpFile,
     Table,
-    TableChunk,
     XMLFile,
     Visitenkarte,
     Sound,

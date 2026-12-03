@@ -183,9 +183,6 @@ Aufräumen von Fragmenten in einen Eigenen Prozess
 Komplettieren von Tabellen in einen eignenen Prozess
 
 ## Aufgabe
-Tablechunk, TableFragment und TableFile löschen
-
-## Aufgabe
 Einen Chache Ordner definieren, wo SaveableFiles schneller geladen werden können
 
 ## Aufgabe

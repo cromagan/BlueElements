@@ -522,7 +522,7 @@ public class TableRoundtripCliCommand : CliCommand {
             foreach (var sub in GetDirectories(folder)) {
                 var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
-                if (ignoreMaster && string.Equals(chunkId, TableChunk.Chunk_Master, StringComparison.OrdinalIgnoreCase)) { continue; }
+                if (ignoreMaster && string.Equals(chunkId, "_master", StringComparison.OrdinalIgnoreCase)) { continue; }
 
                 var chunkFile = NewestFileOf(failures, sub, "*.tblc");
                 if (chunkFile is null) { continue; }
