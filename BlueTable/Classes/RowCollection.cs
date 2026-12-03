@@ -263,7 +263,17 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                 // Andere Threads (z. B. InvalidatedRowsManager) können die Zeile inzwischen bereits abgearbeitet haben
                 if (!row.NeedsRowUpdate()) { continue; }
 
-                row.UpdateRow(true, "Allgemeines Update (User Idle)");
+                var feedback = row.UpdateRow(true, "Allgemeines Update (User Idle)");
+
+                if (feedback.Failed) {
+                    // Fehlschlag ohne Wiedervorlage-Merkmal: Zeile sperren, damit der Row-Manager
+                    // nicht im Kreis dreht; nach der Sperrzeit wird sie automatisch erneut versucht.
+                    if (!feedback.GiveItAnotherTry && !row.IsDisposed) {
+                        FailedRows[row] = new(feedback.FailedReason is { Length: > 0 } grund ? grund : "Zeilenprüfung fehlgeschlagen", DateTime.UtcNow);
+                    }
+
+                    break;
+                }
 
                 if (AllowProcessingAborts) {
                     if (Develop.GetUserIdleSeconds() < 1) { break; }

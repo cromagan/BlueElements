@@ -1633,8 +1633,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     public void EnableScript() {
-        Column.GenerateAndAddSystem(SystemColumnKeys.RowState);
-        Column.GenerateAndAddSystem(SystemColumnKeys.DateChanged);
+        // Changer gehört zum Pflicht-Set: Die Zeilenauswahl (IsMyRow) braucht ihn,
+        // ohne die Spalte würde der Row-Manager keine Zeile mehr wählen.
+        Column.GenerateAndAddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged, SystemColumnKeys.Changer);
         Column?.Table?.RepairAfterParse();
     }
 

@@ -145,7 +145,7 @@ public class InvalidatedRowsManager {
                 var keysToProcess = _invalidatedRows.Keys.Where(k => !deferredKeys.Contains(k)).ToList();
                 if (keysToProcess.Count == 0) {
                     if (masterRow is { IsDisposed: false } mr && mr.Table is { IsDisposed: false } mrtb && mrtb.DropMessages) {
-                        Develop.Message(ErrorType.DevelopInfo, mr, ImageCode.Zeile, $"Alle Einträge abgearbeitet");
+                        Develop.Message(ErrorType.DevelopInfo, mr, ImageCode.Zeile, _invalidatedRows.IsEmpty ? "Alle Einträge abgearbeitet" : $"Alle sofort bearbeitbaren Einträge abgearbeitet, {_invalidatedRows.Count} in Wiedervorlage");
                     }
                     break;
                 }

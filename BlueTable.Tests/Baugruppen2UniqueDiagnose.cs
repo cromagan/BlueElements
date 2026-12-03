@@ -1,4 +1,4 @@
-// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
+﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.IO;
 
@@ -240,15 +240,20 @@ public class Baugruppen2UniqueDiagnose {
     #region Protokoll-Helfer
 
     /// <summary>
-    /// Sucht die Testdaten-Hauptdatei über die Repo-Wurzel.
+    /// Sucht die Testdaten-Hauptdatei über die Repo-Wurzel; der Umgebungspfad TESTXXX_KONV geht vor.
+    /// Fehlen die lokalen Testdaten, wird der Diagnose-Test als inkonklusiv gemeldet statt als Fehler.
     /// </summary>
     private static string QuelleFinden(List<string> problems) {
+        var umgebungsPfad = Environment.GetEnvironmentVariable("TESTXXX_KONV");
+
+        if (umgebungsPfad is { Length: > 0 } && File.Exists(umgebungsPfad)) { return umgebungsPfad; }
+
         var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
 
         while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "Testxxx_Konv"))) { dir = dir.Parent; }
 
         if (dir is null) {
-            problems.Add("Repo-Wurzel mit Testxxx_Konv nicht gefunden (Start: " + AppDomain.CurrentDomain.BaseDirectory + ")");
+            Assert.Inconclusive("Lokale Testdaten fehlen: Repo-Wurzel mit Testxxx_Konv nicht gefunden (Start: " + AppDomain.CurrentDomain.BaseDirectory + "). Umgebungsvariable TESTXXX_KONV setzt einen direkten Pfad.");
             return string.Empty;
         }
 

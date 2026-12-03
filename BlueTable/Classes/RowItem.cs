@@ -308,10 +308,11 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         foreach (var column in tb.Column) {
             if (column is not { IsDisposed: false } col) { continue; }
 
-            if (col == tb.Column.SysRowKey ||
-               col != tb.Column.SysCorrect ||
-               col != tb.Column.SysRowChangeDate ||
-               col != tb.Column.SysRowChanger) { continue; }
+            // Von den Systemspalten nur die fremd änderbaren (RowKey, Correct, Locked);
+            // Changer, DateChanged und RowState pflegt die eigene Schreib-Pipeline und sind kein Konkurrenz-Hinweis.
+            // RowKey ist nach dem Anlegen unveränderlich (KeyName get-only) und kann nie ein falscher Konkurrenz-Hinweis sein.
+            if (col.IsSystemColumn() && col != tb.Column.SysRowKey && col != tb.Column.SysCorrect && col != tb.Column.SysLocked) { continue; }
+
             if (col.ScriptType is ScriptType.Nicht_vorhanden or ScriptType.undefiniert) { continue; }
 
             result.Add(col, CellGetStringCore(col));
