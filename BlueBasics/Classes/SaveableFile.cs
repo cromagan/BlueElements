@@ -1053,6 +1053,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return;
         }
 
+        // Eigenes Gedächtnis zu alt: Ohne frische Journal-Lesung fehlen fremde
+        // Einträge der letzten Minuten im Speicher. Das Komplett-Schreiben würde
+        // sie zurückrollen und deren spätes Einspielen dauerhaft verhindern.
+        if (DateTime.UtcNow.Subtract(_isInCache).TotalSeconds > JournalToleranceSeconds) {
+            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Reorganize abgebrochen: Der Stand von '" + Filename + "' wird seit mehr als " + JournalToleranceSeconds + " Sekunden nicht mit den Journalen abgeglichen.");
+            return;
+        }
+
         var chunkFolder = BaseChunkFolder();
 
         if (IO.DirectoryExists(chunkFolder) && !EnsureDataLoaded(true, -1)) {
@@ -1940,7 +1948,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // sind im Komplett-Stand enthalten und werden übersprungen. Die
                 // Toleranz überbrückt das Zeitfenster zwischen dem Lesen der
                 // Journale und dem Speichern der Komplettierung.
-                if (dateTimeUtc.AddSeconds(JournalToleranceSeconds) < LastSaveMainFileUtcDate) { continue; }
+                // Einträge in den Chunk-Bereich sind nie im Komplett-Stand: Der
+                // Kopf-Snapshot trägt nur Items ohne Chunk-Wert, die übrigen
+                // liegen in den Chunk-Dateien — deren Schreiben hinkt hinterher
+                // (träge Hintergrund-Speicherung, Edit-Sperren, Beenden vor dem
+                // ersten Schreiben). Ein Skip hier verwirft solche Zeilen
+                // dauerhaft; das Wieder-Einspielen ist idempotent.
+                if (!IsChunkArea(first.LeafType) && dateTimeUtc.AddSeconds(JournalToleranceSeconds) < LastSaveMainFileUtcDate) { continue; }
 
                 var entry = data[entryStart..entryEnd];
 
@@ -2294,9 +2308,24 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Die Mindestgrößen-Prüfung schützt vor korrupten Snapshots. Beim initialen
         // Snapshot ist der Inhalt legitim klein und darf
         // nicht zum Freeze führen — sonst wäre das neue Objekt sofort blockiert.
-        if (!InitialSavePending && content.Count < MinimumContentSize) {
-            Freeze("Datei zu klein für Speicherung");
-            return OperationResult.Failed("Datei zu klein für Speicherung.");
+        // Datenbestand im Arbeitsordner (Snapshots, Journale, Chunk-Ordner)
+        // widerspricht dem: Der Kopf-Stand ist dann verloren, und ein leerer
+        // Erstanlage-Snapshot würde ihn als neue Wahrheit überschreiben.
+        if (content.Count < MinimumContentSize) {
+            var folder = BaseChunkFolder();
+            var hatBestand = InitialSavePending && IO.DirectoryExists(folder) &&
+                (GetSnapshotFilesNewestFirst().Count > 0 ||
+                 IO.GetFiles(folder, "*." + SuffixOfFragments, SearchOption.TopDirectoryOnly).Length > 0 ||
+                 GetAvailableChunkIds().Count > 0);
+
+            if (hatBestand) {
+                Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Speicherung verweigert: Datenbestand vorhanden, aber Snapshot-Inhalt zu klein — Alter Bestand wird nicht überschrieben: " + Filename);
+            }
+
+            if (!InitialSavePending || hatBestand) {
+                Freeze("Datei zu klein für Speicherung");
+                return OperationResult.Failed("Datei zu klein für Speicherung.");
+            }
         }
 
         return new OperationResult(content);
@@ -3295,7 +3324,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             if (!LoadMainDataCore()) { return; }
 
-            _ = Refresh(true);
+            var refreshOk = Refresh(true);
+
+            // Ohne geladenen Snapshot sind die Journale die einzige Quelle
+            // (abgebrochene Erstanlage). Schlägt das Nachladen fehl, darf der
+            // leere Speicherstand nicht zur neuen Wahrheit werden — sonst
+            // schreibt der erste Speichervorgang einen leeren Komplettstand
+            // und wirft Kopf-Daten und Zeilen des Bestandes weg.
+            if (!refreshOk && InitialSavePending) {
+                Freeze("Laden fehlgeschlagen: Journale von '" + Filename.FileNameWithSuffix() + "' nicht lesbar.");
+                MainLoadDone = true;
+                return;
+            }
 
             MainLoadDone = true;
 

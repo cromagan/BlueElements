@@ -341,8 +341,14 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
                 OnFragmentChanged(new FragmentChangedEventArgs(this, TableDataType.EventScript, eventScriptNew));
             } else {
-                // Binärformat: granular je Skript (Navigationspfad in die Fragmente)
-                _eventScript.UpdateChild(value);
+                // Binärformat: granular je Skript (Navigationspfad in die Fragmente).
+                // Bei Änderung analog zum Legacy-Pfad nacharbeiten (Caches, Zeilenprüfungen,
+                // ScriptChanged), sonst aktualisiert die TableViewForm ihre Ansicht nicht.
+                if (_eventScript.UpdateChild(value)) {
+                    InvalidateHeadCaches();
+                    Row.InvalidateAllCheckData();
+                    OnScriptChanged();
+                }
             }
         }
     }

@@ -56,14 +56,15 @@ public sealed class MouseJiggler : IDisposable {
     }
 
     /// <summary>
-    /// Setzt den Cursor um ein Pixel zurück, sobald die Idle-Zeit erreicht ist. Der eigene Versatz setzt
-    /// die Idle-Zeit zurück, dadurch ergibt sich automatisch genau ein Versatz pro Minute.
+    /// Setzt den Cursor um ein Pixel zurück, sobald die Idle-Zeit erreicht ist. Der eigene Versatz zählt
+    /// als Eingabe und setzt die Idle-Zeit zurück, dadurch ergibt sich automatisch genau ein Versatz pro Minute.
+    /// Bewusst via Eingabe-Injektion (WindowsRemoteControl.MouseAction) statt Cursor.Position,
+    /// denn SetCursorPos zählt nicht als Eingabe.
     /// </summary>
     private void Tick(object? state) {
         if (!IsActive || Develop.GetUserIdleSeconds() < IdleSekunden) { return; }
 
-        var pos = Animator.GetCursorPos();
-        System.Windows.Forms.Cursor.Position = new Point(pos.X + (_moveRight ? 1 : -1), pos.Y);
+        WindowsRemoteControl.MouseAction(MouseEventFlags.MOUSEEVENTF_MOVE, _moveRight ? 1 : -1, 0);
         _moveRight = !_moveRight;
     }
 

@@ -369,10 +369,12 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
 
     /// <summary>
     /// Erlaubt mehrzeilige Eingaben im Textfeld.
+    /// Strategien ohne Multiline-Unterstützung klemmen den Wert auf false.
     /// </summary>
     public bool MultiLine {
         get;
         set {
+            if (!SupportsMultiline) { value = false; }
             if (IsDisposed || field == value) { return; }
             field = value;
             if (!IsEventsSuppressed) { ApplyStyle(); }

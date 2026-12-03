@@ -1026,13 +1026,16 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
     }
 
     /// <summary>
-    /// Baut die Items der Strategy-ComboBox anhand der aktuellen Editier-Einstellungen
-    /// per ControlStrategy.IsAllowed neu. Der aktuelle Text bleibt erhalten.
+    /// Baut die Items der Strategy-ComboBox neu. Bei mehrzeiligen Spalten
+    /// werden nur Strategien angeboten, die Multiline unterstützen.
+    /// Der aktuelle Text bleibt erhalten.
     /// </summary>
     private void RefillControlStrategyItems() {
         cbxControlStrategy.ItemClear();
 
-        foreach (var thiss in ControlStrategy.AllStrategies.Instances.Where(s => !s.IsSpecial && !s.IsCommandButton)) {
+        var multiline = InputItem is ColumnItem { IsDisposed: false, MultiLine: true };
+
+        foreach (var thiss in ControlStrategy.AllStrategies.Instances.Where(s => !s.IsSpecial && !s.IsCommandButton && (!multiline || s.SupportsMultiline))) {
             // Prototypen sind nie konfiguriert — deren Konfigurationsfehler gehören nicht in die Auswahlliste.
             cbxControlStrategy.ItemAdd(new ReadableListItem(thiss, true, string.Empty) { ShowError = false });
         }

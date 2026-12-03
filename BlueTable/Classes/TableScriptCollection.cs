@@ -100,20 +100,31 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// <summary>
     /// Gleicht die Sammlung granular an: Fehlende Skripte werden entfernt, neue als
     /// Aufnahme gemeldet; geänderte übernehmen die Werte auf die beobachtete Instanz,
-    /// sodass nur geänderte Blätter journalt werden.
+    /// sodass nur geänderte Blätter journalt werden. Liefert true, wenn sich der
+    /// Bestand oder ein Skript-Inhalt geändert hat.
     /// </summary>
-    public override void UpdateChild(IEnumerable<TableScriptDescription> sourceItems) {
-        if (IsDisposed) { return; }
+    public override bool UpdateChild(IEnumerable<TableScriptDescription> sourceItems) {
+        if (IsDisposed) { return false; }
 
+        var changed = false;
         var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), StringComparer.OrdinalIgnoreCase);
 
         foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { _ = Remove(keyName); }
+            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName); }
         }
 
         foreach (var sourceItem in sourceItems) {
+            var existing = ExistingOrThis(sourceItem);
+
+            // Inhaltlich unverändert: Update würde aussteigen, kein Änderungs-Merker
+            if (existing is not null && !ReferenceEquals(existing, sourceItem)
+                && existing.ParseableItems().FinishParseable() == sourceItem.ParseableItems().FinishParseable()) { continue; }
+
+            changed = true;
             _ = Update(sourceItem);
         }
+
+        return changed;
     }
 
     /// <summary>

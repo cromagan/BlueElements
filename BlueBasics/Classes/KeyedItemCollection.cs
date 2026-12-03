@@ -355,21 +355,23 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// sodass Add/Remove die Journal-Sätze erzeugen. Inhaltlich unveränderte Items
     /// (erkennbar bei IStringable) erzeugen keinen Journal-Eintrag. Ableitungen mit
     /// granular journallenden Items überschreiben die Routine.
+    /// Liefert true, wenn mindestens ein Item aufgenommen, entfernt oder geändert wurde.
     /// </summary>
-    public virtual void UpdateChild(IEnumerable<TItem> sourceItems) {
-        if (IsDisposed) { return; }
+    public virtual bool UpdateChild(IEnumerable<TItem> sourceItems) {
+        if (IsDisposed) { return false; }
 
+        var changed = false;
         var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), Internal.Comparer);
 
         foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { _ = Remove(keyName); }
+            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName); }
         }
 
         foreach (var sourceItem in sourceItems) {
             var existing = ExistingOrThis(sourceItem);
 
             // Neu: als Aufnahme melden
-            if (existing is null) { _ = Add(sourceItem); continue; }
+            if (existing is null) { _ = Add(sourceItem); changed = true; continue; }
 
             // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
             if (!ReferenceEquals(existing, sourceItem)
@@ -380,7 +382,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             // Entfernung und Aufnahme melden die Journal-Sätze selbst
             _ = Remove(existing.KeyName);
             _ = Add(sourceItem);
+            changed = true;
         }
+
+        return changed;
     }
 
     /// <summary>

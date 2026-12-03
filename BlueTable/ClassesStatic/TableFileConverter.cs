@@ -498,6 +498,13 @@ public static class TableFileConverter {
             // Row-Chunks zieht der Chunk-Lauf einzeln nach.
             newTable = new TableFileNew(target, legacy, saveable, false);
 
+            // Kopie validieren: Lieferte die Quelle Spalten, muss die Kopie sie
+            // tragen — ein leerer Erstanlage-Snapshot würde den Bestand später
+            // als neue Wahrheit überschreiben und die Spalten vernichten.
+            if (legacy.Column.Count > 0 && newTable.Column.Count == 0) {
+                return "Fehler — Quelle hat Spalten, Kopie keine: " + headPath.FileNameWithSuffix();
+            }
+
             // Der Kopf-Save schreibt ausschließlich die Ordner der übernommenen
             // Zeilen — auch wenn das keine sind. Ohne den Scope läuft der Save
             // durch sämtliche (Legacy-)Chunk-Ordner des Arbeitsverzeichnisses.
