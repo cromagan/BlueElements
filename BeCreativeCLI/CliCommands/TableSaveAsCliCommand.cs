@@ -46,7 +46,7 @@ public class TableSaveAsCliCommand : CliCommand {
             }
         }
 
-        // Über Table.Create: .btb-Ziele landen im Fragment-Layout (TableFileNew),
+        // Über Table.Create: .btb-Ziele landen im Fragment-Layout,
         // alle übrigen Endungen im klassischen Format.
         var opr = Table.Create(targetPath, tbl);
 

@@ -252,11 +252,7 @@ public abstract class RoundtripTestBase {
             return;
         }
 
-        if (!Table.UpdateScript(script, scriptContent: newText)) {
-            problems.Add("Skript ändern: UpdateScript verweigert");
-            tbl.Dispose();
-            return;
-        }
+        script.Script = newText;
 
         var error = TableAccess.SaveAndWait(tbl);
         tbl.Dispose();
@@ -277,7 +273,7 @@ public abstract class RoundtripTestBase {
 
         if (tbl is null) { return; }
 
-        var neueSpalte = tbl.Column.GenerateAndAdd("zusatz", "Zusatz", null, string.Empty);
+        var neueSpalte = tbl.Column.Add("zusatz", "Zusatz", null, string.Empty);
         var c1 = tbl.Column["name"];
 
         if (neueSpalte is not { IsDisposed: false } spalte || c1 is not { IsDisposed: false } nameSpalte) {
@@ -372,7 +368,7 @@ public abstract class RoundtripTestBase {
             filters.Add(new FilterItem(chunkSpalte, FilterType.Istgleich, newChunk));
         }
 
-        var opr = tbl.Row.GenerateAndAdd([.. filters], "bluetable.tests Zeile anlegen");
+        var opr = tbl.Row.Add([.. filters], "bluetable.tests Zeile anlegen");
 
         if (opr.IsFailed || opr.Value is not RowItem row) {
             problems.Add("Zeile anlegen: " + opr.FailedReason);
@@ -520,7 +516,7 @@ public abstract class RoundtripTestBase {
             return;
         }
 
-        if (!tbl.Column.Remove(ziel, "bluetable.tests Spalte löschen")) {
+        if (!tbl.Column.Remove(ziel)) {
             problems.Add("Spalte löschen: Remove verweigert.");
             tbl.Dispose();
             return;

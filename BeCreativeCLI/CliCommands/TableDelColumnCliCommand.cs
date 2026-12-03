@@ -60,7 +60,7 @@ public class TableDelColumnCliCommand : CliCommand {
             return 2;
         }
 
-        if (!tbl.Column.Remove(column, "bcr table-delcolumn")) {
+        if (!tbl.Column.Remove(column)) {
             Console.Error.WriteLine("Spalte konnte nicht gelöscht werden: " + column.KeyName);
             return 1;
         }

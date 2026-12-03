@@ -99,14 +99,6 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Liefert die Spalte zum Schlüssel eines Journal-Blocks oder null; Property-Blätter
-    /// erzeugen bewusst keine Spalten — nur ApplyItemAdd (Add-Blatt) und CreateItem
-    /// (Snapshot-Liste) erzeugen, damit Entfernungen durch spätere Blätter nicht
-    /// rückgängig gemacht werden können.
-    /// </summary>
-    protected override ColumnItem? GetOrCreateItem(string keyName) => this[keyName];
-
-    /// <summary>
     /// Übernimmt ein Journal-Add-Blatt: die Spalte wird anhand des Schlüssels
     /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt; ihre Eigenschaften
     /// tragen die Property-Blätter.
@@ -116,7 +108,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         if (this[keyName] is { IsDisposed: false }) { return true; }
 
-        ExecuteCommand(TableDataType.Command_AddColumnByName, keyName, ChangeFlags.IgnoreFreeze);
+        Add(keyName, ChangeFlags.IgnoreFreeze);
         return true;
     }
 
@@ -127,21 +119,16 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     protected override ColumnItem? CreateItem(FragmentRecord first) {
         if (this[first.KeyNameContent] is { IsDisposed: false } column) { return column; }
 
-        ExecuteCommand(TableDataType.Command_AddColumnByName, first.KeyNameContent, ChangeFlags.IgnoreFreeze);
+        Add(first.KeyNameContent, ChangeFlags.IgnoreFreeze);
         return this[first.KeyNameContent];
     }
 
     /// <summary>
-    /// Gleicht die Spalten per Basis-Update an und bildet die System-Spaltenzeiger neu.
+    /// Bildet nach jeder Aufnahme oder Entfernung die System-Spaltenzeiger neu.
     /// </summary>
-    public override string Update(IEnumerable<ColumnItem> sourceItems) {
-        var result = base.Update(sourceItems);
-
-        if (result is { Length: 0 }) {
-            GetSystems();
-        }
-
-        return result;
+    protected override void OnItemsChanged() {
+        GetSystems();
+        base.OnItemsChanged();
     }
 
     public void DisableAllEditing() {
@@ -151,13 +138,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         }
     }
 
-    public ColumnItem? GenerateAndAdd(string keyName, string caption, IColumnInputFormat format) => GenerateAndAdd(keyName, caption, format, string.Empty);
+    public ColumnItem? Add(string keyName, string caption, IColumnInputFormat format) => Add(keyName, caption, format, string.Empty);
 
-    public ColumnItem? GenerateAndAdd(string keyName) => GenerateAndAdd(keyName, string.Empty, null, string.Empty);
+    public ColumnItem? Add(string keyName) => Add(keyName, string.Empty, null, string.Empty);
 
-    public ColumnItem? GenerateAndAdd() => GenerateAndAdd(Freename(string.Empty), string.Empty, null, string.Empty);
+    public ColumnItem? Add() => Add(Freename(string.Empty), string.Empty, null, string.Empty);
 
-    public ColumnItem? GenerateAndAdd(string keyName, string caption, IColumnInputFormat? format, string quickinfo) {
+    public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo) {
         if (!ColumnItem.IsValidColumnKey(keyName)) {
             Develop.DebugError($"Spaltenname (Schlüssel) nicht erlaubt: '{keyName}'");
             return null;
@@ -165,12 +152,10 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
 
-        var result = Table?.ChangeData(TableDataType.Command_AddColumnByName, null, string.Empty, keyName);
+        if (Add(keyName, ChangeFlags.UserCommand) is { Length: > 0 }) { return null; }
+
         var item = this[keyName];
         if (item is null) {
-            // Ablehnung durch ChangeData (z. B. Chunk durch anderen Benutzer gesperrt) ist kein Programmierfehler.
-            if (result is { Length: > 0 }) { return null; }
-
             Develop.DebugError($"Erstellung fehlgeschlagen: '{keyName}'");
             return null;
         }
@@ -183,7 +168,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         return item;
     }
 
-    public void GenerateAndAddSystem() {
+    public void AddSystem() {
         string[] w = [
             SystemColumnKeys.RowKey,
             SystemColumnKeys.RowState,
@@ -196,13 +181,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
             SystemColumnKeys.Correct,
             SystemColumnKeys.Locked
         ];
-        GenerateAndAddSystem(w);
+        AddSystem(w);
     }
 
-    public void GenerateAndAddSystem(params string[] sysnames) {
+    public void AddSystem(params string[] sysnames) {
         foreach (var thisstring in sysnames) {
             if (this[thisstring] is null) {
-                GenerateAndAddSystem(thisstring);
+                AddSystem(thisstring);
             }
         }
     }
@@ -224,7 +209,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         foreach (var thisColumnItem in this) {
             if (thisColumnItem is not null) {
-                if (thisColumnItem.Value_for_Chunk != ChunkType.None && Table.IsTableChunk(Table)) { ChunkValueColumn = thisColumnItem; }
+                if (thisColumnItem.Value_for_Chunk != ChunkType.None && Table is { Saveable: not null }) { ChunkValueColumn = thisColumnItem; }
                 if (thisColumnItem.IsFirst) { First = thisColumnItem; }
 
                 if (thisColumnItem.IsSystemColumn()) {
@@ -289,26 +274,20 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         }
     }
 
-    public bool Remove(ColumnItem column, string comment) => !column.IsDisposed
-                                                                                && string.IsNullOrEmpty(Table?.ChangeData(TableDataType.Command_RemoveColumn, column, null, string.Empty, column.KeyName, UserName, DateTime.UtcNow, comment, ChangeFlags.UserCommand));
-
-    public void RemoveObsoleteColumns(IEnumerable<ColumnItem> posssibleObsoelte, HashSet<string> stillUsed, ChangeFlags reason) {
-        if (IsDisposed || Table is not { IsDisposed: false }) { return; }
-
-        var colsToRemove = posssibleObsoelte.Where(c => !c.IsDisposed && !stillUsed.Contains(c.KeyName)).ToList();
-        if (colsToRemove.Count > 0) {
-            foreach (var col in colsToRemove) {
-                ExecuteCommand(TableDataType.Command_RemoveColumn, col.KeyName, reason);
-            }
-        }
-    }
+    /// <summary>
+    /// Entfernt die Spalte (Benutzer-Kommando mit Schreib-Prüfung); das Entfernen
+    /// selbst übernimmt die KeyedItemCollection.
+    /// </summary>
+    public override bool Remove(ColumnItem? column) =>
+        column is { IsDisposed: false } && Table is { IsDisposed: false } &&
+        Remove(column.KeyName, ChangeFlags.UserCommand) is { Length: 0 };
 
     //    Table.DevelopWarnung("Spalten-Index nicht gefunden: " + column.Caption);
     //    return -1;
     //}
     public void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
         GetSystems();
         //for (var s1 = 0; s1 < Count; s1++) {
@@ -429,7 +408,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
             if (this[targetColumn.KeyName] is null) { names.Add(targetColumn); }
         }
         foreach (var n in names) {
-            target.Remove(n, "CopyTo - Spalte zu viel");
+            _ = target.Remove(n);
         }
 
         // SaveOrder statt Collection-Enumeration: Fügt das Ziel in derselben
@@ -439,7 +418,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         foreach (var sourceColumn in sourceColumns) {
             var l = target[sourceColumn.KeyName] ??
-                target.GenerateAndAdd(sourceColumn.KeyName, sourceColumn.Caption, null, sourceColumn.QuickInfo);
+                target.Add(sourceColumn.KeyName, sourceColumn.Caption, null, sourceColumn.QuickInfo);
 
             if (l is not null) {
                 _ = l.Update(sourceColumn);
@@ -454,45 +433,52 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         }
     }
 
-    internal string ExecuteCommand(TableDataType type, string name, ChangeFlags reason) {
+    /// <summary>
+    /// Fügt eine Spalte mit dem Namen hinzu: Erzeugung, Systemzeiger neu bilden
+    /// und Ereignis (RaiseEvents). Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung.
+    /// </summary>
+    internal string Add(string name, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
 
         if (!reason.HasFlag(ChangeFlags.IgnoreFreeze)) {
-            if (tb.IsValueEditable(type, string.Empty) is { Length: > 0 } f) { return f; }
+            if (tb.IsValueEditable(string.Empty) is { Length: > 0 } f) { return f; }
         }
 
-        if (type == TableDataType.Command_AddColumnByName) {
-            var column = this[name];
-            if (column is { IsDisposed: false }) { return string.Empty; }//"Spalte " + name + " bereits vorhanden!"
+        var column = this[name];
+        if (column is { IsDisposed: false }) { return string.Empty; }//"Spalte " + name + " bereits vorhanden!"
 
-            column = new ColumnItem(Table, name);
+        column = new ColumnItem(Table, name);
 
-            if (this[column.KeyName] is not null) { return "Hinzufügen fehlgeschlagen."; }
-            if (!Add(column)) { return "Hinzufügen fehlgeschlagen."; }
+        if (this[column.KeyName] is not null) { return "Hinzufügen fehlgeschlagen."; }
+        if (!Add(column)) { return "Hinzufügen fehlgeschlagen."; }
 
-            GetSystems();
+        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnAdded(new ColumnEventArgs(column)); }
 
-            if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnAdded(new ColumnEventArgs(column)); }
+        return string.Empty;
+    }
 
-            return string.Empty;
+    /// <summary>
+    /// Entfernt die Spalte mit dem Namen: Ereignisse (RaiseEvents), Entfernen und Verwerfen.
+    /// </summary>
+    internal string Remove(string name, ChangeFlags reason) {
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
+
+        if (!reason.HasFlag(ChangeFlags.IgnoreFreeze)) {
+            if (tb.IsValueEditable(string.Empty) is { Length: > 0 } f) { return f; }
         }
 
-        if (type == TableDataType.Command_RemoveColumn) {
-            var c = this[name];
-            if (c is null) { return "Spalte nicht gefunden!"; }
+        var c = this[name];
+        if (c is null) { return "Spalte nicht gefunden!"; }
 
-            if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoving(new ColumnEventArgs(c)); }
-            if (!Remove(name)) { return "Löschen nicht erfolgreich"; }
+        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoving(new ColumnEventArgs(c)); }
+        // Das Entfernen übernimmt die KeyedItemCollection.
+        if (!Remove(name)) { return "Löschen nicht erfolgreich"; }
 
-            if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoved(); }
+        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoved(); }
 
-            c.Dispose();
-            GetSystems();
+        c.Dispose();
 
-            return string.Empty;
-        }
-
-        return "Befehl unbekannt";
+        return string.Empty;
     }
 
     private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
@@ -537,7 +523,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         return testName;
     }
 
-    private void GenerateAndAddSystem(string sysname) {
+    private void AddSystem(string sysname) {
         var c = this[sysname];
 
         if (sysname == SystemColumnKeys.DateChanged && c is null) { c = this[SystemColumnKeys.ChangeDate_Alt]; }
@@ -549,26 +535,29 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
             return;
         }
 
-        c = GenerateAndAdd(sysname.ToUpperInvariant());
+        c = Add(sysname.ToUpperInvariant());
         c?.ResetSystemToDefault(true);
     }
 
     private void OnColumnAdded(ColumnEventArgs e) {
-        e.Column.PropertyChanged += OnColumnPropertyChanged;
         e.Column.Disposed += Column_Disposed;
         ColumnAdded?.Invoke(this, e);
     }
 
     private void OnColumnDisposed(ColumnEventArgs e) => ColumnDisposed?.Invoke(this, e);
 
-    private void OnColumnPropertyChanged(object? sender, System.EventArgs e) {
+    /// <summary>
+    /// Reicht eine Spalten-Änderung als ColumnPropertyChanged weiter; das Bubbling
+    /// der Fragmente läuft über die Basis.
+    /// </summary>
+    public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (sender is ColumnItem ci) { ColumnPropertyChanged?.Invoke(this, new ColumnEventArgs(ci)); }
+        base.ChildFragmentChanged(sender, e);
     }
 
     private void OnColumnRemoved() => ColumnRemoved?.Invoke(this, System.EventArgs.Empty);
 
     private void OnColumnRemoving(ColumnEventArgs e) {
-        e.Column.PropertyChanged -= OnColumnPropertyChanged;
         e.Column.Disposed -= Column_Disposed;
         ColumnRemoving?.Invoke(this, e);
     }

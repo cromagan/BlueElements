@@ -1,17 +1,17 @@
-﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
+// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 namespace BlueTable.Tests;
 
 /// <summary>
-/// Roundtrip-Test für TableFileNew (.btb) ohne Chunk-Spalte: Ohne Chunk-Pfad liegt der gesamte Inhalt
+/// Roundtrip-Test für die Tabellen-Datei (.btb) ohne Chunk-Spalte: Ohne Chunk-Pfad liegt der gesamte Inhalt
 /// als Kopf-Fragment in Snapshot (.snp) und Journal; der Snapshot-Inhalt wird verglichen, Journale (.frg) bleiben außen vor.
 /// </summary>
 [TestClass]
-public class TableFileNewOhneChunkTests : RoundtripTestBase {
+public class TableOhneChunkTests : RoundtripTestBase {
 
     #region Properties
 
-    protected override string LayoutName => "TableFileNew_btb_ohne_Chunk";
+    protected override string LayoutName => "Table_btb_ohne_Chunk";
 
     protected override string Suffix => "btb";
 

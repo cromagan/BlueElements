@@ -254,8 +254,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             // HintPath aus der gefundenen Tabelle aktualisieren, damit er
             // beim nächsten Speichern aktuell ist — auch wenn die Tabelle
             // über den Namen (ohne HintPath) gefunden wurde.
-            if (_referenceTable is TableFileNew tbf) {
-                _referenceTableHintPath = tbf.Filename;
+            if (_referenceTable is { Filename: { Length: > 0 } fn }) {
+                _referenceTableHintPath = fn;
             }
 
             return _referenceTable;
@@ -266,7 +266,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
             _referenceTable = value;
             _referenceTableName = value?.KeyName ?? string.Empty;
-            _referenceTableHintPath = (value as TableFileNew)?.Filename ?? string.Empty;
+            _referenceTableHintPath = value?.Filename ?? string.Empty;
             _referenceTableTried = true;
 
             OnDoUpdateSideOptionMenu();
@@ -1023,8 +1023,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName);
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTableHintPath, _referenceTableHintPath);
 
-        if (ReferenceTable is TableFileNew tf) {
-            _referenceTableHintPath = tf.Filename;
+        if (ReferenceTable is { Filename: { Length: > 0 } fn }) {
+            _referenceTableHintPath = fn;
         }
 
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.Items, _internal);
@@ -1662,8 +1662,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         var tb = e.Instance;
 
         var matches = string.Equals(tb.KeyName, _referenceTableName, StringComparison.OrdinalIgnoreCase);
-        if (!matches && tb is TableFileNew tbf) {
-            matches = string.Equals(tbf.Filename, _referenceTableHintPath, StringComparison.OrdinalIgnoreCase);
+        if (!matches && tb is { Filename: { Length: > 0 } fn }) {
+            matches = string.Equals(fn, _referenceTableHintPath, StringComparison.OrdinalIgnoreCase);
         }
 
         if (!matches) { return; }

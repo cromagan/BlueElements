@@ -13,7 +13,7 @@ namespace BlueTable.Classes;
 /// on-demand virtuellen Spalten liegen separat (_onDemand) und werden nicht
 /// serialisiert.
 /// </summary>
-public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, IParseable, ICloneable, IHasTable, IReadableTextWithKey, IEditable {
+public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, ICloneable, IHasTable, IReadableTextWithKey, IEditable {
 
     #region Enums
 
@@ -93,13 +93,31 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     #region Constructors
 
-    public ColumnViewCollection(Table? table, string toParse) {
+    /// <summary>
+    /// Erstellt eine leere Ansicht ohne Schlüssel.
+    /// </summary>
+    public ColumnViewCollection(Table? table) : this(table, string.Empty) { }
+
+    /// <summary>
+    /// Erstellt eine leere Ansicht zum Schlüssel (Empfänger-Fabrik der Sammlung).
+    /// </summary>
+    public ColumnViewCollection(Table? table, string keyName) {
         Table = table;
-        KeyName = string.Empty;
-        this.Parse(toParse);
+        KeyName = keyName;
     }
 
-    public ColumnViewCollection(Table table, string toParse, string newname) : this(table, toParse) => KeyName = newname;
+    /// <summary>
+    /// Erstellt eine Kopie der Quell-Ansicht auf der Ziel-Tabelle: die Spalten
+    /// werden in der eigenen Tabelle aufgelöst, der Schlüssel wird übernommen.
+    /// </summary>
+    public ColumnViewCollection(Table? table, ColumnViewCollection source) : this(table, source.KeyName) {
+        _ = Update((IFragmentStoreable)source);
+    }
+
+    /// <summary>
+    /// Erstellt eine Kopie der Quell-Ansicht auf der Ziel-Tabelle unter neuem Schlüssel.
+    /// </summary>
+    public ColumnViewCollection(Table? table, ColumnViewCollection source, string newname) : this(table, source) => KeyName = newname;
 
     #endregion
 
@@ -355,69 +373,79 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     #region Methods
 
+    /// <summary>
+    /// Liefert Arbeitskopien aller Ansichten der Tabelle (Schlüssel und
+    /// Inhalte übernommen, Spalten in der übergebenen Tabelle aufgelöst).
+    /// </summary>
     public static List<ColumnViewCollection> ParseAll(Table tb) {
         var tcvc = new List<ColumnViewCollection>();
 
         foreach (var item in tb.ColumnArrangements) {
-            var c = new ColumnViewCollection(tb, item.ParseableItems().FinishParseable());
+            var c = new ColumnViewCollection(tb, item);
             // Persistente Hinzufügen-Spalten auflösen — sie werden nur on-demand geführt.
-            foreach (var add in c.OfType<AddColumnItem>().ToList()) { _ = c.RemoveCore(add, false); }
+            foreach (var add in c.OfType<AddColumnItem>().ToList()) { c.RemoveSilent(add); }
             tcvc.Add(c);
         }
 
-        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb, string.Empty)); }
+        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
 
-        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb, string.Empty)); }
+        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
 
         return tcvc;
     }
 
     /// <summary>
-    /// Nimmt einen Ansichts-Eintrag ans Ende auf.
+    /// Nimmt einen Ansichts-Eintrag ans Ende auf; verdrahtet PropertyChanged und
+    /// hängt ihn in die Eigenreihenfolge ein. Die Journal-Meldung macht die Basis.
     /// </summary>
-    public override bool Add(ColumnViewItem? columnViewItem) => Add(columnViewItem, null);
+    protected override void OnItemAdded(ColumnViewItem columnViewItem) {
+        columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
+        _internal.Add(columnViewItem);
+        Invalidated = true;
+
+        base.OnItemAdded(columnViewItem);
+    }
 
     /// <summary>
-    /// Nimmt einen Ansichts-Eintrag auf: verdrahtet PropertyChanged und das
-    /// FragmentChanged-Bubbling des Eintrags und hängt ihn hinter
-    /// <paramref name="insertAfterColumn"/> ein; die Aufnahme wird über
-    /// FragmentChanged gemeldet, sofern die Events nicht unterdrückt sind.
+    /// Nimmt einen Ansichts-Eintrag auf und hängt ihn hinter
+    /// <paramref name="insertAfterColumn"/> ein; liegt die Instanz bereits in der
+    /// Ablage, wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
     /// </summary>
     public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn) {
         if (columnViewItem is null || IsDisposed) { return false; }
 
-        // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
-        if (Internal.TryGetValue(columnViewItem.KeyName, out var present) && !ReferenceEquals(present, columnViewItem)) { return false; }
-        _ = Internal.TryAdd(columnViewItem.KeyName, columnViewItem);
+        if (GetByKey(columnViewItem.KeyName) is { } bekannt) {
+            // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
+            if (!ReferenceEquals(bekannt, columnViewItem)) { return false; }
+        } else if (!Add(columnViewItem)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
 
-        columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
-        this.Reregister(columnViewItem);
-
-        var insertIndex = _internal.Count;
-        if (insertAfterColumn is not null && this[insertAfterColumn] is { } afterViewItem) {
-            insertIndex = _internal.IndexOf(afterViewItem) + 1;
-        }
-
+        // Position einhalten
+        _ = _internal.Remove(columnViewItem);
+        var insertIndex = insertAfterColumn is not null && this[insertAfterColumn] is { } nachViewItem
+            ? _internal.IndexOf(nachViewItem) + 1
+            : _internal.Count;
+        insertIndex = Math.Min(insertIndex, _internal.Count);
         _internal.Insert(insertIndex, columnViewItem);
         Invalidated = true;
-
-        var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, columnViewItem)
-            .WithNavigation(FragmentTagType.ItemPath, columnViewItem.KeyName);
-        OnFragmentChanged(e);
 
         return true;
     }
 
-    public object Clone() => new ColumnViewCollection(Table, ParseableItems().FinishParseable());
+    public object Clone() => new ColumnViewCollection(Table, this);
 
     public ColumnViewItem? First() => _internal.Find(thisViewItem => thisViewItem?.Column is not null);
 
-    public override IEnumerator<ColumnViewItem> GetEnumerator() => ((IEnumerable<ColumnViewItem>)_internal).GetEnumerator();
+    /// <summary>
+    /// Liefert die persistenten Ansichts-Einträge in ihrer gespeicherten Reihenfolge;
+    /// die on-demand Spalten bleiben außen vor.
+    /// </summary>
+    protected override List<ColumnViewItem> Ordered() => [.. _internal];
 
     public void HideSystemColumns() {
         foreach (var thisViewItem in this) {
             if (thisViewItem is not null && (thisViewItem.Column is null || thisViewItem.Column.IsSystemColumn())) {
-                _ = RemoveCore(thisViewItem, true);
+                // Leitet über die Key-Variante zur KeyedItemCollection.
+                _ = Remove(thisViewItem.KeyName);
                 HideSystemColumns();
                 return;
             }
@@ -429,7 +457,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public override string IsNowEditable() {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
 
-        return tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty);
+        return tb.IsValueEditable(string.Empty);
     }
 
     public ColumnViewItem? Last() => _internal.Last(thisViewItem => thisViewItem?.Column is not null);
@@ -469,160 +497,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             if (viewItemNo >= _internal.Count) { return null; }
             if (_internal[viewItemNo]?.Column is not null) { return _internal[viewItemNo]; }
         } while (true);
-    }
-
-    public List<string> ParseableItems() {
-        if (IsDisposed) { return []; }
-        List<string> result = [];
-
-        result.ParseableAdd("Name", this as IHasKeyName);
-        result.ParseableAdd("ShowHead", ShowHead);
-        result.ParseableAdd("StartCollapsed", StartCollapsed);
-        result.ParseableAdd("ChaptersUnique", ChaptersUnique);
-        result.ParseableAdd("ScaleToFit", ScaleToFit);
-        result.ParseableAdd("PinAnzeigen", Pin_anzeigen);
-        result.ParseableAdd("AnsichtAnzeigen", Ansicht_anzeigen);
-        result.ParseableAdd("AehnlicheAnzeigen", Ähnliche_anzeigen);
-        result.ParseableAdd("CollapseButtonAnzeigen", CollapseButton_anzeigen);
-
-        result.ParseableAdd("FilterRows", FilterRows);
-        result.ParseableAdd("ChapterColumn", ColumnForChapter?.KeyName ?? string.Empty);
-        result.ParseableAdd("QuickInfo", QuickInfo);
-        result.ParseableAdd("ColumnHeaderMode", (int)ColumnHeaderMode);
-        result.ParseableAdd("Column", _internal);
-        result.ParseableAdd("ContextmenuScripts", Kontextmenu_Skripte, true);
-        result.ParseableAdd("ExecuteableScripts", Ausführbare_Skripte, true);
-        result.ParseableAdd("ColumnsShowAlwaysFilter", Filter_immer_Anzeigen, true);
-
-        var tmp = PermissionGroups_Show.SortedDistinctList();
-        tmp.RemoveString(Administrator, false);
-        result.ParseableAdd("Permissiongroups", tmp, true);
-
-        return result;
-    }
-
-    public bool ParseFinished() {
-        if (FilterRows < 0) { FilterRows = 0; }
-        if (FilterRows > 10) { FilterRows = 10; }
-        Invalidated = true;
-        return true;
-    }
-
-    public bool ParseThis(string key, string value) {
-        switch (key) {
-            case "name":
-                KeyName = value;
-                return true;
-
-            case "filterrows":
-                FilterRows = IntParse(value);
-                return true;
-
-            case "column":
-            case "columndata":
-                if (ColumnViewItem.Create(Table, value.FromNonCritical()) is { } cvi) {
-                    SuppressEvents();
-                    try {
-                        _ = Add(cvi, null);
-                    } finally {
-                        ResumeEvents();
-                    }
-                }
-                return true;
-
-            case "chaptercolumn":
-                ColumnForChapter = Table?.Column[value.FromNonCritical()];
-                return true;
-
-            case "rowsortdefinition":
-                return true;
-
-            case "filter":
-                return true;
-
-            case "contextmenuscripts":
-                Kontextmenu_Skripte = value.FromNonCritical().SplitAndCutBy("|").ToList().AsReadOnly();
-                return true;
-
-            case "executeablescripts":
-                Ausführbare_Skripte = value.FromNonCritical().SplitAndCutBy("|").ToList().AsReadOnly();
-                return true;
-
-            case "columnsshowalwaysfilter":
-                Filter_immer_Anzeigen = value.FromNonCritical().SplitAndCutBy("|").ToList().AsReadOnly();
-                return true;
-
-            case "quickinfo":
-                QuickInfo = value.FromNonCritical();
-                return true;
-
-            case "columns":
-                //if (value.GetAllTags() is { } x) {
-                //    foreach (var pair2 in x) {
-                //        AddParsed(ColumnViewItem.CreateFromParsed(Table, pair2.Value.FromNonCritical()));
-                //    }
-                //}
-                return true;
-
-            case "permissiongroup":
-                _permissionGroups_show.Add(value);
-                return true;
-
-            case "permissiongroups":
-                _permissionGroups_show.Clear();
-                _permissionGroups_show.AddRange(value.FromNonCritical().SplitAndCutBy("|"));
-                return true;
-
-            case "showhead":
-                ShowHead = value.FromPlusMinus();
-                return true;
-
-            case "startcollapsed":
-                StartCollapsed = value.FromPlusMinus();
-                return true;
-
-            case "chaptersunique":
-                ChaptersUnique = value.FromPlusMinus();
-                return true;
-
-            case "pinanzeigen":
-                Pin_anzeigen = value.FromPlusMinus();
-                return true;
-
-            case "ansichtanzeigen":
-                Ansicht_anzeigen = value.FromPlusMinus();
-                return true;
-
-            case "aehnlicheanzeigen":
-                Ähnliche_anzeigen = value.FromPlusMinus();
-                return true;
-
-            case "collapsebuttonanzeigen":
-                CollapseButton_anzeigen = value.FromPlusMinus();
-                return true;
-
-            case "fillwidth":
-                return true;
-
-            case "scaletofit":
-                ScaleToFit = (ScaleToFitMode)IntParse(value);
-                return true;
-
-            //case "vir_pin":
-            //case "vir_number":
-            //case "vir_add":
-            //    if (ColumnViewItem.CreateVirtual(key) is { } v) {
-            //        v.Parse(value.FromNonCritical());
-            //        AddParsed(v);
-            //    }
-            //    return true;
-
-            case "columnheadermode":
-                ColumnHeaderMode = (ColumnHeaderMode)IntParse(value);
-                return true;
-        }
-
-        return false;
     }
 
     public ColumnViewItem? PreviousVisible(ColumnViewItem? viewItem) {
@@ -673,7 +547,8 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         // ausschließlich on-demand bereitgestellt und dürfen nicht in der
         // Ansicht gespeichert werden.
         foreach (var add in _internal.OfType<AddColumnItem>().ToList()) {
-            _ = RemoveCore(add, true);
+            // Leitet über die Key-Variante zur KeyedItemCollection.
+            _ = Remove(add.KeyName);
             changed = true;
         }
 
@@ -720,54 +595,30 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     }
 
     /// <summary>
-    /// Entfernt einen Ansichts-Eintrag.
+    /// Nach einer erfolgreichen Entfernung: PropertyChanged abmelden und den
+    /// Eintrag aus der Eigenreihenfolge nehmen; die Basis löst die Verdrahtung
+    /// (Unregister) und meldet den Journal-Block.
     /// </summary>
-    public void Remove(ColumnViewItem? columnViewItem) {
-        _ = RemoveCore(columnViewItem, true);
+    protected override void OnItemRemoved(ColumnViewItem columnViewItem) {
+        columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
+        _ = _internal.Remove(columnViewItem);
+        Invalidated = true;
+
+        base.OnItemRemoved(columnViewItem);
     }
 
     /// <summary>
-    /// Entfernt den Ansichts-Eintrag zum Schlüssel; die Entfernung meldet den
-    /// Journal-Block.
+    /// Entfernt einen Ansichts-Eintrag still (Parse, Reparatur, Journal-Replay);
+    /// die Verdrahtung wird per Unregister gelöst, kein Journal-Block gemeldet.
     /// </summary>
-    public override bool Remove(string keyName) {
-        if (IsDisposed || GetByKey(keyName) is not { } item) { return false; }
-
-        return RemoveCore(item, true);
-    }
-
-    /// <summary>
-    /// Entfernt einen Ansichts-Eintrag stillschweigend möglich (Systempfad);
-    /// meldet die Entfernung als Journal-Block mit dem ItemPath-Navigationssatz,
-    /// wenn <paramref name="fireEvent"/> gesetzt ist.
-    /// </summary>
-    private bool RemoveCore(ColumnViewItem? columnViewItem, bool fireEvent) {
-        if (columnViewItem is null || !_internal.Contains(columnViewItem)) { return false; }
+    private void RemoveSilent(ColumnViewItem? columnViewItem) {
+        if (columnViewItem is null || !_internal.Contains(columnViewItem)) { return; }
 
         columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
         this.Unregister(columnViewItem);
         _ = Internal.TryRemove(columnViewItem.KeyName, out _);
         _ = _internal.Remove(columnViewItem);
         Invalidated = true;
-
-        if (fireEvent) {
-            var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemRemove, string.Empty)
-                .WithNavigation(FragmentTagType.ItemPath, columnViewItem.KeyName);
-            OnFragmentChanged(e);
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Entfernt alle Ansichts-Einträge.
-    /// </summary>
-    public void RemoveAll() {
-        List<ColumnViewItem> l = [.. _internal];
-
-        foreach (var thiscol in l) {
-            Remove(thiscol);
-        }
     }
 
     public void Repair(int number) {
@@ -796,7 +647,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             if (tb.IsDataReloading) { continue; }
 
             // Reparatur ist ein Systempfad: still entfernen, kein Journal-Eintrag
-            _ = RemoveCore(thisViewItem, false);
+            RemoveSilent(thisViewItem);
             z--;
         }
 
@@ -865,8 +716,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     public QuickImage? SymbolForReadableText() => null;
 
-    public override string ToString() => ParseableItems().FinishParseable();
-
     private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
 
     private void ColumnViewItem_PropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidated = true;
@@ -889,7 +738,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Entfernt den benannten Ansichts-Eintrag still (Journal-Replay meldet nicht zurück).
     /// </summary>
     protected override bool ApplyItemRemove(string keyName) {
-        if (GetByKey(keyName) is { } gone) { _ = RemoveCore(gone, false); }
+        if (GetByKey(keyName) is { } gone) { RemoveSilent(gone); }
 
         return true;
     }
@@ -931,13 +780,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     protected override ColumnViewItem? CreateItem(FragmentRecord first) {
         if (GetByKey(first.KeyNameContent) is { } existing) {
-            _ = _internal.Remove(existing);
-            SuppressEvents();
-            try {
-                _ = Add(existing, null);
-            } finally {
-                ResumeEvents();
-            }
+            _ = Add(existing, null); // Bekannte Instanz: nur neu positionieren
             return existing;
         }
 
@@ -1129,12 +972,13 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         foreach (var sourceItem in sourceView._internal) {
             if (sourceItem is not { IsDisposed: false }) { continue; }
 
-            if (this[sourceItem.KeyName] is not { } existing) {
-                if (ColumnViewItem.Create(Table, sourceItem.ParseableItems().FinishParseable()) is { } newItem) { _ = Add(newItem); }
-            } else {
-                var error = existing.Update(sourceItem);
-                if (error is { Length: > 0 }) { return error; }
-            }
+            // Fehlende Einträge in dieser Tabelle rekonstruieren (Spalte auflösen
+            // bzw. virtueller Subtyp); gemeinsame behalten ihre Instanz.
+            var target = this[sourceItem.KeyName] ?? GetOrCreateItem(sourceItem.KeyName);
+            if (target is null) { continue; }
+
+            var error = target.Update(sourceItem);
+            if (error is { Length: > 0 }) { return error; }
         }
 
         return string.Empty;

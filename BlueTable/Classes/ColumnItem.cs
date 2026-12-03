@@ -3,9 +3,7 @@
 using BlueBasics.Formats;
 using BlueTable.ColumnFormats;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using static BlueTable.Classes.ColumnErrorConstants;
@@ -19,8 +17,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     #region Enums
 
     /// <summary>
-    /// Empfänger-Typen der Spalte im binären Fragment-Format; spiegelt die Spalten-Werte
-    /// von TableDataType (100-199) mit Versatz -100, Lücken entsprechen dessen Reserveplätzen.
+    /// Empfänger-Typen der Spalte im binären Fragment-Format.
     /// Intern sichtbar, damit Area-Regeln des Chunk-Layouts Pfade auf den Zahlraum bauen.
     /// </summary>
     internal enum ColumnFragmentType : byte {
@@ -342,8 +339,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
     public event EventHandler? Disposed;
 
-    public event PropertyChangedEventHandler? PropertyChanged;
-
     #endregion
 
     #region Properties
@@ -357,9 +352,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_additionalFormatCheck == value) { return; }
 
-            Table?.ChangeData(TableDataType.AdditionalFormatCheck, this, ((int)_additionalFormatCheck).ToString1(), ((int)value).ToString1());
+            _additionalFormatCheck = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AdditionalFormatCheck, (int)_additionalFormatCheck));
-            OnPropertyChanged();
         }
     }
 
@@ -372,9 +366,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_adminInfo == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnAdminInfo, this, _adminInfo, value);
+            _adminInfo = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAdminInfo, _adminInfo));
-            OnPropertyChanged();
         }
     }
 
@@ -387,9 +380,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_afterEditAutoCorrect == value) { return; }
 
-            Table?.ChangeData(TableDataType.AutoCorrectAfterEdit, this, _afterEditAutoCorrect.ToPlusMinus(), value.ToPlusMinus());
+            _afterEditAutoCorrect = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoCorrectAfterEdit, _afterEditAutoCorrect));
-            OnPropertyChanged();
         }
     }
 
@@ -403,9 +395,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             var v = LanguageTool.SortReplaceRules(value);
             if (!_afterEditAutoReplace.IsDifferentTo(v)) { return; }
 
-            Table?.ChangeData(TableDataType.AutoReplaceAfterEdit, this, string.Join('\r', _afterEditAutoReplace), string.Join('\r', v));
+            _afterEditAutoReplace.Clear();
+            _afterEditAutoReplace.AddRange(v);
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoReplaceAfterEdit, _afterEditAutoReplace));
-            OnPropertyChanged();
         }
     }
 
@@ -418,9 +410,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_afterEditDoUCase == value) { return; }
 
-            Table?.ChangeData(TableDataType.DoUcaseAfterEdit, this, _afterEditDoUCase.ToPlusMinus(), value.ToPlusMinus());
+            _afterEditDoUCase = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoUcaseAfterEdit, _afterEditDoUCase));
-            OnPropertyChanged();
         }
     }
 
@@ -433,9 +424,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_afterEditQuickSortRemoveDouble == value) { return; }
 
-            Table?.ChangeData(TableDataType.SortAndRemoveDoubleAfterEdit, this, _afterEditQuickSortRemoveDouble.ToPlusMinus(), value.ToPlusMinus());
+            _afterEditQuickSortRemoveDouble = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortAndRemoveDoubleAfterEdit, _afterEditQuickSortRemoveDouble));
-            OnPropertyChanged();
         }
     }
 
@@ -448,9 +438,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_afterEditRound == value) { return; }
 
-            Table?.ChangeData(TableDataType.AfterEditRound, this, _afterEditRound.ToString1(), value.ToString1());
+            _afterEditRound = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AfterEditRound, _afterEditRound));
-            OnPropertyChanged();
         }
     }
 
@@ -463,9 +452,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_align == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnAlign, this, ((int)_align).ToString1(), ((int)value).ToString1());
+            _align = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAlign, (int)_align));
-            OnPropertyChanged();
         }
     }
 
@@ -478,9 +466,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_allowedChars == value) { return; }
 
-            Table?.ChangeData(TableDataType.AllowedChars, this, _allowedChars, value);
+            _allowedChars = value.DistinctCharsSorted();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AllowedChars, _allowedChars));
-            OnPropertyChanged();
         }
     }
 
@@ -495,9 +482,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_autoFilterJoker == value) { return; }
 
-            Table?.ChangeData(TableDataType.AutoFilterJoker, this, _autoFilterJoker, value);
+            _autoFilterJoker = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoFilterJoker, _autoFilterJoker));
-            OnPropertyChanged();
         }
     }
 
@@ -507,9 +493,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_backColor.ToArgb() == value.ToArgb()) { return; }
 
-            Table?.ChangeData(TableDataType.BackColor, this, _backColor.ToArgb().ToString1(), value.ToArgb().ToString1());
+            _backColor = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackColor, _backColor));
-            OnPropertyChanged();
         }
     }
 
@@ -522,9 +507,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_backgroundStyle == value) { return; }
 
-            Table?.ChangeData(TableDataType.BackgroundStyle, this, ((long)_backgroundStyle).ToString1(), ((long)value).ToString1());
+            _backgroundStyle = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackgroundStyle, (long)_backgroundStyle));
-            OnPropertyChanged();
         }
     }
 
@@ -538,9 +522,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             value = value.Replace("<br>", "\r", RegexOptions.IgnoreCase);
             if (_caption == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnCaption, this, _caption, value);
+            _caption = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnCaption, _caption));
-            OnPropertyChanged();
         }
     }
 
@@ -553,10 +536,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_captionBitmapCode == value) { return; }
 
-            Table?.ChangeData(TableDataType.CaptionBitmapCode, this, _captionBitmapCode, value);
             _captionBitmapCode = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionBitmapCode, _captionBitmapCode));
-            OnPropertyChanged();
         }
     }
 
@@ -572,9 +553,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             value = value.RemoveChars("\r\n").Trim();
             if (_captionGroup1 == value) { return; }
 
-            Table?.ChangeData(TableDataType.CaptionGroup1, this, _captionGroup1, value);
+            _captionGroup1 = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup1, _captionGroup1));
-            OnPropertyChanged();
         }
     }
 
@@ -588,9 +568,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             value = value.RemoveChars("\r\n").Trim();
             if (_captionGroup2 == value) { return; }
 
-            Table?.ChangeData(TableDataType.CaptionGroup2, this, _captionGroup2, value);
+            _captionGroup2 = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup2, _captionGroup2));
-            OnPropertyChanged();
         }
     }
 
@@ -604,9 +583,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             value = value.RemoveChars("\r\n").Trim();
             if (_captionGroup3 == value) { return; }
 
-            Table?.ChangeData(TableDataType.CaptionGroup3, this, _captionGroup3, value);
+            _captionGroup3 = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup3, _captionGroup3));
-            OnPropertyChanged();
         }
     }
 
@@ -625,10 +603,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_columnKeyOfLinkedTable == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnKeyOfLinkedTable, this, _columnKeyOfLinkedTable, value);
+            _columnKeyOfLinkedTable = value.IsFormat(Formats.LongFormat.Instance, false) is { Length: > 0 } ? value : string.Empty;
             Invalidate_ColumAndContent();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKeyOfLinkedTable, _columnKeyOfLinkedTable));
-            OnPropertyChanged();
         }
     }
 
@@ -638,9 +615,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_columnSystemInfo == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnSystemInfo, this, _columnSystemInfo, value);
+            _columnSystemInfo = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnSystemInfo, _columnSystemInfo));
-            OnPropertyChanged();
         }
     }
 
@@ -653,9 +629,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (!_columnTags.IsDifferentTo(value)) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnTags, this, _columnTags, value);
+            _columnTags = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnTags, _columnTags));
-            OnPropertyChanged();
         }
     }
 
@@ -668,9 +643,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_controlStrategy == value) { return; }
 
-            Table?.ChangeData(TableDataType.ControlStrategy, this, _controlStrategy, value);
+            _controlStrategy = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategy, _controlStrategy));
-            OnPropertyChanged();
         }
     }
 
@@ -683,9 +657,10 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_controlStrategyParameter.ToJsonString() == value.ToJsonString()) { return; }
 
-            Table?.ChangeData(TableDataType.ControlStrategyParameter, this, _controlStrategyParameter.ToJsonString(), value.ToJsonString());
+            _controlStrategyParameter = value;
+            SpellCheckingEnabled = value.GetBool("spellcheckingenabled");
+            TextFormatingAllowed = value.GetBool("textformatingallowed");
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategyParameter, _controlStrategyParameter));
-            OnPropertyChanged();
         }
     }
 
@@ -698,9 +673,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_defaultRenderer == value) { return; }
 
-            Table?.ChangeData(TableDataType.DefaultRenderer, this, _defaultRenderer, value);
+            _defaultRenderer = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DefaultRenderer, _defaultRenderer));
-            OnPropertyChanged();
         }
     }
 
@@ -713,9 +687,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_doOpticalTranslation == value) { return; }
 
-            Table?.ChangeData(TableDataType.DoOpticalTranslation, this, ((int)_doOpticalTranslation).ToString1(), ((int)value).ToString1());
+            _doOpticalTranslation = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoOpticalTranslation, (int)_doOpticalTranslation));
-            OnPropertyChanged();
         }
     }
 
@@ -728,9 +701,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (!_dropDownItems.IsDifferentTo(value)) { return; }
 
-            Table?.ChangeData(TableDataType.DropDownItems, this, string.Join('\r', _dropDownItems), string.Join('\r', value));
+            _dropDownItems.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', value));
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DropDownItems, _dropDownItems));
-            OnPropertyChanged();
         }
     }
 
@@ -743,9 +715,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_editableWithTextInput == value) { return; }
 
-            Table?.ChangeData(TableDataType.EditableWithTextInput, this, _editableWithTextInput.ToPlusMinus(), value.ToPlusMinus());
+            _editableWithTextInput = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditableWithTextInput, _editableWithTextInput));
-            OnPropertyChanged();
         }
     }
 
@@ -758,9 +729,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_editAllowedDespiteLock == value) { return; }
 
-            Table?.ChangeData(TableDataType.EditAllowedDespiteLock, this, _editAllowedDespiteLock.ToPlusMinus(), value.ToPlusMinus());
+            _editAllowedDespiteLock = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditAllowedDespiteLock, _editAllowedDespiteLock));
-            OnPropertyChanged();
         }
     }
 
@@ -773,9 +743,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_filterOptions == value) { return; }
 
-            Table?.ChangeData(TableDataType.FilterOptions, this, ((int)_filterOptions).ToString1(), ((int)value).ToString1());
+            _filterOptions = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FilterOptions, (int)_filterOptions));
-            OnPropertyChanged();
         }
     }
 
@@ -787,9 +756,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
             if (_fixedColumnWidth == value) { return; }
-            Table?.ChangeData(TableDataType.FixedColumnWidth, this, _fixedColumnWidth.ToString1(), value.ToString1());
+            _fixedColumnWidth = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FixedColumnWidth, _fixedColumnWidth));
-            OnPropertyChanged();
         }
     }
 
@@ -802,9 +770,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_forbiddenChars == value) { return; }
 
-            Table?.ChangeData(TableDataType.ForbiddenChars, this, _forbiddenChars, value);
+            _forbiddenChars = value.DistinctCharsSorted();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForbiddenChars, _forbiddenChars));
-            OnPropertyChanged();
         }
     }
 
@@ -814,9 +781,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_foreColor.ToArgb() == value.ToArgb()) { return; }
 
-            Table?.ChangeData(TableDataType.ForeColor, this, _foreColor.ToArgb().ToString1(), value.ToArgb().ToString1());
+            _foreColor = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForeColor, _foreColor));
-            OnPropertyChanged();
         }
     }
 
@@ -845,9 +811,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_ignoreAtRowFilter == value) { return; }
 
-            Table?.ChangeData(TableDataType.IgnoreAtRowFilter, this, _ignoreAtRowFilter.ToPlusMinus(), value.ToPlusMinus());
+            _ignoreAtRowFilter = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IgnoreAtRowFilter, _ignoreAtRowFilter));
-            OnPropertyChanged();
         }
     }
 
@@ -863,9 +828,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_isFirst == value) { return; }
 
-            Table?.ChangeData(TableDataType.IsFirst, this, _isFirst.ToPlusMinus(), value.ToPlusMinus());
+            _isFirst = value;
+            Table?.Column.GetSystems();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsFirst, _isFirst));
-            OnPropertyChanged();
         }
     }
 
@@ -884,9 +849,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_isKeyColumn == value) { return; }
 
-            Table?.ChangeData(TableDataType.IsKeyColumn, this, _isKeyColumn.ToPlusMinus(), value.ToPlusMinus());
+            _isKeyColumn = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsKeyColumn, _isKeyColumn));
-            OnPropertyChanged();
         }
     }
 
@@ -910,9 +874,11 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
                 return;
             }
 
-            Table?.ChangeData(TableDataType.ColumnKey, this, _keyName, value);
+            var f = Table?.RenameColumn(this, value) ?? "Tabelle verworfen";
+            if (!string.IsNullOrEmpty(f)) { return; }
+
+            _keyName = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, _keyName));
-            OnPropertyChanged();
             CheckIfIAmAKeyColumn();
         }
     }
@@ -926,20 +892,11 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_lineStyleLeft == value) { return; }
 
-            Table?.ChangeData(TableDataType.LineStyleLeft, this, ((int)_lineStyleLeft).ToString1(), ((int)value).ToString1());
+            _lineStyleLeft = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleLeft, (int)_lineStyleLeft));
-            OnPropertyChanged();
         }
     }
 
-    //        var c = Table?.Column.SearchByKey(_keyColumnKey);
-    //        c?.CheckIfIAmAKeyColumn();
-    //        Table?.ChangeData(TableDataType.KeyColumnKey, _name, null, _keyColumnKey.ToString(false), value.ToString(false), string.Empty);
-    //        c = Table?.Column.SearchByKey(_keyColumnKey);
-    //        c?.CheckIfIAmAKeyColumn();
-    //        OnPropertyChanged(string propertyname);
-    //    }
-    //}
     /// <summary>
     /// Linienstil an der rechten Begrenzungslinie der Spalte.
     /// </summary>
@@ -949,9 +906,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_lineStyleRight == value) { return; }
 
-            Table?.ChangeData(TableDataType.LineStyleRight, this, ((int)_lineStyleRight).ToString1(), ((int)value).ToString1());
+            _lineStyleRight = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleRight, (int)_lineStyleRight));
-            OnPropertyChanged();
         }
     }
 
@@ -962,9 +918,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             List<string> l = value?.SortedDistinctList().ToList() ?? [];
             if (!_linkedCellFilter.IsDifferentTo(l)) { return; }
 
-            Table?.ChangeData(TableDataType.LinkedCellFilter, this, string.Join('\r', _linkedCellFilter), string.Join('\r', l));
+            _linkedCellFilter.Clear();
+            _linkedCellFilter.AddRange(l);
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedCellFilter, _linkedCellFilter));
-            OnPropertyChanged();
             foreach (var thisColumn in tb.Column) {
                 thisColumn.CheckIfIAmAKeyColumn();
             }
@@ -1006,10 +962,10 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_linkedTableTableName == value) { return; }
 
-            Table?.ChangeData(TableDataType.LinkedTableTableName, this, _linkedTableTableName, value);
+            _linkedTableTableName = value;
+            Invalidate_LinkedTable();
             Invalidate_LinkedTable();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedTableTableName, _linkedTableTableName));
-            OnPropertyChanged();
         }
     }
 
@@ -1021,9 +977,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
             if (_maxTextLength == value) { return; }
-            Table?.ChangeData(TableDataType.MaxTextLength, this, _maxTextLength.ToString1(), value.ToString1());
+            _maxTextLength = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLength, _maxTextLength));
-            OnPropertyChanged();
         }
     }
 
@@ -1035,9 +990,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
             if (_maxTextLineLength == value) { return; }
-            Table?.ChangeData(TableDataType.MaxTextLineLength, this, _maxTextLineLength.ToString1(), value.ToString1());
+            _maxTextLineLength = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLineLength, _maxTextLineLength));
-            OnPropertyChanged();
         }
     }
 
@@ -1050,9 +1004,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_minTextLength == value) { return; }
 
-            Table?.ChangeData(TableDataType.MinTextLength, this, _minTextLength.ToString1(), value.ToString1());
+            _minTextLength = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MinTextLength, _minTextLength));
-            OnPropertyChanged();
         }
     }
 
@@ -1086,10 +1039,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_multiLine == value) { return; }
 
-            Table?.ChangeData(TableDataType.MultiLine, this, _multiLine.ToPlusMinus(), value.ToPlusMinus());
+            _multiLine = value;
             Invalidate_ColumAndContent();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MultiLine, _multiLine));
-            OnPropertyChanged();
         }
     }
 
@@ -1102,9 +1054,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             var repaired = RepairUserGroups(value).AsReadOnly();
             if (!_permissionGroupsChangeCell.IsDifferentTo(repaired)) { return; }
 
-            Table?.ChangeData(TableDataType.PermissionGroupsChangeCell, this, string.Join('\r', _permissionGroupsChangeCell), string.Join('\r', repaired));
+            _permissionGroupsChangeCell.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', repaired));
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.PermissionGroupsChangeCell, _permissionGroupsChangeCell));
-            OnPropertyChanged();
         }
     }
 
@@ -1117,9 +1068,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_quickInfo == value) { return; }
 
-            Table?.ChangeData(TableDataType.ColumnQuickInfo, this, _quickInfo, value);
+            _quickInfo = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnQuickInfo, _quickInfo));
-            OnPropertyChanged();
         }
     }
 
@@ -1132,9 +1082,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_regexCheck == value) { return; }
 
-            Table?.ChangeData(TableDataType.RegexCheck, this, _regexCheck, value);
+            _regexCheck = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RegexCheck, _regexCheck));
-            OnPropertyChanged();
         }
     }
 
@@ -1148,9 +1097,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_relationship_to_First == value) { return; }
 
-            Table?.ChangeData(TableDataType.Relationship_to_First, this, _relationship_to_First.ToPlusMinus(), value.ToPlusMinus());
+            _relationship_to_First = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Relationship_to_First, _relationship_to_First));
-            OnPropertyChanged();
         }
     }
 
@@ -1163,11 +1111,10 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_relationType == value) { return; }
 
-            Table?.ChangeData(TableDataType.RelationType, this, ((int)_relationType).ToString1(), ((int)value).ToString1());
+            _relationType = value;
             Invalidate_ColumAndContent();
 
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RelationType, (int)_relationType));
-            OnPropertyChanged();
         }
     }
 
@@ -1177,9 +1124,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_rendererSettings == value) { return; }
 
-            Table?.ChangeData(TableDataType.RendererSettings, this, _rendererSettings, value);
+            _rendererSettings = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RendererSettings, _rendererSettings));
-            OnPropertyChanged();
         }
     }
 
@@ -1191,9 +1137,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
             if (_saveContent == value) { return; }
-            Table?.ChangeData(TableDataType.SaveContent, this, _saveContent.ToPlusMinus(), value.ToPlusMinus());
+            _saveContent = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SaveContent, _saveContent));
-            OnPropertyChanged();
         }
     }
 
@@ -1206,9 +1151,9 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_scriptType == value) { return; }
 
-            Table?.ChangeData(TableDataType.ScriptType, this, ((int)_scriptType).ToString1(), ((int)value).ToString1());
+            _scriptType = value;
+            Table?.Row.InvalidateAllCheckData();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ScriptType, (int)_scriptType));
-            OnPropertyChanged();
         }
     }
 
@@ -1227,9 +1172,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_showValuesOfOtherCellsInDropdown == value) { return; }
 
-            Table?.ChangeData(TableDataType.ShowValuesOfOtherCellsInDropdown, this, _showValuesOfOtherCellsInDropdown.ToPlusMinus(), value.ToPlusMinus());
+            _showValuesOfOtherCellsInDropdown = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ShowValuesOfOtherCellsInDropdown, _showValuesOfOtherCellsInDropdown));
-            OnPropertyChanged();
         }
     }
 
@@ -1244,9 +1188,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             value = Math.Clamp(value, 0f, 2f);
             if (_similarityWeight == value) { return; }
 
-            Table?.ChangeData(TableDataType.SimilarityWeight, this, _similarityWeight.ToString1_5(), value.ToString1_5());
+            _similarityWeight = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SimilarityWeight, _similarityWeight));
-            OnPropertyChanged();
         }
     }
 
@@ -1259,9 +1202,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_sortType == value) { return; }
 
-            Table?.ChangeData(TableDataType.SortType, this, ((int)_sortType).ToString1(), ((int)value).ToString1());
+            _sortType = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortType, (int)_sortType));
-            OnPropertyChanged();
         }
     }
 
@@ -1297,13 +1239,14 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
 
-            if (!IsTableChunk(Table)) { value = ChunkType.None; }
+            if (Table is not { Saveable: not null }) { value = ChunkType.None; }
 
             if (_value_for_Chunk == value) { return; }
 
             var oldd = _value_for_Chunk;
 
-            Table?.ChangeData(TableDataType.Value_for_Chunk, this, ((int)_value_for_Chunk).ToString1(), ((int)value).ToString1());
+            _value_for_Chunk = value;
+            Table?.Column.GetSystems();
             Invalidate_ColumAndContent();
 
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk));
@@ -1312,7 +1255,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
                 Table?.ReorganizeChunks();
             }
 
-            OnPropertyChanged();
         }
     }
 
@@ -1576,7 +1518,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         if (source is not ColumnItem sourceColumn) { return "Quelltyp ungültig"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig"; }
 
-        var error = tb.IsValueEditable(TableDataType.ColumnKey, string.Empty);
+        var error = tb.IsValueEditable(string.Empty);
         if (!string.IsNullOrEmpty(error)) { return error; }
 
         if (sourceColumn.Table is not null) { sourceColumn.Repair(); }
@@ -1625,7 +1567,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     /// </summary>
     public bool CreateLinkedCellUniqueDefinition() {
         if (LinkedTable is not { IsDisposed: false } l_tb) { return false; }
-        if (!string.IsNullOrEmpty(l_tb.IsValueEditable(TableDataType.UniqueValues, string.Empty))) { return false; }
+        if (!string.IsNullOrEmpty(l_tb.IsValueEditable(string.Empty))) { return false; }
 
         var keys = LinkedCellFilterTargetColumnNames(l_tb);
         if (keys.Count == 0) { return false; }
@@ -1638,9 +1580,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
         var neu = new UniqueValueDefinition(l_tb, cols);
 
-        // Formatgerechte Aufnahme: Legacy überschreibt den ganzen Satz,
-        // binär läuft die Aufnahme granular je Definition.
-        l_tb.UniqueValues = new UniqueValueCollection(l_tb, [.. l_tb.UniqueValues, neu]);
+        // Formatgerechte Aufnahme: die Aufnahme läuft granular je Definition.
+        _ = l_tb.UniqueValues.Add(neu);
 
         return true;
     }
@@ -1739,7 +1680,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
     string IEditable.IsNowEditable() {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
-        return tb.IsValueEditable(TableDataType.ColumnKey, string.Empty);
+        return tb.IsValueEditable(string.Empty);
     }
 
     public bool IsSystemColumn() =>
@@ -1795,7 +1736,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
     public void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.ColumnKey, string.Empty))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
         if (!Enum.IsDefined(typeof(ScriptType), _scriptType)) { ScriptType = ScriptType.Nicht_vorhanden; }
 
@@ -1830,7 +1771,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         PermissionGroupsChangeCell = RepairUserGroups(PermissionGroupsChangeCell).AsReadOnly();
 
         // Systemspalten nicht anfassen: ResetSystemToDefault setzt deren Wert,
-        // ein Reset auf 0 hier würde über die Property ein unnötiges ChangeData auslösen
+        // ein Reset auf 0 hier würde über die Property eine unnötige Fragment-Änderung auslösen
         if (!IsSystemColumn()) {
             _minTextLength = 0;
 
@@ -2282,269 +2223,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         }
     }
 
-    /// <summary>
-    /// Setzt den Wert in die dazugehörige Variable.
-    /// </summary>
-    /// <param name="type"></param>
-    /// <param name="value"></param>
-    /// <returns></returns>
-    internal string SetValueInternal(TableDataType type, string value) {
-        if (type.IsObsolete()) { return string.Empty; }
-
-        switch (type) {
-            case TableDataType.ColumnKey: {
-                    // Erst die Sammlung umschlüsseln; _keyName erst bei Erfolg ändern -
-                    // sonst hätte das Item bei Fehlschlag einen Key, unter dem es in
-                    // der Sammlung nicht mehr erreichbar ist.
-                    var newKey = value.ToUpperInvariant();
-                    var f = Table?.Column.ChangeKey(_keyName, newKey) ?? "Tabelle verworfen";
-
-                    if (!string.IsNullOrEmpty(f)) {
-                        var reason = $"Schwerer Spaltenkey Umbenennungsfehler, {f}";
-                        Table?.Freeze(reason);
-                        return reason;
-                    }
-                    _keyName = newKey;
-                    break;
-                }
-
-            case TableDataType.ColumnCaption:
-                _caption = value;
-                break;
-
-            case TableDataType.ForeColor:
-                _foreColor = System.Drawing.Color.FromArgb(IntParse(value));
-                break;
-
-            case TableDataType.BackColor:
-                _backColor = System.Drawing.Color.FromArgb(IntParse(value));
-                break;
-
-            case TableDataType.LineStyleLeft:
-                _lineStyleLeft = (ColumnLineStyle)IntParse(value);
-                break;
-
-            case TableDataType.LineStyleRight:
-                _lineStyleRight = (ColumnLineStyle)IntParse(value);
-                break;
-
-            case TableDataType.BackgroundStyle:
-                _backgroundStyle = (ColumnBackgroundStyle)LongParse(value);
-                break;
-
-            case TableDataType.ColumnQuickInfo:
-                _quickInfo = value;
-                break;
-
-            case TableDataType.CaptionGroup1:
-                _captionGroup1 = value.RemoveChars("\r\n").Trim();
-                break;
-
-            case TableDataType.CaptionGroup2:
-                _captionGroup2 = value.RemoveChars("\r\n").Trim();
-                break;
-
-            case TableDataType.CaptionGroup3:
-                _captionGroup3 = value.RemoveChars("\r\n").Trim();
-                break;
-
-            case TableDataType.MultiLine:
-                _multiLine = value.FromPlusMinus();
-                break;
-
-            case TableDataType.IsFirst:
-                _isFirst = value.FromPlusMinus();
-                Table?.Column.GetSystems();
-                break;
-
-            case TableDataType.IsKeyColumn:
-                _isKeyColumn = value.FromPlusMinus();
-                break;
-
-            case TableDataType.Relationship_to_First:
-                _relationship_to_First = value.FromPlusMinus();
-                break;
-
-            case TableDataType.DropDownItems:
-                _dropDownItems.SplitAndCutByCr_QuickSortAndRemoveDouble(value);
-                break;
-
-            case TableDataType.LinkedCellFilter:
-                _linkedCellFilter.Clear();
-                _linkedCellFilter.AddRange(value.SplitAndCutByCr());
-                break;
-
-            case TableDataType.AutoReplaceAfterEdit:
-                _afterEditAutoReplace.Clear();
-                _afterEditAutoReplace.AddRange(LanguageTool.SortReplaceRules(value.SplitAndCutByCr()));
-                break;
-
-            case TableDataType.RegexCheck:
-                _regexCheck = value;
-                break;
-
-            case TableDataType.ColumnTags:
-                _columnTags = value;
-                break;
-
-            case TableDataType.AutoFilterJoker:
-                _autoFilterJoker = value;
-                break;
-
-            case TableDataType.PermissionGroupsChangeCell:
-                _permissionGroupsChangeCell.SplitAndCutByCr_QuickSortAndRemoveDouble(value);
-                break;
-
-            case TableDataType.AllowedChars:
-                _allowedChars = value.DistinctCharsSorted();
-                break;
-
-            case TableDataType.MaxTextLineLength:
-                _maxTextLineLength = IntParse(value);
-                break;
-
-            case TableDataType.FilterOptions:
-                _filterOptions = (FilterOptions)IntParse(value);
-                break;
-
-            case TableDataType.RelationType:
-                _relationType = (RelationType)IntParse(value);
-                break;
-
-            case TableDataType.Value_for_Chunk:
-                _value_for_Chunk = (ChunkType)IntParse(value);
-                Table?.Column.GetSystems();
-                break;
-
-            case TableDataType.IgnoreAtRowFilter:
-                _ignoreAtRowFilter = value.FromPlusMinus();
-                break;
-
-            case TableDataType.SaveContent:
-                _saveContent = value.FromPlusMinus();
-                break;
-
-            case TableDataType.EditableWithTextInput:
-                _editableWithTextInput = value.FromPlusMinus();
-                break;
-
-            case TableDataType.ControlStrategy:
-                _controlStrategy = value;
-                break;
-
-            case TableDataType.ControlStrategyParameter:
-                _controlStrategyParameter = value.ParseAsJsonObject();
-                SpellCheckingEnabled = _controlStrategyParameter.GetBool("spellcheckingenabled");
-                TextFormatingAllowed = _controlStrategyParameter.GetBool("textformatingallowed");
-                break;
-
-            case TableDataType.MinTextLength:
-                _minTextLength = IntParse(value);
-                break;
-
-            case TableDataType.ShowValuesOfOtherCellsInDropdown:
-                _showValuesOfOtherCellsInDropdown = value.FromPlusMinus();
-                break;
-
-            case TableDataType.SortAndRemoveDoubleAfterEdit:
-                _afterEditQuickSortRemoveDouble = value.FromPlusMinus();
-                break;
-
-            case TableDataType.AfterEditRound:
-                _afterEditRound = IntParse(value);
-                break;
-
-            case TableDataType.FixedColumnWidth:
-                _fixedColumnWidth = IntParse(value);
-                break;
-
-            case TableDataType.MaxTextLength:
-                _maxTextLength = IntParse(value);
-                break;
-
-            case TableDataType.DoUcaseAfterEdit:
-                _afterEditDoUCase = value.FromPlusMinus();
-                break;
-
-            case TableDataType.AutoCorrectAfterEdit:
-                _afterEditAutoCorrect = value.FromPlusMinus();
-                break;
-
-            case TableDataType.ForbiddenChars:
-                _forbiddenChars = value.DistinctCharsSorted();
-                break;
-
-            case TableDataType.ColumnAdminInfo:
-                _adminInfo = value;
-                break;
-
-            case TableDataType.ColumnSystemInfo:
-                _columnSystemInfo = value;
-                break;
-
-            case TableDataType.RendererSettings:
-                _rendererSettings = value;
-                break;
-
-            case TableDataType.DefaultRenderer:
-                _defaultRenderer = value;
-                break;
-
-            case TableDataType.CaptionBitmapCode:
-                _captionBitmapCode = value;
-                break;
-
-            case TableDataType.LinkedTableTableName:
-                _linkedTableTableName = value;
-                Invalidate_LinkedTable();
-                break;
-
-            case TableDataType.DoOpticalTranslation:
-                _doOpticalTranslation = (TranslationType)IntParse(value);
-                break;
-
-            case TableDataType.AdditionalFormatCheck:
-                _additionalFormatCheck = (AdditionalCheck)IntParse(value);
-                break;
-
-            case TableDataType.ScriptType:
-                _scriptType = (ScriptType)IntParse(value);
-                Table?.Row.InvalidateAllCheckData();
-                break;
-
-            case TableDataType.EditAllowedDespiteLock:
-                _editAllowedDespiteLock = value.FromPlusMinus();
-                break;
-
-            case TableDataType.ColumnKeyOfLinkedTable:
-
-                _columnKeyOfLinkedTable = value.IsFormat(Formats.LongFormat.Instance, false) is { Length: > 0 } ? value : string.Empty;
-
-                break;
-
-            case TableDataType.SortType:
-                _sortType = string.IsNullOrEmpty(value) ? SortierTyp.Original_String : (SortierTyp)LongParse(value);
-                break;
-
-            case TableDataType.SimilarityWeight:
-                _similarityWeight = Math.Clamp(FloatParse(value), 0f, 2f);
-                break;
-
-            case TableDataType.ColumnAlign:
-                var tmpalign = (AlignmentHorizontal)IntParse(value);
-                if (tmpalign == (AlignmentHorizontal)(-1)) { tmpalign = AlignmentHorizontal.Links; }
-                _align = tmpalign;
-                break;
-
-            default:
-                if (!string.Equals(type.ToString(), ((int)type).ToString1(), StringComparison.Ordinal)) {
-                    return "Interner Fehler: Für den Datentyp '" + type + "' wurde keine Laderegel definiert.";
-                }
-                break;
-        }
-        return string.Empty;
-    }
-
     private static string KleineFehlerCorrect(string txt) {
         if (string.IsNullOrEmpty(txt)) { return string.Empty; }
         //if (TextFormatingAllowed) { txt = txt.HtmlSpecialToNormalChar(false); }
@@ -2628,7 +2306,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         if (disposing) {
             OnDisposed();
             Disposed = null;
-            PropertyChanged = null;
             Table = null;
             Invalidate_LinkedTable();
         }
@@ -2860,7 +2537,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         }
 
         if (_value_for_Chunk != ChunkType.None) {
-            if (!IsTableChunk(Table)) {
+            if (Table is not { Saveable: not null }) {
                 return ChunkOnlyInCbcb;
             }
 
@@ -2916,8 +2593,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-
     /// <summary>
     /// Berechnet eine fehlende ControlStrategy aus den Spaltenattributen.
     /// Läuft nur in Repair(), wenn alle Attribute geparst sind.
@@ -2965,7 +2640,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     }
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
+    /// Bubbling-Event für Fragment-Änderungen.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -3044,7 +2719,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => ((ColumnFragmentType)path[^1].LeafType).ToString();
 
     /// <summary>
-    /// Verarbeitet den Spalten-Block; die Blatt-Typen spiegeln die TableDataType-Werte (Versatz -100).
+    /// Verarbeitet den Spalten-Block; die Blatt-Typen tragen den klasseneigenen Zahlraum.
     /// </summary>
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((ColumnFragmentType)record.LeafType) {
@@ -3305,7 +2980,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged).
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed || IsEventsSuppressed) { return; }

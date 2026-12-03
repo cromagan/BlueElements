@@ -84,7 +84,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
 
     string IEditable.IsNowEditable() {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen."; }
-        return tb.IsValueEditable(TableDataType.UniqueValues, string.Empty);
+        return tb.IsValueEditable(string.Empty);
     }
 
     public override List<string> ParseableItems() {
@@ -127,7 +127,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     public void Repair() {
         if (_columns.Count == 0) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.UniqueValues, string.Empty))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
         _columns.RemoveAll(c => c is not { IsDisposed: false });
 

@@ -6,7 +6,8 @@ namespace BlueControls.Classes;
 
 /// <summary>
 /// Schlüsselbasierte Ablage von Punkten (Key = KeyName). Aufnahme und Entfernung
-/// melden die Journal-Sätze (ItemAdd/ItemRemove), Änderungen der Punkte bubble
+/// melden die Journal-Sätze (ItemAdd/ItemRemove); die Basis-Events ItemAdded/ItemRemoved
+/// verdrahten die Punkte mit dem Besitzer. Änderungen der Punkte bubble
 /// über ChildFragmentChanged mit ItemPath-Navigation zum Root.
 /// </summary>
 public sealed class PointMCollection : KeyedItemCollection<PointM> {
@@ -31,16 +32,15 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     /// Erstellt eine leere Sammlung mit Besitzer; aufgenommene Punkte erhalten diesen
     /// als Parent und werden auf Bewegungen überwacht.
     /// </summary>
-    public PointMCollection(PadItem owner) => _owner = owner;
+    public PointMCollection(PadItem owner) {
+        _owner = owner;
+        ItemAdded += PointAdded;
+        ItemRemoved += PointRemoved;
+    }
 
     #endregion
 
     #region Methods
-
-    /// <summary>
-    /// True, wenn die Instanz in der Ablage liegt.
-    /// </summary>
-    public bool Contains(PointM item) => Items().Contains(item);
 
     /// <summary>
     /// Erzeugt den Punkt zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ unbekannt ist.
@@ -66,28 +66,22 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     }
 
     /// <summary>
-    /// Setzt bei Besitzer-Sammlungen den Parent des Punktes und überwacht seine Bewegungen;
-    /// die Basis meldet die Aufnahme als Journal-Blatt ans Root.
+    /// Setzt bei Besitzer-Sammlungen den Parent des Punktes und überwacht seine Bewegungen.
     /// </summary>
-    protected override void OnItemAdded(PointM item) {
-        if (_owner is not null) {
-            item.Parent = _owner;
-            item.Moved += _owner.PointMoved;
-        }
+    private void PointAdded(object? sender, PointM item) {
+        if (_owner is null) { return; }
 
-        base.OnItemAdded(item);
+        item.Parent = _owner;
+        item.Moved += _owner.PointMoved;
     }
 
     /// <summary>
-    /// Löst bei Besitzer-Sammlungen die Bewegungs-Überwachung des Punktes;
-    /// die Basis meldet die Entfernung als Journal-Blatt ans Root.
+    /// Löst bei Besitzer-Sammlungen die Bewegungs-Überwachung des Punktes.
     /// </summary>
-    protected override void OnItemRemoved(PointM item) {
-        if (_owner is not null) {
-            item.Moved -= _owner.PointMoved;
-        }
+    private void PointRemoved(object? sender, PointM item) {
+        if (_owner is null) { return; }
 
-        base.OnItemRemoved(item);
+        item.Moved -= _owner.PointMoved;
     }
 
     #endregion

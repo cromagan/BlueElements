@@ -245,7 +245,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     /// </summary>
     public VariableCollection SavedVariables { get; } = [];
 
-    public string Script {
+    public virtual string Script {
         get;
         set {
             if (field == value) { return; }
@@ -416,7 +416,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
     /// <summary>
     /// Übernimmt alle Basis-Properties von <paramref name="other"/> in diese Instanz.
-    /// Wird beim Recycling (siehe <c>Table.SetValueInternal</c>, case EventScript)
+    /// Wird beim Recycling (siehe <c>TableScriptCollection</c> beim Journal-Replay)
     /// verwendet: Statt eine neue Instanz zu erzeugen, bleiben vorhandene Objekte
     /// erhalten und nur ihre Felder werden aktualisiert — Referenzidentität bleibt gewahrt.
     /// </summary>

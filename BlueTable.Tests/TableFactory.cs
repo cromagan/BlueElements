@@ -20,14 +20,14 @@ public static class TableFactory {
 
         if (format is null) { return "Format 'TextOneLine' nicht gefunden."; }
 
-        var c1 = tbl.Column.GenerateAndAdd("name", "Name", format, string.Empty);
-        var c2 = tbl.Column.GenerateAndAdd("menge", "Menge", format, string.Empty);
-        var c3 = tbl.Column.GenerateAndAdd("notiz", "Notiz", format, string.Empty);
+        var c1 = tbl.Column.Add("name", "Name", format, string.Empty);
+        var c2 = tbl.Column.Add("menge", "Menge", format, string.Empty);
+        var c3 = tbl.Column.Add("notiz", "Notiz", format, string.Empty);
 
         if (c1 is null || c2 is null || c3 is null) { return "Spalten konnten nicht angelegt werden."; }
 
         if (withChunk) {
-            var chunkSpalte = tbl.Column.GenerateAndAdd("chunk", "Chunk", format, string.Empty);
+            var chunkSpalte = tbl.Column.Add("chunk", "Chunk", format, string.Empty);
 
             if (chunkSpalte is not { IsDisposed: false } cvc) { return "Chunk-Spalte konnte nicht angelegt werden."; }
 
@@ -44,7 +44,7 @@ public static class TableFactory {
                 filters.Add(new FilterItem(cvcZeile, FilterType.Istgleich, ChunkValue(i)));
             }
 
-            var opr = tbl.Row.GenerateAndAdd([.. filters], "bluetable.tests befüllen");
+            var opr = tbl.Row.Add([.. filters], "bluetable.tests befüllen");
 
             if (opr.IsFailed || opr.Value is not RowItem row) { return "Zeile " + i.ToString1() + ": " + opr.FailedReason; }
 
@@ -71,25 +71,16 @@ public static class TableFactory {
 
         if (precheck.HasSyntaxErrors) { return "Syntaxfehler im Skript: " + string.Join("; ", precheck.SyntaxErrors); }
 
-        if (tbl is TableFileNew) {
-            // Binärformat: Erst leer aufnehmen und dann den Text über die beobachtete
-            // Instanz setzen — nur so werden die Skript-Blätter als Property-Journal
-            // erfasst; ein vorgefülltes Item würde nur den ItemAdd-Kopf ohne Inhalt journale.
-            var script = new TableScriptDescription(tbl, scriptName, string.Empty);
-            tbl.EventScript = new TableScriptCollection(tbl, [.. tbl.EventScript, script]);
+        // Erst leer aufnehmen und dann den Text über die beobachtete
+        // Instanz setzen — nur so werden die Skript-Blätter als Property-Journal
+        // erfasst; ein vorgefülltes Item würde nur den ItemAdd-Kopf ohne Inhalt journale.
+        var script = new TableScriptDescription(tbl, scriptName, string.Empty);
+        _ = tbl.EventScript.Add(script);
+        var stored = tbl.EventScript.GetByKey(scriptName);
 
-            var stored = tbl.EventScript.GetByKey(scriptName);
+        if (stored is not { IsDisposed: false }) { return "Skript nach der Aufnahme nicht gefunden: " + scriptName; }
 
-            if (stored is not { IsDisposed: false }) { return "Skript nach der Aufnahme nicht gefunden: " + scriptName; }
-
-            stored.Script = scriptText;
-            return string.Empty;
-        }
-
-        // Legacy-Formate: Die Sammlung wird komplett überschrieben; der EventScript-Setter
-        // journalt den gesamten Skript-Satz.
-        var legacy = new TableScriptDescription(tbl, scriptName, scriptText);
-        tbl.EventScript = new TableScriptCollection(tbl, [.. tbl.EventScript, legacy]);
+        stored.Script = scriptText;
         return string.Empty;
     }
 

@@ -76,7 +76,7 @@ public class InvalidatedRowsManager {
         if (rowItem?.Table is not { IsDisposed: false } tb) { return false; }
 
         // Ohne Berechnungs- und Prüfskript gibt es nichts zu tun
-        if (!tb.HasValueChangedScript && !tb.HasPrepareFormulaScript) { return false; }
+        if (!tb.HasValueChangedScript && !tb.EventScript.HasPrepareFormulaScript) { return false; }
 
         // Gegenstück ist Endloschleife mit Monitor; lehnt auch defekte/mehrere Skripte ab
         if (tb.HasValueChangedScript && !tb.CanDoValueChangedScript(false)) { return false; }

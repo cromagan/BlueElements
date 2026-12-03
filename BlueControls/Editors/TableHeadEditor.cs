@@ -99,26 +99,12 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         lbxTableAdmin.ItemClear();
 
-        // GlobalShowPass ist nur bei TableFileNew erlaubt (Persistierung im Main-Chunk).
-        var isFileBased = tb is TableFileNew;
-        txbKennwort.Enabled = isFileBased;
-        txbKennwort.Set(isFileBased ? tb.GlobalShowPass : string.Empty, () => tb.GlobalShowPass);
+        // GlobalShowPass wird im Main-Chunk persistiert.
+        txbKennwort.Set(tb.GlobalShowPass, () => tb.GlobalShowPass);
 
-        // Undo nur bei Tabellen im neuen Fragment-Format anbieten.
-        if (tb is not TableFileNew) {
-            GlobalTab.Controls.Remove(tabUndo);
-        }
-
-        // Chunk-Spalte nur bei Tabellen im Chunk-Format wählen; der Wechsel warnt vor den Folgen.
-        var isChunkTable = tb is TableFileNew;
-        capChunkSpalte.Enabled = isChunkTable;
-        cbxChunkSpalte.Enabled = isChunkTable;
-
-        if (isChunkTable) {
-            FillChunkSpalten(tb);
-            _chunkSpalteAktuell = tb.Column.ChunkValueColumn?.KeyName ?? string.Empty;
-            cbxChunkSpalte.Text = _chunkSpalteAktuell;
-        }
+        FillChunkSpalten(tb);
+        _chunkSpalteAktuell = tb.Column.ChunkValueColumn?.KeyName ?? string.Empty;
+        cbxChunkSpalte.Text = _chunkSpalteAktuell;
 
         rowSortDefinitionEditor.InputItem = tb.SortDefinition;
 
@@ -283,11 +269,11 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         // Die Arbeitskopie zuerst ins Backend zurückschreiben, damit die
         // Duplikat-Suche die aktuellen (ggf. im Dialog geänderten) Definitionen nutzt.
-        tb.UniqueValues = new UniqueValueCollection(tb, WorkingCopyUniques());
+        _ = tb.UniqueValues.Update(WorkingCopyUniques());
 
-        // Fortschritt und Abbrechen nur bei gechunkten Tabellen: Nur dort
-        // kann die Reparatur durch Chunk-Zugriffe spürbar dauern.
-        var _uniqueProgressbar = Table.IsTableChunk(tb) ? Progressbar.Show("Unique-Definitionen aufräumen", tb.Row.Count) : null;
+        // Fortschritt und Abbrechen: Nur dort kann die Reparatur durch
+        // Chunk-Zugriffe spürbar dauern.
+        var _uniqueProgressbar = Progressbar.Show("Unique-Definitionen aufräumen", tb.Row.Count);
         _uniqueProgressbar?.CancelSupported = true;
 
         try {
@@ -337,12 +323,12 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     private void butSystemspaltenErstellen_Click(object sender, System.EventArgs e) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
-        tb.Column.GenerateAndAddSystem();
+        tb.Column.AddSystem();
         tb.RepairAfterParse();
     }
 
     private void cbxChunkSpalte_TextChanged(object sender, System.EventArgs e) {
-        if (Table is not { IsDisposed: false } tb || !Table.IsTableChunk(tb)) { return; }
+        if (Table is not { IsDisposed: false }) { return; }
         if (cbxChunkSpalte.Text == _chunkSpalteAktuell) { return; }
 
         if (Forms.MessageBox.Show(
@@ -395,8 +381,8 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     private void GlobalTab_SelectedIndexChanged(object sender, System.EventArgs e) {
         if (GlobalTab.SelectedTab == tabUndo && !UndoDone) {
             UndoDone = true;
-            if (Table is TableFileNew { IsDisposed: false, Saveable: var saveable }) {
-                fragmentUndo.InputItem = saveable.Undos;
+            if (Table is { IsDisposed: false } tb) {
+                fragmentUndo.InputItem = tb.Undos;
             }
         }
     }
@@ -434,8 +420,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         }
 
         //eventScriptEditor.WriteScriptBack();
-        // GlobalShowPass wird nur bei TableFileNew persistiert.
-        if (Table is TableFileNew) { Table.GlobalShowPass = txbKennwort.Text; }
+        Table.GlobalShowPass = txbKennwort.Text;
         Table.Caption = txbCaption.Text;
         //Table.UndoCount = txbUndoAnzahl.Text.IsLong() ? Math.Max(IntParse(txbUndoAnzahl.Text), 5) : 5;
         //if (txbGlobalScale.Text.IsDouble()) {
@@ -457,7 +442,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         tmp.Remove(Administrator);
         Table.PermissionGroupsNewRow = new(tmp);
 
-        Table.SortDefinition = ((IIsEditor)rowSortDefinitionEditor).OutputItem as RowSortDefinition;
+        Table.SortDefinition?.Update(((IIsEditor)rowSortDefinitionEditor).OutputItem as RowSortDefinition ?? new RowSortDefinition(Table, null as ColumnItem, false));
 
         #region UniqueValues aufräumen
 
@@ -467,7 +452,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         var uniquesChanged = UniquesChanged(Table.UniqueValues, neueDefinitions);
 
-        Table.UniqueValues = new UniqueValueCollection(Table, neueDefinitions);
+        _ = Table.UniqueValues.Update(neueDefinitions);
 
         // Hat der Benutzer die Unique-Definitionen verändert, werden die
         // Zeilen-Duplikate aller Definitionen repariert (Warnung ab mehr als 5 gleichen Zeilen).
@@ -495,7 +480,12 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         // Schließen. TableScriptEditor besitzt keinen Variablen-Editor und
         // schreibt Table.Variables nicht zurück.
         if (((IIsEditor)variableEditor).OutputItem is VariableCollection vl) {
-            Table.Variables = vl;
+            var headVariables = vl.ToStringableListVariable();
+            foreach (var thisv in headVariables) {
+                thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
+            }
+
+            _ = Table.Variables.Update(headVariables);
         }
 
         #endregion

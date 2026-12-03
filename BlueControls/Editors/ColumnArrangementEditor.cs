@@ -265,7 +265,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
         if (idx < 0) { return; }
 
         tcvc[idx] = cvc;
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
     }
 
     #endregion

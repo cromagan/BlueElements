@@ -175,10 +175,9 @@ public sealed partial class TableScriptEditorForm : Form, IUniqueWindow {
         // bevor diese ans Backend geht.
         lstEventScripts.DemandEditorOutput();
 
-        tb.EventScript = new TableScriptCollection(tb, [.. lstEventScripts.OutputItem.Cast<TableScriptDescription>()]);
+        _ = tb.EventScript.UpdateChild([.. lstEventScripts.OutputItem.Cast<TableScriptDescription>()]);
 
-        // Das Zurückschreiben tauscht im Legacy-Format die Collection-Referenz
-        // aus — Quelle neu setzen löst den Neuaufbau aus (mit Selektionserhalt)
+        // Quelle neu setzen löst den Neuaufbau aus (mit Selektionserhalt)
         // und aktualisiert _item im Editor auf die frische Backend-Instanz.
         lstEventScripts.InputItem = tb.EventScript;
     }

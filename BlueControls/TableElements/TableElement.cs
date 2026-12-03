@@ -401,6 +401,19 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
             return true;
         }
 
+        // Ab hier wird wirklich editiert: Den Chunk der Ziel-Zeile claimen,
+        // damit fremde Instanzen ab Bearbeitungsbeginn gesperrt sind —
+        // nicht erst mit dem nächsten Speichern. Bei einer neuen Zeile
+        // gibt es noch keinen Chunk.
+        if (contentHolderCellRow is { IsDisposed: false, Table: { } editTable } editRow) {
+            var claimError = editTable.PrepareEdit(editRow.ChunkValue);
+
+            if (claimError is { Length: > 0 }) {
+                TableView.NotEditableInfo(claimError);
+                return true;
+            }
+        }
+
         if (strategy.SupportsSuggestions && !strategy.SupportsTextEdit) {
             // Dropdown benötigt ein echtes RowListItem als Container.
             if (rowContainer is not RowTableElement rli) { return true; }

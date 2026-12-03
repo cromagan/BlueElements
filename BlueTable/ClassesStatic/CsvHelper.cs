@@ -145,7 +145,7 @@ public static class CsvHelper {
                     return "Abbruch,<br>ungültiger Spaltenname.";
                 }
 
-                col = table.Column.GenerateAndAdd(zeil[0][spaltNo]);
+                col = table.Column.Add(zeil[0][spaltNo]);
                 col?.Caption = zeil[0][spaltNo];
             }
 
@@ -216,7 +216,7 @@ public static class CsvHelper {
 
             if (!dictVorhanden.TryGetValue(thisD.Key, out var row)) {
                 neuZ++;
-                row = table.Row.GenerateAndAdd(thisD.Value[0], "Import, fehlende Zeile");
+                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile");
             } else {
                 dictVorhanden.Remove(thisD.Key); // Speedup
             }

@@ -39,7 +39,7 @@ internal class ImportCsvScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback("Import abgebrochen: Die Zeilen verletzen eine Unique-Definition und konnten nicht automatisch repariert werden.", false);
         }
 
-        // Import erzeugt viele GenerateAndAdd- und CellSet-Aufrufe; ohne
+        // Import erzeugt viele Add- und CellSet-Aufrufe; ohne
         // Suppression feuert jeder sofort Events und baut die UI mehrfach auf.
         tb.SuppressEvents();
         string sx;

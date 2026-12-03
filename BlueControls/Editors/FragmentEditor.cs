@@ -122,20 +122,20 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
 
         var tb = Table.Get();
 
-        var cNr = tb.Column.GenerateAndAdd("Nr", "Nr.", LongOnlyPositiveColumnFormat.Instance);
+        var cNr = tb.Column.Add("Nr", "Nr.", LongOnlyPositiveColumnFormat.Instance);
         if (cNr is { IsDisposed: false }) { cNr.IsFirst = true; }
 
-        _ = tb.Column.GenerateAndAdd("Tiefe", "Tiefe", LongOnlyPositiveColumnFormat.Instance);
-        var cTyp = tb.Column.GenerateAndAdd("Typ", "Typ", TextOneLineColumnFormat.Instance);
-        var cDatentyp = tb.Column.GenerateAndAdd("Datentyp", "Datentyp", TextOneLineColumnFormat.Instance);
-        var cWert = tb.Column.GenerateAndAdd("Wert", "Wert", TextMultilineColumnFormat.Instance);
-        var cBenutzer = tb.Column.GenerateAndAdd("Benutzer", "Benutzer", TextOneLineColumnFormat.Instance);
-        var cZeit = tb.Column.GenerateAndAdd("Zeit", "Zeit (UTC)", DateTimeColumnFormat.Instance);
-        var cKommentar = tb.Column.GenerateAndAdd("Kommentar", "Kommentar", TextOneLineColumnFormat.Instance);
-        var cSymbol = tb.Column.GenerateAndAdd("Symbol", "Symbol", ImageAndTextColumnFormat.Instance);
+        _ = tb.Column.Add("Tiefe", "Tiefe", LongOnlyPositiveColumnFormat.Instance);
+        var cTyp = tb.Column.Add("Typ", "Typ", TextOneLineColumnFormat.Instance);
+        var cDatentyp = tb.Column.Add("Datentyp", "Datentyp", TextOneLineColumnFormat.Instance);
+        var cWert = tb.Column.Add("Wert", "Wert", TextMultilineColumnFormat.Instance);
+        var cBenutzer = tb.Column.Add("Benutzer", "Benutzer", TextOneLineColumnFormat.Instance);
+        var cZeit = tb.Column.Add("Zeit", "Zeit (UTC)", DateTimeColumnFormat.Instance);
+        var cKommentar = tb.Column.Add("Kommentar", "Kommentar", TextOneLineColumnFormat.Instance);
+        var cSymbol = tb.Column.Add("Symbol", "Symbol", ImageAndTextColumnFormat.Instance);
 
         // "Quelle" bleibt unsichtbar und verknüpft die Zeile mit dem Arbeitssatz.
-        _ = tb.Column.GenerateAndAdd("Quelle", "Quelle", LongOnlyPositiveColumnFormat.Instance);
+        _ = tb.Column.Add("Quelle", "Quelle", LongOnlyPositiveColumnFormat.Instance);
 
         // Nur Ansicht: keinerlei Spalte ist veränderbar.
         tb.Column.DisableAllEditing();
@@ -173,7 +173,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
         var tcvc = ColumnViewCollection.ParseAll(tb);
         tcvc[1].ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
         tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
 
         tb.RepairAfterParse();
 
@@ -196,7 +196,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
 
         tb.SuppressEvents();
         try {
-            tb.Row.Clear(string.Empty);
+            tb.Row.Clear();
 
             var nr = 0;
             foreach (var eintrag in einträge) {
@@ -215,7 +215,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
     /// Meta kommen vom Blatt-Satz.
     /// </summary>
     private static void AddEntryRow(Table tb, int nr, (int Start, int Leaf, string Pfad, string Wert, string Benutzer, DateTime ZeitUtc, string Kommentar) eintrag, FragmentRecord blatt) {
-        var r = tb.Row.GenerateAndAdd(nr.ToString1(), string.Empty);
+        var r = tb.Row.Add(nr.ToString1(), string.Empty);
         if (r is not { IsDisposed: false }) { return; }
 
         r.CellSet("Typ", eintrag.Pfad, string.Empty);

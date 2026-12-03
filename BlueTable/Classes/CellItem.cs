@@ -13,15 +13,14 @@ public class CellItem : IFragmentStoreable {
     #region Enums
 
     /// <summary>
-    /// Empfänger-Typen der Zelle im binären Fragment-Format; spiegelt den Zell-Bereich
-    /// von TableDataType (200-206). Nur der Zelle selbst bekannt.
+    /// Empfänger-Typen der Zelle im binären Fragment-Format. Nur der Zelle selbst bekannt.
     /// </summary>
     public enum CellFragmentType : byte {
 
         /// <summary>
         /// Zellinhalt als UTF-8-Text.
         /// </summary>
-        UTF8Value_withoutSizeData = 1,
+        CellValue = 1,
     }
 
     #endregion
@@ -49,7 +48,7 @@ public class CellItem : IFragmentStoreable {
 
         // FragmentChanged dient ausschließlich dem Bubbling des binären
         // Fragment-Formats; die Zelle hat keine Sub-Items, die Kette bleibt beim Blatt.
-        OnFragmentChanged(new FragmentChangedEventArgs(this, CellFragmentType.UTF8Value_withoutSizeData, value) { Comment = comment });
+        OnFragmentChanged(new FragmentChangedEventArgs(this, CellFragmentType.CellValue, value) { Comment = comment });
     }
 
     #endregion
@@ -89,7 +88,7 @@ public class CellItem : IFragmentStoreable {
     public bool SerializeCore(Stream stream, int depth) {
         if (Value is not { Length: > 0 }) { return true; }
 
-        return FragmentRecord.Append(stream, depth, CellFragmentType.UTF8Value_withoutSizeData, Value);
+        return FragmentRecord.Append(stream, depth, CellFragmentType.CellValue, Value);
     }
 
     /// <summary>
@@ -103,7 +102,7 @@ public class CellItem : IFragmentStoreable {
     /// </summary>
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((CellFragmentType)record.LeafType) {
-            case CellFragmentType.UTF8Value_withoutSizeData:
+            case CellFragmentType.CellValue:
                 Value = record.StringContent;
                 break;
 

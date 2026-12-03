@@ -72,7 +72,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
     #region Properties
 
-    // Basisklasse: passt per IsAssignableFrom für alle Formate (TableFileNew)
+    // Basisklasse: passt per IsAssignableFrom für alle Tabellen
     public Type? EditorFor => typeof(Table);
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -82,7 +82,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
             if (field == value) { return; }
             if (IsDisposed) { return; }
             field = value;
-            if (value is not TableFileNew t) { return; }
+            if (value is not Table t) { return; }
 
             SwitchTabToTable(t.Filename);
         }
@@ -136,9 +136,9 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
             message = "Interner Fehler!";
         } else {
             if (row is null) {
-                message = table.IsValueEditable(TableDataType.Command_AddColumnByName, string.Empty);
+                message = table.IsValueEditable(string.Empty);
             } else {
-                message = table.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, row.ChunkValue);
+                message = table.IsValueEditable(row.ChunkValue);
             }
         }
 
@@ -395,8 +395,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         var tb = Table.Get(tablename);
         if (tb is { IsDisposed: false }) {
             if (btnLetzteDateien.Parent?.Parent?.Visible == true) {
-                var filename = string.Empty;
-                if (tb is TableFileNew tbf) { filename = tbf.Filename; }
+                var filename = tb.Filename;
                 if (filename is { Length: > 0 }) {
                     btnLetzteDateien.AddFileName(filename, tb.KeyName);
                     LoadTab.FileName = filename;
@@ -408,11 +407,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
             if (s[1] is JsonObject root) {
                 TableView.SetView(root);
-            } else if (tb is TableFileNew tbf2) {
-                if (TableView.TryLoadView(ViewManager.Standard)) { } else if (ViewManager.GetAutoLoadLastView(tbf2.KeyName) && TableView.TryLoadView(ViewManager.Last)) { } else {
-                    TableView.CursorPos_Set(TableView.View_ColumnFirst(), TableView.View_RowFirst(), false);
-                }
-            } else {
+            } else if (TableView.TryLoadView(ViewManager.Standard)) { } else if (ViewManager.GetAutoLoadLastView(tb.KeyName) && TableView.TryLoadView(ViewManager.Last)) { } else {
                 TableView.CursorPos_Set(TableView.View_ColumnFirst(), TableView.View_RowFirst(), false);
             }
         } else {
@@ -566,7 +561,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void btnSaveAs_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
-        if (TableView.Table is TableFileNew { IsDisposed: false } tbf) {
+        if (TableView.Table is { IsDisposed: false } tbf && !string.IsNullOrEmpty(tbf.Filename)) {
             if (!string.IsNullOrEmpty(tbf.IsGenericEditable(false))) { return; }
 
             SaveTab.ShowDialog();
@@ -609,7 +604,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void btnTabellenSpeicherort_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
-        if (TableView.Table is TableFileNew { IsDisposed: false } tbf) {
+        if (TableView.Table is { IsDisposed: false } tbf && !string.IsNullOrEmpty(tbf.Filename)) {
             ExecuteFile(tbf.Filename.FilePath());
         }
     }
@@ -628,18 +623,15 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
         // Spaltenanordnungen liegen im Tabellenkopf. Ist dieser nicht
         // bearbeitbar, schlägt das Anlegen fehl -> Dropdown offen lassen.
-        if (tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty) is { Length: > 0 }) {
+        if (tb.IsValueEditable(string.Empty) is { Length: > 0 }) {
             QuickNote.Show(NoteSymbols.Critical, "Nicht möglich");
             e.Cancel = true;
             return;
         }
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-
-        // Die AKTIVE Ansicht als Vorlage verwenden - nicht tcvc[0].
-        var vorlage = tcvc.GetByKey(TableView.Arrangement) ?? tcvc[0];
-        tcvc.Add(new ColumnViewCollection(tb, vorlage.ParseableItems().FinishParseable(), e.Text));
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        // Die AKTIVE Ansicht als Vorlage verwenden - nicht die erste.
+        var vorlage = tb.ColumnArrangements.GetByKey(TableView.Arrangement) ?? tb.ColumnArrangements[0];
+        _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb, vorlage, e.Text));
 
         e.Cancel = true;
 
@@ -653,11 +645,9 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void cbxColumnArr_ItemRemoved(object? sender, ListItemEventArgs e) {
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
         if (e.Item.RemoveLocked) { return; }
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        var idx = tcvc.FindIndex(c => string.Equals(c.KeyName, e.Item.KeyName, StringComparison.OrdinalIgnoreCase));
-        if (idx < 2) { return; }
-        tcvc.RemoveAt(idx);
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        var removing = tb.ColumnArrangements.GetByKey(e.Item.KeyName);
+        if (removing is null || tb.ColumnArrangements.ToList().IndexOf(removing) < 2) { return; }
+        _ = tb.ColumnArrangements.Remove(e.Item.KeyName);
     }
 
     private void cbxColumnArr_UpDownClicked(object? sender, System.EventArgs e) {
@@ -672,7 +662,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         foreach (var cvc in tcvc) {
             if (!reordered.Contains(cvc)) { reordered.Add(cvc); }
         }
-        tb.ColumnArrangements = reordered.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(reordered);
     }
 
     private void CheckButtons(bool affectingHead) {
@@ -736,7 +726,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         btnOeffnen.Enabled = true;
         btnDrucken.Enabled = combi;
 
-        btnTabellenSpeicherort.Enabled = combi && tb is TableFileNew { } tbf && !string.IsNullOrEmpty(tbf.Filename);
+        btnTabellenSpeicherort.Enabled = combi && !string.IsNullOrEmpty(tb.Filename);
 
         btnZeileLöschen.Enabled = combi;
         lstAufgaben.Enabled = combi;

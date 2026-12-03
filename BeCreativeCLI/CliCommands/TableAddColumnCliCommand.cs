@@ -52,12 +52,6 @@ public class TableAddColumnCliCommand : CliCommand {
 
         if (tbl is null) { return 1; }
 
-        if (args.Flag("chunk") && !Table.IsTableChunk(tbl)) {
-            Console.Error.WriteLine("Die Tabelle unterstützt keine Chunks — --chunk nur bei .btb/.tblc verwenden.");
-            tbl.Dispose();
-            return 2;
-        }
-
         // Die CLI vergleicht ausschließlich die CLI-Rechte der Tabelle.
         var rightProblem = RightProblem(tbl, CliRights.AddColumn);
 
@@ -80,7 +74,7 @@ public class TableAddColumnCliCommand : CliCommand {
             return 2;
         }
 
-        var column = tbl.Column.GenerateAndAdd(name, args.Option("caption") ?? string.Empty, format, args.Option("quickinfo") ?? string.Empty);
+        var column = tbl.Column.Add(name, args.Option("caption") ?? string.Empty, format, args.Option("quickinfo") ?? string.Empty);
 
         if (column is not { IsDisposed: false } neueSpalte) {
             Console.Error.WriteLine("Spalte konnte nicht angelegt werden: " + name);

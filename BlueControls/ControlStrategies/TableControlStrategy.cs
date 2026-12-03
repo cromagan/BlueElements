@@ -283,10 +283,10 @@ public class TableControlStrategy : ControlStrategy {
         if (_table is not { IsDisposed: false } tb) { return; }
 
         var tcvc = ColumnViewCollection.ParseAll(tb);
-        while (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb, string.Empty)); }
+        while (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
 
         var view = tcvc[1];
-        view.RemoveAll();
+        view.Clear();
         view.KeyName = "CSV-Ansicht";
 
         if (AutoSort) {
@@ -314,7 +314,7 @@ public class TableControlStrategy : ControlStrategy {
         if (tb.Column[_chapterColumnKey] is { } chapterCol && view[chapterCol] is { } chapterView) { view.Remove(chapterView); }
         view.Repair(1);
 
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
     }
 
     private void BuildTable() {
@@ -347,29 +347,29 @@ public class TableControlStrategy : ControlStrategy {
         foreach (var caption in Columns) {
             if (caption.Trim() is not { Length: > 0 } cap) { continue; }
             nr++;
-            var c = _table.Column.GenerateAndAdd("Column_" + nr.ToString1(), cap, TextOneLineColumnFormat.Instance);
+            var c = _table.Column.Add("Column_" + nr.ToString1(), cap, TextOneLineColumnFormat.Instance);
             if (firstColumn is null && c is { IsDisposed: false }) { firstColumn = c; }
         }
 
         // Fallback: mindestens eine Spalte, falls Columns leer.
-        firstColumn ??= _table.Column.GenerateAndAdd("Wert", "Wert", TextOneLineColumnFormat.Instance);
+        firstColumn ??= _table.Column.Add("Wert", "Wert", TextOneLineColumnFormat.Instance);
         if (firstColumn is { IsDisposed: false }) { firstColumn.IsFirst = true; }
 
         // Kapitel-Spalte. SaveContent muss true bleiben, sonst gibt es für
         // Skripte keine beschreibbare Variable (CellToVariable liefert bei
         // !SaveContent null). Der Export schließt die Spalte über den
         // Schlüssel aus, nicht über SaveContent.
-        _ = _table.Column.GenerateAndAdd(_chapterColumnKey, "Überschrift", TextOneLineColumnFormat.Instance);
+        _ = _table.Column.Add(_chapterColumnKey, "Überschrift", TextOneLineColumnFormat.Instance);
 
         // Systemspalten für Zeilen-Skripte (rowdelete) bereitstellen.
-        _table.Column.GenerateAndAddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged);
+        _table.Column.AddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged);
 
         _table.RepairAfterParse();
 
         if (AutoSort) {
             _table.DisableCustomSort();
             if (_table.Column.First is { IsDisposed: false } first) {
-                _table.SortDefinition = new RowSortDefinition(_table, first, false);
+                _table.SortDefinition?.Update(new RowSortDefinition(_table, first, false));
             }
         } else {
             _table.EnableCustomSort();
@@ -454,14 +454,13 @@ public class TableControlStrategy : ControlStrategy {
             0,
             0.0);
         // Anlegen nur, wenn das Skript noch fehlt — schon vorhandene bleiben
-        // unangetastet. Das formatgerechte Zurückschreiben (Legacy Ganzsatz,
-        // binär granular je Skript) macht der EventScript-Setter.
+        // unangetastet. Die Aufnahme schreibt granular je Skript.
         var neu = new List<TableScriptDescription> { deleteScript, headingScript };
         neu.RemoveAll(s => tb.EventScript.GetByKey(s.KeyName) is not null);
 
         if (neu.Count == 0) { return; }
 
-        tb.EventScript = new TableScriptCollection(tb, [.. tb.EventScript, .. neu]);
+        _ = tb.EventScript.AddRange(neu);
     }
 
     private void LoadCsvIntoTable(string value) {
@@ -485,7 +484,7 @@ public class TableControlStrategy : ControlStrategy {
                         continue;
                     }
 
-                    var row = _table.Row.GenerateAndAdd("-", "CSV Import") ?? throw Develop.DebugError("Interner Fehler");
+                    var row = _table.Row.Add("-", "CSV Import") ?? throw Develop.DebugError("Interner Fehler");
                     no++;
 
                     if (_table.Column.SysRowSortIndex is { } c) { row.CellSet(c, no, "CSV Import"); }

@@ -875,21 +875,21 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
 
         if (tblFilterliste.Table is null) {
             var tb = Table.Get();
-            //tb.Column.GenerateAndAdd("count", "count", ColumnFormat.IntegerPositive);
-            var spn = tb.Column.GenerateAndAdd("SpalteName", "Spalte-Name", TextOneLineColumnFormat.Instance);
+            //tb.Column.Add("count", "count", ColumnFormat.IntegerPositive);
+            var spn = tb.Column.Add("SpalteName", "Spalte-Name", TextOneLineColumnFormat.Instance);
             if (spn is not { IsDisposed: false }) { return; }
             spn.IsFirst = true;
-            var vis = tb.Column.GenerateAndAdd("visible", "visible", BitColumnFormat.Instance);
+            var vis = tb.Column.Add("visible", "visible", BitColumnFormat.Instance);
             if (vis is not { IsDisposed: false }) { return; }
-            var sp = tb.Column.GenerateAndAdd("Spalte", "Spalte", SystemnameColumnFormat.Instance);
+            var sp = tb.Column.Add("Spalte", "Spalte", SystemnameColumnFormat.Instance);
             if (sp is not { IsDisposed: false }) { return; }
 
-            var info = tb.Column.GenerateAndAdd("info", "Info", ImageAndTextColumnFormat.Instance);
+            var info = tb.Column.Add("info", "Info", ImageAndTextColumnFormat.Instance);
             if (info is not { IsDisposed: false }) { return; }
 
             sp.Align = AlignmentHorizontal.Rechts;
 
-            var b = tb.Column.GenerateAndAdd("Such", "Suchtext", TextOneLineColumnFormat.Instance);
+            var b = tb.Column.Add("Such", "Suchtext", TextOneLineColumnFormat.Instance);
             if (b is not { IsDisposed: false }) { return; }
 
             // Nur die Such-Spalte bleibt editierbar; alle anderen Spalten sind reine Anzeigen.
@@ -927,9 +927,9 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             tcvc[1].Add(new ColumnViewItem(sp));
             tcvc[1].Add(new ColumnViewItem(b));
             tcvc[1].Add(new ColumnViewItem(info));
-            tb.ColumnArrangements = tcvc.AsReadOnly();
+            _ = tb.ColumnArrangements.Update(tcvc);
 
-            tb.SortDefinition = new RowSortDefinition(tb, sp, false);
+            tb.SortDefinition?.Update(new RowSortDefinition(tb, sp, false));
             tblFilterliste.Table = tb;
             //tblFilterliste.Arrangement = 1;
 
@@ -945,7 +945,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
         var columnFromLinkedTb = linkedTb.Column[cbxTargetColumn.Text];
 
         foreach (var col in linkedTb.Column) {
-            var r = tblFilterliste.Table?.Row[col.KeyName] ?? tblFilterliste.Table?.Row.GenerateAndAdd(col.KeyName, "Neue Spalte");
+            var r = tblFilterliste.Table?.Row[col.KeyName] ?? tblFilterliste.Table?.Row.Add(col.KeyName, "Neue Spalte");
 
             if (r is not null) {
                 r.CellSet("Spalte", col.ReadableText() + " = ", string.Empty);

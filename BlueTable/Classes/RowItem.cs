@@ -54,7 +54,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public string ChunkValue {
         get {
-            if (IsDisposed || !IsTableChunk(Table)) { return string.Empty; }
+            if (IsDisposed || Table is not { Saveable: not null }) { return string.Empty; }
 
             if (Table?.Column.ChunkValueColumn is { IsDisposed: false } spc) { return CellGetStringCore(spc); }
             return string.Empty;
@@ -371,7 +371,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         if (Table?.Column.SysCorrect is { IsDisposed: false } sc) {
             if (cols.Count == 0 != CellGetBoolean(sc)) {
-                if (string.IsNullOrEmpty(Table.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, ChunkValue))) {
+                if (string.IsNullOrEmpty(Table.IsValueEditable(ChunkValue))) {
                     CellSet(sc, cols.Count == 0, "Fehlerprüfung");
                 }
             }
@@ -412,8 +412,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public void CopyTo(RowItem targetRow, ColumnCollection targetColumns) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
-        // Werte direkt in den Speicher schreiben — OHNE ChangeData/OnCellValueChanged.
-        // CopyTo ist ein Bulk-Ladevorgang (wie Parse) und darf nicht pro Zelle
+        // Werte direkt in den Speicher schreiben — OHNE Events und Systemspalten-Pflege.
+        // CopyTo ist ein Bulk-Ladevorgang (wie das Fragment-Laden) und darf nicht pro Zelle
         // Relations-Reparaturen (RelationTextNameChanged, RepairRelationText) triggern,
         // sonst entsteht O(N²)-Verhalten. DoSystemColumns würde zudem SysRowChanger/
         // SysRowChangeDate mit dem aktuellen Benutzer/Zeitpunkt überschreiben statt die
@@ -500,7 +500,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // benutzerdefiniert immer anders sein können — das wäre inkonsistent.
         if (sourceColumn is { SaveContent: false } or { ScriptType: ScriptType.Nicht_vorhanden }) { return; }
 
-        if (tb.HasValueChangedScript || tb.HasPrepareFormulaScript) {
+        if (tb.HasValueChangedScript || tb.EventScript.HasPrepareFormulaScript) {
             InvalidateCheckData();
             RowCollection.WaitDelay = 0;
         }
@@ -541,7 +541,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     string IEditable.IsNowEditable() {
         if (IsDisposed) { return "Zeile verworfen"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
-        return tb.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, ChunkValue);
+        return tb.IsValueEditable(ChunkValue);
     }
 
     public bool IsNullOrEmpty() => IsDisposed || Table is not { IsDisposed: false } tb ||
@@ -570,8 +570,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (result.IsFailed || result.Value is not FilterCollection { } fc) { return (targetColumn, null, result.FailedReason, false); }
         if (fc is not { Count: not 0 }) { return (targetColumn, null, "Filter konnten nicht generiert werden", false); }
 
-        if (linkedTable is TableFileNew tcf) {
-            if (!repairallowed && !tcf.ChunkIsLoaded(fc.ChunkVal)) { return (targetColumn, null, "Chunk nicht geladen", true); }
+        if (!repairallowed && linkedTable is { Saveable: not null } && !linkedTable.ChunkIsLoaded(fc.ChunkVal)) {
+            return (targetColumn, null, "Chunk nicht geladen", true);
         }
 
         RowItem? targetRow = null;
@@ -587,7 +587,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             default: {
                     if (addRowIfNotExists) {
-                        var r = linkedTable.Row.GenerateAndAdd([.. fc], "LinkedCell aus " + tb.KeyName);
+                        var r = linkedTable.Row.Add([.. fc], "LinkedCell aus " + tb.KeyName);
                         if (r.Value is not RowItem newrow) { return (targetColumn, null, r.FailedReason, r.IsRetryable); }
                         targetRow = newrow;
                     }
@@ -599,7 +599,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // fehlt sie, wird der eigene Wert geleert. Ein Leeren ist aber nur erlaubt, wenn das
         // "nicht gefunden" verlässlich ist: Bei einer Chunk-Tabelle ohne geladenen Chunk kann
         // die Zeile trotzdem existieren — der alte Wert bliebe sonst unwiederbringlich verloren.
-        if (repairallowed && (targetRow is not null || linkedTable is not TableFileNew tc || tc.ChunkIsLoaded(fc.ChunkVal))) {
+        if (repairallowed && (targetRow is not null || linkedTable is not { Saveable: not null } || !linkedTable.ChunkIsLoaded(fc.ChunkVal))) {
             var oldvalue = CellGetStringCore(inputColumn);
             var newvalue = targetRow?.CellGetString(targetColumn) ?? string.Empty;
 
@@ -608,7 +608,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
                 //Nicht CellSet! Damit würde der Wert der Ziel-Tabelle verändert.
                 var comment = targetRow is null ? "Ziel-Zeile nicht mehr vorhanden" : "Automatische Reparatur";
-                if (tb.ChangeData(TableDataType.UTF8Value_withoutSizeData, inputColumn, this, oldvalue, newvalue, UserName, DateTime.UtcNow, comment, ChangeFlags.UserCommand) is { Length: > 0 } fehler) { return (targetColumn, targetRow, fehler, false); }
+                if (CellSetDirect(inputColumn, newvalue, comment, ChangeFlags.UserCommand, UserName, DateTime.UtcNow) is { Length: > 0 } fehler) { return (targetColumn, targetRow, fehler, false); }
             }
         }
 
@@ -694,14 +694,14 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public bool NeedsRowUpdate() {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
 
-        if (!tb.HasValueChangedScript && !tb.HasPrepareFormulaScript) { return false; }
+        if (!tb.HasValueChangedScript && !tb.EventScript.HasPrepareFormulaScript) { return false; }
 
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return false; }
 
         // Leer oder ohne gültigen Zeitstempel: noch nie berechnet, sofort aktualisieren
         if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) { return true; }
 
-        return dt < tb.EventScriptVersion;
+        return dt < tb.EventScript.EventScriptVersion;
     }
 
     /// <summary>
@@ -880,7 +880,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public bool VariableToCell(ColumnItem? column, VariableCollection vars, string scriptname, Dictionary<ColumnItem, string> startValues) {
         if (IsDisposed || Table is not { IsDisposed: false } tb || column is null) { return false; }
 
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, ChunkValue))) { return false; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(ChunkValue))) { return false; }
 
         // Bei ListElement-Spalten zeigt varname auf die Liste (z. B. Spalte Test5 → Liste Test, Position 5)
         var varname = column.KeyName;
@@ -959,7 +959,13 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     internal string CellSet(ColumnItem column, DateTime value, string comment, ChangeFlags reason) => CellSet(column, value.ToString5(), comment, reason);
 
-    internal string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason) {
+    internal string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason) => CellSet(column, value, comment, reason, UserName, DateTime.UtcNow);
+
+    /// <summary>
+    /// Setzt den Zellwert dauerhaft (Speicher + Fragment-Journal) und pflegt die Systemspalten
+    /// mit dem übergebenen Benutzer und Zeitstempel. IgnoreSystemColumns hält die Pflege fern.
+    /// </summary>
+    public string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc) {
         if (IsDisposed) { return "Zeile verworfen"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig!"; }
 
@@ -972,8 +978,6 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (column.RelationType == RelationType.CellValues) {
             var (lcolumn, lrow, _, _) = LinkedCellData(column, true, !string.IsNullOrEmpty(value), false);
 
-            //return db.ChangeData(TableDataType.Value_withoutSizeData, lcolumn, lrow, string.Empty, value, UserName, DateTime.UtcNow, string.Empty);
-
             // Fehlt die Zielzelle, ist ein Leerschreiben erfolgreich (Zustand erreicht), ein Wert-Schreiben ein stiller Verlust.
             if (lcolumn is not { IsDisposed: false } || lrow is not { IsDisposed: false }) {
                 if (string.IsNullOrEmpty(value)) { return string.Empty; }
@@ -983,6 +987,17 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             return lrow.CellSet(lcolumn, value, "Verlinkung der Tabelle " + tb.Caption + " (" + comment + ")");
         }
+
+        return CellSetDirect(column, value, comment, reason, user, datetimeutc);
+    }
+
+    /// <summary>
+    /// Schreibt den Zellwert ohne Berücksichtigung von Verlinkungen: Prüfung der
+    /// Datei-Sperren, Speichern, Systemspalten-Pflege und die Zell-Events nach
+    /// dem erfolgreichen Schreiben.
+    /// </summary>
+    internal string CellSetDirect(ColumnItem column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc) {
+        if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig!"; }
 
         value = column.AutoCorrect(value, true);
         var oldValue = CellGetStringCore(column);
@@ -997,7 +1012,15 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             return CellSetInMemory(column, value, comment);
         }
 
-        if (tb.ChangeData(TableDataType.UTF8Value_withoutSizeData, column, this, oldValue, value, UserName, DateTime.UtcNow, comment, reason) is { Length: > 0 } message) { return message; }
+        if (CellSetInMemory(column, value, comment) is { Length: > 0 } writeError) { return writeError; }
+
+        // Systemspalten-Pflege und Events erst nach dem erfolgreichen Schreiben,
+        // damit die Zell-Trigger den fertigen Stand sehen.
+        DoSystemColumns(column, user, datetimeutc, comment, reason);
+
+        if (reason.HasFlag(ChangeFlags.RaiseEvents)) {
+            tb.OnCellValueChanged(column, this, oldValue, value);
+        }
 
         var checkValue = CellGetStringCore(column);
         if (value != checkValue) {
@@ -1023,7 +1046,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     /// <summary>
     /// Setzt den Wert direkt im Speicher, ohne Undo-Logging, Events oder Reparaturen.
-    /// Orchestrierung (Events, SysRowState-Reset) erfolgt durch den Aufrufer (z.B. Table.SetValueInternal).
+    /// Orchestrierung (Events, SysRowState-Reset) erfolgt durch den Aufrufer.
     /// Der Änderungs-Kommentar geht in den Meta-Stempel der Fragment-Meldung ein.
     /// </summary>
     /// <param name="column"></param>
@@ -1109,18 +1132,16 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     internal bool IsMyRow(double maxMinutes, bool masterToo) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
 
-        if (tb is not TableFileNew tbf) { return true; } // Ohne Mehrbenutzer-Verwaltung gibt es keine Zeitsperre
+        if (tb is not { Saveable: not null }) { return true; } // Ohne Mehrbenutzer-Verwaltung gibt es keine Zeitsperre
 
-        if (masterToo && !tbf.MultiUserPossible) { return true; }
-
-        if (tbf.Column.SysRowChanger is not { IsDisposed: false } src) { return false; }
-        if (tbf.Column.SysRowChangeDate is not { IsDisposed: false } srcd) { return false; }
+        if (tb.Column.SysRowChanger is not { IsDisposed: false } src) { return false; }
+        if (tb.Column.SysRowChangeDate is not { IsDisposed: false } srcd) { return false; }
 
         if (IsDisposed) { return false; } // Zeile kann seit dem Eingangscheck zwischendurch disposed worden sein
 
         var t = DateTime.UtcNow.Subtract(CellGetDateTime(srcd));
 
-        if (masterToo && tbf.AmITemporaryMaster(MasterTry, MasterUntil, true) && t.TotalMinutes > MyRowLost) { return true; }
+        if (masterToo && tb.AmITemporaryMaster(MasterTry, MasterUntil, true) && t.TotalMinutes > MyRowLost) { return true; }
 
         if (IsDisposed) { return false; } // Zweite Prüfung, da weiterer Zellzugriff folgt
 

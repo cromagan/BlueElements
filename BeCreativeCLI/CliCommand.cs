@@ -179,12 +179,12 @@ public abstract class CliCommand : IHasKeyName {
     /// Prüft, ob die Tabelle per Kommandozeile bearbeitet werden kann.
     /// Fragment-Tabellen führen automatisch die jüngste, sauber mit EOF
     /// abgeschlossene Fragment-Datei des eigenen Benutzers fort (jünger als
-    /// 5 Minuten; neue Änderungen werden per Append angehängt): Das neue
-    /// Format (TableFileNew, .btb) übernimmt dies über die SaveableFile.
+    /// 5 Minuten; neue Änderungen werden per Append angehängt): Dies
+    /// übernimmt die SaveableFile.
     /// Gibt es keine, legt das System beim ersten Schreiben eine neue
     /// Fragment-Datei an. Das Öffnen hängt sofort einen ContinueEOF-Marker an,
     /// damit kein zweiter Prozess dieselbe Datei zum Schreiben öffnen kann.
-    /// Legacy-Formate sind nur noch lesbar.
+    /// Ohne Datei-Verwaltung (Dummy-Tabelle) wird nicht geschrieben.
     /// Liefert null, wenn die Bearbeitung erlaubt ist, ansonsten die Fehlermeldung.
     /// </summary>
     protected static string? FragmentEditProblem(Table tbl) {
@@ -194,33 +194,17 @@ public abstract class CliCommand : IHasKeyName {
 
         if (fragmentFile is null) { return null; }
 
-        if (tbl is TableFileNew tfn) {
-            var f = tfn.Saveable.ContinueFragment(fragmentFile);
+        var f = tbl.ContinueFragment(fragmentFile);
 
-            return f is { Length: > 0 } ? f : null;
-        }
-
-        // Legacy-Formate sind nur noch lesbar — kein Fragment-Writer mehr.
-        return null;
+        return f is { Length: > 0 } ? f : null;
     }
 
     /// <summary>
-    /// Prüft, ob die Fragment-Datei sauber abgeschlossen ist: Text-Fragmente
-    /// enden auf die Zeile "- EOF", binäre Fragmente
-    /// (SaveableFile-Journale) auf den Eof-Marker (255).
+    /// Prüft, ob die Fragment-Datei sauber abgeschlossen ist: binäre Fragmente
+    /// (SaveableFile-Journale) enden auf den Eof-Marker (255).
     /// </summary>
-    protected static bool FragmentEndsAtEof(string filename, Table tbl) {
+    protected static bool FragmentEndsAtEof(string filename) {
         try {
-            if (tbl is not TableFileNew) {
-                var lastLine = string.Empty;
-
-                foreach (var line in File.ReadLines(filename)) {
-                    if (line.Length > 0) { lastLine = line; }
-                }
-
-                return lastLine.Equals("- EOF", StringComparison.Ordinal);
-            }
-
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             return FragmentRecord.EndsOnEof(stream);
         } catch {
@@ -230,22 +214,11 @@ public abstract class CliCommand : IHasKeyName {
     }
 
     /// <summary>
-    /// Liest den Benutzer aus dem Kopf der Fragment-Datei: Text-Fragmente
-    /// führen ihn in der Kopfzeile "- User &lt;name&gt;",
-    /// binäre Fragmente (SaveableFile-Journale) im Satz 233 (FileSaveUser).
+    /// Liest den Benutzer aus dem Kopf der Fragment-Datei: binäre Fragmente
+    /// (SaveableFile-Journale) führen ihn im Satz 233 (FileSaveUser).
     /// </summary>
-    protected static bool FragmentIsMine(string filename, Table tbl, string user) {
+    protected static bool FragmentIsMine(string filename, string user) {
         try {
-            if (tbl is not TableFileNew) {
-                foreach (var line in File.ReadLines(filename).Take(5)) {
-                    if (line.StartsWith("- User ", StringComparison.Ordinal)) {
-                        return line["- User ".Length..].Equals(user, StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-
-                return false;
-            }
-
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
             while (FragmentRecord.TryReadNext(stream) is { } record) {
@@ -402,16 +375,11 @@ public abstract class CliCommand : IHasKeyName {
         string directory;
         string suffix;
 
-        switch (tbl) {
-            case TableFileNew tfn:
-                // Kopf-Journale liegen direkt im Chunk-Basisordner.
-                directory = tfn.Saveable.BaseChunkFolder();
-                suffix = SaveableFile.SuffixOfFragments;
-                break;
+        // Kopf-Journale liegen direkt im Chunk-Basisordner.
+        if (string.IsNullOrEmpty(tbl.BaseChunkFolder())) { return null; }
 
-            default:
-                return null;
-        }
+        directory = tbl.BaseChunkFolder();
+        suffix = SaveableFile.SuffixOfFragments;
 
         string? newest = null;
         var newestUtc = DateTime.MinValue;
@@ -421,8 +389,8 @@ public abstract class CliCommand : IHasKeyName {
             var info = GetFileInfo(file);
 
             if (info is null || info.LastWriteTimeUtc < limitUtc) { continue; }
-            if (!FragmentEndsAtEof(file, tbl)) { continue; }
-            if (!FragmentIsMine(file, tbl, UserName)) { continue; }
+            if (!FragmentEndsAtEof(file)) { continue; }
+            if (!FragmentIsMine(file, UserName)) { continue; }
             if (info.LastWriteTimeUtc <= newestUtc) { continue; }
 
             newestUtc = info.LastWriteTimeUtc;
@@ -549,14 +517,7 @@ public abstract class CliCommand : IHasKeyName {
     protected static int SaveTable(Table tbl) {
         RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
 
-        OperationResult opr;
-
-        if (tbl is TableFileNew tableFileNew) {
-            opr = tableFileNew.Save();
-        } else {
-            // Legacy-Formate sind nur noch lesbar — nichts zu speichern.
-            opr = OperationResult.Success;
-        }
+        OperationResult opr = tbl.Save();
 
         if (opr.IsFailed) {
             Console.Error.WriteLine("Speichern fehlgeschlagen: " + opr.FailedReason);

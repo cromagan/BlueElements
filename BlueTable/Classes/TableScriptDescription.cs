@@ -141,6 +141,20 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     }
 
     /// <summary>
+    /// Skripttext; bei Änderung wird die Fehler-Diagnose des letzten Laufs zurückgesetzt
+    /// und die Zahl der Statistik-Messungen auf 20 begrenzt.
+    /// </summary>
+    public override string Script {
+        get => base.Script;
+        set {
+            if (value == Script) { return; }
+            base.Script = value;
+            FailedReason = string.Empty;
+            StoppedTimeCount = Math.Min(20, StoppedTimeCount);
+        }
+    }
+
+    /// <summary>
     /// So viele Laufzeit-Messnungen wurden abgespeichert.
     /// </summary>
     public int StoppedTimeCount {
@@ -253,7 +267,9 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     public override string ErrorReason() {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
 
-        if (Table.IsTableChunk(tb)) {
+        // Nur mit definierter Chunk-Spalte sind die Zeilen gechunkt —
+        // dann sind ausschließlich Zeilen-Skripte zulässig.
+        if (tb.Column.ChunkValueColumn is { IsDisposed: false }) {
             if (!NeedRow && !ValuesReadOnly && EventTypes != ScriptEventTypes.Ohne_Auslöser) { return "Gechunkte Tabellen unterstützen nur Zeilenskripte."; }
         }
 
@@ -317,7 +333,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         if (EventTypes.ToString() == ((int)EventTypes).ToString1()) { return "Skripte öffnen und neu speichern."; }
 
         // Bei jeder Aktualisierung der Collection werden alle Objekte per Deserialisierung
-        // neu erstellt (SetValueInternal → case EventScript). Hält eine UI-Komponente noch
+        // neu erstellt (Journal-Replay der Skript-Sammlung). Hält eine UI-Komponente noch
         // eine Referenz auf ein veraltetes Objekt, würde die Referenzprüfung (script != this)
         // für jeden Eintrag einen False Positive beim Duplikat-Check auslösen.
         if (!tb.EventScript.Contains(this)) { return base.ErrorReason(); }

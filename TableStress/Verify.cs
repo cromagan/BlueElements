@@ -74,7 +74,7 @@ public static class Verify {
     private static string Fingerprint(FragmentRecord r) =>
         $"{r.DateTimeUtc.Ticks}|{r.User}|{r.Comment}|{r.ValueId}|{Convert.ToBase64String(r.ByteContent)}";
 
-    private static List<string> KnownChunkIds(TableFileNew tfn) => tfn.Saveable.KnownChunkIds();
+    private static List<string> KnownChunkIds(Table tbl) => tbl.KnownChunkIds();
 
     private static List<FragmentRecord> MetaSaetzeVonDatei(string file) {
         List<FragmentRecord> result = [];
@@ -123,14 +123,11 @@ public static class Verify {
     /// Chunk-Dateien des Ziel-Chunks.
     /// </summary>
     private static void PruefeUndos(Table tbl, string phase) {
-        if (tbl is not TableFileNew tfn) { return; }
+        if (tbl.Filename is not { Length: > 0 } datei) { return; }
 
-        var saveable = tfn.Saveable;
-
-        var datei = tfn.Filename;
         var basis = datei.FilePath() + datei.FileNameWithoutSuffix() + "\\";
 
-        var entries = UndoEintraege(saveable.Undos);
+        var entries = UndoEintraege(tbl.Undos);
         var disk = UndoFingerprintsVonDisk(basis);
 
         // Die Historie kann im Kopf (Kopf-Snapshot/Journal) oder — Legacy-Layout —
@@ -167,9 +164,7 @@ public static class Verify {
     /// auf gültige Namen, Zeitstempel und sauberen Abschluss (EOF-Marker).
     /// </summary>
     private static void PruefeVerzeichnis(Table tbl) {
-        if (tbl is not TableFileNew tfn) { Warnung("Kein TableFileNew — Verzeichnis-Prüfung übersprungen"); return; }
-
-        var datei = tfn.Filename;
+        var datei = tbl.Filename;
         if (datei is not { Length: > 0 }) { Fehler("Kein Dateiname"); return; }
 
         if (!IO.FileExists(datei)) {
@@ -308,9 +303,8 @@ public static class Verify {
     /// und brauchen keinen Chunk-Ordner.
     /// </summary>
     private static void PruefeZeilenZuChunks(Table tbl) {
-        if (tbl is not TableFileNew tfn) { return; }
+        if (tbl.Filename is not { Length: > 0 } datei) { return; }
 
-        var datei = tfn.Filename;
         var basis = datei.FilePath() + datei.FileNameWithoutSuffix() + "\\";
 
         var chunkSpalte = tbl.Column.ChunkValueColumn;
@@ -324,7 +318,7 @@ public static class Verify {
             Write("ZEILE", $"Key={row.KeyName} ChunkValue='{row.ChunkValue}' → {row.ChunkId()}");
         }
 
-        var bekannteIds = string.Join(",", KnownChunkIds(tfn));
+        var bekannteIds = string.Join(",", KnownChunkIds(tbl));
         Write("CHUNK-IDS", $"Bekannt={bekannteIds}");
 
         var ohneOrdner = 0;
@@ -416,9 +410,8 @@ public static class Verify {
             PruefeUndos(tbl, "LADEN");
 
             // Speichern-Laden-Rundtrip: Stand sichern, freigeben, neu laden, vergleichen.
-            // Nur das neue Fragment-Format wird gespeichert; Legacy-Formate sind nur noch lesbar.
             var snap1 = Snapshot(tbl);
-            var opr = tbl is TableFileNew tfn1 ? tfn1.Save() : OperationResult.Success;
+            var opr = tbl.Save();
             Write("SPEICHERN", opr.IsFailed ? "FEHLER: " + opr.FailedReason : "ok");
             if (opr.IsFailed) { Fehler("Save fehlgeschlagen: " + opr.FailedReason); }
 

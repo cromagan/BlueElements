@@ -11,8 +11,10 @@ namespace BlueBasics.Classes;
 
 /// <summary>
 /// Schlüsselbasierte Item-Sammlung auf ConcurrentDictionary-Basis (Key = KeyName;
-/// Groß-/Kleinschreibung gemäß CaseSensitive). Stellt Speicher, Lese-/Schreib-API
-/// und das komplette Fragment-Gerüst bereit: Add/Remove/Clear
+/// Groß-/Kleinschreibung gemäß CaseSensitive). Stellt Speicher, die komplette
+/// Standard-API (Add, Remove, AddRange, RemoveRange, Clear — je in Item- und
+/// Schlüssel-Ausführung — plus ItemAdded/ItemRemoved-Events) und das komplette
+/// Fragment-Gerüst bereit: Add/Remove/Clear
 /// melden die Änderung als Journal-Satz, SerializeCore/DeserializeThis implementieren
 /// IFragmentStoreable — der konkrete Typ wird beim Serialize über TypeName abgefragt.
 /// Alle Ableitungen nutzen dieselben reservierten Pfad-/Blatt-Typen
@@ -129,9 +131,26 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected List<TItem> Items() => [.. Internal.Values];
 
     /// <summary>
+    /// Liefert die Items in Enumerationsreihenfolge; die Basis liefert eine flache
+    /// Kopie in Dictionary-Reihenfolge. Ableitungen mit eigener Reihenfolge
+    /// überschreiben die Routine.
+    /// </summary>
+    protected virtual List<TItem> Ordered() => [.. Internal.Values];
+
+    /// <summary>
     /// Liefert eine flache Kopie der Schlüssel.
     /// </summary>
     protected List<string> Keys() => [.. Internal.Keys];
+
+    /// <summary>
+    /// True, wenn ein Item unter dem KeyName abgelegt ist.
+    /// </summary>
+    public bool Contains(string keyName) => GetByKey(keyName) is not null;
+
+    /// <summary>
+    /// True, wenn genau diese Instanz in der Ablage liegt.
+    /// </summary>
+    public bool Contains(TItem item) => item is not null && Internal.TryGetValue(item.KeyName, out var found) && ReferenceEquals(found, item);
 
     #endregion
 
@@ -146,6 +165,16 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Wird beim Verwerfen ausgelöst; IsDisposed ist zu diesem Zeitpunkt bereits true.
     /// </summary>
     public event EventHandler? Disposed;
+
+    /// <summary>
+    /// Wird nach einer erfolgreichen Aufnahme ausgelöst; das Item liegt bereits in der Ablage.
+    /// </summary>
+    public event EventHandler<TItem>? ItemAdded;
+
+    /// <summary>
+    /// Wird nach einer erfolgreichen Entfernung ausgelöst; das Item liegt nicht mehr in der Ablage.
+    /// </summary>
+    public event EventHandler<TItem>? ItemRemoved;
 
     #endregion
 
@@ -173,6 +202,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             OnDisposed();
             Disposed = null;
             FragmentChanged = null;
+            ItemAdded = null;
+            ItemRemoved = null;
 
             Parallel.ForEach(items, item => item.Dispose());
 
@@ -216,18 +247,18 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
     /// <summary>
     /// Liefert eine flache Kopie der Items, sortiert nach KeyName gemäß CaseSensitive —
-    /// die einzige stabile Reihenfolge, die die Sammlung anbieten kann.
+    /// die einzige stabile Reihenfolge, die die Standard-Ablage anbieten kann.
     /// </summary>
     public virtual List<TItem> ToList() {
-        var l = Items();
+        var l = Ordered();
         l.Sort((a, b) => (CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase).Compare(a.KeyName, b.KeyName));
         return l;
     }
 
     /// <summary>
-    /// Enumeriert die Items live in der Dictionary-Reihenfolge.
+    /// Enumeriert die Items in der Reihenfolge von Ordered().
     /// </summary>
-    public virtual IEnumerator<TItem> GetEnumerator() => Internal.Values.GetEnumerator();
+    public virtual IEnumerator<TItem> GetEnumerator() => Ordered().GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -273,6 +304,39 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         OnItemRemoved(item);
         return true;
+    }
+
+    /// <summary>
+    /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved.
+    /// </summary>
+    public virtual bool Remove(TItem? item) => item is not null && Remove(item.KeyName);
+
+    /// <summary>
+    /// Entfernt mehrere Items (Schlüssel); true, wenn alle erfolgreich entfernt wurden.
+    /// </summary>
+    public bool RemoveRange(IEnumerable<string> keyNames) {
+        if (IsDisposed || keyNames is null) { return false; }
+
+        var ok = true;
+        foreach (var keyName in keyNames) {
+            if (!Remove(keyName)) { ok = false; }
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// Entfernt mehrere Items; true, wenn alle erfolgreich entfernt wurden.
+    /// </summary>
+    public bool RemoveRange(IEnumerable<TItem?> items) {
+        if (IsDisposed || items is null) { return false; }
+
+        var ok = true;
+        foreach (var item in items) {
+            if (!Remove(item)) { ok = false; }
+        }
+
+        return ok;
     }
 
     /// <summary>
@@ -457,31 +521,45 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Nach einer erfolgreichen Aufnahme: verdrahtet das Kind neu und meldet die
-    /// Aufnahme als Journal-Blatt ItemAdd mit „KeyName|TypeName“ ans
-    /// Root — direkt unter dem eigenen Segment, ohne Nav-Satz und ohne Item-Block;
-    /// die Eigenschaften tragen die Property-Blätter. Ableitungen überschreiben
-    /// die Routine, um z. B. Caches zu invalidieren.
+    /// Nach einer erfolgreichen Aufnahme: verdrahtet das Kind neu, pflegt den
+    /// Bestand (OnItemsChanged), löst ItemAdded aus und meldet die Aufnahme als
+    /// Journal-Blatt ItemAdd mit „KeyName|TypeName“ ans Root — direkt unter dem
+    /// eigenen Segment, ohne Nav-Satz und ohne Item-Block; die Eigenschaften
+    /// tragen die Property-Blätter. Ableitungen überschreiben die Routine,
+    /// um z. B. Caches zu invalidieren.
     /// </summary>
     protected virtual void OnItemAdded(TItem item) {
         this.Reregister(item);
+        OnItemsChanged();
+
+        ItemAdded?.Invoke(this, item);
 
         OnFragmentChanged(new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, item));
     }
 
     /// <summary>
-    /// Nach einer erfolgreichen Entfernung: löst die Verdrahtung, meldet die Entfernung
+    /// Nach einer erfolgreichen Entfernung: löst die Verdrahtung, pflegt den
+    /// Bestand (OnItemsChanged), löst ItemRemoved aus und meldet die Entfernung
     /// mit Navigationssatz (Nav-Schlüssel = KeyName des Items) und ItemRemove-Blatt
     /// ans Root. Ableitungen überschreiben die Routine, um z. B. Caches zu invalidieren.
     /// </summary>
     protected virtual void OnItemRemoved(TItem item) {
         this.Unregister(item);
+        OnItemsChanged();
+
+        ItemRemoved?.Invoke(this, item);
 
         var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemRemove, string.Empty)
             .WithNavigation(FragmentTagType.ItemPath, item.KeyName);
 
         OnFragmentChanged(e);
     }
+
+    /// <summary>
+    /// Nach jeder Aufnahme oder Entfernung: der Bestand hat sich geändert;
+    /// Ableitungen pflegen hier z. B. abgeleitete Zeiger oder Caches.
+    /// </summary>
+    protected virtual void OnItemsChanged() { }
 
     /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); nach dem Verwerfen wird nicht mehr versendet.

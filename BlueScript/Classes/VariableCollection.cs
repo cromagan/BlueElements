@@ -79,11 +79,10 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     /// <summary>
     /// Invalidiert den Namens-Cache; Verdrahtung und Journal-Meldung macht die Basis.
     /// </summary>
-    protected override void OnItemAdded(ScriptVariable variable) {
-        base.OnItemAdded(variable);
-        InvalidateCache();
+    protected override void OnItemsChanged() {
+        _cachedStringableNames = null;
+        base.OnItemsChanged();
     }
-
     //    foreach (var thisvar in vaa) {
     //        var v = newVars.Get(newVarsPrefix + thisvar.KeyName);
     public List<string> AllStringableNames() {
@@ -175,14 +174,8 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Löst die Verdrahtung der Variable und invalidiert den Namens-Cache; eine Entfernung
-    /// erzeugt bewusst keinen Journal-Eintrag.
+    /// Löst die Verdrahtung der Variable; eine Entfernung erzeugt bewusst keinen Journal-Eintrag.
     /// </summary>
-    protected override void OnItemRemoved(ScriptVariable variable) {
-        base.OnItemRemoved(variable);
-        InvalidateCache();
-    }
-
     public void RemoveWithComment(string comment) {
         foreach (var thisvar in Items()) {
             if (!thisvar.Comment.Contains(comment)) { continue; }
@@ -347,8 +340,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
         return l;
     }
-
-    private void InvalidateCache() => _cachedStringableNames = null;
 
     #endregion
 

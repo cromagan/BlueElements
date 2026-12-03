@@ -122,7 +122,7 @@ public static class LanguageTool {
         if (r is not { IsDisposed: false }) {
             if (!string.IsNullOrEmpty(Translation?.IsGenericEditable(false)) || !mustTranslate) { return txt + addend; }
 
-            r = Translation?.Row.GenerateAndAdd(txt, "Missing translation");
+            r = Translation?.Row.Add(txt, "Missing translation");
             if (r is not { IsDisposed: false }) { return txt + addend; }
         }
 

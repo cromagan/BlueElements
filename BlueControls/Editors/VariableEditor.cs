@@ -63,20 +63,20 @@ public partial class VariableEditor : EditorEasy {
 
     protected override void InitializeComponentDefaultValues() {
         var tb = Table.Get();
-        var na = tb.Column.GenerateAndAdd("Name", "N", SystemnameColumnFormat.Instance, "Variablenname");
+        var na = tb.Column.Add("Name", "N", SystemnameColumnFormat.Instance, "Variablenname");
         if (na is { IsDisposed: false }) { na.IsFirst = true; }
-        tb.Column.GenerateAndAdd("Typ", "T", TextOneLineColumnFormat.Instance, "Variablentyp");
-        var ro = tb.Column.GenerateAndAdd("RO", "R", BitColumnFormat.Instance, "Readonly, Schreibgeschützt");
+        tb.Column.Add("Typ", "T", TextOneLineColumnFormat.Instance, "Variablentyp");
+        var ro = tb.Column.Add("RO", "R", BitColumnFormat.Instance, "Readonly, Schreibgeschützt");
         if (ro is { IsDisposed: false }) {
             // Schloss statt Häkchen; ohne Read-Only bleibt die Zelle leer
             ro.RendererSettings = "{ClassId=\"Bool\", SymbolTrue=\"Schloss\", SymbolFalse=\"\"}";
         }
-        var inh = tb.Column.GenerateAndAdd("Inhalt", "I", TextMultilineColumnFormat.Instance, "Inhalt");
-        var kom = tb.Column.GenerateAndAdd("Kommentar", "K", TextMultilineColumnFormat.Instance, "Kommentar");
+        var inh = tb.Column.Add("Inhalt", "I", TextMultilineColumnFormat.Instance, "Inhalt");
+        var kom = tb.Column.Add("Kommentar", "K", TextMultilineColumnFormat.Instance, "Kommentar");
 
         tb.Column.DisableAllEditing();
 
-        tb.Column.GenerateAndAddSystem();
+        tb.Column.AddSystem();
 
         if (Mode != EditorMode.OnlyShow) {
             List<ColumnItem?> l = [na, inh, kom];
@@ -108,9 +108,9 @@ public partial class VariableEditor : EditorEasy {
         }
 
         tb.RepairAfterParse();
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
 
-        tb.SortDefinition = new RowSortDefinition(tb, na, false);
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, na, false));
 
         tableVariablen.Table = tb;
         tableVariablen.ContextMenuDefault = false;
@@ -130,7 +130,7 @@ public partial class VariableEditor : EditorEasy {
         tb.SuppressEvents();
         try {
             foreach (var thisv in vc) {
-                var ro = RowOfVariable(thisv) ?? tb.Row.GenerateAndAdd(thisv.KeyName, "Neue Variable");
+                var ro = RowOfVariable(thisv) ?? tb.Row.Add(thisv.KeyName, "Neue Variable");
 
                 if (ro is not null) {
                     ro.CellSet("typ", thisv.MyClassId, string.Empty);

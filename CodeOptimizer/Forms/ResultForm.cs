@@ -49,11 +49,11 @@ public sealed partial class ResultForm : Form {
     private static Table BuildTable(string report) {
         var tb = Table.Get();
         tb.Caption = "Ergebnis";
-        tb.Column.GenerateAndAdd("Modul", "Modul", null, string.Empty);
-        tb.Column.GenerateAndAdd("Art", "Art", null, string.Empty);
-        tb.Column.GenerateAndAdd("Meldung", "Meldung", null, string.Empty);
+        tb.Column.Add("Modul", "Modul", null, string.Empty);
+        tb.Column.Add("Art", "Art", null, string.Empty);
+        tb.Column.Add("Meldung", "Meldung", null, string.Empty);
 
-        // Row.GenerateAndAdd braucht eine definierte Erstspalte; RepairAfterParse füllt den Zeiger Column.First.
+        // Row.Add braucht eine definierte Erstspalte; RepairAfterParse füllt den Zeiger Column.First.
         if (tb.Column["Modul"] is { IsDisposed: false } modulColumn) {
             modulColumn.IsFirst = true;
         }
@@ -63,7 +63,7 @@ public sealed partial class ResultForm : Form {
         // eine leere Standard-Ansicht zeigt die TableView als „Ansicht nicht definiert“.
         var arrangements = tb.RepairedArrangements();
         arrangements[1].ShowAllColumns();
-        tb.ColumnArrangements = arrangements.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(arrangements);
 
         var module = "Allgemein";
 
@@ -79,7 +79,7 @@ public sealed partial class ResultForm : Form {
 
             if (trimmed.StartsWith("Fehler", StringComparison.Ordinal) || trimmed.StartsWith("at ", StringComparison.Ordinal)) { art = "Fehler"; }
 
-            var row = tb.Row.GenerateAndAdd(module, string.Empty);
+            var row = tb.Row.Add(module, string.Empty);
 
             if (row is null) { continue; }
 

@@ -470,8 +470,8 @@ public class AutoScriptRowCheckTests {
             return null;
         }
 
-        var nameSpalte = tbl.Column.GenerateAndAdd("name", "Name", format, string.Empty);
-        var notizSpalte = tbl.Column.GenerateAndAdd("notiz", "Notiz", format, string.Empty);
+        var nameSpalte = tbl.Column.Add("name", "Name", format, string.Empty);
+        var notizSpalte = tbl.Column.Add("notiz", "Notiz", format, string.Empty);
 
         if (nameSpalte is null || notizSpalte is null) {
             problems.Add("Spalten konnten nicht angelegt werden.");
@@ -483,7 +483,7 @@ public class AutoScriptRowCheckTests {
         tbl.EnableScript();
 
         // Zusätzliche Systemspalten für die Created-Werte des Feldtests
-        tbl.Column.GenerateAndAddSystem(SystemColumnKeys.DateCreated, SystemColumnKeys.Creator);
+        tbl.Column.AddSystem(SystemColumnKeys.DateCreated, SystemColumnKeys.Creator);
 
         var error = TableFactory.AddScript(tbl, ScriptName, scriptText);
 
@@ -507,7 +507,7 @@ public class AutoScriptRowCheckTests {
         script.AverageRunTime = averageRunTimeMs;
 
         // Skript-Version stempeln: Alle RowState-Werte davor brauchen ein Update
-        tbl.EventScriptVersion = DateTime.UtcNow;
+        tbl.EventScript.EventScriptVersion = DateTime.UtcNow;
 
         return tbl;
     }
@@ -535,7 +535,7 @@ public class AutoScriptRowCheckTests {
 
         List<FilterItem> filters = [new(nameSpalte, FilterType.Istgleich, nameSpalte.AutoCorrect(name, true))];
 
-        var opr = tbl.Row.GenerateAndAdd([.. filters], "Feldtest AutoScriptRowCheck");
+        var opr = tbl.Row.Add([.. filters], "Feldtest AutoScriptRowCheck");
 
         if (opr.IsFailed || opr.Value is not RowItem row) {
             problems.Add("Zeile '" + name + "': " + opr.FailedReason);
@@ -552,7 +552,7 @@ public class AutoScriptRowCheckTests {
 
     /// <summary>
     /// Stempelt die Systemspalten der Zeile mit den kontrollierten Feldtest-Werten. Das
-    /// öffentliche ChangeData mit eigenem Benutzer und Zeitstempel setzt die Werte exakt;
+    /// öffentliche CellSet mit eigenem Benutzer und Zeitstempel setzt die Werte exakt;
     /// IgnoreSystemColumns hält Autostempel und Invalidierung der Schreib-Pipeline fern.
     /// </summary>
     private static void StampSystemColumns(Table tbl, RowItem row, DateTime? rowStateCheckedUtc, DateTime changedUtc, DateTime createdUtc, string changer, List<string> problems) {
@@ -567,7 +567,7 @@ public class AutoScriptRowCheckTests {
     }
 
     /// <summary>
-    /// Schreibt eine Systemspalte über ChangeData mit kontrolliertem Benutzer und Zeitstempel.
+    /// Schreibt eine Systemspalte über CellSet mit kontrolliertem Benutzer und Zeitstempel.
     /// </summary>
     private static void SetSystemCell(Table tbl, RowItem row, ColumnItem? column, string value, string changer, DateTime changedUtc, string fehlerkontext, List<string> problems) {
         if (column is not { IsDisposed: false }) {
@@ -579,7 +579,7 @@ public class AutoScriptRowCheckTests {
 
         if (oldValue == value) { return; }
 
-        var fehler = tbl.ChangeData(TableDataType.UTF8Value_withoutSizeData, column, row, oldValue, value, changer, changedUtc, "Feldtest Stempel", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
+        var fehler = row.CellSet(column, value, "Feldtest Stempel", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns, changer, changedUtc);
 
         if (fehler is { Length: > 0 }) { problems.Add(fehlerkontext + ": " + fehler); }
     }

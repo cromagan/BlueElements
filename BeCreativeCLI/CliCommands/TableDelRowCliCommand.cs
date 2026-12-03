@@ -92,7 +92,7 @@ public class TableDelRowCliCommand : CliCommand {
                 continue;
             }
 
-            var opr = RowCollection.Remove(r, "bcr table-delrow");
+            var opr = RowCollection.Remove(r);
 
             if (opr.IsFailed) {
                 Console.Error.WriteLine("Key: " + r.KeyName + " löschen fehlgeschlagen: " + opr.FailedReason);

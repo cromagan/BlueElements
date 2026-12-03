@@ -242,7 +242,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
     /// Erzeugt eine Auswahlspalte für die Werte eines Enums.
     /// </summary>
     private static void GenerateEnumSpalte(Table tb, string keyName, string caption, Type enumType) {
-        var c = tb.Column.GenerateAndAdd(keyName, caption, TextOneLineColumnFormat.Instance);
+        var c = tb.Column.Add(keyName, caption, TextOneLineColumnFormat.Instance);
         if (c is not { IsDisposed: false } col) { return; }
 
         col.ControlStrategy = "Combobox";
@@ -254,44 +254,44 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
     private static void GenerateSpaltenTabelle(TableViewWithFilters tblColumns) {
         var tb = Table.Get();
 
-        var cId = tb.Column.GenerateAndAdd("ID", "#", LongOnlyPositiveColumnFormat.Instance);
+        var cId = tb.Column.Add("ID", "#", LongOnlyPositiveColumnFormat.Instance);
         if (cId is { IsDisposed: false } id) {
             id.IsFirst = true;
             id.DisableAllEditing();
         }
 
-        tb.Column.GenerateAndAdd("NAME", "Name", TextOneLineColumnFormat.Instance);
-        var cCap = tb.Column.GenerateAndAdd("BESCHRIFTUNG", "Beschriftung", TextMultilineColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("UEBERSCHRIFT1", "Überschrift 1", TextOneLineColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("UEBERSCHRIFT2", "Überschrift 2", TextOneLineColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("UEBERSCHRIFT3", "Überschrift 3", TextOneLineColumnFormat.Instance);
+        tb.Column.Add("NAME", "Name", TextOneLineColumnFormat.Instance);
+        var cCap = tb.Column.Add("BESCHRIFTUNG", "Beschriftung", TextMultilineColumnFormat.Instance);
+        tb.Column.Add("UEBERSCHRIFT1", "Überschrift 1", TextOneLineColumnFormat.Instance);
+        tb.Column.Add("UEBERSCHRIFT2", "Überschrift 2", TextOneLineColumnFormat.Instance);
+        tb.Column.Add("UEBERSCHRIFT3", "Überschrift 3", TextOneLineColumnFormat.Instance);
 
-        var cFormat = tb.Column.GenerateAndAdd("DATENFORMAT", "Datenformat", TextOneLineColumnFormat.Instance);
+        var cFormat = tb.Column.Add("DATENFORMAT", "Datenformat", TextOneLineColumnFormat.Instance);
         if (cFormat is { IsDisposed: false } format) { format.DisableAllEditing(); }
 
-        tb.Column.GenerateAndAdd("MAXZEICHEN", "Max.<br>Zeichen", LongOnlyPositiveColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("FARBE", "Farbe", ColorColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("SCHRIFTFARBE", "Schrift-<br>farbe", ColorColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("QUICKINFO", "Quickinfo", RichTextColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("ADMININFO", "Admin-Info", RichTextColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("TAGS", "Tags", TextMultilineColumnFormat.Instance);
+        tb.Column.Add("MAXZEICHEN", "Max.<br>Zeichen", LongOnlyPositiveColumnFormat.Instance);
+        tb.Column.Add("FARBE", "Farbe", ColorColumnFormat.Instance);
+        tb.Column.Add("SCHRIFTFARBE", "Schrift-<br>farbe", ColorColumnFormat.Instance);
+        tb.Column.Add("QUICKINFO", "Quickinfo", RichTextColumnFormat.Instance);
+        tb.Column.Add("ADMININFO", "Admin-Info", RichTextColumnFormat.Instance);
+        tb.Column.Add("TAGS", "Tags", TextMultilineColumnFormat.Instance);
 
         GenerateEnumSpalte(tb, "SKRIPTDATENTYP", "Skript-<br>Datentyp", typeof(ScriptType));
         GenerateEnumSpalte(tb, "SORTIERUNG", "Sortierung", typeof(SortierTyp));
-        tb.Column.GenerateAndAdd("AEHNLICHGEWICHT", "Ähnlich-<br>Gewicht", FloatColumnFormat.Instance);
+        tb.Column.Add("AEHNLICHGEWICHT", "Ähnlich-<br>Gewicht", FloatColumnFormat.Instance);
         GenerateEnumSpalte(tb, "ZUSATZPRUEFUNG", "Zusatz-<br>Prüfung", typeof(AdditionalCheck));
 
-        tb.Column.GenerateAndAdd("AUTOCORRECT", "Auto-<br>Correct", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("GROSSBUCHSTABEN", "Groß-<br>buchstaben", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("SORTIERENDOPPELTE", "Sortieren +<br>Doppelte", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("AUTOREPLACE", "Auto-<br>Replace", TextOneLineColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("RUNDEN", "Runden", LongColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("ERSTSPALTE", "Erst-<br>spalte", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("KEYCOLUMN", "Schlüssel-<br>spalte", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("MULTILINE", "Multi-<br>Line", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("SAVECONTENT", "Speichern", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("IGNOREATROWFILTER", "Ohne<br>Filter", BitColumnFormat.Instance);
-        tb.Column.GenerateAndAdd("RECHTE", "Änderungs-<br>Rechte", TextOneLineColumnFormat.Instance);
+        tb.Column.Add("AUTOCORRECT", "Auto-<br>Correct", BitColumnFormat.Instance);
+        tb.Column.Add("GROSSBUCHSTABEN", "Groß-<br>buchstaben", BitColumnFormat.Instance);
+        tb.Column.Add("SORTIERENDOPPELTE", "Sortieren +<br>Doppelte", BitColumnFormat.Instance);
+        tb.Column.Add("AUTOREPLACE", "Auto-<br>Replace", TextOneLineColumnFormat.Instance);
+        tb.Column.Add("RUNDEN", "Runden", LongColumnFormat.Instance);
+        tb.Column.Add("ERSTSPALTE", "Erst-<br>spalte", BitColumnFormat.Instance);
+        tb.Column.Add("KEYCOLUMN", "Schlüssel-<br>spalte", BitColumnFormat.Instance);
+        tb.Column.Add("MULTILINE", "Multi-<br>Line", BitColumnFormat.Instance);
+        tb.Column.Add("SAVECONTENT", "Speichern", BitColumnFormat.Instance);
+        tb.Column.Add("IGNOREATROWFILTER", "Ohne<br>Filter", BitColumnFormat.Instance);
+        tb.Column.Add("RECHTE", "Änderungs-<br>Rechte", TextOneLineColumnFormat.Instance);
 
         foreach (var thisColumn in tb.Column) {
             if (thisColumn.IsSystemColumn()) { continue; }
@@ -320,8 +320,8 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             if (tcvc[1][key] is { IsDisposed: false } vi) { vi.Permanent = true; }
         }
 
-        tb.ColumnArrangements = tcvc.AsReadOnly();
-        tb.SortDefinition = new RowSortDefinition(tb, cCap, false);
+        _ = tb.ColumnArrangements.Update(tcvc);
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, cCap, false));
         tblColumns.Table = tb;
 
         tblColumns.Arrangement = string.Empty;
@@ -440,7 +440,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             if (thisColumn is not { IsDisposed: false }) { continue; }
 
             lfdn++;
-            var r = ot.Row.GenerateAndAdd("Spalte_" + lfdn, string.Empty);
+            var r = ot.Row.Add("Spalte_" + lfdn, string.Empty);
             if (r is null) { continue; }
 
             _columnByRowKey.Add(r.KeyName, thisColumn);

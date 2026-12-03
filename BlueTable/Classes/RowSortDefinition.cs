@@ -164,7 +164,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     public void Repair() {
         if (_internal.Count == 0) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(TableDataType.SortDefinition, string.Empty))) { return; }
+        if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
         // TODO: ggf. OnPropertyChanged(string propertyname) feuern, wenn Spalten entfernt werden.
         _internal.RemoveAll(IsSortColumnInvalid);
@@ -316,6 +316,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     /// </summary>
     public string Update(IFragmentStoreable source) {
         if (source is not RowSortDefinition sourceDefinition) { return "Quelltyp ungültig"; }
+        if (Equals(sourceDefinition)) { return string.Empty; } // Kein Journal-Echo bei identischer Definition
 
         Reverse = sourceDefinition.Reverse;
 

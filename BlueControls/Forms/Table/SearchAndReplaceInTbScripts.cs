@@ -79,7 +79,8 @@ internal sealed partial class SearchAndReplaceInTbScripts : Form, IUniqueWindow 
                 foreach (var script in tb.EventScript.ToList()) { // ToList() für sichere Iteration
                     if (!string.IsNullOrEmpty(script.FailedReason)) {
                         count++;
-                        Table.UpdateScript(script, failedReason: string.Empty, stoppedtimecount: Math.Min(20, script.StoppedTimeCount));
+                        script.FailedReason = string.Empty;
+                        script.StoppedTimeCount = Math.Min(20, script.StoppedTimeCount);
                     }
                 }
             }

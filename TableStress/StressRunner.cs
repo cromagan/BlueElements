@@ -307,7 +307,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         if (probleme.Count > 0) { prot.Write("FEHLER", "Konsistenz " + string.Join("; ", probleme)); }
 
-        var chunkIds = tbl is TableFileNew tfn ? tfn.Saveable.KnownChunkIds().Count : 0;
+        var chunkIds = tbl.KnownChunkIds().Count;
 
         prot.Write("PRÜFUNG", $"Zeilen={rows.Count} Spalten={tbl.Column.Count} ChunkIds={chunkIds} Probleme={probleme.Count}");
     }
@@ -449,25 +449,14 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var nachher = row.CellGetString(column);
         var angekommen = !string.Equals(nachher, vorher, StringComparison.Ordinal);
 
-        switch (tbl) {
-            case TableFileNew tfn: {
-                // Im Fragment-Format muss der Schreibzugriff den Persistenz-Bedarf setzen;
-                // die Zahl der Undo-Sätze dient als Beobachtungsgröße.
-                var saveRequired = tfn.Saveable.SaveRequired;
+        // Im Fragment-Format muss der Schreibzugriff den Persistenz-Bedarf setzen;
+        // die Zahl der Undo-Sätze dient als Beobachtungsgröße.
+        var saveRequired = tbl.SaveRequired;
 
-                prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(nachher)} {(angekommen ? "übernommen" : "FEHLER: Wert unverändert")} SaveRequired={saveRequired} UndoSaetze={tfn.Saveable.Undos.Count}");
+        prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(nachher)} {(angekommen ? "übernommen" : "FEHLER: Wert unverändert")} SaveRequired={saveRequired} UndoSaetze={tbl.Undos.Count}");
 
-                if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); }
-                if (!saveRequired) { prot.Write("FEHLER", $"SCHREIB SaveRequired nach Zelländerung false: Key={row.KeyName} Spalte={column.KeyName}"); }
-                break;
-            }
-            default: {
-                prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(nachher)} {(angekommen ? "übernommen" : "FEHLER: Wert unverändert")}");
-
-                if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); }
-                break;
-            }
-        }
+        if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); }
+        if (!saveRequired) { prot.Write("FEHLER", $"SCHREIB SaveRequired nach Zelländerung false: Key={row.KeyName} Spalte={column.KeyName}"); }
     }
 
     /// <summary>
@@ -523,7 +512,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         }
 
         var script = new TableScriptDescription(tbl, name, text);
-        tbl.EventScript = new TableScriptCollection(tbl, [.. tbl.EventScript, script]);
+        _ = tbl.EventScript.Add(script);
 
         prot.Write("SCRIPT", $"Name={name} ok");
     }
@@ -536,7 +525,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (eigene.Count == 0) { prot.Write("SCRIPT-WEG", "Kein eigenes Script vorhanden"); return; }
 
         var ziel = eigene[^1];
-        tbl.EventScript = new TableScriptCollection(tbl, [.. tbl.EventScript.Where(s => s.KeyName != ziel.KeyName)]);
+        _ = tbl.EventScript.Remove(ziel.KeyName);
 
         prot.Write("SCRIPT-WEG", $"Name={ziel.KeyName} ok");
     }
@@ -580,7 +569,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             return;
         }
 
-        var column = tbl.Column.GenerateAndAdd(name, $"Stress {user} {spaltenCount:000}", null, string.Empty);
+        var column = tbl.Column.Add(name, $"Stress {user} {spaltenCount:000}", null, string.Empty);
 
         prot.Write("SPALTE-NEU", column is { IsDisposed: false } c ? $"Key={c.KeyName} ok" : "Fehlgeschlagen");
     }
@@ -630,30 +619,21 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// Zeilen- und Spaltenzahlen dürfen sich durch fremde Änderungen verschieben.
     /// </summary>
     private void ActionTabelleNeuLaden() {
-        string datei;
-
-        switch (tbl) {
-            case TableFileNew tfnDatei: datei = tfnDatei.Filename; break;
-            default: datei = string.Empty; break;
-        }
+        var datei = tbl.Filename;
 
         if (datei is not { Length: > 0 }) { prot.Write("NEU-LADEN", "Kein Dateiname — übersprungen"); return; }
 
         FlushChanges("vor Neuladen");
 
-        switch (tbl) {
-            case TableFileNew tfn when tfn.Saveable.SaveRequired: {
-                // Fremde Edit-Sperren halten das Chunk-Speichern bewusst offene —
-                // die Änderungen sind im Kopf-Journal gesichert und gehen nicht verloren.
-                var sperren = ForeignLockedChunkIds(tfn.Filename, user);
+        // Fremde Edit-Sperren halten das Chunk-Speichern bewusst offene —
+        // die Änderungen sind im Kopf-Journal gesichert und gehen nicht verloren.
+        if (tbl.SaveRequired) {
+            var sperren = ForeignLockedChunkIds(datei, user);
 
-                if (sperren.Count > 0) {
-                    prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
-                } else {
-                    prot.Write("FEHLER", "NEU-LADEN Speichern unvollständig: SaveRequired bleibt aktiv (TableFileNew)");
-                }
-
-                break;
+            if (sperren.Count > 0) {
+                prot.Write("NEU-LADEN", $"Speichern ausständig wegen fremder Edit-Sperre ({string.Join(",", sperren)}) — ok");
+            } else {
+                prot.Write("FEHLER", "NEU-LADEN Speichern unvollständig: SaveRequired bleibt aktiv");
             }
         }
 
@@ -801,13 +781,13 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             filter.Add(new FilterItem(thisColumn, FilterType.Istgleich, wert));
         }
 
-        var opr = tbl.Row.GenerateAndAdd([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName}");
+        var opr = tbl.Row.Add([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName}");
 
         // Kollision im Get-or-Create-Rennen oder eine kurzlebige Chunk-Sperre:
         // Ein Zweitversuch findet die gewinnende Zeile bzw. trifft auf ein freies Chunk-Fenster.
         if (opr.IsRetryable && opr.FailedReason is { Length: > 0 } dupGrund && (dupGrund.Contains("einzigartig", StringComparison.OrdinalIgnoreCase) || IstFremdeSperre(dupGrund))) {
             Thread.Sleep(250);
-            opr = tbl.Row.GenerateAndAdd([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName} (Zweitversuch)");
+            opr = tbl.Row.Add([.. filter], $"StressTest {user} Duplikat von {quelle.KeyName} (Zweitversuch)");
         }
 
         if (opr.IsFailed || opr.Value is not RowItem neu) {
@@ -1024,7 +1004,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             var ausständig = SaveRequiredAktiv();
             List<string> sperren = [];
 
-            if (tbl is TableFileNew tfnn) { sperren = ForeignLockedChunkIds(tfnn.Filename, user); }
+            sperren = ForeignLockedChunkIds(tbl.Filename, user);
 
             var hinweis = string.Empty;
 
@@ -1048,15 +1028,14 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// sonst erzeugt der Schreibzugriff nur ein Rollback mit Warnung.
     /// </summary>
     private void WartenAufSpeichern() {
-        if (tbl is TableFileNew tfn) { tfn.Saveable.WaitDiskOperationFinished(); }
+        tbl.WaitDiskOperationFinished();
     }
 
     /// <summary>
     /// True, wenn die Tabelle noch ungespeicherte Änderungen meldet.
     /// </summary>
     private bool SaveRequiredAktiv() {
-        if (tbl is TableFileNew tfn) { return tfn.Saveable.SaveRequired; }
-        return false;
+        return tbl.SaveRequired;
     }
 
     /// <summary>
@@ -1139,7 +1118,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     }
 
     /// <summary>
-    /// Ein Anlage-Versuch: Muss-Spalten-Filter bauen und GenerateAndAdd rufen.
+    /// Ein Anlage-Versuch: Muss-Spalten-Filter bauen und Add rufen.
     /// </summary>
     private OperationResult NeueMussZeileCore(string kommentar) {
         var chunkSpalte = ChunkSpalte();
@@ -1160,7 +1139,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             }
         }
 
-        return tbl.Row.GenerateAndAdd([.. filter], kommentar);
+        return tbl.Row.Add([.. filter], kommentar);
     }
 
     /// <summary>
@@ -1198,14 +1177,9 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     }
 
     private OperationResult SaveTable() {
-        if (tbl is TableFileNew tfn) {
-            var r = tfn.Save();
-            tfn.Saveable.WaitDiskOperationFinished();
-            return r;
-        }
-
-        // Legacy-Formate sind nur noch lesbar — nichts zu speichern.
-        return OperationResult.Success;
+        var r = tbl.Save();
+        tbl.WaitDiskOperationFinished();
+        return r;
     }
 
     private void StopTimer() {
@@ -1231,7 +1205,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// Datei-Anzahl — so ist die Chunk-Verteilung im Protokoll nachweisbar).
     /// </summary>
     private void WriteFragmentStatistik() {
-        if (tbl is not TableFileNew tfn || tfn.Filename is not { Length: > 0 } dateiName) { return; }
+        if (tbl.Filename is not { Length: > 0 } dateiName) { return; }
 
         var basis = dateiName.FilePath() + dateiName.FileNameWithoutSuffix() + "\\";
         if (!Directory.Exists(basis)) { return; }

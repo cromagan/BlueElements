@@ -90,7 +90,7 @@ Alle neuen Werte tragen den Benutzernamen (`B<n>-Zeit-Zufall`); Zeilen-Ersteller
 
 Jede Zeile: `Protokolldateiname|Uhrzeit|AKTION|Detail`
 
-Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Verzeichnis des Stresstests), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei TableFileNew — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
+Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Verzeichnis des Stresstests), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei dateibasierten Tabellen — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
 
 `FEHLER`-Zeilen enthalten Aktion, Exception-Typ, Meldung und `Develop.DiagStack()` — genug Kontext zur Reparatur, aber bewusst keine kompletten Stacktraces oder Zellinhalte.
 
@@ -144,7 +144,7 @@ Entscheidungen aus bisherigen Läufen — nicht neu diskutieren, sondern beachte
 ## WICHTIG
 Bereits abgeklärte Konventionen nur nach Anweisung ergänzen.
 Niemals Rückfragen machen, der Stresstest und deine Auswertung laufen ohne Aufsicht.
-Formate, die mit BTB enden (TableFileNew), dürfen intern verändert werden. Diese Formate sind noch nicht aktiv.
+Formate, die mit BTB enden (Fragment-Format), dürfen intern verändert werden. Diese Formate sind noch nicht aktiv.
 Andere Formate dürfen nicht verändert werden. (TableFile)
 Wiederhole den Stresstest, bis alles wie gewünscht funktioniert.
 

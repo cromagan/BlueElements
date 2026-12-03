@@ -29,8 +29,8 @@ public class NeueZeileUniqueDiagnose {
 
         var tbl = TableAccess.LoadExisting(mainFile, problems);
 
-        if (tbl is not TableFileNew tfn) {
-            Assert.Fail("Tabelle ist kein TableFileNew");
+        if (tbl is not { } tfn) {
+            Assert.Fail("Tabelle konnte nicht geladen werden");
             return;
         }
 
@@ -57,13 +57,13 @@ public class NeueZeileUniqueDiagnose {
                 prot.Add($"  Key={r.KeyName} KONFIGURATION='{r.CellGetString(konf)}'");
             }
 
-            // Der Stresstest-Pfad: GenerateAndAdd mit Chunk- und Unique-Filter.
+            // Der Stresstest-Pfad: Add mit Chunk- und Unique-Filter.
             for (var i = 0; i < 3; i++) {
                 var filter = new List<FilterItem> {
                     new(chunkSpalte, FilterType.Istgleich, "delta"),
                     new(konf, FilterType.Istgleich, korrigiert)
                 };
-                var opr = tfn.Row.GenerateAndAdd([.. filter], "Diagnose NeueZeile");
+                var opr = tfn.Row.Add([.. filter], "Diagnose NeueZeile");
 
                 if (opr.IsFailed) {
                     prot.Add($"Anlage {i + 1} FEHLGESCHLAGEN (Retryable={opr.IsRetryable}): {opr.FailedReason}");

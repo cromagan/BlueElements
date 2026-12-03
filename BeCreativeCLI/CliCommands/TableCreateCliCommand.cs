@@ -193,7 +193,7 @@ public class TableCreateCliCommand : CliCommand {
         List<ColumnItem> result = [];
 
         foreach (var (key, caption, formatKey, quickinfo) in definition) {
-            var column = tbl.Column.GenerateAndAdd(key, caption, FormatOf(formatKey), quickinfo);
+            var column = tbl.Column.Add(key, caption, FormatOf(formatKey), quickinfo);
 
             if (column is not { IsDisposed: false }) {
                 Console.Error.WriteLine("Spalte konnte nicht angelegt werden: " + key);
@@ -216,13 +216,13 @@ public class TableCreateCliCommand : CliCommand {
             return null;
         }
 
-        tbl.UniqueValues = new UniqueValueCollection(tbl, [new UniqueValueDefinition(tbl, [unique])]);
+        _ = tbl.UniqueValues.Add(new UniqueValueDefinition(tbl, [unique]));
 
         return result;
     }
 
     /// <summary>
-    /// Füllt die Tabelle zeilenweise über GenerateAndAdd (Muss-Spalten im Filter).
+    /// Füllt die Tabelle zeilenweise über Add (Muss-Spalten im Filter).
     /// Liefert die Anzahl fehlgeschlagener Zeilen.
     /// </summary>
     private static int FillRows(Table tbl, List<ColumnItem> columns, int rowCount, Random random) {
@@ -235,7 +235,7 @@ public class TableCreateCliCommand : CliCommand {
                 filter.Add(new FilterItem(column, FilterType.Istgleich, CellValueOf(column.KeyName, i, random)));
             }
 
-            var opr = tbl.Row.GenerateAndAdd([.. filter], "table-create Zeile " + (i + 1).ToString(CultureInfo.InvariantCulture));
+            var opr = tbl.Row.Add([.. filter], "table-create Zeile " + (i + 1).ToString(CultureInfo.InvariantCulture));
 
             if (opr.IsFailed) {
                 failed++;

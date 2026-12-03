@@ -33,9 +33,9 @@ public enum ChangeFlags : byte {
     PostProcess = 4,
 
     /// <summary>
-    /// Umgeht die Freeze-Prüfung, z. B. beim Laden, Parsen oder bei Rollbacks.
-    /// Wird nur von SetValueInternal und ColumnCollection.ExecuteCommand ausgewertet;
-    /// die öffentlichen Einstiege ChangeData und CellSet sperren bei Freeze stets.
+    /// Umgeht die Freeze-Prüfung, z. B. beim Laden oder bei Bulk-Vorgängen.
+    /// Wird von den Sammlungs-Befehlen ausgewertet;
+    /// die öffentlichen Einstiege CellSet und die Head-Setter sperren bei Freeze stets.
     /// </summary>
     IgnoreFreeze = 8,
 

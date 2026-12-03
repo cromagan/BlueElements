@@ -42,10 +42,10 @@ public class Baugruppen2ChunkSimulation {
         prot.Add("Inventar vorher: " + vorher.Count + " Dateien");
 
         var tbl = TableAccess.LoadExisting(mainFile, problems);
-        if (tbl is not TableFileNew tfn) {
-            problems.Add("Tabelle ist kein TableFileNew: " + (tbl?.GetType().Name ?? "null"));
+        if (tbl is not { } tfn) {
+            problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
             ProtokollAusgeben(prot, problems);
-            Assert.Fail("Simulation kann nicht starten: Tabelle falscher Typ");
+            Assert.Fail("Simulation kann nicht starten: Tabelle nicht geladen");
             return;
         }
 
@@ -94,7 +94,7 @@ public class Baugruppen2ChunkSimulation {
 
         // Nachladen: Überlebt die Änderung einen frischen Ladevorgang?
         var tblNeu = TableAccess.LoadExisting(mainFile, problems);
-        if (tblNeu is not TableFileNew tfnNeu) {
+        if (tblNeu is not { } tfnNeu) {
             problems.Add("Nachladen fehlgeschlagen: " + (tblNeu?.GetType().Name ?? "null"));
         } else {
             ZustandProtokollieren("nach Nachladen", tfnNeu, arbeitsOrdner, prot);
@@ -174,11 +174,11 @@ public class Baugruppen2ChunkSimulation {
     /// <summary>
     /// Legt die Diagnose-Spalte an bzw. holt sie, wenn sie existiert.
     /// </summary>
-    private static ColumnItem? DiagSpalteBesorgen(TableFileNew tfn, List<string> prot) {
+    private static ColumnItem? DiagSpalteBesorgen(Table tfn, List<string> prot) {
         var spalte = tfn.Column["SIMU_DIAG"];
         if (spalte is { IsDisposed: false }) { return spalte; }
 
-        spalte = tfn.Column.GenerateAndAdd("SIMU_DIAG", "Simu Diag", null, string.Empty);
+        spalte = tfn.Column.Add("SIMU_DIAG", "Simu Diag", null, string.Empty);
         if (spalte is { IsDisposed: false }) { prot.Add("Spalte SIMU_DIAG neu angelegt"); }
         return spalte;
     }
@@ -186,15 +186,15 @@ public class Baugruppen2ChunkSimulation {
     /// <summary>
     /// Schreibt den Speicherzustand der Datei-Verwaltung ins Protokoll.
     /// </summary>
-    private static void ZustandProtokollieren(string phase, TableFileNew tfn, string arbeitsOrdner, List<string> prot) {
+    private static void ZustandProtokollieren(string phase, Table tfn, string arbeitsOrdner, List<string> prot) {
         var frg = Directory.Exists(arbeitsOrdner) ? Directory.GetFiles(arbeitsOrdner, "*.frg", SearchOption.TopDirectoryOnly).Length : 0;
         var snp = Directory.Exists(arbeitsOrdner) ? Directory.GetFiles(arbeitsOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length : 0;
         var chunkSpalte = tfn.Column.ChunkValueColumn;
 
-        prot.Add($"Zustand {phase}: SaveRequired={tfn.Saveable.SaveRequired} InitialSavePending={tfn.Saveable.InitialSavePending}"
-            + $" MainLoadDone={tfn.Saveable.MainLoadDone} ChunkPathCount={tfn.Saveable.ChunkPath.Count}"
+        prot.Add($"Zustand {phase}: SaveRequired={tfn.SaveRequired} InitialSavePending={tfn.InitialSavePending}"
+            + $" MainLoadDone={tfn.MainLoadDone} ChunkPathCount={tfn.ChunkPath.Count}"
             + $" ChunkSpalte={(chunkSpalte is { IsDisposed: false } cs ? cs.KeyName : "KEINE")} Journal(frg)={frg} Snapshots(snp)={snp}"
-            + (tfn.Saveable.IsFreezed ? " FREEZE=" + tfn.Saveable.FrozenReason : string.Empty));
+            + (tfn.SaveableFrozenReason is { Length: > 0 } frozen ? " FREEZE=" + frozen : string.Empty));
     }
 
     /// <summary>

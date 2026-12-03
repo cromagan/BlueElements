@@ -195,12 +195,12 @@ public class TableColumnArrangementCliCommand : CliCommand {
         var tcvc = tbl.RepairedArrangements();
         var target = tcvc[viewIndex];
 
-        target.RemoveAll();
+        target.Clear();
         foreach (var column in columns) {
             target.Add(new ColumnViewItem(column));
         }
 
-        tbl.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tbl.ColumnArrangements.Update(tcvc);
 
         Console.Out.WriteLine("Spaltenanordnung '" + target.KeyName + "' gesetzt: " + string.Join(", ", columns.Select(c => c.KeyName)));
         return SaveTable(tbl);

@@ -46,8 +46,7 @@ public sealed class LiveInstanceEventArgs<T> : System.EventArgs {
 /// <typeparam name="T">Der konkrete Live-Typ. Muss selbst
 /// LiveInstanceCache{T} erben (CRTP) und zusätzlich
 /// IDisposableExtended sowie IHasKeyName
-/// implementieren. Bei Vererbungshierarchien (z. B.
-/// <c>Table</c> → <c>TableFileNew</c>) gibt der ableitende
+/// implementieren. Bei Vererbungshierarchien gibt der ableitende
 /// Basistyp den Typ-Parameter vor.</typeparam>
 public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisposableExtended, IHasKeyName {
 

@@ -77,7 +77,7 @@ public class AddRowScriptCommand : TableGenericScriptCommand {
             return RowScriptCommand.RowToObjectFeedback(existingRow);
         }
 
-        var newRow = tb.Row.GenerateAndAdd(gewählt, "Method_AddRow");
+        var newRow = tb.Row.Add(gewählt, "Method_AddRow");
         if (newRow is not { IsDisposed: false }) {
             return new DoItFeedback("Zeile konnte nicht erstellt werden", true);
         }

@@ -54,7 +54,6 @@ public sealed class RowCaptionTableElement : TableElement {
         get {
             if (Arrangement?.ColumnForChapter is not { IsDisposed: false } capCol) { return false; }
             if (Arrangement.Table is not { IsDisposed: false } tb) { return false; }
-            if (Table.IsTableChunk(tb)) { return false; }
             return tb.PermissionCheck(capCol.PermissionGroupsChangeCell, null, true);
         }
     }

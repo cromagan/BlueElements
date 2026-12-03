@@ -23,7 +23,7 @@ public sealed partial class InputBoxTableSelect : DialogWithOkAndCancel {
 
         if (tb is null) { return; }
 
-        _choose = tb.Column.GenerateAndAdd("btn_waehlen", "Wählen", TextOneLineColumnFormat.Instance);
+        _choose = tb.Column.Add("btn_waehlen", "Wählen", TextOneLineColumnFormat.Instance);
 
         if (_choose is { IsDisposed: false }) {
             var btn = new ButtonRenderer {
@@ -45,7 +45,7 @@ public sealed partial class InputBoxTableSelect : DialogWithOkAndCancel {
         foreach (var cv in tcvc) {
             cv.ShowColumns(_choose?.KeyName ?? string.Empty);
         }
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
 
         _tableView.Table = tb;
         _tableView.ContextMenuDefault = false;

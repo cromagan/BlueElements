@@ -96,7 +96,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
     /// BeSureRowIsLoaded(string, bool) einen Chunk-<b>Wert</b> erwartet.
     /// </summary>
     public static List<ListItem> BuildChunkDropdownItems(Table? table) {
-        if (table is not { IsDisposed: false } tc || !Table.IsTableChunk(tc)) { return []; }
+        if (table is not { IsDisposed: false } tc) { return []; }
 
         if (tc.Row.Count < 5) {
             tc.LoadTableRows(false, 10);
@@ -126,7 +126,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
         IEnumerable<RowItem> rows = table.Row.Where(r => r is { IsDisposed: false });
 
-        if (table is TableFileNew && !string.IsNullOrEmpty(chunkValue)) {
+        if (!string.IsNullOrEmpty(chunkValue)) {
             var chunkId = IHasChunkValueExtension.ChunkId(chunkValue);
             rows = rows.Where(r => IHasChunkValueExtension.ChunkId(r.ChunkValue) == chunkId);
         }
@@ -382,7 +382,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
     private void btnTest_Click(object sender, System.EventArgs e) {
         if (!_loaded && Table is { Row.Count: 0 }) {
             _loaded = true;
-            if (Table.IsTableChunk(Table) && !string.IsNullOrEmpty(txbChunk.Text)) {
+            if (!string.IsNullOrEmpty(txbChunk.Text)) {
                 Table.BeSureRowIsLoaded(txbChunk.Text, false);
             } else {
                 Table.LoadTableRows(false, 5);
@@ -406,7 +406,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
         btnVersionErhöhen.Enabled = false;
 
-        Table.EventScriptVersion = DateTime.UtcNow;
+        Table.EventScript.EventScriptVersion = DateTime.UtcNow;
     }
 
     private void btnZusatzDateien_Click(object sender, System.EventArgs e) {
@@ -548,7 +548,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
     private void txbChunk_TextChanged(object sender, System.EventArgs e) {
         // Bei Chunk-Tabellen: Zeilen-Dropdown erst freigeben, wenn ein Chunk gewählt ist.
-        if (Table is not { IsDisposed: false } tc || !Table.IsTableChunk(tc)) { return; }
+        if (Table is not { IsDisposed: false } tc) { return; }
         btnTestZeileDropDown.Enabled = !string.IsNullOrEmpty(txbChunk.Text);
         txbTestZeile.Enabled = btnTestZeileDropDown.Enabled;
 
@@ -578,14 +578,9 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
     }
 
     private void UpdateChunkUiState() {
-        var isChunk = Table.IsTableChunk(Table);
-        txbChunk.Enabled = isChunk;
-        capChunk.Enabled = isChunk;
-        btnChunkDropDown.Enabled = isChunk;
-
         // Bei Chunk-Tabellen muss zwingend erst ein Chunk gewählt werden,
         // bevor das Zeilen-Dropdown aktiv wird.
-        btnTestZeileDropDown.Enabled = !isChunk || !string.IsNullOrEmpty(txbChunk.Text);
+        btnTestZeileDropDown.Enabled = !string.IsNullOrEmpty(txbChunk.Text);
         txbTestZeile.Enabled = btnTestZeileDropDown.Enabled;
     }
 

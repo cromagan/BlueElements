@@ -25,23 +25,12 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
     #region Constructors
 
     /// <summary>
-    /// Erstellt eine leere Element-Sammlung für die angegebene Seite.
+    /// Erstellt eine leere Element-Sammlung für die angegebene Seite; aufgenommene
+    /// Elemente werden über die Basis-Events ItemAdded/ItemRemoved bei der Seite adoptiert.
     /// </summary>
-    public PadItemCollection(CollectionPadItem owner) => _owner = owner;
-
-    #endregion
-
-    #region Events
-
-    /// <summary>
-    /// Wird nach einer erfolgreichen Aufnahme ausgelöst; das Element liegt bereits in der Ablage.
-    /// </summary>
-    public event EventHandler<PadItem>? ItemAdded;
-
-    /// <summary>
-    /// Wird nach einer erfolgreichen Entfernung ausgelöst; das Element liegt nicht mehr in der Ablage.
-    /// </summary>
-    public event EventHandler<PadItem>? ItemRemoved;
+    public PadItemCollection(CollectionPadItem owner) {
+        _owner = owner;
+    }
 
     #endregion
 
@@ -55,11 +44,6 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
         l.Sort(ByZOrder);
         return l;
     }
-
-    /// <summary>
-    /// True, wenn die Instanz in der Ablage liegt.
-    /// </summary>
-    public bool Contains(PadItem item) => Items().Contains(item);
 
     /// <summary>
     /// Enumeriert die Elemente sortiert nach ZOrder.
@@ -109,7 +93,6 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
     /// </summary>
     protected override void OnItemAdded(PadItem item) {
         item.AddedToCollection(_owner);
-        ItemAdded?.Invoke(this, item);
         base.OnItemAdded(item);
     }
 
@@ -119,10 +102,8 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
     /// </summary>
     protected override void OnItemRemoved(PadItem item) {
         item.Parent = null;
-        ItemRemoved?.Invoke(this, item);
         base.OnItemRemoved(item);
     }
-
     private static int ByZOrder(PadItem x, PadItem y) {
         var c = x.ZOrder.CompareTo(y.ZOrder);
         return c != 0 ? c : string.Compare(x.KeyName, y.KeyName, StringComparison.Ordinal);

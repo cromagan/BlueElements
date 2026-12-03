@@ -352,15 +352,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
         var currentArrName = ca.KeyName;
 
         // Schreibschutz prüfen, bevor Änderungen versucht werden.
-        // Echte Spalten (Systemspalten neu, Vorlagenspalten) benötigen das
-        // Recht zum Hinzufügen von Spalten; virtuelle/existierende Spalten
-        // nur das Recht zum Ändern des Arrangements.
-        var createsColumn = key.StartsWith("SYSNEW:", StringComparison.OrdinalIgnoreCase)
-                         || key.StartsWith("FMTNEW:", StringComparison.OrdinalIgnoreCase);
-
-        var editReason = createsColumn
-            ? tb.IsValueEditable(TableDataType.Command_AddColumnByName, string.Empty)
-            : tb.IsValueEditable(TableDataType.ColumnArrangement, string.Empty);
+        var editReason = tb.IsValueEditable(string.Empty);
 
         if (editReason is { Length: > 0 }) {
             Notification.Show("Spalte konnte nicht hinzugefügt werden:<br>" + editReason, ImageCode.Warnung);
@@ -374,7 +366,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
 
         if (key.StartsWith("SYSNEW:", StringComparison.OrdinalIgnoreCase)) {
             var sysKey = key[7..];
-            tb.Column.GenerateAndAddSystem(sysKey);
+            tb.Column.AddSystem(sysKey);
             if (tb.Column[sysKey] is { } sysCol) { newCol = new ColumnViewItem(sysCol); }
         } else if (key.StartsWith("VIRADD:", StringComparison.OrdinalIgnoreCase)) {
             newCol = ParseableItem.NewByTypeName<ColumnViewItem>("VIR_" + key[7..].ToUpperInvariant());
@@ -384,7 +376,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
                 var formatName = parts[0];
                 var targetKey = parts[1];
                 var format = ColumnFormat.AllFormats[formatName];
-                if (format is not null && tb.Column.GenerateAndAdd(targetKey, targetKey, format) is { } genCol) {
+                if (format is not null && tb.Column.Add(targetKey, targetKey, format) is { } genCol) {
                     newCol = new ColumnViewItem(genCol);
                 }
             }
@@ -405,7 +397,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
         var availWidth = tableView.AvailableControlPaintArea.Width - IndentWidth.CanvasToControl(tableView.Zoom) * tableView.MaxIndentOfRows;
         ca.ComputeAllColumnPositions(Math.Max(16, availWidth), tableView.Zoom);
 
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
 
         tableView.BeginInvoke(new Action(() => tableView.BeginSmoothScrollToColumn(int.MinValue, tableView.OffsetY)));
     }

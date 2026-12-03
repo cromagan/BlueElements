@@ -14,6 +14,25 @@ namespace BlueTable.Classes;
 /// </summary>
 public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescription>, IHasTable {
 
+    #region Enums
+
+    /// <summary>
+    /// Empfänger-Typen der Sammlungs-Eigenschaften im binären Fragment-Format;
+    /// Pfad-, Listen- und Journal-Blätter stammen aus dem geschützten Zahlraum
+    /// der Basis (FragmentTagType ab 200).
+    /// </summary>
+    private enum ScriptCollectionFragmentType : byte {
+
+        /// <summary>
+        /// Zeitstempel der Skript-Version; Content als Ticks.
+        /// </summary>
+        EventScriptVersion = 21
+    }
+
+    #endregion
+
+    private bool? _hasPrepareFormulaScript;
+
     /// <summary>
     /// Verständlicher Name eines Empfänger-Typs im Skript-Pfad: Der Listen-,
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
@@ -54,9 +73,49 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// </summary>
     public Table? Table { get; private set; }
 
+    /// <summary>
+    /// Zeitstempel der Skript-Version; Zeilen mit älterem RowState benötigen ein Update.
+    /// </summary>
+    public DateTime EventScriptVersion {
+        get;
+        set {
+            if (field == value) { return; }
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptCollectionFragmentType.EventScriptVersion, value));
+        }
+    } = DateTime.MinValue;
+
+    /// <summary>
+    /// True, wenn genau ein prepare_formula-Skript vorhanden ist (Fehlerprüfung der Zeilen).
+    /// </summary>
+    public bool HasPrepareFormulaScript {
+        get {
+            if (_hasPrepareFormulaScript is { } b) { return b; }
+
+            var a = this.Get(ScriptEventTypes.prepare_formula).Count == 1;
+
+            _hasPrepareFormulaScript = a;
+            return a;
+        }
+    }
+
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Übernimmt den Stand ohne Journal-Eintrag — beim Einlesen und bei der Tabellen-Übernahme.
+    /// </summary>
+    internal void SetEventScriptVersion(DateTime value) {
+        SuppressEvents();
+        EventScriptVersion = value;
+        ResumeEvents();
+    }
+
+    /// <summary>
+    /// Setzt den abgeleiteten Skript-Merker zurück; nach Skript-Änderungen neu bewerten.
+    /// </summary>
+    internal void InvalidateScriptCache() => _hasPrepareFormulaScript = null;
 
     /// <summary>
     /// Ersetzt ein Skript granular (Binärformat): Ein geändertes Skript übernimmt die
@@ -159,8 +218,8 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// <summary>
     /// Fängt den ItemPath-Nav-Satz des Journals ab: Vor dem Anwenden wird der
     /// erste Blocksatz gelesen, um reine Laufzeit-Statistik zu erkennen — in dem
-    /// Fall bleiben Zeilen-Prüfung und Script-Event aus. Alles andere macht die
-    /// Basis.
+    /// Fall bleiben Zeilen-Prüfung und Script-Event aus. Eigene Blätter wendet
+    /// der Switch an; Nav-, Listen- und Item-Sätze übernimmt die Basis.
     /// </summary>
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
         if (record.TagType == FragmentTagType.ItemPath && record.DataType == FragmentDataType.String && record.StringContent is { Length: > 0 }) {
@@ -183,7 +242,18 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
             return true;
         }
 
-        return base.DeserializeThis(stream, record);
+        switch ((ScriptCollectionFragmentType)record.LeafType) {
+            case ScriptCollectionFragmentType.EventScriptVersion:
+                EventScriptVersion = record.DateTimeContent;
+                Table?.InvalidateHeadCaches();
+                break;
+
+            default:
+                // Nav-, Listen- und übrige Sätze: das Gerüst der Basis
+                return base.DeserializeThis(stream, record);
+        }
+
+        return true;
     }
 
     #endregion

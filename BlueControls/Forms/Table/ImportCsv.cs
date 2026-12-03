@@ -87,7 +87,7 @@ public sealed partial class ImportCsv : FormWithStatusBar, IHasTable {
 
             RowCollection.RepairUniques(tb, false, 5, false, null, null);
 
-            // Import erzeugt viele GenerateAndAdd- und CellSet-Aufrufe; ohne
+            // Import erzeugt viele Add- und CellSet-Aufrufe; ohne
             // Suppression feuert jeder sofort Events und baut die UI mehrfach auf.
             // SuppressEvents bündelt sie, ResumeEvents macht am Ende einen Aufbau.
             tb.SuppressEvents();

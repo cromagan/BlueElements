@@ -4,7 +4,7 @@ namespace BlueTable.ClassesStatic;
 
 /// <summary>
 /// Die per Kommandozeile (CLI) erlaubten Aktionen. Die CLI vergleicht ausschließlich
-/// diese Texte mit der Tabelle (<see cref="BlueTable.Enums.TableDataType.CliRights"/>).
+/// diese Texte mit der Tabelle (TableFragmentType.CliRights).
 /// 'Change permitted cell values' wendet die Spalten-Rechte zusätzlich wie für einen
 /// Benutzer an (#CLI bzw. #User: <CLI-Name>), alle anderen Rechte ignoriieren die Benutzergruppen.
 /// </summary>

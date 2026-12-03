@@ -610,8 +610,8 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             return;
         }
 
-        // Nur das Fragment-Format (TableFileNew) führt eine auswertbare Änderungs-Historie.
-        if (column.Table is not TableFileNew { IsDisposed: false } tbl) { return; }
+        // Nur das Fragment-Format führt eine auswertbare Änderungs-Historie.
+        if (column.Table is not { IsDisposed: false } ctb) { return; }
 
         // Zell-Kette des Pfades: Zeile [RowKey] -> Spalte [ColumnKey]; das
         // Blatt liefert Wert und Meta. Neueste Einträge zuerst.
@@ -620,7 +620,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             ("Row", row.KeyName),
             ("ColumnKey", column.KeyName)
         ];
-        var changes = FragmentChanges.Of<Table>(tbl.Saveable.Undos, kette);
+        var changes = FragmentChanges.Of<Table>(ctb.Undos, kette);
         changes.Reverse();
 
         if (changes.Count == 0) {
@@ -629,10 +629,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         var tb = Get();
-        var colFirst = tb.Column.GenerateAndAdd("ID", "ID", TextOneLineColumnFormat.Instance);
-        var colDate = tb.Column.GenerateAndAdd("Aenderdatum", "Änder-\rdatum", DateTimeColumnFormat.Instance);
-        var colAnderer = tb.Column.GenerateAndAdd("Aenderer", "Änderer", TextOneLineColumnFormat.Instance);
-        var colText = tb.Column.GenerateAndAdd("VorherigerText", "Geändert zu", column);
+        var colFirst = tb.Column.Add("ID", "ID", TextOneLineColumnFormat.Instance);
+        var colDate = tb.Column.Add("Aenderdatum", "Änder-\rdatum", DateTimeColumnFormat.Instance);
+        var colAnderer = tb.Column.Add("Aenderer", "Änderer", TextOneLineColumnFormat.Instance);
+        var colText = tb.Column.Add("VorherigerText", "Geändert zu", column);
 
         if (colText is { IsDisposed: false }) {
             colText.DefaultRenderer = column.DefaultRenderer;
@@ -650,7 +650,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         var co = 0;
         foreach (var eintrag in changes) {
             co++;
-            var r = tb.Row.GenerateAndAdd("UndoRow_" + co, string.Empty);
+            var r = tb.Row.Add("UndoRow_" + co, string.Empty);
             if (r is not { IsDisposed: false }) { continue; }
             if (colDate is { IsDisposed: false }) { r.CellSet(colDate, eintrag.ZeitUtc, string.Empty); }
             if (colAnderer is { IsDisposed: false }) { r.CellSet(colAnderer, eintrag.Benutzer, string.Empty); }
@@ -662,9 +662,9 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         var tcvc = ColumnViewCollection.ParseAll(tb);
         tcvc[1].ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
         tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        tb.ColumnArrangements.Update(tcvc);
 
-        tb.SortDefinition = new RowSortDefinition(tb, colDate, true);
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, colDate, true));
 
         var selected = InputBoxTableSelect.Show("Vorherigen Eintrag wählen:", tb);
 
@@ -807,10 +807,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         if (oldChunk != newChunkValue) {
-            if (tb.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, oldChunk) is { Length: > 0 } aadc) { return aadc; }
+            if (tb.IsValueEditable(oldChunk) is { Length: > 0 } aadc) { return aadc; }
         }
 
-        return tb.IsValueEditable(TableDataType.UTF8Value_withoutSizeData, newChunkValue);
+        return tb.IsValueEditable(newChunkValue);
     }
 
     public static List<string> Permission_AllUsed(bool mitRowCreator) {
@@ -1887,7 +1887,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             }
             if (!string.IsNullOrEmpty(fe)) { return fe; }
 
-            var nr = tb.Row.GenerateAndAdd([.. filterColNewRow], "Neue Zeile über Tabellen-Ansicht");
+            var nr = tb.Row.Add([.. filterColNewRow], "Neue Zeile über Tabellen-Ansicht");
 
             if (nr.IsFailed || nr.Value is not RowItem newRow) { return nr.FailedReason; }
 
@@ -3675,7 +3675,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         if (column is null) {
             if (viewItem?.StorageKey is { } sk && currentArr.FirstOrDefault(x => x.StorageKey == sk) is { } vItem) {
                 currentArr.Remove(vItem);
-                tb.ColumnArrangements = tcvc.AsReadOnly();
+                tb.ColumnArrangements.Update(tcvc);
             }
             return;
         }
@@ -3683,7 +3683,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         if (IsAnsicht0(ca)) {
             if (Forms.MessageBox.Show($"Spalte <b>{column.Caption}</b> wirklich löschen?", ImageCode.Frage, "Löschen", "Abbrechen") != 0) { return; }
 
-            tb.Column.Remove(column, "Kontextmenü: Spalte permanent gelöscht");
+            tb.Column.Remove(column);
             foreach (var arr in tcvc) {
                 if (arr[column] is { } vi) { arr.Remove(vi); }
             }
@@ -3691,7 +3691,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (currentArr[column] is { } parsedViewItem) { currentArr.Remove(parsedViewItem); }
         }
 
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
     }
 
     private void ContextMenu_KeyCopy(object? sender, ContextMenuEventArgs e) {
@@ -3877,16 +3877,17 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             }
         }
 
-        // Alle Arrangements serialisieren und in Table.ColumnArrangements schreiben
+        // Die geänderte Ansicht als Kopie in die registrierte Sammlung schreiben,
+        // die übrigen Ansichten unverändert lassen
         var tcvc = new List<ColumnViewCollection>();
         foreach (var thisCa in tb.ColumnArrangements) {
             if (thisCa.KeyName == ca.KeyName) {
-                tcvc.Add(new ColumnViewCollection(tb, ca.ParseableItems().FinishParseable(), ca.KeyName));
+                tcvc.Add(new ColumnViewCollection(tb, ca));
             } else {
                 tcvc.Add(thisCa);
             }
         }
-        tb.ColumnArrangements = tcvc.AsReadOnly();
+        _ = tb.ColumnArrangements.Update(tcvc);
     }
 
     private void DoCursorPos() {

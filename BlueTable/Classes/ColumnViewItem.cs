@@ -8,7 +8,7 @@ using System.Threading;
 
 namespace BlueTable.Classes;
 
-public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, INotifyPropertyChanged, IHasKeyName, IHasTable, IErrorCheckable, IFragmentStoreable {
+public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropertyChanged, IHasKeyName, IHasTable, IErrorCheckable, IFragmentStoreable {
 
     #region Enums
 
@@ -39,23 +39,18 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
 
     #region Fields
 
-    public static readonly AssemblyAwareCache<ColumnViewItem> AllTypes = new();
     private volatile int _isDisposedFlag;
 
     #endregion
 
     #region Constructors
 
-    public ColumnViewItem(ColumnItem column) : this(column.Table) => Column = column;//Renderer = string.Empty;
+    public ColumnViewItem(ColumnItem column) : this(column.Table) => Column = column;
 
-    public ColumnViewItem(Table? table, List<KeyValuePair<string, string>> allTags) : this(table) => this.Parse(allTags);
-
-    protected ColumnViewItem(Table? parent) : base() {
+    protected ColumnViewItem(Table? parent) {
         Table = parent;
         Column = null;
         IsExpanded = true;
-        //Renderer = string.Empty;
-        //RendererSettings = string.Empty;
     }
 
     #endregion
@@ -188,21 +183,55 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
     #region Methods
 
     /// <summary>
-    /// Erzeugt ein ColumnViewItem aus serialisierten Daten.
+    /// Erzeugt ein ColumnViewItem aus serialisierten Daten des alten Textformats.
     /// Virtuelle Spalten (ColumnName = VIR_…) werden über ihren ClassId-Namen
-    /// als echter Subtyp rekonstruiert — ohne Parse, da Renderer, Caption,
-    /// FixedWidth usw. im Subtyp fest codiert sind und die serialisierten
-    /// Werte (Permanent, FontHorizontal) den Konstruktor-Defaults entsprechen.
-    /// Echte Spalten werden als Basis-ColumnViewItem geparst.
+    /// als echter Subtyp rekonstruiert; nicht auflösbare Spaltenschlüssel bleiben
+    /// als reparierbarer Verweis erhalten.
     /// </summary>
     public static ColumnViewItem? Create(Table? table, string toParse) {
         if (toParse.GetAllTags() is not { } x) { return null; }
 
-        var colName = x.Find(kv => kv.Key.Equals("columnname", StringComparison.OrdinalIgnoreCase)).Value;
+        var colName = x.Find(kv => kv.Key.Equals("columnname", StringComparison.OrdinalIgnoreCase)).Value
+                   ?? x.Find(kv => kv.Key.Equals("column", StringComparison.OrdinalIgnoreCase)).Value;
 
         if (colName is { Length: > 0 } && colName.StartsWith("VIR_", StringComparison.OrdinalIgnoreCase)) { return ParseableItem.NewByTypeName<ColumnViewItem>(colName); }
 
-        return new ColumnViewItem(table, x);
+        if (table is not { IsDisposed: false } tb) {
+            Develop.DebugError("Tabelle unbekannt");
+            return null;
+        }
+
+        if (colName is not { Length: > 0 }) { return null; }
+
+        ColumnViewItem newItem;
+
+        if (tb.Column[colName] is { IsDisposed: false } column) {
+            newItem = new ColumnViewItem(column);
+        } else {
+            // Schlüssel merken, damit Repair den Verweis später erneut auflösen kann.
+            newItem = new ColumnViewItem(tb);
+            newItem.ColumnName = colName;
+        }
+
+        foreach (var pair in x) {
+            switch (pair.Key.ToLowerInvariant()) {
+                case "type":
+                    // Kompatibilität: Alter Serialisierungswert 2 (PermanentColumn)
+                    // wird auf Permanent=true gesetzt.
+                    if (IntParse(pair.Value) == 2) { newItem.Permanent = true; }
+                    break;
+
+                case "permanent":
+                    newItem.Permanent = pair.Value.FromPlusMinus();
+                    break;
+
+                case "fonthorizontal":
+                    newItem.Horizontal = pair.Value.FromPlusMinus();
+                    break;
+            }
+        }
+
+        return newItem;
     }
 
     /// <summary>
@@ -257,78 +286,9 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
 
     public void InvalidateLayout() => OnPropertyChanged(nameof(Column));
 
-    public List<string> ParseableItems() {
-        if (IsDisposed) { return []; }
-        List<string> result = [];
-        result.ParseableAdd("Permanent", Permanent);
-        result.ParseableAdd("ColumnName", ColumnName);
-        result.ParseableAdd("FontHorizontal", Horizontal);
-
-        return result;
-    }
-
-    public bool ParseFinished() {
-        // Keine Nachbearbeitung mehr nötig — Permanent hat einen gültigen Default.
-        return true;
-    }
-
-    public bool ParseThis(string key, string value) {
-        switch (key) {
-            case "column":
-            case "columnname":
-                if (Table is not { IsDisposed: false } tb) {
-                    Develop.DebugError("Tabelle unbekannt");
-                    return false;
-                }
-
-                Column = tb.Column[value];
-                if (Column is null) {
-                    // Schlüssel merken, damit Repair den Verweis später erneut auflösen kann.
-                    ColumnName = value;
-                }
-                return true;
-
-            case "columnkey":
-                return true;
-
-            case "type":
-                // Kompatibilität: Alter Serialisierungswert 2 (PermanentColumn)
-                // wird auf Permanent=true gesetzt.
-                if (IntParse(value) == 2) { Permanent = true; }
-                return true;
-
-            case "permanent":
-                Permanent = value.FromPlusMinus();
-                return true;
-
-            case "renderer":
-                return true;
-
-            case "renderersettings":
-                return true;
-
-            case "backcolorcolumnhead":
-                return true;
-
-            case "backcolorcolumncell":
-                return true;
-
-            case "fontcolorcaption":
-                return true;
-
-            case "fonthorizontal":
-                Horizontal = value.FromPlusMinus();
-                return true;
-        }
-
-        return false;
-    }
-
     public string ReadableText() => Column?.ReadableText() ?? Caption;
 
     public QuickImage? SymbolForReadableText() => Column?.SymbolForReadableText();
-
-    public override string ToString() => ParseableItems().FinishParseable();
 
     /// <summary>
     /// Löst einen verwaisten Spaltenverweis über den gemerkten Schlüssel
@@ -356,7 +316,7 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
         }
     }
 
-    private void _column_PropertyChanged(object? sender, PropertyChangedEventArgs e) => OnPropertyChanged(nameof(Column));
+    private void _column_FragmentChanged(object? sender, FragmentChangedEventArgs e) => OnPropertyChanged(nameof(Column));
 
     private void Cell_CellValueChanged(object? sender, CellEventArgs e) {
         if (e.Column == Column) { InvalidateLayout(); }
@@ -368,7 +328,7 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
 
     private void RegisterEvents() {
         if (Column is not null) {
-            Column.PropertyChanged += _column_PropertyChanged;
+            Column.FragmentChanged += _column_FragmentChanged;
 
             if (Column.Table is { IsDisposed: false } tb) {
                 tb.CellValueChanged += Cell_CellValueChanged;
@@ -378,7 +338,7 @@ public class ColumnViewItem : IParseable, IReadableText, IDisposableExtended, IN
 
     private void UnRegisterEvents() {
         if (Column is not null) {
-            Column.PropertyChanged -= _column_PropertyChanged;
+            Column.FragmentChanged -= _column_FragmentChanged;
             if (Column.Table is { IsDisposed: false } tb) {
                 tb.CellValueChanged -= Cell_CellValueChanged;
             }

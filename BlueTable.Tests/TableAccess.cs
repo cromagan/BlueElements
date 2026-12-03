@@ -33,17 +33,15 @@ public static class TableAccess {
             return null;
         }
 
-        if (tbl is TableFileNew tfn && tfn.Saveable.IsFreezed) {
-            problems.Add("Datei-Verwaltung eingefroren: " + tfn.Saveable.FrozenReason);
-            tfn.Dispose();
+        if (tbl.SaveableFrozenReason is { Length: > 0 } frozenReason) {
+            problems.Add("Datei-Verwaltung eingefroren: " + frozenReason);
+            tbl.Dispose();
             return null;
         }
 
         // Hintergrund-Operationen der Erstanlage abwarten: Läuft noch der initiale
         // Save aus Table.Create, meldet BeSureToBeUpToDate 'Tabelle wird gerade gespeichert'.
-        if (tbl is TableFileNew waitTfn) {
-            waitTfn.Saveable.WaitDiskOperationFinished();
-        }
+        tbl.WaitDiskOperationFinished();
 
         if (!tbl.BeSureToBeUpToDate(false)) {
             problems.Add("BeSureToBeUpToDate fehlgeschlagen: " + path);
@@ -56,30 +54,29 @@ public static class TableAccess {
     }
 
     /// <summary>
-    /// Erzwingt die nächste Speicherung: beim Fragment-Format über die Datei-Verwaltung.
-    /// Legacy-Formate speichern nicht mehr und werden nicht unterstützt.
+    /// Erzwingt die nächste Speicherung über die Datei-Verwaltung.
     /// </summary>
     public static void ForceSaveRequired(Table tbl) {
-        if (tbl is not TableFileNew tfn) { throw new InvalidOperationException("ForceSaveRequired unterstützt " + tbl.GetType().Name + " nicht."); }
+        if (tbl.Filename is not { Length: > 0 }) { throw new InvalidOperationException("ForceSaveRequired unterstützt nur Tabellen mit Datei-Verwaltung, nicht " + tbl.GetType().Name); }
 
-        tfn.Saveable.MarkChanged();
+        tbl.MarkChanged();
     }
 
     /// <summary>
     /// Speichert und wartet auf den Hintergrund-Task; liefert leer bei Erfolg, sonst den Fehlertext inkl. unvollständiger Speicherung.
     /// </summary>
     public static string SaveAndWait(Table tbl) {
-        if (tbl is not TableFileNew tfn) { return "Unbekannter Tabellen-Typ: " + tbl.GetType().Name; }
+        if (tbl.Filename is not { Length: > 0 }) { return "Tabelle ist nicht dateibasiert: " + tbl.GetType().Name; }
 
-        var opr = tfn.Save();
+        var opr = tbl.Save();
 
         if (opr.IsFailed) { return "Speichern fehlgeschlagen: " + opr.FailedReason; }
 
-        tfn.Saveable.WaitDiskOperationFinished();
+        tbl.WaitDiskOperationFinished();
 
-        if (tfn.Saveable.IsFreezed) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + tfn.Saveable.FrozenReason; }
+        if (tbl.SaveableFrozenReason is { Length: > 0 } frozenReason) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + frozenReason; }
 
-        if (tfn.Saveable.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
+        if (tbl.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
 
         return string.Empty;
     }

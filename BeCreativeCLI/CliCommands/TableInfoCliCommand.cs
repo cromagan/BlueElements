@@ -277,7 +277,7 @@ public class TableInfoCliCommand : CliCommand {
     }
 
     private static void WriteSummary(Table tbl) {
-        var filename = tbl is TableFileNew tableFileNew ? tableFileNew.Filename : string.Empty;
+        var filename = tbl.Filename;
         var columns = tbl.Column.Count(c => c is { IsDisposed: false });
         var rows = tbl.Row.Count(r => r is { IsDisposed: false });
 

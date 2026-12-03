@@ -42,7 +42,7 @@ internal class AdderItem : IReadableTextWithKey {
             var keyName = key.TrimStart(generatedEntityId + "\\");
 
             if (!string.IsNullOrEmpty(keyName)) {
-                if (tb.Row.GenerateAndAdd(key, "Zeilengenerator im Formular") is { } r) {
+                if (tb.Row.Add(key, "Zeilengenerator im Formular") is { } r) {
                     originIdColumn.MaxTextLength = Math.Max(originIdColumn.MaxTextLength, key.Length);
                     originIdColumn.MultiLine = false;
                     originIdColumn.AfterEditAutoCorrect = false;

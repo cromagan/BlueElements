@@ -57,9 +57,9 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     public Table? Table { get; private set; }
 
     /// <summary>
-    /// Anzahl der enthaltenen Ansichten.
+    /// Die Ansicht an der gespeicherten Position; Index 0 ist die Standard-Ansicht.
     /// </summary>
-    public override int Count => _internal.Count;
+    public ColumnViewCollection this[int index] => _internal[index];
 
     #endregion
 
@@ -69,12 +69,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// Liefert die Ansichten in ihrer gespeicherten Reihenfolge — Index 0
     /// ist die Standard-Ansicht.
     /// </summary>
-    public override List<ColumnViewCollection> ToList() => [.. _internal];
-
-    /// <summary>
-    /// Enumeriert die Ansichten in ihrer gespeicherten Reihenfolge.
-    /// </summary>
-    public override IEnumerator<ColumnViewCollection> GetEnumerator() => _internal.GetEnumerator();
+    protected override List<ColumnViewCollection> Ordered() => [.. _internal];
 
     /// <summary>
     /// Nach einer erfolgreichen Aufnahme: die Ansicht in die Eigenreihenfolge übernehmen.
@@ -104,7 +99,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     protected override ColumnViewCollection? CreateItem(FragmentRecord first) {
         if (Table is not { IsDisposed: false } table) { return null; }
 
-        return new ColumnViewCollection(table, string.Empty, first.KeyNameContent);
+        return new ColumnViewCollection(table, first.KeyNameContent);
     }
 
     /// <summary>
@@ -123,7 +118,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
 
         if (Table is not { IsDisposed: false } table) { return null; }
 
-        var neu = new ColumnViewCollection(table, string.Empty, keyName);
+        var neu = new ColumnViewCollection(table, keyName);
         _ = Add(neu);
         return neu;
     }

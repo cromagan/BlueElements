@@ -8,7 +8,7 @@ using BlueTable.ColumnFormats;
 namespace BeCreativeCLI.CliCommands;
 
 /// <summary>
-/// Intern: Roundtrip-Tests für TableFileNew (.btb): anlegen, speichern, laden,
+/// Intern: Roundtrip-Tests für Tabellen (.btb): anlegen, speichern, laden,
 /// erneut speichern — die Bytes müssen identisch sein, ausgenommen des
 /// Zip-Eintrag-Datums. Dazu Kopie über eine frische Instanz (bestimmter
 /// Inhalt) und Ändern → Speichern → Laden → Wertprüfung.
@@ -73,6 +73,11 @@ public class TableRoundtripCliCommand : CliCommand {
         var failures = new List<string>();
         var keep = args.Flag("keep");
 
+        // Der Befehl ist ein Entwickler-Test: Die Edit-Sperren der Chunk-Dateien
+        // (300 s gegen weitere Instanzen desselben Benutzers) würden die Phasen
+        // blockieren, weil jede Phase eine frische Instanz mit eigenem Instance-Hash ist.
+        SaveableFile.EditLockSeconds = 0;
+
         try {
             CheckLayout(failures, testDir, rows);
         } finally {
@@ -135,10 +140,10 @@ public class TableRoundtripCliCommand : CliCommand {
     private static bool CreateFilled(List<string> failures, string head, int rows) {
         var saveable = new SaveableFile(head);
 
-        TableFileNew? tbl = null;
+        Table? tbl = null;
 
         try {
-            tbl = new TableFileNew(head, null, saveable, true);
+            tbl = new Table(head, null, saveable, true);
             saveable.WriteHeadFile();
 
             if (!FillTable(failures, tbl, rows)) { return false; }
@@ -152,8 +157,17 @@ public class TableRoundtripCliCommand : CliCommand {
                 return false;
             }
 
+            // Hintergrund-Speicher-Task abschließen: Erst danach sind Snapshot
+            // und Daten-Chunks auf der Festplatte und der Vergleich ist deterministisch.
+            saveable.WaitDiskOperationFinished();
+
             if (saveable.IsFreezed) {
                 Fail(failures, "Erstes Speichern", "eingefroren: " + saveable.FrozenReason);
+                return false;
+            }
+
+            if (saveable.SaveRequired) {
+                Fail(failures, "Erstes Speichern", "Speichern unvollständig: Es bleiben Änderungen ausständig");
                 return false;
             }
 
@@ -173,13 +187,13 @@ public class TableRoundtripCliCommand : CliCommand {
     /// Lädt eine bestehende .btb-Datei über eine frische Verwaltung (gleicher Pfad
     /// wie Table.CreateInstance).
     /// </summary>
-    private static TableFileNew? LoadExisting(List<string> failures, string head) {
+    private static Table? LoadExisting(List<string> failures, string head) {
         var saveable = new SaveableFile(head);
 
-        TableFileNew? tbl = null;
+        Table? tbl = null;
 
         try {
-            tbl = new TableFileNew(head.FileNameWithoutSuffix(), saveable);
+            tbl = new Table(head.FileNameWithoutSuffix(), saveable);
             tbl.LoadFromFile(head, string.Empty);
 
             if (saveable.IsFreezed) {
@@ -208,7 +222,7 @@ public class TableRoundtripCliCommand : CliCommand {
     /// Chunk-Spalte sorgt dafür, dass die Zeilen je Chunk-Wert auf Daten-Chunks
     /// verteilt werden.
     /// </summary>
-    private static bool FillTable(List<string> failures,TableFileNew tbl, int rows) {
+    private static bool FillTable(List<string> failures,Table tbl, int rows) {
         var format = ColumnFormat.AllFormats.Instances.FirstOrDefault(f => f.KeyName.Equals("TextOneLine", StringComparison.OrdinalIgnoreCase));
 
         if (format is null) {
@@ -216,16 +230,16 @@ public class TableRoundtripCliCommand : CliCommand {
             return false;
         }
 
-        var c1 = tbl.Column.GenerateAndAdd("name", "Name", format, string.Empty);
-        var c2 = tbl.Column.GenerateAndAdd("menge", "Menge", format, string.Empty);
-        var c3 = tbl.Column.GenerateAndAdd("notiz", "Notiz", format, string.Empty);
+        var c1 = tbl.Column.Add("name", "Name", format, string.Empty);
+        var c2 = tbl.Column.Add("menge", "Menge", format, string.Empty);
+        var c3 = tbl.Column.Add("notiz", "Notiz", format, string.Empty);
 
         if (c1 is null || c2 is null || c3 is null) {
             Fail(failures, "Spalten anlegen", "Spalten konnten nicht angelegt werden.");
             return false;
         }
 
-        var chunkSpalte = tbl.Column.GenerateAndAdd("chunk", "Chunk", format, string.Empty);
+        var chunkSpalte = tbl.Column.Add("chunk", "Chunk", format, string.Empty);
 
         if (chunkSpalte is { IsDisposed: false } cvc) {
             cvc.Value_for_Chunk = ChunkType.ByName;
@@ -242,7 +256,7 @@ public class TableRoundtripCliCommand : CliCommand {
             // Filterwert wird beim Anlegen als Initialwert der Zelle übernommen.
             if (chunkSpalte is { IsDisposed: false } cvcZeile) { filters.Add(new FilterItem(cvcZeile, FilterType.Istgleich, "cb" + (i % 3).ToString1())); }
 
-            var opr = tbl.Row.GenerateAndAdd([.. filters], "bcr table-roundtrip");
+            var opr = tbl.Row.Add([.. filters], "bcr table-roundtrip");
 
             if (opr.IsFailed || opr.Value is not RowItem row) {
                 Fail(failures, "Zeile anlegen", "Zeile " + i.ToString1() + ": " + opr.FailedReason);
@@ -274,10 +288,10 @@ public class TableRoundtripCliCommand : CliCommand {
     private static void CheckResaveIdentity(List<string> failures, string head, Dictionary<string, byte[]> rawBefore, Dictionary<string, byte[]> inventoryBefore) {
         var tbl = LoadExisting(failures, head);
 
-        if (tbl is not { Saveable: { } saveable }) { return; }
+        if (tbl is not { } table) { return; }
 
         try {
-            saveable.MarkChanged();
+            table.MarkChanged();
 
             var opr = tbl.Save();
 
@@ -330,16 +344,29 @@ public class TableRoundtripCliCommand : CliCommand {
 
         var copySaveable = new SaveableFile(headCopy);
 
-        TableFileNew? copy = null;
+        Table? copy = null;
 
         try {
-            copy = new TableFileNew(headCopy, source, copySaveable, true);
+            copy = new Table(headCopy, source, copySaveable, true);
             copySaveable.WriteHeadFile();
 
             var opr = copy.Save();
 
             if (opr.IsFailed) {
                 Fail(failures, "Kopie", opr.FailedReason ?? "Unbekannter Fehler");
+                return;
+            }
+
+            // Hintergrund-Speicher-Task abschließen, bevor der Datei-Bestand verglichen wird.
+            copySaveable.WaitDiskOperationFinished();
+
+            if (copySaveable.IsFreezed) {
+                Fail(failures, "Kopie", "eingefroren: " + copySaveable.FrozenReason);
+                return;
+            }
+
+            if (copySaveable.SaveRequired) {
+                Fail(failures, "Kopie", "Speichern unvollständig: Es bleiben Änderungen ausständig");
                 return;
             }
 
@@ -382,7 +409,7 @@ public class TableRoundtripCliCommand : CliCommand {
     /// Chunk-Filter zwingend (CalculateFilteredRows lädt nur den gefilterten Chunk).
     /// Die Testzeilen tragen die Chunk-Werte cb0–cb2; wert1 gehört zu cb1.
     /// </summary>
-    private static FilterItem[] ZeilenFilter(TableFileNew tbl, ColumnItem c1) {
+    private static FilterItem[] ZeilenFilter(Table tbl, ColumnItem c1) {
         List<FilterItem> filters = [new(c1, FilterType.Istgleich, c1.AutoCorrect("wert1", true))];
 
         if (tbl.Column.ChunkValueColumn is { IsDisposed: false } cvc) { filters.Add(new(cvc, FilterType.Istgleich, "cb1")); }
@@ -437,6 +464,9 @@ public class TableRoundtripCliCommand : CliCommand {
                 Fail(failures, "Ändern/Speichern", opr.FailedReason ?? "Unbekannter Fehler");
                 return;
             }
+
+            // Hintergrund-Speicher-Task abschließen, bevor die Tabelle freigegeben und neu geladen wird.
+            tbl.WaitDiskOperationFinished();
 
             Out("  [OK] Änderung gespeichert");
         } catch (Exception ex) {
@@ -512,7 +542,8 @@ public class TableRoundtripCliCommand : CliCommand {
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var folder = head.FilePath() + head.FileNameWithoutSuffix() + "\\";
 
-        var snapshot = NewestFileOf(failures, folder, "*.tbls");
+        // Die Suffixe .snp und .chk sind in SaveableFile private Konstanten.
+        var snapshot = NewestFileOf(failures, folder, "*.snp");
         if (snapshot is not null) {
             var snapBytes = ReadRaw(failures, snapshot);
             if (snapBytes is { Length: > 0 }) { result.Add("snapshot", snapBytes); }
@@ -524,7 +555,7 @@ public class TableRoundtripCliCommand : CliCommand {
 
                 if (ignoreMaster && string.Equals(chunkId, "_master", StringComparison.OrdinalIgnoreCase)) { continue; }
 
-                var chunkFile = NewestFileOf(failures, sub, "*.tblc");
+                var chunkFile = NewestFileOf(failures, sub, "*.chk");
                 if (chunkFile is null) { continue; }
 
                 var chunkBytes = ReadRaw(failures, chunkFile);

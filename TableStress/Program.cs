@@ -126,7 +126,7 @@ internal static class Program {
                 prot.Write("CHUNKSPALTE", "Keine Chunk-Spalte vorhanden (--nochunk ok)");
             } else if (chunkModus > 0) {
                 if (chunkSpalte is not { IsDisposed: false }) {
-                    var neueSpalte = tbl.Column.GenerateAndAdd("CHUNK", "Chunk", null, string.Empty);
+                    var neueSpalte = tbl.Column.Add("CHUNK", "Chunk", null, string.Empty);
 
                     if (neueSpalte is { IsDisposed: false } chunkSpalteNeu) {
                         chunkSpalteNeu.Value_for_Chunk = ChunkType.ByName;
@@ -184,7 +184,7 @@ internal static class Program {
             if (chunkSpalte is { IsDisposed: false } vorhanden) {
                 Console.Out.WriteLine($"Chunk-Spalte vorhanden: {vorhanden.KeyName} (Value_for_Chunk={vorhanden.Value_for_Chunk})");
             } else {
-                var neueSpalte = tbl.Column.GenerateAndAdd("CHUNK", "Chunk", null, string.Empty);
+                var neueSpalte = tbl.Column.Add("CHUNK", "Chunk", null, string.Empty);
 
                 if (neueSpalte is not { IsDisposed: false } cvc) {
                     Console.Error.WriteLine("Anlegen der Spalte CHUNK fehlgeschlagen");
@@ -199,25 +199,23 @@ internal static class Program {
 
             RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
 
-            // Nur das neue Fragment-Format wird gespeichert; Legacy-Formate sind nur noch lesbar.
-            var opr = tbl is TableFileNew tfn ? tfn.Save() : OperationResult.Success;
+            // Nur dateibasierte Tabellen werden gespeichert; Dummy-Instanzen melden Erfolg.
+            var opr = tbl.Save();
 
             // Hintergrund-Speicher-Task abschließen und dessen Ergebnis ableiten:
             // Bleibt SaveRequired aktiv, konnten (Teil-)Daten nicht gesichert werden.
-            if (tbl is TableFileNew tfnw) {
-                tfnw.Saveable.WaitDiskOperationFinished();
+            tbl.WaitDiskOperationFinished();
 
-                if (opr.IsSuccessful && tfnw.Saveable.SaveRequired) {
-                    // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
-                    // halten das Chunk-Speichern bewusst offen — die Änderungen
-                    // liegen sicher im Kopf-Journal und werden später nachgezogen.
-                    var sperren = StressRunner.ForeignLockedChunkIds(tfnw.Filename, Generic.UserName);
+            if (opr.IsSuccessful && tbl.SaveRequired) {
+                // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
+                // halten das Chunk-Speichern bewusst offen — die Änderungen
+                // liegen sicher im Kopf-Journal und werden später nachgezogen.
+                var sperren = StressRunner.ForeignLockedChunkIds(tbl.Filename, Generic.UserName);
 
-                    if (sperren.Count > 0) {
-                        Console.Out.WriteLine($"SaveRequired bleibt aktiv (fremde Edit-Sperre: {string.Join(",", sperren)}) — ok, Daten im Kopf-Journal");
-                    } else {
-                        opr = OperationResult.Failed("Speichern unvollständig: Es bleiben Änderungen ausständig");
-                    }
+                if (sperren.Count > 0) {
+                    Console.Out.WriteLine($"SaveRequired bleibt aktiv (fremde Edit-Sperre: {string.Join(",", sperren)}) — ok, Daten im Kopf-Journal");
+                } else {
+                    opr = OperationResult.Failed("Speichern unvollständig: Es bleiben Änderungen ausständig");
                 }
             }
 

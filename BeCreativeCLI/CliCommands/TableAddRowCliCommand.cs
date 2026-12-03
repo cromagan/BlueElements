@@ -77,8 +77,8 @@ public class TableAddRowCliCommand : CliCommand {
             return 2;
         }
 
-        // Filter für GenerateAndAdd: alle --set-Spalten als Istgleich-Filter.
-        // GenerateAndAdd verlangt, dass alle Pflicht-Spalten (Erstspalte, Chunk- und Unique-Spalten)
+        // Filter für Add: alle --set-Spalten als Istgleich-Filter.
+        // Add verlangt, dass alle Pflicht-Spalten (Erstspalte, Chunk- und Unique-Spalten)
         // im Filter stehen; die --set-Werte dienen zugleich als Initialwerte und Unique-Abgleich.
         // Die Werte werden je Spalte in das Speicherformat überführt (z. B. HTML-Entities).
         List<FilterItem> filter = [];
@@ -87,7 +87,7 @@ public class TableAddRowCliCommand : CliCommand {
             filter.Add(new FilterItem(column, FilterType.Istgleich, StorageTextOf(column, setValue)));
         }
 
-        var opr = tbl.Row.GenerateAndAdd([.. filter], "bcr table-addrow");
+        var opr = tbl.Row.Add([.. filter], "bcr table-addrow");
 
         if (opr.IsFailed || opr.Value is not RowItem row) {
             Console.Error.WriteLine("Zeile konnte nicht angelegt werden: " + opr.FailedReason);

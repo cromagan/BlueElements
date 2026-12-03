@@ -162,9 +162,3 @@ Kein Console.Writeline und auch ein Develop.DebugPrint
 Bevor die diese wieder löscht, frag den Benutzer, ob sie gelöscht werden sollen.
 
 **Develop.DiagStack()**: Liefert einen kompakten Aufruf-Stack als String — Methodennamen der Aufrufkette, durch `" <- "` getrennt (max. 8 Frames). Gedacht zum Einbetten in `Develop.Diagnose()`-Meldungen, um zu sehen, woher ein Code-Pfad aufgerufen wurde: `Develop.Diagnose("Typ", $"Stack: {Develop.DiagStack()}")`. Ist `DiagFlag` false, wird ein leerer String geliefert — verursacht also im Normalbetrieb keine Kosten.
-
-
-## Aktuelle Bearbeitung, wichtig!
-TableFileNew ist das einzige Tabellenformat. TableChunk, TableFile und die Legacy-Konverter (TableFileConverter, table-convert) sind entfernt.
-Noch vorhandene alte Chunk-Dateien (.tblc) liest SaveableFile direkt ein und konvertiert sie beim Laden ins neue Format.
-

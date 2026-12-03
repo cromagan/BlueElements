@@ -8,13 +8,9 @@ public interface IHasScript {
 
     /// <summary>
     /// Liefert Name (KeyName) und Text aller Skripte dieses Objekts.
+    /// Die Beschreibungen sind live: Änderungen an Script schreiben direkt zurück.
     /// </summary>
     IEnumerable<ScriptDescription> GetAllScripts();
-
-    /// <summary>
-    /// Setzt den neuen Skripttext für das angegebene Skript und meldet, ob es geändert wurde.
-    /// </summary>
-    bool SetScript(ScriptDescription script, string newScript);
 
     #endregion
 }
@@ -35,7 +31,7 @@ public static class IHasScriptExtension {
             var newScript = s.Replace(suchText, ersetzText);
             if (newScript == s) { continue; }
 
-            if (!hasScript.SetScript(sd, newScript)) { continue; }
+            sd.Script = newScript;
             count++;
         }
 

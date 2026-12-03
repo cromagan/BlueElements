@@ -39,10 +39,10 @@ public class Baugruppen2UniqueDiagnose {
             SätzeDumpen(arbeitsKopie, "Kopf-Snapshot", prot);
 
             var tbl = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tbl is not TableFileNew tfn) {
-                problems.Add("Tabelle ist kein TableFileNew: " + (tbl?.GetType().Name ?? "null"));
+            if (tbl is not { } tfn) {
+                problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
                 ProtokollAusgeben(prot, problems);
-                Assert.Fail("Simulation kann nicht starten: Tabelle falscher Typ");
+                Assert.Fail("Simulation kann nicht starten: Tabelle nicht geladen");
                 return;
             }
 
@@ -56,7 +56,7 @@ public class Baugruppen2UniqueDiagnose {
                 var neu = new UniqueValueDefinition(tfn, [spalten[0], spalten[1]]);
                 prot.Add("Neue Definition: '" + neu.KeyName + "' über [" + string.Join(";", spalten.Take(2).Select(s => s.KeyName)) + "]");
 
-                tfn.UniqueValues = new UniqueValueCollection(tfn, [.. tfn.UniqueValues, neu]);
+                _ = tfn.UniqueValues.Add(neu);
 
                 BestandProtokollieren("nach Anlage", tfn, prot);
 
@@ -70,7 +70,7 @@ public class Baugruppen2UniqueDiagnose {
 
             // Nachladen: Überlebt der ganze Unique-Bestand einen frischen Ladevorgang?
             var tblNeu = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tblNeu is not TableFileNew tfnNeu) {
+            if (tblNeu is not { } tfnNeu) {
                 problems.Add("Nachladen fehlgeschlagen: " + (tblNeu?.GetType().Name ?? "null"));
             } else {
                 BestandProtokollieren("nach Nachladen", tfnNeu, prot);
@@ -125,8 +125,8 @@ public class Baugruppen2UniqueDiagnose {
 
         try {
             var tbl = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tbl is not TableFileNew tfn) {
-                problems.Add("Tabelle ist kein TableFileNew");
+            if (tbl is not { } tfn) {
+                problems.Add("Tabelle konnte nicht geladen werden");
                 ProtokollAusgeben(prot, problems);
                 Assert.Fail("Simulation kann nicht starten");
                 return;
@@ -142,7 +142,7 @@ public class Baugruppen2UniqueDiagnose {
 
             var neu = new UniqueValueDefinition(tfn, [haupt]);
             prot.Add("Neue Definition: '" + neu.KeyName + "'");
-            tfn.UniqueValues = new UniqueValueCollection(tfn, [.. tfn.UniqueValues, neu]);
+            _ = tfn.UniqueValues.Add(neu);
             BestandProtokollieren("nach Anlage (ohne Save)", tfn, prot);
 
             // Beenden OHNE Speichern — das Journal allein trägt die Änderung.
@@ -152,7 +152,7 @@ public class Baugruppen2UniqueDiagnose {
 
             // Neustart
             var tblNeu = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tblNeu is not TableFileNew tfnNeu) {
+            if (tblNeu is not { } tfnNeu) {
                 problems.Add("Neustart fehlgeschlagen: " + (tblNeu?.GetType().Name ?? "null"));
             } else {
                 BestandProtokollieren("nach Neustart", tfnNeu, prot);
@@ -199,8 +199,8 @@ public class Baugruppen2UniqueDiagnose {
 
         try {
             var tbl = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tbl is not TableFileNew tfn) {
-                problems.Add("Tabelle ist kein TableFileNew: " + (tbl?.GetType().Name ?? "null"));
+            if (tbl is not { } tfn) {
+                problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
             } else {
                 BestandProtokollieren("Desktop-Kopie nach Laden", tfn, prot);
                 tbl.Dispose();
@@ -298,7 +298,7 @@ public class Baugruppen2UniqueDiagnose {
     /// <summary>
     /// Protokolliert den Unique-Bestand samt Ablage-Konsistenz (GetByKey je KeyName).
     /// </summary>
-    private static void BestandProtokollieren(string phase, TableFileNew tfn, List<string> prot) {
+    private static void BestandProtokollieren(string phase, Table tfn, List<string> prot) {
         prot.Add("Unique-Bestand " + phase + ": " + tfn.UniqueValues.Count + " Definitionen");
 
         foreach (var uvd in tfn.UniqueValues) {
