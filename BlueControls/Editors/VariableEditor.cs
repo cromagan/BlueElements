@@ -108,7 +108,7 @@ public partial class VariableEditor : EditorEasy {
         }
 
         tb.RepairAfterParse();
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         tb.SortDefinition?.Update(new RowSortDefinition(tb, na, false));
 
@@ -133,7 +133,7 @@ public partial class VariableEditor : EditorEasy {
             var ro = RowOfVariable(thisv) ?? tb.Row.Add(thisv.KeyName, "Neue Variable", ChangeFlags.None);
 
             if (ro is not null) {
-                ro.CellSet("typ", thisv.MyClassId, string.Empty, ChangeFlags.None);
+                ro.CellSet("Typ", thisv.MyClassId, string.Empty, ChangeFlags.None);
                 ro.CellSet("RO", thisv.ReadOnly, string.Empty, ChangeFlags.None);
 
                 var tmpi = thisv.ValueForCell;

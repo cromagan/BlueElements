@@ -88,13 +88,15 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
             canDo = false;
         }
 
-        if (optErsetzeMit.Checked) { } else if (optErsetzeKomplett.Checked) {
-            chkNurinAktuellerSpalte.Enabled = false; // Zu Riskant
-            if (!chkNurinAktuellerSpalte.Checked) { canDo = false; }// Zu Riskant
-        } else if (optFügeHinzu.Checked) {
-            if (string.IsNullOrEmpty(txbNeu.Text)) { canDo = false; }
-        } else {
-            canDo = true;
+        if (!optErsetzeMit.Checked) {
+            if (optErsetzeKomplett.Checked) {
+                chkNurinAktuellerSpalte.Enabled = false; // Zu Riskant
+                if (!chkNurinAktuellerSpalte.Checked) { canDo = false; }// Zu Riskant
+            } else if (optFügeHinzu.Checked) {
+                if (string.IsNullOrEmpty(txbNeu.Text)) { canDo = false; }
+            } else {
+                canDo = true;
+            }
         }
 
         if (chkNurinAktuellerSpalte.Checked) {
@@ -172,54 +174,58 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
         var suchText = txbAlt.Text.DecodeControlChars();
         var ersetzText = txbNeu.Text.DecodeControlChars();
 
-        if (IsDisposed || _tableView?.Table is not { IsDisposed: false } tb) {
-            _isWorking = false;
-            return;
-        }
+        try {
+            if (IsDisposed || _tableView?.Table is not { IsDisposed: false } tb) { return; }
 
-        // Zielspalten sammeln
-        var columns = CollectTargetColumns(tb);
+            // Zielspalten sammeln
+            var columns = CollectTargetColumns(tb);
 
-        // Zielzeilen sammeln, dabei abgeschlossene Zellen berücksichtigen
-        var targetRows = CollectTargetRows(tb);
+            // Zielzeilen sammeln, dabei abgeschlossene Zellen berücksichtigen
+            var targetRows = CollectTargetRows(tb);
 
-        // Ersetzungen durchführen
-        var replaceCount = 0;
-        var progress = Progressbar.Show("Ersetze...", targetRows.Count);
-        progress.CancelSupported = true;
+            // Ersetzungen durchführen
+            var replaceCount = 0;
+            var progress = Progressbar.Show("Ersetze...", targetRows.Count);
+            try {
+                progress.CancelSupported = true;
 
-        // Jeder CellSet löst synchron Events aus, die die UI neu aufbauen.
-        // Bei vielen Ersetzungen entsteht pro Zelle ein voller Layout-Durchlauf.
-        // Die Ersetzungen laufen stumm (ChangeFlags.None), ReloadViews macht am
-        // Ende einmalig den Aufbau.
-        for (var i = 0; i < targetRows.Count; i++) {
-            progress.Update(i + 1);
-            Develop.DoEvents();
+                // Jeder CellSet löst synchron Events aus, die die UI neu aufbauen.
+                // Bei vielen Ersetzungen entsteht pro Zelle ein voller Layout-Durchlauf.
+                // Die Ersetzungen laufen stumm (ChangeFlags.None), ReloadViews macht am
+                // Ende einmalig den Aufbau.
+                for (var i = 0; i < targetRows.Count; i++) {
+                    Develop.DoEvents();
 
-            if (progress.IsCancelRequested) {
+                    // Auch ein zwischenzeitlich geschlossenes Fenster beendet den Lauf.
+                    if (IsDisposed || progress.IsCancelRequested) {
+                        QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");
+                        return;
+                    }
+
+                    foreach (var column in columns) {
+                        var originalText = targetRows[i].CellGetString(column);
+                        if (!MatchesSearchCriteria(originalText, suchText)) { continue; }
+
+                        var newText = ComputeReplacementText(originalText, suchText, ersetzText);
+                        if (newText == originalText) { continue; }
+
+                        replaceCount++;
+                        targetRows[i].CellSet(column, newText, "Suchen und Ersetzen", ChangeFlags.None);
+                    }
+
+                    progress.Update(i + 1);
+                }
+            } finally {
+                // Auch nach Abbruch oder Fehler: bereits ersetzte Zellen sind
+                // reale Änderungen; die Ansichten müssen den geänderten Stand zeigen.
+                if (tb is { IsDisposed: false }) { tb.ReloadViews(); }
                 progress.Close();
-                QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");
-                _isWorking = false;
-                return;
             }
 
-            foreach (var column in columns) {
-                var originalText = targetRows[i].CellGetString(column);
-                if (!MatchesSearchCriteria(originalText, suchText)) { continue; }
-
-                var newText = ComputeReplacementText(originalText, suchText, ersetzText);
-                if (newText == originalText) { continue; }
-
-                replaceCount++;
-                targetRows[i].CellSet(column, newText, "Suchen und Ersetzen", ChangeFlags.None);
-            }
+            Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.", ImageCode.Information, "OK");
+        } finally {
+            _isWorking = false;
         }
-
-        tb.ReloadViews();
-
-        progress.Close();
-        Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.", ImageCode.Information, "OK");
-        _isWorking = false;
     }
 
     /// <summary>

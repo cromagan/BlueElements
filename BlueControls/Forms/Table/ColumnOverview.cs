@@ -320,7 +320,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             if (tcvc[1][key] is { IsDisposed: false } vi) { vi.Permanent = true; }
         }
 
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
         tb.SortDefinition?.Update(new RowSortDefinition(tb, cCap, false));
         tblColumns.Table = tb;
 

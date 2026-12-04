@@ -145,29 +145,34 @@ public sealed partial class RowCleanUp : FormWithStatusBar, IHasTable {
             return;
         }
 
-        var error = string.Empty;
+        // Modus vorab prüfen: Ein unbekannter Modus fasst die Tabelle nicht an.
+        if (!optFülle.Checked && !optLöschen.Checked) {
+            MessageBox.Show("Modus unbekannt.", ImageCode.Information, "OK");
+            return;
+        }
 
         // Combine/RemoveYoungest feuern pro Duplikat-Gruppe mehrere Events
         // (CellSet + Remove). Bei vielen Gruppen baut sich die UI wiederholt
         // auf. ChangeFlags.None hält die Einzel-Schritte stumm, ReloadViews
         // frischt die Ansichten einmalig am Ende auf.
-        foreach (var rows in RowCollection.DuplicateGroups(tb, columns, r, chkGroßKlein.Checked)) {
-            if (optFülle.Checked) {
-                error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
-            } else if (optLöschen.Checked) {
-                error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None).FailedReason;
-            } else {
-                MessageBox.Show("Modus unbekannt.", ImageCode.Information, "OK");
-                return;
-            }
+        try {
+            foreach (var rows in RowCollection.DuplicateGroups(tb, columns, r, chkGroßKlein.Checked)) {
+                string error;
+                if (optFülle.Checked) {
+                    error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
+                } else {
+                    error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None).FailedReason;
+                }
 
-            if (!string.IsNullOrEmpty(error)) {
-                MessageBox.Show($"Abbruch:\r\n{error}", ImageCode.Information, "OK");
-                return;
+                if (!string.IsNullOrEmpty(error)) {
+                    MessageBox.Show($"Abbruch:\r\n{error}", ImageCode.Information, "OK");
+                    return;
+                }
             }
+        } finally {
+            // Auch nach Abbruch: bereits abgeschlossene Gruppen sind reale Änderungen.
+            if (tb is { IsDisposed: false }) { tb.ReloadViews(); }
         }
-
-        tb.ReloadViews();
     }
 
     private void lstColumns_ItemClicked(object sender, ListItemEventArgs e) => CheckButtons();

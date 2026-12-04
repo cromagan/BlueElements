@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Enums;
 using System.IO;
 
 namespace BlueScript.ScriptVariables;
@@ -192,42 +193,27 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Ersetzt den kompletten Inhalt durch die übergebenen Variablen.
-    /// Die Collection-Instanz bleibt erhalten.
-    /// Gleichnamige Variablen behalten, wenn möglich, ihre Instanz
-    /// (Wert und Kommentar werden übernommen), damit bestehende Referenzen gültig bleiben.
+    /// Gleicht die Variablen an die Quelle an; die Collection-Instanz bleibt erhalten und
+    /// gleichnamige Variablen behalten ihre Instanz (Wert und Kommentar werden übernommen),
+    /// damit bestehende Referenzen gültig bleiben. Variablen, die in der Quelle einen anderen
+    /// Typ haben, tauschen die Instanz, da sich nur typgleiche Werte übernehmen lassen.
     /// </summary>
-    public void ReplaceWith(IEnumerable<ScriptVariable>? vars) {
-        List<ScriptVariable> neu = vars is null ? [] : [.. vars.Where(v => v is not null)];
-        var neueKeys = new HashSet<string>(neu.Select(v => v.KeyName), StringComparer.OrdinalIgnoreCase);
+    public override string Update(IEnumerable<ScriptVariable> sourceItems, ChangeFlags reason) {
+        List<ScriptVariable> typgetauscht = [];
 
-        foreach (var v in neu) {
-            if (GetByKey(v.KeyName) is not { } existing) {
-                Add(v);
-                continue;
-            }
+        foreach (var v in sourceItems) {
+            if (GetByKey(v.KeyName) is not { } existing || existing.MyClassId == v.MyClassId) { continue; }
 
-            if (ReferenceEquals(existing, v)) { continue; }
+            if (!Remove(existing.KeyName, reason)) { return "Entfernen von '" + existing.KeyName + "' fehlgeschlagen"; }
 
-            // Wert in die bestehende Instanz übernehmen, um die Instanzidentität zu erhalten
-            var existingReadOnly = existing.ReadOnly;
-            existing.ReadOnly = false;
-            var error = existing.GetValueFrom(v);
-            existing.ReadOnly = existingReadOnly;
-
-            if (error is { Length: > 0 }) {
-                // Typ passt nicht → bestehende Instanz doch austauschen
-                Remove(v.KeyName);
-                Add(v);
-                continue;
-            }
-
-            existing.Comment = v.Comment;
+            typgetauscht.Add(existing);
         }
 
-        foreach (var keyName in Keys()) {
-            if (!neueKeys.Contains(keyName)) { Remove(keyName); }
-        }
+        var error = base.Update(sourceItems, reason);
+
+        foreach (var v in typgetauscht) { v.Dispose(); }
+
+        return error;
     }
 
     /// <summary>

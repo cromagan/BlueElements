@@ -2,7 +2,6 @@
 
 using System.Collections.ObjectModel;
 using System.IO;
-using BlueBasics.Classes;
 
 namespace BlueBasics.Interfaces;
 
@@ -15,7 +14,7 @@ namespace BlueBasics.Interfaces;
 /// selbst per Deserialize einliest — die Einrücktiefe ersetzt den gespeicherten Pfad.
 /// Änderungen melden die Schreibstellen selbst: Nur Zugriffe mit ChangeFlags.UserCommand
 /// feuern FragmentChanged. Übernahme-Vorgänge (Laden, Zusammenführen, Undo-Nachspiel)
-/// laufen über UpdateSilently ereignisstumm; die Unterdrückung kaskadiert über die
+/// laufen über Update mit ChangeFlags.None ereignisstumm; die Unterdrückung kaskadiert über die
 /// Register-Verdrahtung auf alle Fragment-Kinder.
 /// </summary>
 public interface IFragmentStoreable : ISuppressable {
@@ -59,8 +58,8 @@ public interface IFragmentStoreable : ISuppressable {
 
     /// <summary>
     /// Übernimmt die Inhalte von source; liefert bei Erfolg eine leere Zeichenfolge, sonst eine Fehlermeldung.
-    /// Übernahme-Vorgänge (Laden, Zusammenführen, Undo-Nachspiel) rufen sie per UpdateSilently auf;
-    /// ein direkter Aufruf gilt als Benutzerbefehl und feuert die Setter-Events samt Journal.
+    /// Sammlungs-Übernahmen (Laden, Zusammenführen, Undo-Nachspiel) laufen über die Update-Überladung
+    /// mit ChangeFlags.None; ein direkter Item-Aufruf gilt als Benutzerbefehl und feuert die Setter-Events samt Journal.
     /// </summary>
     string Update(IFragmentStoreable source);
 
@@ -260,21 +259,6 @@ public static class FragmentStoreableExtension {
         while (first < undos.Count && undos[first].Depth != 0) { first++; }
 
         return [.. undos[first..]];
-    }
-
-    /// <summary>
-    /// Übernimmt die Inhalte von source ereignisstumm: Die Unterdrückung gilt für das
-    /// Ziel und kaskadiert über die Register-Verdrahtung auf dessen Fragment-Kinder.
-    /// Journallierte Übernahmen laufen stattdessen über UpdateChild mit ChangeFlags.UserCommand.
-    /// </summary>
-    public static string UpdateSilently(this IFragmentStoreable target, IFragmentStoreable source) {
-        target.SuppressEvents();
-
-        try {
-            return target.Update(source);
-        } finally {
-            target.ResumeEvents();
-        }
     }
 
     /// <summary>

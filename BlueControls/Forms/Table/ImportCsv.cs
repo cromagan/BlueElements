@@ -85,7 +85,10 @@ public sealed partial class ImportCsv : FormWithStatusBar, IHasTable {
 
             if (!fortsetzen) { return; }
 
-            RowCollection.RepairUniques(tb, false, 5, false, null, null);
+            if (!RowCollection.RepairUniques(tb, false, 5, false, null, null)) {
+                MessageBox.Show("Die Reparatur der Duplikate war nicht erfolgreich.<br>Die Zeilen verletzen weiterhin eine Unique-Definition.", ImageCode.Warnung, "OK");
+                return;
+            }
 
             // Import erzeugt viele Add- und CellSet-Aufrufe; diese laufen stumm
             // (ChangeFlags.None in CsvHelper), ReloadViews frischt die Ansichten

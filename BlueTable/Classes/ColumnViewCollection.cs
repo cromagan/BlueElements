@@ -773,8 +773,10 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         }
 
         // Standard-Aufnahme stumm (ChangeFlags.None) — das still angehängte
-        // On-demand-Item erzeugt keinen Journal-Eintrag.
-        _ = Add(newItem, null, ChangeFlags.None);
+        // On-demand-Item erzeugt keinen Journal-Eintrag. Schlägt die Aufnahme
+        // fehl (verworfen oder Doppel-Key), liefert die Methode null, statt ein
+        // Objekt zurückzugeben, das nicht in der Collection hängt.
+        if (IsDisposed || !Add(newItem, null, ChangeFlags.None)) { return null; }
 
         return newItem;
     }

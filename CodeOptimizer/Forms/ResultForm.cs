@@ -63,7 +63,7 @@ public sealed partial class ResultForm : Form {
         // eine leere Standard-Ansicht zeigt die TableView als „Ansicht nicht definiert“.
         var arrangements = tb.RepairedArrangements();
         arrangements[1].ShowAllColumns();
-        _ = tb.ColumnArrangements.Update(arrangements);
+        _ = tb.ColumnArrangements.Update(arrangements, ChangeFlags.None);
 
         var module = "Allgemein";
 

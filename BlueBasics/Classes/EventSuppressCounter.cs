@@ -5,7 +5,7 @@ namespace BlueBasics.Classes;
 /// <summary>
 /// Zähler der aktiven Event-Unterdrückungen; Werte größer 0 schalten die Feuerstellen stumm.
 /// Verschachtelbar: jedes Suppress braucht ein Resume. Er dient der Konstruktions-,
-/// Initialisierungs- und Übernahme-Unterdrückung (ISupportInitialize, UpdateSilently);
+/// Initialisierungs- und Übernahme-Unterdrückung (ISupportInitialize);
 /// Daten-Änderungen steuern ihre Events stattdessen über ChangeFlags an der Schreibstelle.
 /// Über RegisterChild/UnregisterChild — verdrahtet zusammen mit dem Event-Bubbling per
 /// Register — kaskadiert ein Suppress an alle Kinder; Kinder, die während einer aktiven

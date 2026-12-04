@@ -420,9 +420,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// <summary>
     /// Räumt die Duplikate aller Unique-Definitionen auf: Dupe-Suche per
     /// RowCollection.DuplicateGroups, dann Combine + RemoveYoungest.
-    /// Mit dryRun wird nichts geändert; false bedeutet, dass eine Gruppe
-    /// maxRows überschreitet und der Aufrufer rückfragen muss. Ohne dryRun
-    /// werden übergroße Gruppen bei warn mitrepariert, sonst abgebrochen.
+    /// Mit dryRun wird nichts geändert. false bedeutet: Tabelle ungültig,
+    /// Abbruch über progress, eine Gruppe überschreitet maxRows, oder die
+    /// Reparatur schlug fehl — die Zeilen verletzen die Definition dann weiterhin.
     /// progress meldet den Bearbeitungsstand (Zeilen, Gesamtzeilen) und
     /// liefert true für Abbruch; state wird dabei als Objekt durchgereicht.
     /// true bei erfolgreicher bzw. für möglich befundener Reparatur.
@@ -434,32 +434,38 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         var bearbeitet = 0;
         if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
 
-        foreach (var thisDef in tb.UniqueValues) {
-            // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
-            var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
-            if (keyColumns.Count == 0) { continue; }
+        var repariert = false;
+        try {
+            foreach (var thisDef in tb.UniqueValues) {
+                // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
+                var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
+                if (keyColumns.Count == 0) { continue; }
 
-            foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
-                bearbeitet += rows.Count;
-                if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
+                foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
+                    bearbeitet += rows.Count;
+                    if (progress?.Invoke(state, Math.Min(bearbeitet, gesamt), gesamt) == true) { return false; }
 
-                if (rows.Count > maxRows) {
-                    // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
-                    if (dryRun || abortIfToMany) { return false; }
+                    if (rows.Count > maxRows) {
+                        // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
+                        if (dryRun || abortIfToMany) { return false; }
+                    }
+
+                    if (dryRun) { continue; }
+
+                    // Sammel-Reparatur: ChangeFlags.None hält jeden Einzel-Schritt ohne
+                    // Journal und ohne Events; die Ansichten frischt ReloadViews einmalig auf.
+                    repariert = true;
+                    var error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
+                    if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None).FailedReason; }
+
+                    if (!string.IsNullOrEmpty(error)) { return false; }
                 }
-
-                if (dryRun) { continue; }
-
-                // Sammel-Reparatur: ChangeFlags.None hält jeden Einzel-Schritt ohne
-                // Journal und ohne Events; die Ansichten frischt ReloadViews einmalig auf.
-                var error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
-                if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None).FailedReason; }
-
-                if (!string.IsNullOrEmpty(error)) { return false; }
             }
+        } finally {
+            // Auch bei Abbruch oder Fehler: bereits ausgeführte Reparaturen sind
+            // reale Änderungen; die Ansichten müssen den geänderten Stand zeigen.
+            if (repariert) { tb.ReloadViews(); }
         }
-
-        if (!dryRun) { tb.ReloadViews(); }
 
         return true;
     }
@@ -987,30 +993,34 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     internal void CopyTo(RowCollection target) {
         if (target.Table is not { IsDisposed: false } tb) { return; }
+        if (ReferenceEquals(this, target)) { return; }
 
         // Bulk-Vorgang: Keine SortIndex-Rückungen und keine Events pro Einzelzeile —
         // ohne das wäre jede Löschung eine O(n)-Rückung und jede Rückung eine
         // O(n)-Kettenreaktion (bei großen Tabellen Stunden). Die Quelle liefert
         // vollständige Nummern und wird zellenweise im Speicher übernommen.
-        if (target.Count > 0) {
-            foreach (var oldRow in target.ToList()) {
-                if (oldRow is { IsDisposed: false }) { _ = target.Remove(oldRow.KeyName, ChangeFlags.None); }
+        foreach (var oldRow in target.ToList()) {
+            if (oldRow is { IsDisposed: false }) { _ = target.Remove(oldRow.KeyName, ChangeFlags.None); }
+        }
+
+        try {
+            foreach (var sourceRow in this) {
+                if (sourceRow is not { IsDisposed: false }) { continue; }
+
+                // Original-Key übernehmen: Die Ziel-Collection ist zuvor geleert worden,
+                // neue Timestamp-Keys würden die Row-Reihenfolge und die RowKey-Bezüge
+                // der Undo-History verfälschen.
+                var targetRow = new RowItem(tb, sourceRow.KeyName);
+                if (!target.Add(targetRow, ChangeFlags.None)) {
+                    targetRow.Dispose();
+                    continue;
+                }
+
+                sourceRow.CopyTo(targetRow, tb.Column);
             }
+        } finally {
+            tb.ReloadViews();
         }
-
-        foreach (var sourceRow in this) {
-            if (sourceRow is not { IsDisposed: false }) { continue; }
-
-            // Original-Key übernehmen: Die Ziel-Collection ist zuvor geleert worden,
-            // neue Timestamp-Keys würden die Row-Reihenfolge und die RowKey-Bezüge
-            // der Undo-History verfälschen.
-            var targetRow = new RowItem(tb, sourceRow.KeyName);
-            if (!target.Add(targetRow)) { continue; }
-
-            sourceRow.CopyTo(targetRow, tb.Column);
-        }
-
-        tb.ReloadViews();
     }
 
     /// <summary>

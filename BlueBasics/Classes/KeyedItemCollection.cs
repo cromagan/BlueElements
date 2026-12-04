@@ -398,18 +398,23 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
+    /// Interface-Implementierung: gleicht die Sammlung ereignisstumm (ChangeFlags.None) an die Quelle an.
+    /// </summary>
+    public virtual string Update(IFragmentStoreable source) => Update(source, ChangeFlags.None);
+
+    /// <summary>
     /// Gleicht die Sammlung an die Quelle an: Items, die in der Quelle fehlen, werden
     /// entfernt und neue aufgenommen — beides meldet OnItemRemoved/OnItemAdded — und
     /// gemeinsame Items übernehmen die Werte per Item-Update. Die Instanzen der Quelle
     /// werden übernommen, nicht kopiert; Ableitungen mit tabellengebundenen Items
     /// überschreiben die Routine entsprechend.
     /// </summary>
-    public virtual string Update(IFragmentStoreable source) {
+    public virtual string Update(IFragmentStoreable source, ChangeFlags reason) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
         if (source is not KeyedItemCollection<TItem> sourceCollection) { return "Quelltyp ungültig"; }
         if (sourceCollection.IsDisposed) { return "Quellsammlung ist verworfen"; }
 
-        return Update(sourceCollection.ToList());
+        return Update(sourceCollection.ToList(), reason);
     }
 
     /// <summary>
@@ -417,46 +422,55 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// entfernt und verworfen, neue aufgenommen — beides meldet OnItemRemoved/OnItemAdded — und
     /// gemeinsame Items übernehmen die Werte per Item-Update und behalten ihre Instanz.
     /// Verworfene Quell-Items gelten als fehlend; bereits verworfene Items der Ablage
-    /// werden still entfernt. Liefert einen Fehlergrund oder string.Empty. Ableitungen
-    /// überschreiben die Routine für sammlungsspezifische Nacharbeit.
+    /// werden still entfernt. Mit ChangeFlags.None läuft die Übernahme ereignisstumm: Die
+    /// Unterdrückung wird einmal für die ganze Operation gesetzt und kaskadiert über die
+    /// Register-Verdrahtung auf die Items. Liefert einen Fehlergrund oder string.Empty.
+    /// Ableitungen überschreiben die Routine für sammlungsspezifische Nacharbeit.
     /// </summary>
-    public virtual string Update(IEnumerable<TItem> sourceItems) {
+    public virtual string Update(IEnumerable<TItem> sourceItems, ChangeFlags reason) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
 
-        // Laden/Übernahme: stumm (ChangeFlags.None) — der Journal-Eintrag eines
-        // Nachspielens wäre ein Echo.
-        var source = sourceItems.Where(s => !s.IsDisposed).ToList();
-        var sourceKeys = new HashSet<string>(source.Select(s => s.KeyName), Internal.Comparer);
-        var obsolete = new List<TItem>();
+        // Ereignisstumme Übernahme (Laden, Zusammenführen, Undo-Nachspiel): Ein Echo der
+        // übernommenen Inhalte wäre ein falscher Journal-Eintrag.
+        var stumm = reason == ChangeFlags.None;
+        if (stumm) { EventSuppressor.Suppress(); }
 
-        foreach (var keyName in Keys()) {
-            if (sourceKeys.Contains(keyName)) { continue; }
+        try {
+            var source = sourceItems.Where(s => !s.IsDisposed).ToList();
+            var sourceKeys = new HashSet<string>(source.Select(s => s.KeyName), Internal.Comparer);
+            var obsolete = new List<TItem>();
 
-            // Direkt in der Ablage nachsehen, nicht über den Indexer: Verworfene Rest-Items
-            // (z. B. Skripte, die sich beim Disposed-Event der Tabelle selbst verwerfen)
-            // werden beim Aufräumen still entfernt statt als interner Fehler zu gelten.
-            if (!Internal.TryGetValue(keyName, out var item) || !Remove(keyName, ChangeFlags.None)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
+            foreach (var keyName in Keys()) {
+                if (sourceKeys.Contains(keyName)) { continue; }
 
-            obsolete.Add(item);
-        }
+                // Direkt in der Ablage nachsehen, nicht über den Indexer: Verworfene Rest-Items
+                // (z. B. Skripte, die sich beim Disposed-Event der Tabelle selbst verwerfen)
+                // werden beim Aufräumen still entfernt statt als interner Fehler zu gelten.
+                if (!Internal.TryGetValue(keyName, out var item) || !Remove(keyName, reason)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
 
-        foreach (var sourceItem in source) {
-            if (GetByKey(sourceItem.KeyName) is not { } existing) {
-                if (!Add(sourceItem, ChangeFlags.None)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
-            } else if (!ReferenceEquals(existing, sourceItem)) {
-                // Identische Instanz: nichts zu übernehmen — ein Selbst-Update würde
-                // Inhalte zerstören (Clear + AddRange derselben Liste).
-                var error = existing.Update(sourceItem);
-
-                if (error is { Length: > 0 }) { return error; }
+                obsolete.Add(item);
             }
-        }
 
-        foreach (var item in obsolete) {
-            if (item is { IsDisposed: false }) { item.Dispose(); }
-        }
+            foreach (var sourceItem in source) {
+                if (GetByKey(sourceItem.KeyName) is not { } existing) {
+                    if (!Add(sourceItem, reason)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
+                } else if (!ReferenceEquals(existing, sourceItem)) {
+                    // Identische Instanz: nichts zu übernehmen — ein Selbst-Update würde
+                    // Inhalte zerstören (Clear + AddRange derselben Liste).
+                    var error = existing.Update(sourceItem);
 
-        return string.Empty;
+                    if (error is { Length: > 0 }) { return error; }
+                }
+            }
+
+            foreach (var item in obsolete) {
+                if (item is { IsDisposed: false }) { item.Dispose(); }
+            }
+
+            return string.Empty;
+        } finally {
+            if (stumm) { EventSuppressor.Resume(); }
+        }
     }
 
     /// <summary>
@@ -672,7 +686,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         if (record.TagType == FragmentTagType.ItemList) {
             if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => CreateItem(first)) is not { } items) { return false; }
 
-            var upFehler = Update(items);
+            var upFehler = Update(items, ChangeFlags.None);
             if (upFehler is { Length: > 0 }) { return false; }
 
             return true;

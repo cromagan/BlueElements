@@ -927,7 +927,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             tcvc[1].Add(new ColumnViewItem(sp));
             tcvc[1].Add(new ColumnViewItem(b));
             tcvc[1].Add(new ColumnViewItem(info));
-            _ = tb.ColumnArrangements.Update(tcvc);
+            _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
             tb.SortDefinition?.Update(new RowSortDefinition(tb, sp, false));
             tblFilterliste.Table = tb;

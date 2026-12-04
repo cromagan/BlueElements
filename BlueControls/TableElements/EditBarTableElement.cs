@@ -120,7 +120,7 @@ public sealed class EditBarTableElement : TableElement {
                     foreach (var arr in tcvc) {
                         if (arr[deletedColumn] is { } vi) { arr.Remove(vi); }
                     }
-                    _ = tableView.Table.ColumnArrangements.Update(tcvc);
+                    _ = tableView.Table.ColumnArrangements.Update(tcvc, ChangeFlags.None);
                     tableView.InvalidateCurrentArrangement();
                     return;
                 }
@@ -133,7 +133,7 @@ public sealed class EditBarTableElement : TableElement {
                 break;
         }
 
-        _ = tableView.Table.ColumnArrangements.Update(tcvc);
+        _ = tableView.Table.ColumnArrangements.Update(tcvc, ChangeFlags.None);
         tableView.InvalidateCurrentArrangement();
     }
 

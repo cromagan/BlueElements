@@ -173,7 +173,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
         var tcvc = ColumnViewCollection.ParseAll(tb);
         tcvc[1].ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
         tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         tb.RepairAfterParse();
 

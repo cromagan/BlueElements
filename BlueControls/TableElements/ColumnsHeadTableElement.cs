@@ -397,7 +397,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
         var availWidth = tableView.AvailableControlPaintArea.Width - IndentWidth.CanvasToControl(tableView.Zoom) * tableView.MaxIndentOfRows;
         ca.ComputeAllColumnPositions(Math.Max(16, availWidth), tableView.Zoom);
 
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         tableView.BeginInvoke(new Action(() => tableView.BeginSmoothScrollToColumn(int.MinValue, tableView.OffsetY)));
     }

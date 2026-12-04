@@ -662,7 +662,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         foreach (var cvc in tcvc) {
             if (!reordered.Contains(cvc)) { reordered.Add(cvc); }
         }
-        _ = tb.ColumnArrangements.Update(reordered);
+        _ = tb.ColumnArrangements.Update(reordered, ChangeFlags.None);
     }
 
     private void CheckButtons(bool affectingHead) {

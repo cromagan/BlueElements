@@ -26,6 +26,12 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
     private bool _writeAccessLost;
 
+    /// <summary>
+    /// Schutz gegen Re-Entrancy: Der Aufräumen-Lauf nutzt DoEvents und könnte
+    /// sonst verschachtelt ein zweites Mal gestartet werden.
+    /// </summary>
+    private bool _uniqueCleanupRunning;
+
     #endregion
 
     #region Constructors
@@ -263,19 +269,21 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     }
 
     private void btnUniqueAufräumen_Click(object sender, System.EventArgs e) {
+        if (_uniqueCleanupRunning) { return; }
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
         tb.LoadTableRows(false, -1);
 
         // Die Arbeitskopie zuerst ins Backend zurückschreiben, damit die
         // Duplikat-Suche die aktuellen (ggf. im Dialog geänderten) Definitionen nutzt.
-        _ = tb.UniqueValues.Update(WorkingCopyUniques());
+        _ = tb.UniqueValues.Update(WorkingCopyUniques(), ChangeFlags.None);
 
         // Fortschritt und Abbrechen: Nur dort kann die Reparatur durch
         // Chunk-Zugriffe spürbar dauern.
         var _uniqueProgressbar = Progressbar.Show("Unique-Definitionen aufräumen", tb.Row.Count);
         _uniqueProgressbar?.CancelSupported = true;
 
+        _uniqueCleanupRunning = true;
         try {
             // Trockenlauf zuerst: übergroße Duplikat-Gruppen nur nach Rückfrage reparieren.
             var fortsetzen = RowCollection.RepairUniques(tb, true, 5, true, UniqueRepairProgress, _uniqueProgressbar);
@@ -290,13 +298,16 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
             }
 
             if (fortsetzen) {
-                RowCollection.RepairUniques(tb, false, 5, false, UniqueRepairProgress, _uniqueProgressbar);
+                var ok = RowCollection.RepairUniques(tb, false, 5, false, UniqueRepairProgress, _uniqueProgressbar);
 
                 if (_uniqueProgressbar is { IsCancelRequested: true }) {
                     QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");
+                } else if (!ok) {
+                    Forms.MessageBox.Show("Die Reparatur der Duplikate war nicht erfolgreich.<br>Die Zeilen verletzen weiterhin eine Unique-Definition.", ImageCode.Warnung, "OK");
                 }
             }
         } finally {
+            _uniqueCleanupRunning = false;
             _uniqueProgressbar?.Close();
         }
     }
@@ -452,7 +463,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         var uniquesChanged = UniquesChanged(Table.UniqueValues, neueDefinitions);
 
-        _ = Table.UniqueValues.Update(neueDefinitions);
+        _ = Table.UniqueValues.Update(neueDefinitions, ChangeFlags.None);
 
         // Hat der Benutzer die Unique-Definitionen verändert, werden die
         // Zeilen-Duplikate aller Definitionen repariert (Warnung ab mehr als 5 gleichen Zeilen).
@@ -461,7 +472,9 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
             var fortsetzen = RowCollection.RepairUniques(Table, true, 5, true, null, null)
                 || Forms.MessageBox.Show("Es wurden mehr als 5 gleiche Zeilen innerhalb einer Unique-Definition gefunden.<br>Reparatur fortsetzen?", ImageCode.Warnung, "OK", "Abbrechen") == 0;
 
-            if (fortsetzen) { RowCollection.RepairUniques(Table, false, 5, false, null, null); }
+            if (fortsetzen && !RowCollection.RepairUniques(Table, false, 5, false, null, null)) {
+                Forms.MessageBox.Show("Die Reparatur der Duplikate war nicht erfolgreich.<br>Die Zeilen verletzen weiterhin eine Unique-Definition.", ImageCode.Warnung, "OK");
+            }
         }
 
         #endregion
@@ -485,7 +498,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
                 thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
             }
 
-            _ = Table.Variables.Update(headVariables);
+            _ = Table.Variables.Update(headVariables, ChangeFlags.None);
         }
 
         #endregion

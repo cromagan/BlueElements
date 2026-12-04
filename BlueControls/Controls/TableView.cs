@@ -662,7 +662,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         var tcvc = ColumnViewCollection.ParseAll(tb);
         tcvc[1].ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
         tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        tb.ColumnArrangements.Update(tcvc);
+        tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         tb.SortDefinition?.Update(new RowSortDefinition(tb, colDate, true));
 
@@ -3675,7 +3675,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         if (column is null) {
             if (viewItem?.StorageKey is { } sk && currentArr.FirstOrDefault(x => x.StorageKey == sk) is { } vItem) {
                 currentArr.Remove(vItem);
-                tb.ColumnArrangements.Update(tcvc);
+                tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
             }
             return;
         }
@@ -3691,7 +3691,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (currentArr[column] is { } parsedViewItem) { currentArr.Remove(parsedViewItem); }
         }
 
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
     }
 
     private void ContextMenu_KeyCopy(object? sender, ContextMenuEventArgs e) {
@@ -3887,7 +3887,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 tcvc.Add(thisCa);
             }
         }
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
     }
 
     private void DoCursorPos() {

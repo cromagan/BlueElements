@@ -1253,7 +1253,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
 
         // Granularer Schreibweg: je Definition granular in die Fragmente.
-        _ = UniqueValues.Update(uniqueCopies);
+        _ = UniqueValues.Update(uniqueCopies, ChangeFlags.None);
 
         // Tief kopiert und per Update übernehmen: Bestehende Ansichten
         // behalten ihre Instanz, damit Referenzen gültig bleiben. Der
@@ -1268,7 +1268,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             }
         }
 
-        _ = ColumnArrangements.Update(viewsCopy);
+        _ = ColumnArrangements.Update(viewsCopy, ChangeFlags.None);
 
         List<TableScriptDescription> scriptCopies = [];
 
@@ -1290,7 +1290,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
         }
 
-        _ = Variables.Update(headVariables);
+        _ = Variables.Update(headVariables, ChangeFlags.None);
 
         MainChunkLoadDone = true;
 
@@ -2212,7 +2212,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             // UniqueValueDefinitions ohne Spalten entfernen
             if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
-                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList());
+                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList(), ChangeFlags.None);
             }
 
             PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
@@ -2225,7 +2225,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                     .Select(g => g.OrderByDescending(s => s.Script.Length).First())
                     .ToList();
                 deduplicated.Sort();
-                _ = EventScript.Update(deduplicated);
+                _ = EventScript.Update(deduplicated, ChangeFlags.None);
                 InvalidateHeadCaches();
             }
 
@@ -2385,7 +2385,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             script.FailedReason = failed;
 
             if (!string.IsNullOrEmpty(failed)) {
-                _ = script.SavedVariables.Update(savedVariables ?? []);
+                _ = script.SavedVariables.Update(savedVariables ?? [], ChangeFlags.None);
             }
 
             script.StoppedTimeCount = runTimeCount;
@@ -2411,7 +2411,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                     thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
                 }
 
-                _ = Variables.Update(combined);
+                _ = Variables.Update(combined, ChangeFlags.None);
             }
         }
 
@@ -2521,8 +2521,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 Cell.Dispose();
 
                 // Listen leeren
-                _ = EventScript.Update([]);
-                _ = UniqueValues.Update([]);
+                _ = EventScript.Update([], ChangeFlags.None);
+                _ = UniqueValues.Update([], ChangeFlags.None);
                 _tableAdmin.Clear();
                 _cliRights.Clear();
                 _permissionGroupsNewRow.Clear();
@@ -2654,7 +2654,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     protected void RepairArrangements() {
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
-        _ = ColumnArrangements.Update(RepairedArrangements());
+        _ = ColumnArrangements.Update(RepairedArrangements(), ChangeFlags.None);
     }
 
     protected internal void ResumeDataReload() => Interlocked.Decrement(ref _dataReloadPaused);
@@ -2933,7 +2933,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Zähler der aktiven Event-Unterdrückungen (ISupportInitialize/ISuppressable):
-    /// Deserialize, RepairAfterParse und UpdateSilently schalten damit die eigenen
+    /// Deserialize, RepairAfterParse und Update(None) schalten damit die eigenen
     /// Feuerstellen stumm; die Register-Verdrahtung kaskadiert Suppress/Resume an
     /// die Fragment-Kinder. Laufzeit-Bulk-Vorgänge nutzen keine Unterdrückung —
     /// ihre Schreibzugriffe laufen über ChangeFlags.None.

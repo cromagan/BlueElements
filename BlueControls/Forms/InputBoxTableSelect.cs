@@ -45,7 +45,7 @@ public sealed partial class InputBoxTableSelect : DialogWithOkAndCancel {
         foreach (var cv in tcvc) {
             cv.ShowColumns(_choose?.KeyName ?? string.Empty);
         }
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         _tableView.Table = tb;
         _tableView.ContextMenuDefault = false;

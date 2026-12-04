@@ -224,7 +224,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         CreateDate = scf.CreateDate;
         Creator = scf.Creator;
-        return _pages.Update(scf.Pages);
+        return _pages.Update(scf.Pages, ChangeFlags.None);
     }
 
     #endregion

@@ -86,6 +86,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private const int KeepSnapshots = 5;
 
     /// <summary>
+    /// Wert in Tagen. Snapshots mit einem Größensprung von mehr als
+    /// SizeJumpPercent zum Nachfolger bleiben mindestens so lange erhalten.
+    /// </summary>
+    private const int KeepSizeJumpSnapshotsDays = 30;
+
+    /// <summary>
+    /// Größensprung in Prozent zum Nachfolger-Snapshot, ab dem ein Snapshot
+    /// als bedeutsamer Stand gilt und für KeepSizeJumpSnapshotsDays vorgehalten wird.
+    /// </summary>
+    private const int SizeJumpPercent = 10;
+
+    /// <summary>
     /// Suffix der Snapshot-Dateien (Komplettstände).
     /// </summary>
     private const string SuffixOfSnapshots = "snp";
@@ -1478,7 +1490,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     #region Kopf-Journal
 
     /// <summary>
-    /// Stellt sicher, dass die Daten aktuell sind: Die Kopf-Journale aller
+    /// Stellt sicher, dass die Daten aktuell sind: Ein neuerer fremder
+    /// Komplettstand ersetzt den Speicherstand, die Kopf-Journale aller
     /// Benutzer werden nachgeladen und die geladenen Daten-Chunks auf
     /// neuere Dateien geprüft.
     /// </summary>
@@ -1514,7 +1527,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Stellt sicher, dass die Kopf-Daten aktuell sind, indem die Journale aller
+    /// Stellt sicher, dass die Kopf-Daten aktuell sind, indem vorab ein
+    /// neuerer fremder Komplettstand übernommen und die Journale aller
     /// Benutzer nachgeladen werden.
     /// </summary>
     private bool RefreshHeadJournals(bool firstTime) {
@@ -1523,6 +1537,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (firstTime) { _isInCache = LastSaveMainFileUtcDate; }
 
         if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename + "'"); }
+
+        // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
+        // die Toleranz-Prüfung des Journal-Nachladens fest.
+        ReplaceByNewerSnapshot();
 
         // Zeitstempel VOR dem Lesen der Fragmente erfassen.
         // Wird als readStartedUtc an InjectData übergeben und dort als _isInCache
@@ -1539,6 +1557,84 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime);
         return opr.IsSuccessful;
+    }
+
+    /// <summary>
+    /// Ersetzt den Speicherstand durch einen neueren fremden Komplettstand.
+    /// Der Kopf-Snapshot trägt nur Items ohne Chunk-Wert: Das Einlesen entfernt
+    /// daher alle geladenen Chunk-Zeilen, EnsureDataLoaded lädt sie danach
+    /// komplett nach. Journale spielen im selben Zyklus die Nachfolger-Einträge
+    /// ein; der Ersatz ist gegen Save, Reorganize und Komplettierung über die
+    /// Reserve-Semaphore serialisiert.
+    /// </summary>
+    private void ReplaceByNewerSnapshot() {
+        if (InitialSavePending || IsDisposed) { return; }
+
+        // Läuft bereits ein datenverändernder Vorgang, wird der Ersatz im
+        // nächsten Zyklus nachgeholt.
+        if (!_saveSemaphore.Wait(0)) { return; }
+
+        try {
+            foreach (var candidate in GetSnapshotFilesNewestFirst()) {
+                if (ExtractDateFromFileName(candidate) is not { } candidateDate) { continue; }
+
+                // Kein Stand neuer als der eigene Basis-Stand: nichts zu ersetzen.
+                if (candidateDate.Subtract(_loadedSnapshotUtcDate).TotalSeconds <= JournalToleranceSeconds) { return; }
+
+                // Read mit Retry: Ein anderer Master kann die Datei gerade anlegen.
+                if (IO.ReadAllBytes(candidate, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) { return; }
+
+                byte[] content;
+                if (rawBytes.IsZipped()) {
+                    content = rawBytes.UnzipIt() ?? [];
+                } else {
+                    content = rawBytes;
+                }
+
+                // Unvollständige Snapshots (Schreibvorgang läuft noch): Der
+                // nächste Zyklus nimmt den vollständigen Stand.
+                if (!FragmentRecord.HasValidEofMarker(content)) { return; }
+
+                if (content is not { Length: > 0 } || content[0] != FragmentRecord.StandardStorageType) {
+                    Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                    return;
+                }
+
+                bool parsed;
+
+                PauseDataReload();
+                try {
+                    using var ms = new MemoryStream(content);
+                    parsed = ParseMainContent(ms);
+                } finally {
+                    ResumeDataReload();
+                }
+
+                if (!parsed) {
+                    Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                    return;
+                }
+
+                _mySnapshotFile = candidate;
+                LastSaveMainFileUtcDate = candidateDate;
+                _loadedSnapshotUtcDate = candidateDate; // Der fremde Komplettstand ist der neue Basis-Stand.
+                InitialSavePending = false;
+                _filesNotIncluded.Clear(); // Der Komplettstand enthält alle Einträge bis zu seinem Zeitstempel.
+
+                // Das Einlesen des Kopf-Snapshots entfernt alle geladenen
+                // Chunk-Zeilen: Buchhaltung leeren und alle Chunks nachladen.
+                foreach (var chunkId in _processedFile.Keys.ToList()) { _ = _processedFile.TryRemove(chunkId, out _); }
+
+                if (!EnsureDataLoaded(true, -1)) {
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Nicht alle Chunks von '" + Filename + "' konnten nach dem Komplettstand nachgeladen werden.");
+                }
+
+                Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Übernehme Komplettstand: " + candidate.FileNameWithSuffix());
+                return;
+            }
+        } finally {
+            _ = _saveSemaphore.Release();
+        }
     }
 
     /// <summary>
@@ -2209,6 +2305,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Löscht überzählige Snapshots: Die KeepSnapshots neuesten bleiben stehen,
     /// ältere werden gelöscht, wenn sie älter als DeleteSnapshotsAfterHours sind.
+    /// Stände mit einem Größensprung von mehr als SizeJumpPercent zum Nachfolger
+    /// bleiben stattdessen bis KeepSizeJumpSnapshotsDays liegen.
     /// Der Zeitstempel im Dateinamen (UTC) ist das Alter-Kriterium; die Frist
     /// schützt Leser, die die Datei gerade geladen haben.
     /// </summary>
@@ -2219,6 +2317,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (snapshots.Count <= KeepSnapshots) { return; }
 
         var threshold = DateTime.UtcNow.AddHours(-DeleteSnapshotsAfterHours);
+        var longThreshold = DateTime.UtcNow.AddDays(-KeepSizeJumpSnapshotsDays);
 
         for (var i = snapshots.Count - 1; i >= KeepSnapshots; i--) {
             var thisf = snapshots[i];
@@ -2228,13 +2327,35 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             if (string.Equals(thisf, _mySnapshotFile, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             var fileDate = ExtractDateFromFileName(thisf);
-            if (!fileDate.HasValue || fileDate.Value < threshold) {
+            var delete = !fileDate.HasValue || fileDate.Value < threshold;
+
+            // Bedeutsame Stände (Größensprung zum Nachfolger) bleiben 30 Tage liegen.
+            if (delete && fileDate.HasValue && fileDate.Value >= longThreshold && HasSizeJumpToSuccessor(snapshots, i)) {
+                delete = false;
+            }
+
+            if (delete) {
                 Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Räume alten Snapshot auf: " + thisf.FileNameWithSuffix());
                 try { IO.DeleteFile(thisf, false); } catch { }
             }
 
             if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { break; }
         }
+    }
+
+    /// <summary>
+    /// Prüft, ob die Dateigröße des Snapshots an der Position um mehr als
+    /// SizeJumpPercent vom Nachfolger (nächstneuerer Stand) abweicht.
+    /// </summary>
+    private static bool HasSizeJumpToSuccessor(List<string> snapshots, int index) {
+        if (index <= 0) { return false; }
+
+        var own = IO.GetFileInfo(snapshots[index], false, 0.01f)?.Length ?? -1;
+        var successor = IO.GetFileInfo(snapshots[index - 1], false, 0.01f)?.Length ?? -1;
+        if (own < 0 || successor < 0) { return false; }
+
+        var percent = Math.Abs(own - successor) * 100.0 / Math.Max(successor, 1);
+        return percent > SizeJumpPercent;
     }
 
     /// <summary>

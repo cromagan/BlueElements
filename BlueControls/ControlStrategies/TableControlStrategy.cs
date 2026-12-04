@@ -27,8 +27,6 @@ public class TableControlStrategy : ControlStrategy {
 
     private List<string> _lastColumns = [];
 
-    private bool _suppressEvents;
-
     private Table? _table;
 
     #endregion
@@ -135,12 +133,12 @@ public class TableControlStrategy : ControlStrategy {
         // sehen, sonst bleiben die entfernten Zeilen im Value erhalten und
         // kehren bei der nächsten Anzeige zurück.
         if (_table is { IsDisposed: false } tb) {
-            _suppressEvents = true;
+            SuppressEvents();
             try {
                 var existing = tb.Row.ToList();
                 if (existing.Count > 0) { _ = RowCollection.Remove(existing, "Reset"); }
             } finally {
-                _suppressEvents = false;
+                ResumeEvents();
             }
         }
 
@@ -232,7 +230,7 @@ public class TableControlStrategy : ControlStrategy {
         if (_table is not { IsDisposed: false } tb) { return; }
         // Durch Benutzereingabe ausgelöste Value-Änderungen nicht neu laden,
         // die Tabelle enthält den Wert bereits.
-        if (!_suppressEvents && ExportCurrentValue(tb) == value) { return; }
+        if (!IsEventsSuppressed && ExportCurrentValue(tb) == value) { return; }
         LoadCsvIntoTable(value);
     }
 
@@ -314,7 +312,7 @@ public class TableControlStrategy : ControlStrategy {
         if (tb.Column[_chapterColumnKey] is { } chapterCol && view[chapterCol] is { } chapterView) { view.Remove(chapterView); }
         view.Repair(1);
 
-        _ = tb.ColumnArrangements.Update(tcvc);
+        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
     }
 
     private void BuildTable() {
@@ -466,7 +464,7 @@ public class TableControlStrategy : ControlStrategy {
     private void LoadCsvIntoTable(string value) {
         if (_table is not { IsDisposed: false } tb) { return; }
 
-        _suppressEvents = true;
+        SuppressEvents();
         try {
             var existing = tb.Row.ToList();
             if (existing.Count > 0) {
@@ -500,7 +498,7 @@ public class TableControlStrategy : ControlStrategy {
                 }
             }
         } finally {
-            _suppressEvents = false;
+            ResumeEvents();
         }
     }
 
@@ -508,7 +506,7 @@ public class TableControlStrategy : ControlStrategy {
         // Während des CSV-Imports keine Rückreaktion: ForceWriteBackValue würde
         // einen verschachtelten LoadCsvIntoTable auslösen und die Zeilen entfernen,
         // die der äußere Import gerade füllt.
-        if (_suppressEvents) { return; }
+        if (IsEventsSuppressed) { return; }
         ForceWriteBackValue();
     }
 

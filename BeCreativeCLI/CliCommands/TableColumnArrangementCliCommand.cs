@@ -200,7 +200,7 @@ public class TableColumnArrangementCliCommand : CliCommand {
             target.Add(new ColumnViewItem(column));
         }
 
-        _ = tbl.ColumnArrangements.Update(tcvc);
+        _ = tbl.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         Console.Out.WriteLine("Spaltenanordnung '" + target.KeyName + "' gesetzt: " + string.Join(", ", columns.Select(c => c.KeyName)));
         return SaveTable(tbl);

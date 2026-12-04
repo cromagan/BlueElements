@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Enums;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -120,9 +121,8 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         FailedReason = failedReason;
 
         // Die gespeicherten Variablen bubble ihre Änderungen über ChildFragmentChanged
-        // zum Skript; Stummschaltung braucht es nicht — das Laden läuft über
-        // ISupportInitialize an den Variablen selbst.
-        SavedVariables.ReplaceWith(savedVariables);
+        // zum Skript; die Übernahme selbst läuft ereignisstumm (Laden).
+        SavedVariables.Update(savedVariables ?? [], ChangeFlags.None);
     }
 
     #endregion
@@ -239,7 +239,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
     /// <summary>
     /// Die beim letzten Skriptlauf gespeicherten Variablen. Die Instanz ist
-    /// fest mit dem Skript verbunden; der Inhalt wird per ReplaceWith
+    /// fest mit dem Skript verbunden; der Inhalt wird per Update
     /// ausgetauscht, damit bestehende Referenzen stets dasselbe Objekt sehen.
     /// </summary>
     public VariableCollection SavedVariables { get; } = [];
@@ -369,7 +369,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
                 return true;
 
             case "savedvariables":
-                SavedVariables.ReplaceWith(VariableCollection.ParseVariable(value.FromNonCritical(), true));
+                SavedVariables.Update(VariableCollection.ParseVariable(value.FromNonCritical(), true), ChangeFlags.None);
                 return true;
 
             case "usergroups":
@@ -427,7 +427,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         Image = other.Image;
         UserGroups = other.UserGroups;
         FailedReason = other.FailedReason;
-        SavedVariables.ReplaceWith(other.SavedVariables);
+        SavedVariables.Update(other.SavedVariables);
     }
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
