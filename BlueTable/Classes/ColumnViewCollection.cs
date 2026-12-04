@@ -374,27 +374,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     #region Methods
 
     /// <summary>
-    /// Liefert Arbeitskopien aller Ansichten der Tabelle (Schlüssel und
-    /// Inhalte übernommen, Spalten in der übergebenen Tabelle aufgelöst).
-    /// </summary>
-    public static List<ColumnViewCollection> ParseAll(Table tb) {
-        var tcvc = new List<ColumnViewCollection>();
-
-        foreach (var item in tb.ColumnArrangements) {
-            var c = new ColumnViewCollection(tb, item);
-            // Persistente Hinzufügen-Spalten auflösen — sie werden nur on-demand geführt.
-            foreach (var add in c.OfType<AddColumnItem>().ToList()) { c.RemoveSilent(add); }
-            tcvc.Add(c);
-        }
-
-        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
-
-        if (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
-
-        return tcvc;
-    }
-
-    /// <summary>
     /// Nimmt einen Ansichts-Eintrag ans Ende auf; verdrahtet PropertyChanged und
     /// hängt ihn in die Eigenreihenfolge ein. Die Journal-Meldung macht die Basis.
     /// </summary>
@@ -657,7 +636,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
                 // Virtuelle (persistente) Spalten — Pin, Hinzufügen —
                 // sind hier nicht erlaubt und werden entfernt.
                 for (var z = _internal.Count - 1; z >= 0; z--) {
-                    if (_internal[z] is { StorageKey: not null } v) { Remove(v); }
+                    if (_internal[z] is { StorageKey: not null } v) { Remove(v, ChangeFlags.None); }
                 }
                 ShowAllColumns();
                 break;
@@ -923,7 +902,8 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Übernimmt die Ansicht aus der Quelle: Die Property-Setter melden ihre Änderungen
     /// selbst, die Ansichts-Einträge werden abgeglichen — fehlende entfernt, neue
     /// aufgenommen (beides meldet die Journal-Ereignisse), gemeinsame per Eintrag-Update
-    /// beschrieben. Die Spalten werden in der eigenen Tabelle aufgelöst.
+    /// beschrieben; anschließend übernimmt die Ansicht die Reihenfolge der Quelle.
+    /// Die Spalten werden in der eigenen Tabelle aufgelöst.
     /// Auch schreibgeschützte Ansichten (Legacy-Live-Ansichten) werden beschrieben:
     /// Alle Aufrufer sind Systempfade (Einlesen, Journal, Reparatur, Tabellenkopie).
     /// </summary>
@@ -965,6 +945,16 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
             var error = target.Update(sourceItem);
             if (error is { Length: > 0 }) { return error; }
+        }
+
+        // Reihenfolge der Quelle übernehmen: der Abgleich oben lässt bestehende
+        // Einträge an ihrer Position und hängt neue hinten an.
+        for (var z = 0; z < sourceView._internal.Count; z++) {
+            if (sourceView._internal[z] is not { IsDisposed: false } quelle) { continue; }
+            if (this[quelle.KeyName] is not { IsDisposed: false } ziel || !_internal.Contains(ziel)) { continue; }
+
+            var index = _internal.IndexOf(ziel);
+            if (index != z) { Move(index, z); }
         }
 
         return string.Empty;

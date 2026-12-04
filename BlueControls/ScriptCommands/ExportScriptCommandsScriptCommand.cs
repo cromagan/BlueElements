@@ -60,12 +60,8 @@ internal class ExportScriptCommandsScriptCommand : TableGenericScriptCommand {
 
         #region  Ansicht ermitteln (cu)
 
-        var tcvc = ColumnViewCollection.ParseAll(myTb);
-
-        var cu = tcvc.GetByKey(attvar.ValueStringGet(2));
-        if (string.IsNullOrEmpty(attvar.ValueStringGet(2)) || cu is null) {
-            cu = tcvc[0];
-        }
+        var cu = myTb.ColumnArrangements.GetByKey(attvar.ValueStringGet(2));
+        if (cu is null && myTb.ColumnArrangements.Count > 0) { cu = myTb.ColumnArrangements[0]; }
 
         if (cu is null) { return new DoItFeedback("Ansicht-Fehler!", true); }
 

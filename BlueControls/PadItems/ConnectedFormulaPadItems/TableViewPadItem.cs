@@ -87,9 +87,8 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
     #region Methods
 
     public static List<ListItem> AllAvailableColumArrangemengts(Table db) {
-        var tcvc = ColumnViewCollection.ParseAll(db);
         var u2 = new List<ListItem>();
-        foreach (var thisC in tcvc) {
+        foreach (var thisC in db.ColumnArrangements) {
             u2.Add(ItemOf(thisC as IReadableTextWithKey));
         }
         return u2;

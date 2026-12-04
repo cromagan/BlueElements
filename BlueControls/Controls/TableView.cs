@@ -218,15 +218,23 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
     public override bool ControlMustPressedForZoomWithWheel => true;
 
+    /// <summary>
+    /// Die aktuell angezeigte Ansicht als Arbeitskopie der registrierten
+    /// Ansicht: Der Getter pflegt UI-transiente Zustände (on-demand Spalten,
+    /// SheetStyle, Spalten-Positionen), die nicht in die gespeicherte Ansicht
+    /// gehören. Änderungen an den Ansichten laufen direkt über
+    /// Table.ColumnArrangements.
+    /// </summary>
     public ColumnViewCollection? CurrentArrangement {
         get {
             if (IsDisposed || Table is not { IsDisposed: false } tb) { return null; }
 
             if (field is null) {
-                var tcvc = ColumnViewCollection.ParseAll(tb);
-                field = tcvc.GetByKey(_arrangement);
-                if (field is null && tcvc.Count > 1) { field = tcvc[1]; }
-                if (field is null && tcvc.Count > 0) { field = tcvc[0]; }
+                var quelle = tb.ColumnArrangements.GetByKey(_arrangement);
+                if (quelle is null && tb.ColumnArrangements.Count > 1) { quelle = tb.ColumnArrangements[1]; }
+                if (quelle is null && tb.ColumnArrangements.Count > 0) { quelle = tb.ColumnArrangements[0]; }
+
+                if (quelle is not null) { field = new ColumnViewCollection(tb, quelle); }
                 _pendingRowAddedRebuild = false;
             }
 
@@ -659,10 +667,13 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         tb.RepairAfterParse();
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        tcvc[1].ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
-        tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            tb.ColumnArrangements[1].ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
+            tb.ColumnArrangements[1].ScaleToFit = ScaleToFitMode.Aggressiv;
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
+        }
 
         tb.SortDefinition?.Update(new RowSortDefinition(tb, colDate, true));
 
@@ -835,8 +846,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         e.AddRange(tb.PermissionGroupsNewRow);
         e.AddRange(tb.TableAdmin);
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        foreach (var thisArrangement in tcvc) {
+        foreach (var thisArrangement in tb.ColumnArrangements) {
             e.AddRange(thisArrangement.PermissionGroups_Show);
         }
 
@@ -1001,10 +1011,9 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         columnArrangementSelector.DropDownStyle = DropDownMode.DropDownList;
 
         if (table is { IsDisposed: false } tb) {
-            var tcvc = ColumnViewCollection.ParseAll(tb);
             var addedCount = 0;
 
-            foreach (var thisArrangement in tcvc) {
+            foreach (var thisArrangement in tb.ColumnArrangements) {
                 if (tb.PermissionCheck(thisArrangement.PermissionGroups_Show, null, true)) {
                     var item = ItemOf(thisArrangement as IReadableTextWithKey);
                     if (addedCount < 2) { item.MoveLocked = true; item.RemoveLocked = true; }
@@ -3667,15 +3676,14 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         if (TableViewForm.EditableErrorMessage(tb, null)) { return; }
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        var currentArr = tcvc.GetByKey(ca.KeyName);
-        if (currentArr is null) { return; }
+        // Die registrierte Ansicht zur angezeigten Arbeitskopie — Änderungen
+        // laufen direkt in die Sammlung, die Arbeitskopie wird neu aufgebaut.
+        if (tb.ColumnArrangements.GetByKey(ca.KeyName) is not { IsDisposed: false } registered) { return; }
 
         // Virtuelle Spalte (kein ColumnItem) nur ausblenden. Echte Spalten weiter unten behandeln.
         if (column is null) {
-            if (viewItem?.StorageKey is { } sk && currentArr.FirstOrDefault(x => x.StorageKey == sk) is { } vItem) {
-                currentArr.Remove(vItem);
-                tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+            if (viewItem?.StorageKey is { } sk && registered.FirstOrDefault(x => x.StorageKey == sk) is { } vItem) {
+                _ = registered.Remove(vItem, ChangeFlags.None);
             }
             return;
         }
@@ -3684,14 +3692,14 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (Forms.MessageBox.Show($"Spalte <b>{column.Caption}</b> wirklich löschen?", ImageCode.Frage, "Löschen", "Abbrechen") != 0) { return; }
 
             tb.Column.Remove(column);
-            foreach (var arr in tcvc) {
-                if (arr[column] is { } vi) { arr.Remove(vi); }
+            foreach (var arr in tb.ColumnArrangements) {
+                if (arr[column] is { } vi) { _ = arr.Remove(vi, ChangeFlags.None); }
             }
         } else {
-            if (currentArr[column] is { } parsedViewItem) { currentArr.Remove(parsedViewItem); }
+            if (registered[column] is { } parsedViewItem) { _ = registered.Remove(parsedViewItem, ChangeFlags.None); }
         }
 
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+        InvalidateCurrentArrangement();
     }
 
     private void ContextMenu_KeyCopy(object? sender, ContextMenuEventArgs e) {
@@ -3848,16 +3856,18 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         // Die gezogene Instanz kann beim Neuaufbau der Ansicht veraltet sein —
-        // den Eintrag deshalb über den Schlüssel in der aktuellen Ansicht suchen.
-        if (ca[sourceCvi.KeyName] is not { IsDisposed: false } movedCvi) { return; }
+        // der Eintrag wird deshalb über den Schlüssel in der registrierten
+        // Ansicht gesucht; die Verschiebung läuft direkt in die Sammlung.
+        if (tb.ColumnArrangements.GetByKey(ca.KeyName) is not { IsDisposed: false } registered
+            || registered[sourceCvi.KeyName] is not { IsDisposed: false } movedCvi) { return; }
 
-        ca.Move(ca.IndexOf(movedCvi), insertIndex);
+        registered.Move(registered.IndexOf(movedCvi), insertIndex);
 
-        var newIndex = ca.IndexOf(movedCvi);
+        var newIndex = registered.IndexOf(movedCvi);
 
         var hasPermanentAfter = false;
-        for (var i = newIndex + 1; i < ca.Count; i++) {
-            if (ca[i] is { Permanent: true }) {
+        for (var i = newIndex + 1; i < registered.Count; i++) {
+            if (registered[i] is { Permanent: true }) {
                 hasPermanentAfter = true;
                 break;
             }
@@ -3868,7 +3878,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         } else if (movedCvi.Permanent) {
             var hasNonPermanentBefore = false;
             for (var i = 0; i < newIndex; i++) {
-                if (ca[i] is { Permanent: false }) {
+                if (registered[i] is { Permanent: false }) {
                     hasNonPermanentBefore = true;
                     break;
                 }
@@ -3878,24 +3888,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             }
         }
 
-        // Reihenfolge in der registrierten Ansicht nachziehen: Update gleicht
-        // Bestand und Werte ab, überträgt aber keine Reihenfolge bestehender Einträge.
-        if (tb.ColumnArrangements.GetByKey(ca.KeyName) is { IsDisposed: false } registered
-            && registered[movedCvi.KeyName] is { IsDisposed: false } regItem) {
-            registered.Move(registered.IndexOf(regItem), insertIndex);
-        }
-
-        // Die geänderte Ansicht als Kopie in die registrierte Sammlung schreiben,
-        // die übrigen Ansichten unverändert lassen
-        var tcvc = new List<ColumnViewCollection>();
-        foreach (var thisCa in tb.ColumnArrangements) {
-            if (thisCa.KeyName == ca.KeyName) {
-                tcvc.Add(new ColumnViewCollection(tb, ca));
-            } else {
-                tcvc.Add(thisCa);
-            }
-        }
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+        InvalidateCurrentArrangement();
     }
 
     private void DoCursorPos() {

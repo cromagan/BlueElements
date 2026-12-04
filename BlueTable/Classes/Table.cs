@@ -2242,19 +2242,25 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// Liefert reparierte Arbeitskopien aller Spaltenanordnungen: mindestens
+    /// Repariert die Spaltenanordnungen direkt in der Sammlung: mindestens
     /// zwei Ansichten, verwaiste Einträge entfernt, Ansicht 0 ausschließlich
-    /// echte Spalten. Die Tabelle selbst ändert sich erst durch Zuweisung an
-    /// ColumnArrangements.
+    /// echte Spalten.
     /// </summary>
-    public List<ColumnViewCollection> RepairedArrangements() {
-        var tcvc = ColumnViewCollection.ParseAll(this);
+    protected void RepairArrangements() {
+        if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
-        for (var z = 0; z < tcvc.Count; z++) {
-            tcvc[z].Repair(z);
+        // Reparatur ist ein Systempfad: alle Ansichts-Änderungen ereignisstumm,
+        // der Suppress kaskadiert über die Verdrahtung auf die Ansichten und Einträge.
+        ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            while (ColumnArrangements.Count < 2) { _ = ColumnArrangements.Add(new ColumnViewCollection(this), ChangeFlags.None); }
+
+            for (var z = 0; z < ColumnArrangements.Count; z++) {
+                ColumnArrangements[z].Repair(z);
+            }
+        } finally {
+            _ = ColumnArrangements.EventSuppressor.Resume();
         }
-
-        return tcvc;
     }
 
     /// <summary>
@@ -2647,15 +2653,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// löst RepairAfterParse keine endgültigen Entfernungen in den Ansichten aus.
     /// </summary>
     protected internal void PauseDataReload() => Interlocked.Increment(ref _dataReloadPaused);
-
-    /// <summary>
-    /// Repariert alle Spaltenanordnungen und schreibt das Ergebnis zurück.
-    /// </summary>
-    protected void RepairArrangements() {
-        if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
-
-        _ = ColumnArrangements.Update(RepairedArrangements(), ChangeFlags.None);
-    }
 
     protected internal void ResumeDataReload() => Interlocked.Decrement(ref _dataReloadPaused);
 

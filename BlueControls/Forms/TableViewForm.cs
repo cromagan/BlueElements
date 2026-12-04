@@ -646,23 +646,23 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
         if (e.Item.RemoveLocked) { return; }
         var removing = tb.ColumnArrangements.GetByKey(e.Item.KeyName);
-        if (removing is null || tb.ColumnArrangements.ToList().IndexOf(removing) < 2) { return; }
+        if (removing is null || tb.ColumnArrangements.IndexOf(removing) < 2) { return; }
         _ = tb.ColumnArrangements.Remove(e.Item.KeyName);
     }
 
     private void cbxColumnArr_UpDownClicked(object? sender, System.EventArgs e) {
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
         var orderedKeys = cbxColumnArr.Items().Select(i => i.KeyName).ToList();
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        var reordered = new List<ColumnViewCollection>();
+
+        // Reihenfolge des Auswahlfelds übernehmen; Ansichten, die das Feld
+        // nicht führt, behalten ihre relative Reihenfolge am Ende.
+        var z = 0;
         foreach (var key in orderedKeys) {
-            var match = tcvc.Find(c => string.Equals(c.KeyName, key, StringComparison.OrdinalIgnoreCase));
-            if (match is not null && !reordered.Contains(match)) { reordered.Add(match); }
+            if (tb.ColumnArrangements.GetByKey(key) is not { IsDisposed: false } view) { continue; }
+
+            if (tb.ColumnArrangements.IndexOf(view) != z) { _ = tb.ColumnArrangements.Add(view, z, ChangeFlags.None); }
+            z++;
         }
-        foreach (var cvc in tcvc) {
-            if (!reordered.Contains(cvc)) { reordered.Add(cvc); }
-        }
-        _ = tb.ColumnArrangements.Update(reordered, ChangeFlags.None);
     }
 
     private void CheckButtons(bool affectingHead) {

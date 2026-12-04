@@ -170,10 +170,14 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
 
         tb.RepairAfterParse();
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        tcvc[1].ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
-        tcvc[1].ScaleToFit = ScaleToFitMode.Aggressiv;
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+        // Systempfad (Aufbau der Fragment-Ansicht): ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            tb.ColumnArrangements[1].ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
+            tb.ColumnArrangements[1].ScaleToFit = ScaleToFitMode.Aggressiv;
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
+        }
 
         tb.RepairAfterParse();
 

@@ -120,10 +120,8 @@ public class TableColumnArrangementCliCommand : CliCommand {
 
         if (tbl is null) { return 1; }
 
-        var tcvc = tbl.RepairedArrangements();
-
-        for (var z = 0; z < tcvc.Count; z++) {
-            Console.Out.WriteLine(z + "\t" + tcvc[z].KeyName + "\t" + ColumnList(tcvc[z]));
+        for (var z = 0; z < tbl.ColumnArrangements.Count; z++) {
+            Console.Out.WriteLine(z + "\t" + tbl.ColumnArrangements[z].KeyName + "\t" + ColumnList(tbl.ColumnArrangements[z]));
         }
 
         return 0;
@@ -191,16 +189,14 @@ public class TableColumnArrangementCliCommand : CliCommand {
             return 2;
         }
 
-        // Reparierte Kopien nehmen; die Tabelle ändert sich erst durch die Zuweisung unten.
-        var tcvc = tbl.RepairedArrangements();
-        var target = tcvc[viewIndex];
+        // Direkt in der registrierten Ansicht arbeiten: der Ladepfad hat die
+        // Ansichten bereits repariert, der Journal-Satz gehört zum CLI-Befehl.
+        var target = tbl.ColumnArrangements[viewIndex];
 
         target.Clear();
         foreach (var column in columns) {
             target.Add(new ColumnViewItem(column));
         }
-
-        _ = tbl.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         Console.Out.WriteLine("Spaltenanordnung '" + target.KeyName + "' gesetzt: " + string.Join(", ", columns.Select(c => c.KeyName)));
         return SaveTable(tbl);
@@ -219,7 +215,7 @@ public class TableColumnArrangementCliCommand : CliCommand {
 
         if (viewProblem is not null) { return UsageError(viewProblem); }
 
-        Console.Out.WriteLine(ColumnList(tbl.RepairedArrangements()[viewIndex]));
+        Console.Out.WriteLine(ColumnList(tbl.ColumnArrangements[viewIndex]));
         return 0;
     }
 

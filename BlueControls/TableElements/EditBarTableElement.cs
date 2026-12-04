@@ -97,43 +97,31 @@ public sealed class EditBarTableElement : TableElement {
         if (btnType == EditButtonType.None) { return; }
 
         if (Arrangement is not { IsDisposed: false } ca) { return; }
+        if (tableView.Table.ColumnArrangements.GetByKey(ca.KeyName) is not { IsDisposed: false } registered) { return; }
 
-        var tcvc = ColumnViewCollection.ParseAll(tableView.Table);
-        var currentIdx = -1;
-        for (var i = 0; i < tcvc.Count; i++) {
-            if (string.Equals(tcvc[i].KeyName, ca.KeyName, StringComparison.OrdinalIgnoreCase)) {
-                currentIdx = i;
-                break;
-            }
-        }
-        if (currentIdx < 0) { return; }
-
-        var parsed = tcvc[currentIdx];
-        var parsedViewItem = parsed[clickedColumn.Column];
-        if (parsedViewItem is null) { return; }
+        var viewItem = registered[clickedColumn.Column];
+        if (viewItem is null) { return; }
 
         switch (btnType) {
             case EditButtonType.Hide:
-                if (currentIdx == 0 && clickedColumn.Column is { IsDisposed: false } deletedColumn) {
+                if (IsView0(viewItem) && clickedColumn.Column is { IsDisposed: false } deletedColumn) {
                     if (MessageBox.Show($"Spalte <b>{deletedColumn.Caption}</b> wirklich löschen?", ImageCode.Frage, "Löschen", "Abbrechen") != 0) { return; }
                     tableView.Table.Column.Remove(deletedColumn);
-                    foreach (var arr in tcvc) {
-                        if (arr[deletedColumn] is { } vi) { arr.Remove(vi); }
+                    foreach (var arr in tableView.Table.ColumnArrangements) {
+                        if (arr[deletedColumn] is { } vi) { _ = arr.Remove(vi, ChangeFlags.None); }
                     }
-                    _ = tableView.Table.ColumnArrangements.Update(tcvc, ChangeFlags.None);
                     tableView.InvalidateCurrentArrangement();
                     return;
                 }
-                parsed.Remove(parsedViewItem);
+                _ = registered.Remove(viewItem, ChangeFlags.None);
                 break;
 
             case EditButtonType.Permanent:
-                if (!CanTogglePermanent(parsedViewItem, parsed)) { return; }
-                parsedViewItem.Permanent = !parsedViewItem.Permanent;
+                if (!CanTogglePermanent(viewItem, registered)) { return; }
+                viewItem.Permanent = !viewItem.Permanent;
                 break;
         }
 
-        _ = tableView.Table.ColumnArrangements.Update(tcvc, ChangeFlags.None);
         tableView.InvalidateCurrentArrangement();
     }
 

@@ -311,16 +311,20 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
 
         tb.RepairAfterParse();
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        tcvc[1].ShowColumns(["ID", .. OverviewKeys]);
+        // Systempfad (Aufbau der Spaltenübersicht): ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            tb.ColumnArrangements[1].ShowColumns(["ID", .. OverviewKeys]);
 
-        // Erste drei Spalten (Nummer, Key, Beschriftung) als Wiederholungsspalten fixieren
-        string[] wiederholungsspalten = ["ID", "NAME", "BESCHRIFTUNG"];
-        foreach (var key in wiederholungsspalten) {
-            if (tcvc[1][key] is { IsDisposed: false } vi) { vi.Permanent = true; }
+            // Erste drei Spalten (Nummer, Key, Beschriftung) als Wiederholungsspalten fixieren
+            string[] wiederholungsspalten = ["ID", "NAME", "BESCHRIFTUNG"];
+            foreach (var key in wiederholungsspalten) {
+                if (tb.ColumnArrangements[1][key] is { IsDisposed: false } vi) { vi.Permanent = true; }
+            }
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
         tb.SortDefinition?.Update(new RowSortDefinition(tb, cCap, false));
         tblColumns.Table = tb;
 

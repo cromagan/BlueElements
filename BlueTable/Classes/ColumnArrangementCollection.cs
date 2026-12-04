@@ -1,5 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.IO;
+
 namespace BlueTable.Classes;
 
 /// <summary>
@@ -87,17 +89,42 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         base.OnItemRemoved(item, reason);
     }
 
+    /// <summary>
+    /// Nimmt die Ansicht an der Position auf; liegt sie bereits in der Ablage,
+    /// wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
+    /// </summary>
+    public bool Add(ColumnViewCollection? item, int index, ChangeFlags reason) {
+        if (item is null || IsDisposed) { return false; }
+
+        if (GetByKey(item.KeyName) is { } bekannt) {
+            // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
+            if (!ReferenceEquals(bekannt, item)) { return false; }
+        } else if (!Add(item, reason)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
+
+        // Position einhalten
+        _ = _internal.Remove(item);
+        _internal.Insert(Math.Min(index, _internal.Count), item);
+        OnItemsChanged();
+
+        return true;
+    }
+
     #endregion
 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Ansicht zum ItemAdd-Kopf des Segment-Anfangs; den Inhalt
-    /// (Einträge) liefert der Block der Ansicht, die Übernahme in die Sammlung
-    /// macht Update (bestehende Instanzen behalten ihre Identität).
+    /// Erzeugt die Ansicht zum ItemAdd-Kopf des Segment-Anfangs; liegt der
+    /// Schlüssel bereits in der Ablage, wird die Instanz nur ans Ende der
+    /// Eigenreihenfolge neu positioniert — die Datei-Reihenfolge ist maßgeblich.
     /// </summary>
     protected override ColumnViewCollection? CreateItem(FragmentRecord first) {
         if (Table is not { IsDisposed: false } table) { return null; }
+
+        if (GetByKey(first.KeyNameContent) is { } existing) {
+            _ = Add(existing, int.MaxValue, ChangeFlags.None); // Bekannte Instanz: nur neu positionieren
+            return existing;
+        }
 
         return new ColumnViewCollection(table, first.KeyNameContent);
     }
@@ -121,6 +148,16 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         var neu = new ColumnViewCollection(table, keyName);
         _ = Add(neu);
         return neu;
+    }
+
+    /// <summary>
+    /// Schreibt die Ansichten als ItemList-Satz in der eigenen Reihenfolge
+    /// (Index 0 = Standard-Ansicht).
+    /// </summary>
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
+        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, _internal);
     }
 
     #endregion

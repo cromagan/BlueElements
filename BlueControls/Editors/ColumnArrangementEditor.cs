@@ -43,7 +43,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool Ähnliche_anzeigen {
         get => _cvc?.Ähnliche_anzeigen ?? true;
-        set { if (_cvc is { } cvc) { cvc.Ähnliche_anzeigen = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Ähnliche_anzeigen = value; } }
     }
 
     /// <summary>
@@ -51,7 +51,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool Ansicht_anzeigen {
         get => _cvc?.Ansicht_anzeigen ?? true;
-        set { if (_cvc is { } cvc) { cvc.Ansicht_anzeigen = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Ansicht_anzeigen = value; } }
     }
 
     /// <summary>
@@ -59,7 +59,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ReadOnlyCollection<string> Ausführbare_Skripte {
         get => _cvc?.Ausführbare_Skripte ?? _emptyStrings;
-        set { if (_cvc is { } cvc) { cvc.Ausführbare_Skripte = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Ausführbare_Skripte = value; } }
     }
 
     /// <summary>
@@ -67,7 +67,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public string ChapterColumn {
         get => _cvc?.ColumnForChapter?.KeyName ?? "#ohne";
-        set { if (_cvc is { } cvc) { cvc.ColumnForChapter = value == "#ohne" ? null : cvc.Table?.Column[value]; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.ColumnForChapter = value == "#ohne" ? null : cvc.Table?.Column[value]; } }
     }
 
     /// <summary>
@@ -76,7 +76,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool ChaptersUnique {
         get => _cvc?.ChaptersUnique ?? true;
-        set { if (_cvc is { } cvc) { cvc.ChaptersUnique = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.ChaptersUnique = value; } }
     }
 
     /// <summary>
@@ -84,7 +84,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool CollapseButton_anzeigen {
         get => _cvc?.CollapseButton_anzeigen ?? true;
-        set { if (_cvc is { } cvc) { cvc.CollapseButton_anzeigen = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.CollapseButton_anzeigen = value; } }
     }
 
     /// <summary>
@@ -92,7 +92,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ColumnHeaderMode ColumnHeaderMode {
         get => _cvc?.ColumnHeaderMode ?? default;
-        set { if (_cvc is { } cvc) { cvc.ColumnHeaderMode = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.ColumnHeaderMode = value; } }
     }
 
     public Type? EditorFor => typeof(ColumnViewCollection);
@@ -102,7 +102,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ReadOnlyCollection<string> Filter_immer_Anzeigen {
         get => _cvc?.Filter_immer_Anzeigen ?? _emptyStrings;
-        set { if (_cvc is { } cvc) { cvc.Filter_immer_Anzeigen = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Filter_immer_Anzeigen = value; } }
     }
 
     /// <summary>
@@ -110,7 +110,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public int FilterRows {
         get => _cvc?.FilterRows ?? 0;
-        set { if (_cvc is { } cvc) { cvc.FilterRows = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.FilterRows = value; } }
     }
 
     public object? InputItem {
@@ -125,7 +125,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ReadOnlyCollection<string> Kontextmenu_Skripte {
         get => _cvc?.Kontextmenu_Skripte ?? _emptyStrings;
-        set { if (_cvc is { } cvc) { cvc.Kontextmenu_Skripte = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Kontextmenu_Skripte = value; } }
     }
 
     public EditorMode Mode { get; set; } = EditorMode.EditItem;
@@ -135,7 +135,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ReadOnlyCollection<string> PermissionGroups_Show {
         get => _cvc?.PermissionGroups_Show ?? _emptyStrings;
-        set { if (_cvc is { } cvc) { cvc.PermissionGroups_Show = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.PermissionGroups_Show = value; } }
     }
 
     /// <summary>
@@ -143,7 +143,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool Pin_anzeigen {
         get => _cvc?.Pin_anzeigen ?? true;
-        set { if (_cvc is { } cvc) { cvc.Pin_anzeigen = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.Pin_anzeigen = value; } }
     }
 
     /// <summary>
@@ -151,7 +151,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public string QuickInfo {
         get => _cvc?.QuickInfo ?? string.Empty;
-        set { if (_cvc is { } cvc) { cvc.QuickInfo = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.QuickInfo = value; } }
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public ScaleToFitMode ScaleToFit {
         get => _cvc?.ScaleToFit ?? ScaleToFitMode.Normal;
-        set { if (_cvc is { } cvc) { cvc.ScaleToFit = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.ScaleToFit = value; } }
     }
 
     /// <summary>
@@ -167,7 +167,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool ShowHead {
         get => _cvc?.ShowHead ?? false;
-        set { if (_cvc is { } cvc) { cvc.ShowHead = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.ShowHead = value; } }
     }
 
     /// <summary>
@@ -175,7 +175,7 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
     /// </summary>
     public bool StartCollapsed {
         get => _cvc?.StartCollapsed ?? false;
-        set { if (_cvc is { } cvc) { cvc.StartCollapsed = value; WriteBack(); } }
+        set { if (_cvc is { } cvc) { cvc.StartCollapsed = value; } }
     }
 
     public EditorMode SupportedModes => EditorMode.EditItem;
@@ -249,23 +249,6 @@ public sealed class ColumnArrangementEditor : IIsEditor, ISimpleEditor, IHasQuic
             contextCtrl,
             permissionCtrl,
         ];
-    }
-
-    /// <summary>
-    /// Schreibt die bearbeitete Ansicht in Table.ColumnArrangements
-    /// zurück. Ansichten werden als serialisierte Daten verwaltet und beim
-    /// Editieren über ColumnViewCollection.ParseAll als Arbeitskopie
-    /// erzeugt. Ohne diesen Rückgriff wären alle Änderungen verloren.
-    /// </summary>
-    private void WriteBack() {
-        if (_cvc is not { Table: { IsDisposed: false } tb } cvc) { return; }
-
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        var idx = tcvc.FindIndex(c => string.Equals(c.KeyName, cvc.KeyName, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0) { return; }
-
-        tcvc[idx] = cvc;
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
     }
 
     #endregion

@@ -41,11 +41,15 @@ public sealed partial class InputBoxTableSelect : DialogWithOkAndCancel {
         tb.RepairAfterParse();
         tb.Column.DisableAllEditing();
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        foreach (var cv in tcvc) {
-            cv.ShowColumns(_choose?.KeyName ?? string.Empty);
+        // Systempfad (Aufbau des Auswahldialogs): ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            foreach (var cv in tb.ColumnArrangements) {
+                cv.ShowColumns(_choose?.KeyName ?? string.Empty);
+            }
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         _tableView.Table = tb;
         _tableView.ContextMenuDefault = false;

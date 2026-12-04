@@ -61,9 +61,7 @@ public sealed partial class ResultForm : Form {
 
         // Ansichten aufbauen: Ansicht 0 erhält alle Spalten, die Standard-Ansicht wird gefüllt —
         // eine leere Standard-Ansicht zeigt die TableView als „Ansicht nicht definiert“.
-        var arrangements = tb.RepairedArrangements();
-        arrangements[1].ShowAllColumns();
-        _ = tb.ColumnArrangements.Update(arrangements, ChangeFlags.None);
+        tb.ColumnArrangements[1].ShowAllColumns();
 
         var module = "Allgemein";
 

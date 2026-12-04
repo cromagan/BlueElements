@@ -96,19 +96,22 @@ public partial class VariableEditor : EditorEasy {
             tb.PermissionGroupsNewRow = new([Everybody]);
         }
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-
-        //if (car is not null) {
-        if (Mode != EditorMode.OnlyShow) {
-            tcvc[0].ShowColumns("Name", "Inhalt", "Kommentar");
-            tcvc[1].ShowColumns("Name", "Inhalt", "Kommentar");
-        } else {
-            tcvc[0].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
-            tcvc[1].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
-        }
-
         tb.RepairAfterParse();
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+
+        // Systempfad (Aufbau der Variablen-Tabelle): ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            //if (car is not null) {
+            if (Mode != EditorMode.OnlyShow) {
+                tb.ColumnArrangements[0].ShowColumns("Name", "Inhalt", "Kommentar");
+                tb.ColumnArrangements[1].ShowColumns("Name", "Inhalt", "Kommentar");
+            } else {
+                tb.ColumnArrangements[0].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
+                tb.ColumnArrangements[1].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
+            }
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
+        }
 
         tb.SortDefinition?.Update(new RowSortDefinition(tb, na, false));
 

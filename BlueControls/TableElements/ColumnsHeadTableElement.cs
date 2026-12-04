@@ -359,45 +359,58 @@ public sealed class ColumnsHeadTableElement : TableElement {
             return;
         }
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        tableView.SetPendingSmoothScroll();
-
-        ColumnViewItem? newCol = null;
+        // Spalte einmal anlegen bzw. auflösen: System- und Format-Spalten dürfen
+        // ihre Seiteneffekte nur einmal ausführen; die Ansichten erhalten je
+        // einen eigenen Eintrag.
+        ColumnItem? column = null;
+        var virtualKey = string.Empty;
 
         if (key.StartsWith("SYSNEW:", StringComparison.OrdinalIgnoreCase)) {
             var sysKey = key[7..];
             tb.Column.AddSystem(sysKey);
-            if (tb.Column[sysKey] is { } sysCol) { newCol = new ColumnViewItem(sysCol); }
+            column = tb.Column[sysKey];
         } else if (key.StartsWith("VIRADD:", StringComparison.OrdinalIgnoreCase)) {
-            newCol = ParseableItem.NewByTypeName<ColumnViewItem>("VIR_" + key[7..].ToUpperInvariant());
+            virtualKey = "VIR_" + key[7..].ToUpperInvariant();
         } else if (key.StartsWith("FMTNEW:", StringComparison.OrdinalIgnoreCase)) {
             var parts = key[7..].Split('|');
             if (parts.Length == 2) {
-                var formatName = parts[0];
-                var targetKey = parts[1];
-                var format = ColumnFormat.AllFormats[formatName];
-                if (format is not null && tb.Column.Add(targetKey, targetKey, format) is { } genCol) {
-                    newCol = new ColumnViewItem(genCol);
+                var format = ColumnFormat.AllFormats[parts[0]];
+                if (format is not null && tb.Column.Add(parts[1], parts[1], format) is { } genCol) {
+                    column = genCol;
                 }
             }
         } else {
-            if (tb.Column[key] is { } existCol) { newCol = new ColumnViewItem(existCol); }
+            column = tb.Column[key];
         }
 
-        if (newCol is not { IsDisposed: false }) { return; }
+        // Ungültige Auswahl (unbekannter Schlüssel, fehlendes Format, unbekannter virtueller Typ) abbrechen.
+        var echteColumn = column is { IsDisposed: false } c ? c : null;
+        if (echteColumn is null && ParseableItem.NewByTypeName<ColumnViewItem>(virtualKey) is null) { return; }
+        echteColumn?.Repair();
 
-        newCol.Column?.Repair();
+        tableView.SetPendingSmoothScroll();
 
-        for (var z = 0; z < tcvc.Count; z++) {
-            if (!tcvc[z].Any(v => string.Equals(v?.ColumnName, newCol.ColumnName, StringComparison.OrdinalIgnoreCase)) && (z == 0 || string.Equals(tcvc[z].KeyName, currentArrName, StringComparison.OrdinalIgnoreCase))) {
-                tcvc[z].Add(newCol, insertAfterColumn);
+        // Systempfad (Spaltenaufnahme in die Ansichten): ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            for (var z = 0; z < tb.ColumnArrangements.Count; z++) {
+                var arr = tb.ColumnArrangements[z];
+                if (z != 0 && !string.Equals(arr.KeyName, currentArrName, StringComparison.OrdinalIgnoreCase)) { continue; }
+
+                var vorhanden = column is { IsDisposed: false } belegt ? arr[belegt] is not null : arr.GetByKey(virtualKey) is not null;
+                if (vorhanden) { continue; }
+
+                var eintrag = column is { IsDisposed: false } aufnehmen ? new ColumnViewItem(aufnehmen) : ParseableItem.NewByTypeName<ColumnViewItem>(virtualKey);
+                if (eintrag is null) { continue; }
+
+                arr.Add(eintrag, insertAfterColumn, ChangeFlags.None);
             }
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
         var availWidth = tableView.AvailableControlPaintArea.Width - IndentWidth.CanvasToControl(tableView.Zoom) * tableView.MaxIndentOfRows;
         ca.ComputeAllColumnPositions(Math.Max(16, availWidth), tableView.Zoom);
-
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
 
         tableView.BeginInvoke(new Action(() => tableView.BeginSmoothScrollToColumn(int.MinValue, tableView.OffsetY)));
     }

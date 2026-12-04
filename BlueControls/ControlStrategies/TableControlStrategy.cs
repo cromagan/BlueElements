@@ -280,39 +280,46 @@ public class TableControlStrategy : ControlStrategy {
     private void BuildArrangement() {
         if (_table is not { IsDisposed: false } tb) { return; }
 
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        while (tcvc.Count < 2) { tcvc.Add(new ColumnViewCollection(tb)); }
+        // Systempfad (wiederkehrender Aufbau): alle Ansichts-Änderungen ereignisstumm.
+        tb.ColumnArrangements.EventSuppressor.Suppress();
+        try {
+            while (tb.ColumnArrangements.Count < 2) { _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb), ChangeFlags.None); }
 
-        var view = tcvc[1];
-        view.Clear();
-        view.KeyName = "CSV-Ansicht";
+            var view = tb.ColumnArrangements[1];
+            view.Clear();
 
-        if (AutoSort) {
-            view.ColumnForChapter = null;
-            view.Kontextmenu_Skripte = new[] { _deleteRowScriptKey }.AsReadOnly();
-        } else {
-            view.ColumnForChapter = tb.Column[_chapterColumnKey];
-            view.Kontextmenu_Skripte = new[] { _deleteRowScriptKey, _addHeadingScriptKey }.AsReadOnly();
-        }
-
-        view.ScaleToFit = ScaleToFitMode.Maximum;
-
-        // Zeilennummern bei !AutoSort über die echte Systemspalte SYS_ROWSORTINDEX
-        // anzeigen — nicht über die virtuelle NumberColumnItem.
-        if (tb.Column.SysRowSortIndex is { IsDisposed: false } sortCol) {
-            // Feste Spaltenbreite, gemessen am Text "888": unabhängig von der Zeilenzahl.
-            if (_control is { IsDisposed: false } tv) {
-                sortCol.FixedColumnWidth = TableView.RendererOf(sortCol, tv.SheetStyle).ContentSize("888", sortCol.DoOpticalTranslation).Width;
+            if (!string.Equals(view.KeyName, "CSV-Ansicht", StringComparison.OrdinalIgnoreCase)) {
+                _ = tb.ColumnArrangements.ChangeKey(view.KeyName, "CSV-Ansicht");
+                view.KeyName = "CSV-Ansicht";
             }
-            view.Add(new ColumnViewItem(sortCol));
+
+            if (AutoSort) {
+                view.ColumnForChapter = null;
+                view.Kontextmenu_Skripte = new[] { _deleteRowScriptKey }.AsReadOnly();
+            } else {
+                view.ColumnForChapter = tb.Column[_chapterColumnKey];
+                view.Kontextmenu_Skripte = new[] { _deleteRowScriptKey, _addHeadingScriptKey }.AsReadOnly();
+            }
+
+            view.ScaleToFit = ScaleToFitMode.Maximum;
+
+            // Zeilennummern bei !AutoSort über die echte Systemspalte SYS_ROWSORTINDEX
+            // anzeigen — nicht über die virtuelle NumberColumnItem.
+            if (tb.Column.SysRowSortIndex is { IsDisposed: false } sortCol) {
+                // Feste Spaltenbreite, gemessen am Text "888": unabhängig von der Zeilenzahl.
+                if (_control is { IsDisposed: false } tv) {
+                    sortCol.FixedColumnWidth = TableView.RendererOf(sortCol, tv.SheetStyle).ContentSize("888", sortCol.DoOpticalTranslation).Width;
+                }
+                view.Add(new ColumnViewItem(sortCol), null, ChangeFlags.None);
+            }
+
+            // Die Kapitel-Spalte erscheint nur als Überschriften-Zeile, niemals als Datenspalte.
+            view.ShowColumns(tb.Column.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).Select(c => c.KeyName).ToArray());
+            if (tb.Column[_chapterColumnKey] is { } chapterCol && view[chapterCol] is { } chapterView) { _ = view.Remove(chapterView, ChangeFlags.None); }
+            view.Repair(1);
+        } finally {
+            _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
-
-        // Die Kapitel-Spalte erscheint nur als Überschriften-Zeile, niemals als Datenspalte.
-        view.ShowColumns(tb.Column.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).Select(c => c.KeyName).ToArray());
-        if (tb.Column[_chapterColumnKey] is { } chapterCol && view[chapterCol] is { } chapterView) { view.Remove(chapterView); }
-        view.Repair(1);
-
-        _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
     }
 
     private void BuildTable() {

@@ -155,8 +155,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
         t += GenQIText("Für Sortierung", ImageCode.AZ, tb.SortDefinition?.UsedColumns.Contains(column) ?? false);
 
         var cola = new List<string>();
-        var tcvc = ColumnViewCollection.ParseAll(tb);
-        foreach (var thisView in tcvc) {
+        foreach (var thisView in tb.ColumnArrangements) {
             if (thisView[column] is not null) { cola.Add(thisView.KeyName); }
         }
         t += GenQIText("In Spalten-Anord.", ImageCode.Spalte, cola);
@@ -922,12 +921,16 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             b.RendererSettings = s.ReadableText();
 
             tb.RepairAfterParse();
-            var tcvc = ColumnViewCollection.ParseAll(tb);
 
-            tcvc[1].Add(new ColumnViewItem(sp));
-            tcvc[1].Add(new ColumnViewItem(b));
-            tcvc[1].Add(new ColumnViewItem(info));
-            _ = tb.ColumnArrangements.Update(tcvc, ChangeFlags.None);
+            // Systempfad (Neuaufbau der Verknüpfungs-Tabelle): ereignisstumm.
+            tb.ColumnArrangements.EventSuppressor.Suppress();
+            try {
+                tb.ColumnArrangements[1].Add(new ColumnViewItem(sp), null, ChangeFlags.None);
+                tb.ColumnArrangements[1].Add(new ColumnViewItem(b), null, ChangeFlags.None);
+                tb.ColumnArrangements[1].Add(new ColumnViewItem(info), null, ChangeFlags.None);
+            } finally {
+                _ = tb.ColumnArrangements.EventSuppressor.Resume();
+            }
 
             tb.SortDefinition?.Update(new RowSortDefinition(tb, sp, false));
             tblFilterliste.Table = tb;
