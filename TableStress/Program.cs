@@ -2,6 +2,7 @@
 
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace TableStress;
 
@@ -86,6 +87,8 @@ internal static class Program {
         using var prot = StressProtocol.Create(tablePath, user);
         prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Tabelle={tablePath} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
+
+        CrashDiagnosticsRegistrieren(prot);
 
         var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
         prot.Write("START", watchdog is null ? "Watchdog konnte nicht gestartet werden" : $"Watchdog gestartet PID={watchdog.Id}");
@@ -265,6 +268,8 @@ internal static class Program {
         prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Formular={path} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
 
+        CrashDiagnosticsRegistrieren(prot);
+
         var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
         prot.Write("START", watchdog is null ? "Watchdog konnte nicht gestartet werden" : $"Watchdog gestartet PID={watchdog.Id}");
 
@@ -292,6 +297,27 @@ internal static class Program {
             prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Registriert die Todesursachen-Diagnostik: Ein hartes Prozess-Ende durch eine
+    /// unbehandelte Thread-Exception schreibt Ursache und Stack ins Protokoll, bevor
+    /// der Prozess endet; unbeobachtete Task-Fehler werden gemeldet und als beobachtet
+    /// markiert, damit sie den Lauf nicht zusätzlich destabilisieren.
+    /// </summary>
+    private static void CrashDiagnosticsRegistrieren(StressProtocol prot) {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => {
+            var text = e.ExceptionObject is Exception ex
+                ? $"Typ={ex.GetType().FullName} Meldung={ex.Message} Stack={ex.StackTrace}"
+                : e.ExceptionObject?.ToString() ?? "unbekannt";
+            prot.Write("FEHLER", $"Unhandled-Exception (IsTerminating={e.IsTerminating}): {text}");
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, e) => {
+            var basis = e.Exception.GetBaseException();
+            prot.Write("MELDUNG", $"Warning: UnobservedTaskException: Typ={basis.GetType().Name} Meldung={basis.Message} Stack={basis.StackTrace}");
+            e.SetObserved();
+        };
     }
 
     #endregion

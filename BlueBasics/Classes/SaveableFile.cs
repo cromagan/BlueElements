@@ -49,6 +49,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private const int DeleteOldChunkFilesAfterHours = 2;
 
     /// <summary>
+    /// Wert in Minuten. Chunk-Dateien ohne EOF-Marker gelten erst nach dieser Zeit als
+    /// abgebrochener Schreibvorgang und werden unabhängig vom Anzahl-Limit aufgeräumt.
+    /// </summary>
+    private const int EofGraceMinutes = 60;
+
+    /// <summary>
     /// Anzahl der zu behaltenden Dateien in einem Chunk-Ordner.
     /// </summary>
     private const int ChunkFileCount = 5;
@@ -251,6 +257,25 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Zähler für aktive Änderungsprozesse zur Vermeidung von Race-Conditions.
     /// </summary>
     private int _doingChanges;
+
+    /// <summary>
+    /// Zähler der MarkChanged-Rufe; SaveInternal vergleicht ihn mit dem Stand am
+    /// Save-Start, um während des Speicherns eingetroffene Änderungen zu erkennen.
+    /// </summary>
+    private long _markChangedCount;
+
+    /// <summary>
+    /// TTL-Cache der Chunk-Ordner-Existenz für EditableError: Der periodische Tick
+    /// prüft sonst alle 2 Sekunden das Verzeichnis auf dem Laufwerk (Netzwerk-Roundtrip).
+    /// Ein veralteter 'existiert nicht'-Stand ist unschädlich — dieser Pfad gilt ohnehin
+    /// als editierbar; ein veralteter 'existiert'-Stand scheitert spätestens am Schreibtest.
+    /// </summary>
+    private DateTime _chunkFolderCheckUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Gecachtes Ergebnis der letzten Chunk-Ordner-Existenz-Prüfung.
+    /// </summary>
+    private bool _chunkFolderExisted;
 
     /// <summary>
     /// Letzter Lade-Stand der Kopf-Daten.
@@ -606,8 +631,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Markiert den Stand als geändert; der nächste Speichervorgang schreibt.
+    /// Der Zähler macht MarkChanged-Rufe während eines laufenden Speichervorgangs
+    /// erkennbar: SaveInternal darf den Speicher-Bedarf am Ende nur zurücksetzen,
+    /// wenn sich der Zähler seit seinem Start nicht verändert hat — sonst würde
+    /// eine während des Schreibens gemachte Änderung ihren Speicher-Bedarf
+    /// verlieren (die Journal-Einträge sind zwar gesichert, aber der nächste
+    /// Speicher-Tick würde die Chunks nicht nachziehen).
     /// </summary>
     public void MarkChanged() {
+        Interlocked.Increment(ref _markChangedCount);
         SaveRequired = true;
         LastChangeUtc = DateTime.UtcNow;
     }
@@ -1167,7 +1199,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (_doingChanges > 0) { return "Aktuell läuft ein kritischer Prozess, Änderungen werden nachgeladen."; }
 
         // Frische Erstanlage: Der Ordner fehlt noch und wird vom ersten Save() angelegt.
-        if (!IO.DirectoryExists(BaseChunkFolder())) { return string.Empty; }
+        // Existenz-Prüfung mit TTL: Der periodische Tick ruft diese Prüfung sonst alle
+        // 2 Sekunden pro Tabelle — ein unnötiger Metadaten-Roundtrip auf Netzlaufwerken.
+        if (DateTime.UtcNow.Subtract(_chunkFolderCheckUtc).TotalSeconds >= 60) {
+            _chunkFolderExisted = IO.DirectoryExists(BaseChunkFolder());
+            _chunkFolderCheckUtc = DateTime.UtcNow;
+        }
+
+        if (!_chunkFolderExisted) { return string.Empty; }
 
         var opr = IO.CanWriteInDirectory(BaseChunkFolder());
 
@@ -1250,12 +1289,38 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Layout-Kopf trägt. Fehlt sie oder ist sie leer (abgebrochene
     /// Erstanlage), wird sie neu geschrieben; ein abweichender Inhalt bleibt
     /// unangetastet und führt beim Laden zu einer klaren Fehlermeldung.
+    /// Liefert den Inhalt der Kopf-Datei (null, wenn kein Dateiname gesetzt ist),
+    /// damit Aufrufer die Gültigkeit ohne erneutes Lesen prüfen können.
     /// </summary>
-    private void EnsureHeadFileExists() {
-        if (Filename is not { Length: > 0 }) { return; }
-        if (IO.FileExists(Filename) && IO.ReadAllBytes(Filename, 5).Value is byte[] { Length: > 0 }) { return; }
+    private byte[]? EnsureHeadFileExists() {
+        if (Filename is not { Length: > 0 }) { return null; }
 
-        WriteHeadFile();
+        if (IO.ReadAllBytes(Filename, 5).Value is byte[] { Length: > 0 } vorhanden) { return vorhanden; }
+
+        // Nur eine bestätigt fehlende Datei wird neu geschrieben; existiert sie, aber
+        // das Lesen lieferte nichts (Netzwerk-Fehler, Schreibvorgang läuft), bleibt der
+        // Bestand unangetastet und die Gültigkeitsprüfung meldet den Zustand.
+        if (IO.FileExists(Filename)) { return null; }
+
+        return HeadFileBytes();
+    }
+
+    /// <summary>
+    /// Serialisiert die Verwaltung als Fragment-Baum, schreibt die Kopf-Datei
+    /// (bestehender Inhalt wird überschrieben) und liefert den geschriebenen Inhalt.
+    /// </summary>
+    private byte[]? HeadFileBytes() {
+        if (Filename is not { Length: > 0 }) { throw Develop.DebugError("Dateiname für die Kopf-Datei fehlt."); }
+
+        using var ms = new MemoryStream();
+
+        if (!this.Serialize(ms, 0)) { throw Develop.DebugError("Kopf-Datei konnte nicht erzeugt werden."); }
+
+        var bytes = ms.ToArray();
+        var opr = IO.WriteAllBytes(Filename, bytes);
+        if (opr.IsFailed) { throw Develop.DebugError("Kopf-Datei konnte nicht geschrieben werden: " + opr.FailedReason); }
+
+        return bytes;
     }
 
     /// <summary>
@@ -1263,25 +1328,17 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// (Standard-Kopf mit Typ-Satz). Ein bestehender Inhalt wird überschrieben.
     /// </summary>
     public void WriteHeadFile() {
-        if (Filename is not { Length: > 0 }) { throw Develop.DebugError("Dateiname für die Kopf-Datei fehlt."); }
-
-        using var ms = new MemoryStream();
-
-        if (!this.Serialize(ms, 0)) { throw Develop.DebugError("Kopf-Datei konnte nicht erzeugt werden."); }
-
-        var opr = IO.WriteAllBytes(Filename, ms.ToArray());
-        if (opr.IsFailed) { throw Develop.DebugError("Kopf-Datei konnte nicht geschrieben werden: " + opr.FailedReason); }
+        _ = HeadFileBytes();
     }
 
     /// <summary>
-    /// True, wenn die Kopf-Datei ein gültiger Fragment-Baum mit aktuellem
-    /// Format-Stempel ist. False bei fehlender, leerer oder ungültiger Datei und
+    /// True, wenn der Inhalt ein gültiger Fragment-Baum mit aktuellem
+    /// Format-Stempel ist. False bei leerem oder ungültigem Inhalt und
     /// bei fremden Format-Versionen. Läuft bewusst ohne Instanz: die Gültigkeit
     /// entscheidet, ob die Datei überhaupt geladen wird.
     /// </summary>
-    public static bool HasValidHead(string filename) {
-        if (filename is not { Length: > 0 }) { return false; }
-        if (IO.ReadAllBytes(filename, 5).Value is not byte[] bytes || bytes.Length == 0) { return false; }
+    public static bool HasValidHead(byte[]? bytes) {
+        if (bytes is not { Length: > 0 }) { return false; }
 
         using var ms = new MemoryStream(bytes);
 
@@ -1294,6 +1351,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True, wenn die Kopf-Datei ein gültiger Fragment-Baum mit aktuellem
+    /// Format-Stempel ist.
+    /// </summary>
+    public static bool HasValidHead(string filename) {
+        if (filename is not { Length: > 0 }) { return false; }
+
+        return HasValidHead(IO.ReadAllBytes(filename, 5).Value as byte[]);
     }
 
     #endregion
@@ -1416,10 +1483,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private string SaveInternal() {
         Develop.Diagnose("SaveInternal", $"Entry: SaveRequired={SaveRequired}, ChunkPath={ChunkPath.Count}, Scoped={ScopedSaveChunkIds is not null}");
+
+        // Speicher-Willen-Zähler am Start merken: Jeder während des Speicherns
+        // eintreffende MarkChanged-Ruf muss den Bedarf am Ende aufrecht erhalten.
+        var markChangedAtStart = Interlocked.Read(ref _markChangedCount);
+
         // Scoped-Chunk-Save (z. B. Konvertierung eines einzelnen Chunks): Der
         // Kopf-Journal-Flush ist dort ohne Bedeutung — nur die Ziel-Chunks schreiben.
         if (!InitialSavePending && ScopedSaveChunkIds is not null) {
-            SaveRequired = false;
+            if (markChangedAtStart == Interlocked.Read(ref _markChangedCount)) { SaveRequired = false; }
+
             return SaveChunks();
         }
 
@@ -1432,7 +1505,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Beobachter (Beenden, Warte-Routinen) dürfen den Stand nicht für
         // vollständig gespeichert halten, während Chunk-Dateien noch fehlen.
         // Bei Fehler bleibt der Speicherwillen bestehen — der nächste Versuch holt nach.
-        if (string.IsNullOrEmpty(chunkError)) { SaveRequired = false; }
+        // Kam während des Speicherns eine Änderung dazu, bleibt der Bedarf ebenfalls
+        // bestehen — der nächste Speichervorgang erfasst sie in Chunks und Snapshot.
+        if (string.IsNullOrEmpty(chunkError) && markChangedAtStart == Interlocked.Read(ref _markChangedCount)) { SaveRequired = false; }
 
         return chunkError;
     }
@@ -1755,7 +1830,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 }
 
                 if (_canDeleteWriter) {
-                    IO.DeleteFile(_myJournalFile, false);
+                    // Eigenes Sitzungs-Journal: Best-effort ohne Lösch-Bestätigung.
+                    IO.DeleteFile(_myJournalFile, 5f, false);
                 }
             }
         }
@@ -2336,7 +2412,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             if (delete) {
                 Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Räume alten Snapshot auf: " + thisf.FileNameWithSuffix());
-                try { IO.DeleteFile(thisf, false); } catch { }
+                // Best-effort ohne Lösch-Bestätigung: Der nächste Aufräum-Zyklus wiederholt ohnehin.
+                try { IO.DeleteFile(thisf, 5f, false); } catch { }
             }
 
             if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { break; }
@@ -2964,24 +3041,62 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Löscht alle Chunk-Dateien in der übergebenen Liste, die älter als
-    /// DeleteOldChunkFilesAfterHours Stunden sind, sofern mindestens
-    /// ChunkFileCount neuere Dateien vorhanden sind. Dateien mit ungültigem
-    /// Datumsformat werden ebenfalls gelöscht. Die Liste muss nach Datum
-    /// absteigend (neueste zuerst) sortiert sein.
+    /// Räumt die übergebene, nach Datum absteigend sortierte Chunk-Datei-Liste auf:
+    /// Dateien ohne gültiges Datumsformat werden gelöscht; überzählige Dateien
+    /// (jenseits der neuesten ChunkFileCount) fallen unter das Alters-Limit
+    /// (DeleteOldChunkFilesAfterHours). Unvollständige Dateien (kein EOF-Marker) sind
+    /// abgebrochene Schreibvorgänge und werden nie gelesen — sie fallen nach der
+    /// EOF-Grace-Zeit unabhängig vom Anzahl-Limit, sonst blockieren sie dauerhaft
+    /// einen Ordner-Slot (sichtbar als Verify-Fehler ohne Laufzeit-Wirkung).
+    /// Legacy-Sitzungs-Journale (.tblc) sind ausgenommen: Deren Union ergibt den
+    /// Bestand, ein EOF-Marker ist dort nicht vorgesehen.
     /// </summary>
     private static void CleanupOldChunkFiles(string[] files) {
-        if (files.Length <= ChunkFileCount) { return; }
+        if (files.Length == 0) { return; }
 
         var threshold = DateTime.UtcNow.AddHours(-DeleteOldChunkFilesAfterHours);
+        var eofThreshold = DateTime.UtcNow.AddMinutes(-EofGraceMinutes);
 
-        for (var i = files.Length - 1; i >= ChunkFileCount; i--) {
+        for (var i = files.Length - 1; i >= 0; i--) {
             var file = files[i];
             var fileDate = ExtractDateFromFileName(file);
-            if (!fileDate.HasValue || fileDate.Value < threshold) {
-                try { IO.DeleteFile(file, false); } catch { }
+
+            // Die neuesten ChunkFileCount Dateien bleiben stehen, solange sie nicht
+            // als unvollständig verurteilt sind: ohne Datumsformat unverwertbar,
+            // innerhalb der EOF-Grace-Zeit möglicherweise noch in Arbeit,
+            // danach nur bei vorhandenem EOF-Marker.
+            if (i < ChunkFileCount && (!fileDate.HasValue || fileDate.Value >= eofThreshold || DateiVollständig(file))) { break; }
+
+            bool löschen;
+
+            if (!fileDate.HasValue) {
+                löschen = true;
+            } else if (fileDate.Value < eofThreshold && !DateiVollständig(file)) {
+                löschen = true;
+            } else {
+                löschen = fileDate.Value < threshold;
             }
+
+            if (!löschen) { continue; }
+
+            // Best-effort ohne Lösch-Bestätigung: Der nächste Aufräum-Zyklus wiederholt
+            // ohnehin; das Confirm-Polling kostet auf Netzlaufwerken bis zu 20 Abfragen je Datei.
+            try { IO.DeleteFile(file, 5f, false); } catch { }
         }
+    }
+
+    /// <summary>
+    /// True, wenn der Inhalt der Chunk-Datei lesbar und mit EOF-Marker abgeschlossen ist;
+    /// Legacy-Sitzungs-Journale (.tblc) gelten ohne EOF-Prüfung als vollständig.
+    /// </summary>
+    private static bool DateiVollständig(string file) {
+        if (file.FileSuffix().Equals("tblc", StringComparison.OrdinalIgnoreCase)) { return true; }
+
+        if (IO.ReadAllBytes(file, 5).Value is not byte[] raw || raw.Length == 0) { return false; }
+
+        var content = raw.IsZipped() ? raw.UnzipIt() : raw;
+
+        return content is { Length: > 0 } && FragmentRecord.HasValidEofMarker(content);
     }
 
     /// <summary>
@@ -3139,9 +3254,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var folder = GetChunkFolder(chunkId);
 
+        // Ordner-Existenz einmal je Aufruf ermitteln; die zweite Prüfung unten
+        // greift auf das Zwischenergebnis zurück (spart auf Netzlaufwerken einen
+        // Metadaten-Roundtrip je Chunk-Zugriff).
+        var ordnerExistiert = IO.DirectoryExists(folder);
+
         // Neueste Datei im Ordner ermitteln — entscheidend für den Multi-User-Abgleich.
         // Ein anderer Benutzer konnte zwischenzeitlich eine neuere Datei ablegen.
-        var chunkFiles = IO.DirectoryExists(folder) ? GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray() : [];
+        var chunkFiles = ordnerExistiert ? GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray() : [];
         string? newestFile = chunkFiles.Length > 0 ? chunkFiles[0] : null;
 
         // Bereits aktuell? (gleiche Datei wie zuletzt verarbeitet)
@@ -3152,7 +3272,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return OperationResult.SuccessFalse;
         }
 
-        if (!IO.DirectoryExists(folder)) {
+        if (!ordnerExistiert) {
             // Ohne Ordner gibt es nichts zu laden — und es wird auch keiner angelegt:
             // Das Speichern erzeugt Ordner nur für Chunks mit Inhalt; so bleiben
             // Phantom-Ordner für unbekannte Chunk-IDs aus.
@@ -3291,11 +3411,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         Filename = fileNameToLoad;
 
-        EnsureHeadFileExists();
+        var kopfBytes = EnsureHeadFileExists();
 
         // Einheitliche Regel: Eine Kopf-Datei mit Inhalt, aber ohne gültigen
         // Layout-Kopf (Bestand vor dem Kopf-Datei-Muster), wird nicht geraten.
-        if (!HasValidHead(Filename)) {
+        if (!HasValidHead(kopfBytes)) {
             Freeze("Kopf-Datei ohne gültigen Layout-Kopf (alter Bestand oder beschädigt): " + Filename.FileNameWithSuffix());
             MainLoadDone = true;
             _ = FilesInLoad.TryRemove(fileNameToLoad.ToUpperInvariant(), out _);

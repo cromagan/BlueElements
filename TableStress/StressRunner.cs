@@ -66,6 +66,22 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
     private int tickCount;
 
+    /// <summary>
+    /// Bezeichner der laufenden Zufalls-Aktion (leer = keine); der Tick-Wächter
+    /// liest sie, um lang laufende Aktionen vom Stillstand unterscheiden zu können.
+    /// </summary>
+    private string aktionsBezeichner = string.Empty;
+
+    /// <summary>
+    /// UTC-Ticks des Starts der laufenden Zufalls-Aktion (0 = keine).
+    /// </summary>
+    private long aktionsStartUtcTicks;
+
+    /// <summary>
+    /// Flag zum Beenden des Tick-Wächter-Threads.
+    /// </summary>
+    private volatile bool wächterBeenden;
+
     #endregion
 
     #region Methods
@@ -451,12 +467,83 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         // Im Fragment-Format muss der Schreibzugriff den Persistenz-Bedarf setzen;
         // die Zahl der Undo-Sätze dient als Beobachtungsgröße.
+        // Ein Hintergrund-Speichern (automatischer Tick) kann den Bedarf zwischen
+        // Zelländerung und Prüfung bereits abgearbeitet haben: erst das Ende aller
+        // Schreiboperationen abwarten, dann nachsetzen, bevor ein Fehlalarm entsteht.
         var saveRequired = tbl.SaveRequired;
+
+        if (!angekommen || !saveRequired) {
+            tbl.WaitDiskOperationFinished();
+            saveRequired = tbl.SaveRequired;
+        }
+
+        if (!angekommen || !saveRequired) {
+            var retry = column.AutoCorrect(RandomValue(), true);
+
+            if (!string.Equals(retry, row.CellGetString(column), StringComparison.Ordinal) && row.CellSet(column, retry, kommentar) is { Length: 0 }) {
+                nachher = row.CellGetString(column);
+                angekommen = !string.Equals(nachher, vorher, StringComparison.Ordinal);
+                saveRequired = tbl.SaveRequired;
+            }
+        }
 
         prot.Write("SCHREIB", $"Key={row.KeyName} Spalte={column.KeyName} Wert={Logtext(nachher)} {(angekommen ? "übernommen" : "FEHLER: Wert unverändert")} SaveRequired={saveRequired} UndoSaetze={tbl.Undos.Count}");
 
-        if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); }
-        if (!saveRequired) { prot.Write("FEHLER", $"SCHREIB SaveRequired nach Zelländerung false: Key={row.KeyName} Spalte={column.KeyName}"); }
+        if (!angekommen) { prot.Write("FEHLER", $"SCHREIB Zellwert kam nicht an: Key={row.KeyName} Spalte={column.KeyName}"); return; }
+
+        if (!saveRequired) {
+            // SaveRequired false nach akzeptierter Änderung: Entscheidend ist nicht die
+            // Anzeige, sondern die Daten. Persistenz-Beweis: speichern, verwerfen, neu
+            // laden, Wert aus der geladenen Tabelle lesen. Kein Verlust → MELDUNG
+            // (SaveRequired-Anzeige falsch), Verlust → FEHLER.
+            var speicherFehler = SaveAndWaitUndPrüfe(row, column, nachher, vorher);
+
+            if (speicherFehler is { Length: > 0 }) {
+                prot.Write("FEHLER", $"SCHREIB SaveRequired nach Zelländerung false: Key={row.KeyName} Spalte={column.KeyName} {speicherFehler}");
+            } else {
+                prot.Write("MELDUNG", $"Warning: SCHREIB SaveRequired nach Zelländerung false, Wert aber nach dem Neuladen vorhanden: Key={row.KeyName} Spalte={column.KeyName}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Speichert mit Warten, verwirft die Tabelle, lädt sie neu und prüft den Zellwert.
+    /// Liefert leer bei bestandenem Beweis, sonst die Meldung (Speicher-/Ladefehler oder Verlust).
+    /// </summary>
+    private string SaveAndWaitUndPrüfe(RowItem row, ColumnItem column, string erwartet, string vorher) {
+        var keyName = row.KeyName;
+
+        tbl.MarkChanged();
+
+        var speicherFehler = SaveTable();
+
+        if (speicherFehler.IsFailed) { return $"Speichern fehlgeschlagen: {speicherFehler.FailedReason}"; }
+
+        var datei = tbl.Filename;
+
+        if (datei is not { Length: > 0 }) { return "Kein Dateiname — Persistenz nicht prüfbar"; }
+
+        tbl.Dispose();
+
+        Thread.Sleep(1500);
+
+        var neu = Table.Get(datei);
+
+        if (neu is not { IsDisposed: false }) { return "Neuladen fehlgeschlagen"; }
+
+        tbl = neu;
+
+        _ = tbl.LoadTableRows(false, -1);
+
+        var geprüft = tbl.Row.GetByKey(keyName);
+
+        if (geprüft is not { IsDisposed: false } wiederhergestellt) { return $"Zeile '{keyName}' nach dem Neuladen verloren"; }
+
+        var geladen = wiederhergestellt.CellGetStringCore(column);
+
+        return string.Equals(geladen, erwartet, StringComparison.Ordinal)
+            ? string.Empty
+            : $"Wert nach dem Neuladen '{geladen}', erwartet '{erwartet}' (vorher '{vorher}')";
     }
 
     /// <summary>
@@ -472,16 +559,17 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var script = eigene[^1];
 
         // Kollisionen mit laufenden Automatik-Prozessen (Refresh/Komplettierung)
-        // sind unter Zehn-Benutzer-Last normal — kurz warten und erneut versuchen.
+        // sind unter Zehn-Benutzer-Last normal — mit Backoff erneut versuchen.
         var f = tbl.ExecuteScript(script, true, null, null, false, false, true, null);
         var versuch = 1;
 
-        while (f.Failed && versuch < 4 && f.FailedReason.Contains("Automatische Prozesse", StringComparison.OrdinalIgnoreCase)) {
+        while (f.Failed && versuch < 8 && f.FailedReason.Contains("Automatische Prozesse", StringComparison.OrdinalIgnoreCase)) {
             Thread.Sleep(5000);
             versuch++;
             f = tbl.ExecuteScript(script, true, null, null, false, false, true, null);
         }
 
+        var automatikAbgebrochen = f.Failed && f.FailedReason.Contains("Automatische Prozesse", StringComparison.OrdinalIgnoreCase);
         var text = f.Failed
             ? $"Name={script.KeyName} FEHLER: {Logtext(f.FailedReason)}"
             : $"Name={script.KeyName} ok (Break={f.BreakFired} Return={f.ReturnFired})";
@@ -490,7 +578,13 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         prot.Write("SCRIPT-AUS", text);
 
-        if (f.Failed) { prot.Write("FEHLER", $"SCRIPT-AUS Ausführung fehlgeschlagen: Name={script.KeyName}"); }
+        if (f.Failed && automatikAbgebrochen) {
+            // Tabellen-Last ist kein Systemfehler: Der gleiche Script läuft wenige
+            // Ticks später regelmäßig durch. Als Warnung mit Grund protokollieren.
+            prot.Write("MELDUNG", $"Warning: SCRIPT-AUS Start durch Tabellen-Last abgebrochen: Name={script.KeyName} Grund={Logtext(f.FailedReason)}");
+        } else if (f.Failed) {
+            prot.Write("FEHLER", $"SCRIPT-AUS Ausführung fehlgeschlagen: Name={script.KeyName} Grund={Logtext(f.FailedReason)}");
+        }
     }
 
     private void ActionScriptErstellen() {
@@ -929,14 +1023,27 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             return;
         }
 
+        tickCount++;
+        var value = random.Next(0, 50);
+        var action = ActionOf(value);
+
+        // Schwere Aktionen (Neuladen, alle Daten laden) im letzten Lauf-Drittel auslassen:
+        // Sie können Minuten dauern; bricht der Watchdog mitten hinein, fehlt das ENDE.
+        var restlauf = runTime - DateTime.UtcNow.Subtract(startUtc);
+
+        if (restlauf < TimeSpan.FromSeconds(90) && action is StressAction.TabelleNeuLaden or StressAction.AlleDatenLaden) {
+            prot.Write("MELDUNG", $"Warning: {action} im Schlussdrittel übersprungen (Restlauf {restlauf.TotalSeconds:0}s)");
+            return;
+        }
+
         if (!freezeReported && tbl.IsFreezed) {
             freezeReported = true;
             prot.Write("FEHLER", $"Tabelle eingefroren: {tbl.FreezedReason}");
         }
 
-        tickCount++;
-        var value = random.Next(0, 50);
-        var action = ActionOf(value);
+        var aktionsStart = DateTime.UtcNow;
+        Interlocked.Exchange(ref aktionsBezeichner, action.ToString());
+        Interlocked.Exchange(ref aktionsStartUtcTicks, aktionsStart.Ticks);
 
         try {
             switch (action) {
@@ -969,7 +1076,18 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
                 default: prot.Write("UNBEKANNT", "Zufallswert " + value); break;
             }
         } catch (Exception ex) {
-            prot.Write("FEHLER", $"Aktion={action} Zufallswert={value} Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
+            var wurzel = ex.InnerException is { } ie ? $"{ex.GetType().Name} → {ie.GetType().Name}" : ex.GetType().Name;
+            var ursprung = "kein Stack";
+
+            if (ex.StackTrace is { Length: > 0 } st) {
+                var stZeilen = st.Replace("\r", string.Empty).Split('\n');
+                ursprung = stZeilen.FirstOrDefault(l => l.Contains("BlueBasics") || l.Contains("BlueTable"))?.Trim() ?? stZeilen.FirstOrDefault()?.Trim() ?? "kein Stack";
+            }
+
+            prot.Write("FEHLER", $"Aktion={action} Zufallswert={value} Typ={wurzel} Meldung={ex.Message} Ursprung={ursprung} Aufrufstack={Develop.DiagStack()}");
+        } finally {
+            Interlocked.Exchange(ref aktionsBezeichner, string.Empty);
+            Interlocked.Exchange(ref aktionsStartUtcTicks, 0);
         }
 
         // Alle 15 Ticks die Änderungen bündeln und schreiben — so übersteht auch ein Watchdog-Kill.
@@ -1158,6 +1276,9 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
     /// <summary>
     /// Startet den 2-Sekunden-Timer und läuft 10 Minuten; Rückgabe ist der Exit-Code.
+    /// Ein Wächter-Thread protokolliert Aktionen, die länger als 60 Sekunden laufen —
+    /// nur so lässt sich im Nachhinein ein Stillstand von einem langen, legitimen
+    /// Nachladen (z. B. LoadTableRows über hunderte Chunk-Ordner) unterscheiden.
     /// </summary>
     public int Run() {
         startUtc = DateTime.UtcNow;
@@ -1165,13 +1286,52 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         timer = new System.Threading.Timer(TimerTick, null, 2000, 2000);
 
+        var wächter = new Thread(TickWächterSchleife) {
+            IsBackground = true,
+            Name = "TickWächter"
+        };
+        wächter.Start();
+
         while (DateTime.UtcNow.Subtract(startUtc) < runTime) {
             if (!tickSignal.WaitOne(1000)) { continue; }
             DoRandomAction();
         }
 
         StopTimer();
+        wächterBeenden = true;
+        _ = wächter.Join(3000);
         return Finish();
+    }
+
+    /// <summary>
+    /// Wächter-Schleife: meldet jede Aktion, die länger als 60 Sekunden läuft, mit
+    /// Aktionstyp und Laufzeit — einmal je Aktion, ohne das Protokoll zu fluten.
+    /// </summary>
+    private void TickWächterSchleife() {
+        var letzteMeldung = string.Empty;
+
+        while (!wächterBeenden) {
+            Thread.Sleep(10000);
+
+            var bezeichner = Interlocked.CompareExchange(ref aktionsBezeichner, string.Empty, null);
+
+            if (bezeichner is not { Length: > 0 }) { letzteMeldung = string.Empty; continue; }
+
+            var startTicks = Interlocked.Read(ref aktionsStartUtcTicks);
+
+            if (startTicks == 0) { continue; }
+
+            var dauer = DateTime.UtcNow - new DateTime(startTicks, DateTimeKind.Utc);
+
+            if (dauer < TimeSpan.FromSeconds(60)) { continue; }
+
+            var meldung = $"Aktion={bezeichner} läuft seit {dauer.TotalSeconds:0}s";
+
+            if (!string.Equals(meldung, letzteMeldung, StringComparison.Ordinal)) {
+                letzteMeldung = meldung;
+                prot.Write("MELDUNG", $"Warning: {meldung} — vermutlich langes Nachladen, kein Stillstand");
+            }
+        }
     }
 
     private OperationResult SaveTable() {

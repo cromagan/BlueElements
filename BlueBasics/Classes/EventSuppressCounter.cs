@@ -19,8 +19,13 @@ public sealed class EventSuppressCounter {
 
     /// <summary>
     /// Verdrahtete Kind-Zähler; ein Suppress/Resume des eigenen Zählers reicht an sie weiter.
+    /// Die Liste wird über mehrere Threads gelesen (Suppress/Resume im Refresh- und
+    /// Chunk-Load-Thread) und parallel verdrahtet (RegisterChild/UnregisterChild beim
+    /// Anlegen und Verwerfen von Items) — jede Enumeration läuft daher über einen Snapshot.
     /// </summary>
-    private readonly List<EventSuppressCounter> _children = [];
+    private readonly object _childrenLock = new();
+
+    private List<EventSuppressCounter> _children = [];
 
     #endregion
 
@@ -40,7 +45,7 @@ public sealed class EventSuppressCounter {
     /// </summary>
     public void Suppress() {
         _count++;
-        foreach (var child in _children) { child.Suppress(); }
+        foreach (var child in ChildrenSnapshot()) { child.Suppress(); }
     }
 
     /// <summary>
@@ -51,7 +56,7 @@ public sealed class EventSuppressCounter {
         if (_count <= 0) { return false; }
 
         _count--;
-        foreach (var child in _children) { _ = child.Resume(); }
+        foreach (var child in ChildrenSnapshot()) { _ = child.Resume(); }
         return _count == 0;
     }
 
@@ -61,7 +66,12 @@ public sealed class EventSuppressCounter {
     /// </summary>
     public void RegisterChild(EventSuppressCounter? child) {
         if (child is null || child == this) { return; }
-        if (!_children.AddIfNotExists(child)) { return; }
+
+        lock (_childrenLock) {
+            if (_children.Contains(child)) { return; }
+
+            _children.Add(child);
+        }
 
         if (IsSuppressed) { child.Suppress(); }
     }
@@ -72,9 +82,22 @@ public sealed class EventSuppressCounter {
     /// </summary>
     public void UnregisterChild(EventSuppressCounter? child) {
         if (child is null) { return; }
-        if (!_children.Remove(child)) { return; }
+
+        lock (_childrenLock) {
+            if (!_children.Remove(child)) { return; }
+        }
 
         if (IsSuppressed) { _ = child.Resume(); }
+    }
+
+    /// <summary>
+    /// Liefert eine stabile Momentaufnahme der Kinder; Suppress/Resume rufen die
+    /// Kinder außerhalb des Locks auf, damit keine Verkettung im Lock läuft.
+    /// </summary>
+    private EventSuppressCounter[] ChildrenSnapshot() {
+        lock (_childrenLock) {
+            return [.. _children];
+        }
     }
 
     #endregion

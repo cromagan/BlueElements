@@ -184,6 +184,22 @@ public class TableStressRoundtripTests {
 
         zustand.Skripte["stress_skript"] = "DebugPrint(\"Stress\");";
 
+        if (tbl.EventScript.GetByKey("stress_skript") is not { IsDisposed: false } skript) {
+            return "Skript stress_skript nach der Aufnahme nicht gefunden.";
+        }
+
+        // Skript-Variable (Subbaum des Skripts): erst die leere Variable aufnehmen,
+        // dann den Wert über die beobachtete Instanz setzen.
+        if (!skript.SavedVariables.Add(new StringScriptVariable("stress_sv"))) { return "Skript-Variable stress_sv konnte nicht aufgenommen werden."; }
+
+        if (skript.SavedVariables.GetByKey("stress_sv") is not { IsDisposed: false } sv) {
+            return "Skript-Variable stress_sv nach der Aufnahme nicht gefunden.";
+        }
+
+        var svWert = "\"Stress-SV Runde 0\"";
+        sv.ValueForReplace = svWert;
+        zustand.SkriptVarWert = svWert;
+
         var variableWert = "\"Stress-Wert 1\"";
         _ = tbl.Variables.Add(new StringScriptVariable("stress_var"));
 
@@ -208,12 +224,28 @@ public class TableStressRoundtripTests {
         zustand.AnsichtShowHead = true;
         zustand.AnsichtFilterRows = 3;
 
+        // Persistente Pin-Spalte: erst aufnehmen, dann die Eigenschaften über die
+        // beobachtete Instanz setzen (Werte vor der Aufnahme landen nicht im Journal).
+        if (!ansicht.Add(new PinColumnItem(), null)) { return "Pin-Eintrag konnte nicht aufgenommen werden."; }
+
+        if (ansicht.GetByKey(PinColumnItem.ClassId) is not { IsDisposed: false } pin) {
+            return "Pin-Eintrag nach der Aufnahme nicht gefunden.";
+        }
+
+        pin.Permanent = true;
+        pin.Horizontal = false;
+        zustand.PinPermanent = true;
+        zustand.PinHorizontal = false;
+
         _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, [name], false));
         zustand.SortierungSpalten = "NAME";
         zustand.SortierungReverse = false;
 
         tbl.Caption = "Stress-Tabelle";
         zustand.Caption = "Stress-Tabelle";
+
+        tbl.EventScript.EventScriptVersion = new DateTime(2026, 11, 5, 10, 0, 0, DateTimeKind.Utc);
+        zustand.EventScriptVersion = tbl.EventScript.EventScriptVersion;
 
         return string.Empty;
     }
@@ -261,11 +293,11 @@ public class TableStressRoundtripTests {
 
             if (spalte is not { IsDisposed: false } c) { continue; }
 
-            fehler = row.CellSet(c, zustand.StressSpalten[stressSpalte], "Stresstest Zeile anlegen");
+            fehler = row.CellSet(c, zustand.StressSpalten[stressSpalte].Standardwert, "Stresstest Zeile anlegen");
 
             if (fehler is { Length: > 0 }) { problems.Add(stressSpalte + ", Zeile '" + nameWert + "': " + fehler); }
 
-            erwartung[stressSpalte] = zustand.StressSpalten[stressSpalte];
+            erwartung[stressSpalte] = zustand.StressSpalten[stressSpalte].Standardwert;
         }
 
         zustand.Zeilen[key] = erwartung;
@@ -300,6 +332,8 @@ public class TableStressRoundtripTests {
             case 6:
                 tbl.Caption = "Stress-Runde " + runde.ToString1();
                 zustand.Caption = tbl.Caption;
+                tbl.EventScript.EventScriptVersion = new DateTime(2026, 11, 5, 10, Math.Min(runde, 59), 0, DateTimeKind.Utc);
+                zustand.EventScriptVersion = tbl.EventScript.EventScriptVersion;
                 break;
 
             case 7:
@@ -308,6 +342,13 @@ public class TableStressRoundtripTests {
                     zustand.VariableWert = variable.ValueForReplace;
                 } else {
                     problems.Add("Variable stress_var nicht gefunden.");
+                }
+
+                if (tbl.EventScript.GetByKey("stress_skript") is { IsDisposed: false } skript && skript.SavedVariables.GetByKey("stress_sv") is { IsDisposed: false } sv) {
+                    sv.ValueForReplace = "\"Stress-SV Runde " + runde.ToString1() + "\"";
+                    zustand.SkriptVarWert = sv.ValueForReplace;
+                } else {
+                    problems.Add("Skript-Variable stress_sv nicht gefunden.");
                 }
 
                 break;
@@ -328,6 +369,16 @@ public class TableStressRoundtripTests {
                     ansicht.FilterRows = runde;
                     zustand.AnsichtShowHead = ansicht.ShowHead;
                     zustand.AnsichtFilterRows = runde;
+
+                    // Pin-Eigenschaften mitführen
+                    if (ansicht.GetByKey(PinColumnItem.ClassId) is { IsDisposed: false } pin) {
+                        pin.Permanent = runde % 2 == 0;
+                        pin.Horizontal = runde % 3 == 0;
+                        zustand.PinPermanent = pin.Permanent;
+                        zustand.PinHorizontal = pin.Horizontal;
+                    } else {
+                        problems.Add("Pin-Eintrag in stress_ansicht nicht gefunden.");
+                    }
                 } else {
                     problems.Add("Ansicht stress_ansicht nicht gefunden.");
                 }
@@ -441,8 +492,35 @@ public class TableStressRoundtripTests {
             return;
         }
 
-        var standard = "W" + random.Next(10).ToString1();
-        zustand.StressSpalten[neuKey] = standard;
+        // Distinktive Spalten-Eigenschaften setzen und erwarten; die Werte laufen
+        // über den Spalten-Zähler, sodass je Spalte eine andere Kombination gilt.
+        // Die ControlStrategy bekommt immer einen echten Wert: Die Ladereparatur
+        // berechnet fehlende (leere) Strategien selbst (z. B. 'Textbox').
+        var ignoreRowFilter = zustand.SpaltenZähler % 2 == 0;
+        var showOtherValues = zustand.SpaltenZähler % 3 == 0;
+        var strategie = (zustand.SpaltenZähler % 3) switch {
+            0 => "Combobox",
+            1 => "Listbox",
+            _ => "Textbox"
+        };
+
+        if (tbl.Column[neuKey] is not { IsDisposed: false } neueSpalte) {
+            problems.Add("Stress-Spalte '" + neuKey + "' nach dem Anlegen nicht gefunden.");
+            return;
+        }
+
+        neueSpalte.IgnoreAtRowFilter = ignoreRowFilter;
+        neueSpalte.ShowValuesOfOtherCellsInDropdown = showOtherValues;
+        neueSpalte.ControlStrategy = strategie;
+
+        zustand.StressSpalten[neuKey] = new StressSpaltenErwartung {
+            Standardwert = "W" + random.Next(10).ToString1(),
+            IgnoreAtRowFilter = ignoreRowFilter,
+            ShowValuesOfOtherCellsInDropdown = showOtherValues,
+            ControlStrategy = strategie
+        };
+
+        var standard = zustand.StressSpalten[neuKey].Standardwert;
 
         foreach (var key in zustand.Zeilen.Keys) {
             var row = tbl.Row.GetByKey(key);
@@ -524,6 +602,14 @@ public class TableStressRoundtripTests {
             }
         }
 
+        if (tbl.EventScript.GetByKey("stress_skript") is { IsDisposed: false } skriptCheck) {
+            if (skriptCheck.SavedVariables.GetByKey("stress_sv") is not { IsDisposed: false } svCheck) {
+                problems.Add(phase + ": Skript-Variable stress_sv fehlt.");
+            } else if (!string.Equals(svCheck.ValueForReplace, zustand.SkriptVarWert, StringComparison.Ordinal)) {
+                problems.Add(phase + ": Skript-Variable stress_sv abweichend: '" + svCheck.ValueForReplace + "', erwartet '" + zustand.SkriptVarWert + "'");
+            }
+        }
+
         if (tbl.Variables.GetByKey("stress_var") is not { IsDisposed: false } variable) {
             problems.Add(phase + ": Variable stress_var fehlt.");
         } else if (!string.Equals(variable.ValueForReplace, zustand.VariableWert, StringComparison.Ordinal)) {
@@ -549,8 +635,32 @@ public class TableStressRoundtripTests {
         foreach (var column in tbl.Column) {
             if (column is not { IsDisposed: false } c) { continue; }
 
-            if (c.KeyName.StartsWith("STRESS_", StringComparison.OrdinalIgnoreCase) && !zustand.StressSpalten.ContainsKey(c.KeyName)) {
-                problems.Add(phase + ": Stress-Spalte unerwartet vorhanden: " + c.KeyName);
+            if (c.KeyName.StartsWith("STRESS_", StringComparison.OrdinalIgnoreCase)) {
+                if (!zustand.StressSpalten.ContainsKey(c.KeyName)) {
+                    problems.Add(phase + ": Stress-Spalte unerwartet vorhanden: " + c.KeyName);
+                    continue;
+                }
+
+                var soll = zustand.StressSpalten[c.KeyName];
+
+                if (c.IgnoreAtRowFilter != soll.IgnoreAtRowFilter) { problems.Add(phase + ": Stress-Spalte '" + c.KeyName + "' IgnoreAtRowFilter abweichend: " + c.IgnoreAtRowFilter); }
+
+                if (c.ShowValuesOfOtherCellsInDropdown != soll.ShowValuesOfOtherCellsInDropdown) { problems.Add(phase + ": Stress-Spalte '" + c.KeyName + "' ShowValuesOfOtherCellsInDropdown abweichend: " + c.ShowValuesOfOtherCellsInDropdown); }
+
+                if (!string.Equals(c.ControlStrategy, soll.ControlStrategy, StringComparison.Ordinal)) { problems.Add(phase + ": Stress-Spalte '" + c.KeyName + "' ControlStrategy abweichend: '" + c.ControlStrategy + "', erwartet '" + soll.ControlStrategy + "'"); }
+            }
+        }
+
+        if (tbl.EventScript.EventScriptVersion != zustand.EventScriptVersion) {
+            problems.Add(phase + ": EventScriptVersion abweichend: " + tbl.EventScript.EventScriptVersion.ToString1() + ", erwartet " + zustand.EventScriptVersion.ToString1());
+        }
+
+        if (tbl.ColumnArrangements.GetByKey("stress_ansicht") is { IsDisposed: false } ansichtPin) {
+            if (ansichtPin.GetByKey(PinColumnItem.ClassId) is not PinColumnItem pinItem) {
+                problems.Add(phase + ": Pin-Eintrag fehlt oder hat den falschen Typ.");
+            } else if (pinItem is { IsDisposed: false } pinOk) {
+                if (pinOk.Permanent != zustand.PinPermanent) { problems.Add(phase + ": Pin Permanent abweichend: " + pinOk.Permanent); }
+                if (pinOk.Horizontal != zustand.PinHorizontal) { problems.Add(phase + ": Pin Horizontal abweichend: " + pinOk.Horizontal); }
             }
         }
 
@@ -660,13 +770,21 @@ public class TableStressRoundtripTests {
 
         public string VariableWert { get; set; } = string.Empty;
 
+        public string SkriptVarWert { get; set; } = string.Empty;
+
+        public bool PinPermanent { get; set; }
+
+        public bool PinHorizontal { get; set; }
+
+        public DateTime EventScriptVersion { get; set; } = DateTime.MinValue;
+
         public int ZeilenZähler { get; set; }
 
         /// <summary>Zeilen-Schlüssel → Spalten-Schlüssel → erwarteter Rohwert.</summary>
         public Dictionary<string, Dictionary<string, string>> Zeilen { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Stress-Spalten-Schlüssel → Standardwert.</summary>
-        public Dictionary<string, string> StressSpalten { get; } = new(StringComparer.Ordinal);
+        /// <summary>Stress-Spalten-Schlüssel → erwartete Spalten-Eigenschaften.</summary>
+        public Dictionary<string, StressSpaltenErwartung> StressSpalten { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Skript-Schlüssel → erwarteter Text.</summary>
         public Dictionary<string, string> Skripte { get; } = new(StringComparer.Ordinal);
@@ -685,6 +803,24 @@ public class TableStressRoundtripTests {
         /// Prüft den kompletten erwarteten Stand gegen die geladene Tabelle.
         /// </summary>
         public void Pruefen(Table tbl, string phase, List<string> problems) => ZustandPruefenIn(this, tbl, phase, problems);
+
+        #endregion
+    }
+
+    /// <summary>
+    /// Erwartete Eigenschaften einer Stress-Spalte (Standardwert plus distinktive Flags).
+    /// </summary>
+    private sealed class StressSpaltenErwartung {
+
+        #region Properties
+
+        public string Standardwert { get; init; } = string.Empty;
+
+        public bool IgnoreAtRowFilter { get; init; }
+
+        public bool ShowValuesOfOtherCellsInDropdown { get; init; }
+
+        public string ControlStrategy { get; init; } = string.Empty;
 
         #endregion
     }

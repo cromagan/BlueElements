@@ -1298,9 +1298,14 @@ public static class IO {
             var t = TryCreateDirectory([directory]);
             if (t.IsFailed) { return t; }
 
-            // Prüfen ob wir schreiben können
-            var tr = CanWriteFile(filename, 1);
-            if (tr.IsFailed) { return tr; }
+            // Prüfen ob wir schreiben können — nur bei bestehender Datei: Neue, eindeutige
+            // Dateinamen können nicht durch einen Concurrent-Writer belegt sein; der
+            // Create unten scheitert gegebenenfalls mit Retry. Spart auf Netzlaufwerken
+            // die Existenz-Probe pro Schreibvorgang.
+            if (TryFileExists([filename]).Value is true) {
+                var tr = CanWriteFile(filename, 1);
+                if (tr.IsFailed) { return tr; }
+            }
 
             using var fs = new FileStream(filename, FileMode.Create, FileAccess.Write, FileShare.None);
             fs.Write(bytes, 0, bytes.Length);

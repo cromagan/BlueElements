@@ -1219,7 +1219,16 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// (Blatt-Inhalt bzw. Nav-Schlüssel) still angelegt; ihre Zellen tragen die
     /// Property-Blätter.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) => RowCreateOrGet(keyName) is not null;
+    protected override bool ApplyItemAdd(string keyName, string typeName) {
+        if (RowCreateOrGet(keyName) is not null) { return true; }
+
+        // Zeile momentan nicht anlegbar (z. B. Rest-Item mit gleichem Schlüssel oder
+        // laufender Umbau): den Add-Blattkopf konsumieren statt den Replay abzubrechen —
+        // die Zell-Blätter laufen über ihre Nav-Schlüssel und werden mit diesen mitgeskippt;
+        // der nächste Refresh-Zyklus spielt den Eintrag erneut ein (idempotent).
+        Develop.Diagnose("RowApplyItemAdd", $"Zeile '{keyName}' nicht anlegbar — Add-Blatt übersprungen. Stack: {Develop.DiagStack()}");
+        return true;
+    }
 
     /// <summary>
     /// Übernimmt den Quell-Stand einer Zeile nur zellweise, ohne neuere Eigenwerte

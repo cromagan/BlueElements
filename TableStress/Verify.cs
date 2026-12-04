@@ -183,6 +183,15 @@ public static class Verify {
         var dateiGesamt = 0;
         List<string> leereDatenOrdner = [];
 
+        // Vorab-Pass: Legacy-Sitzungs-Journale (.tblc) kennzeichnen ein Legacy-Layout —
+        // nur dann muss _maindata Inhalt tragen. Ohne Legacy-Dateien ist ein leerer
+        // _maindata ein Konvertierungs-Relikt statt eines Datenverlusts.
+        var legacyChunksGesehen = false;
+
+        foreach (var d in Directory.GetDirectories(basis)) {
+            if (Directory.GetFiles(d, "*.tblc", SearchOption.TopDirectoryOnly).Length > 0) { legacyChunksGesehen = true; break; }
+        }
+
         foreach (var dir in Directory.GetDirectories(basis)) {            var name = dir.TrimEnd(Path.DirectorySeparatorChar).FileNameWithSuffix();
             var files = Directory.GetFiles(dir, "*", SearchOption.TopDirectoryOnly);
 
@@ -200,7 +209,14 @@ public static class Verify {
             // Leere Daten-Ordner entstehen, wenn ein Chunk-Wert nur angesprochen
             // wurde — sie räumt Reorganize der SaveableFile später weg.
             if (files.Length == 0 && name.Equals("_maindata", StringComparison.OrdinalIgnoreCase)) {
-                Fehler($"Haupt-Chunk-Ordner leer: {dir}");
+                // Im Legacy-Layout trägt _maindata die zeilen ohne Chunk-Wert und muss
+                // gefüllt sein. In einer reinen Neu-Layout-Tabelle (.chk vorhanden,
+                // kein .tblc) ist der Ordner ein Konvertierungs-Relikt.
+                if (legacyChunksGesehen) {
+                    Fehler($"Haupt-Chunk-Ordner leer: {dir}");
+                } else {
+                    Warnung($"Leerer Legacy-Ordner _maindata ohne Legacy-Dateien (Konvertierungs-Relikt): {dir}");
+                }
             } else if (files.Length == 0 && name[0] != '_') {
                 leereDatenOrdner.Add(name);
             }

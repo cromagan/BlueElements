@@ -3847,12 +3847,13 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             return;
         }
 
-        var oldIndex = ca.IndexOf(sourceCvi);
-        if (oldIndex < 0) { return; }
+        // Die gezogene Instanz kann beim Neuaufbau der Ansicht veraltet sein —
+        // den Eintrag deshalb über den Schlüssel in der aktuellen Ansicht suchen.
+        if (ca[sourceCvi.KeyName] is not { IsDisposed: false } movedCvi) { return; }
 
-        ca.Move(oldIndex, insertIndex);
+        ca.Move(ca.IndexOf(movedCvi), insertIndex);
 
-        var newIndex = ca.IndexOf(sourceCvi);
+        var newIndex = ca.IndexOf(movedCvi);
 
         var hasPermanentAfter = false;
         for (var i = newIndex + 1; i < ca.Count; i++) {
@@ -3863,8 +3864,8 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         if (hasPermanentAfter) {
-            sourceCvi.Permanent = true;
-        } else if (sourceCvi.Permanent) {
+            movedCvi.Permanent = true;
+        } else if (movedCvi.Permanent) {
             var hasNonPermanentBefore = false;
             for (var i = 0; i < newIndex; i++) {
                 if (ca[i] is { Permanent: false }) {
@@ -3873,8 +3874,15 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 }
             }
             if (hasNonPermanentBefore) {
-                sourceCvi.Permanent = false;
+                movedCvi.Permanent = false;
             }
+        }
+
+        // Reihenfolge in der registrierten Ansicht nachziehen: Update gleicht
+        // Bestand und Werte ab, überträgt aber keine Reihenfolge bestehender Einträge.
+        if (tb.ColumnArrangements.GetByKey(ca.KeyName) is { IsDisposed: false } registered
+            && registered[movedCvi.KeyName] is { IsDisposed: false } regItem) {
+            registered.Move(registered.IndexOf(regItem), insertIndex);
         }
 
         // Die geänderte Ansicht als Kopie in die registrierte Sammlung schreiben,

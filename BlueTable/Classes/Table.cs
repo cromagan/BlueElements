@@ -77,7 +77,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// <summary>
     /// So viele Master of Table darf man sein
     /// </summary>
-    public const int MaxMasterCount = 3;
+    public static int MaxMasterCount { get; set; } = 3;
 
     private static List<string> _allavailableTables = [];
 

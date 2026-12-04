@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Text.Json.Nodes;
 using BlueScript.ScriptVariables;
 using BlueTable.ColumnFormats;
 
@@ -170,6 +171,69 @@ public class TableFullFieldRoundtripTests {
 
         if (zeilen.Count != 8) { problems.Add("Kernwert Zeilenzahl: " + zeilen.Count.ToString1() + " statt 8."); }
 
+        // Persistente Pin-Spalte in Ansicht 2: muss als PinColumnItem mit VIR_PIN zurückkehren.
+        if (tbl.ColumnArrangements.GetByKey("ff_ansicht2") is not { IsDisposed: false } ansicht2Pin) {
+            problems.Add("Kernwert Ansicht ff_ansicht2 fehlt (Pin-Prüfung).");
+        } else {
+            var pinEintrag = ansicht2Pin.GetByKey("VIR_PIN");
+
+            if (pinEintrag is not PinColumnItem) {
+                problems.Add("Kernwert Pin-Eintrag: nicht vom Typ PinColumnItem, sondern " + (pinEintrag?.GetType().Name ?? "fehlt") + ".");
+            } else if (pinEintrag is not { IsDisposed: false } pinOk) {
+                problems.Add("Kernwert Pin-Eintrag ist verworfen.");
+            } else {
+                if (!pinOk.Permanent) { problems.Add("Kernwert Pin-Eintrag/Permanent abweichend (false)."); }
+                if (pinOk.Horizontal) { problems.Add("Kernwert Pin-Eintrag/Horizontal abweichend (true)."); }
+            }
+        }
+
+        // Skript-Variablen von ff_script1
+        var scriptKern = tbl.EventScript.GetByKey("ff_script1");
+
+        if (scriptKern is not { IsDisposed: false } sk) {
+            problems.Add("Kernwert Skript-Variable: ff_script1 fehlt.");
+        } else {
+            var sv1 = sk.SavedVariables.GetByKey("ff_sv1");
+
+            if (sv1 is not { IsDisposed: false }) {
+                problems.Add("Kernwert Skript-Variable ff_sv1 fehlt.");
+            } else if (!sv1.ValueForReplace.Contains("FF-SV 1", StringComparison.Ordinal)) {
+                problems.Add("Kernwert Skript-Variable ff_sv1/Value abweichend: '" + sv1.ValueForReplace + "'");
+            }
+
+            if (sk.SavedVariables.GetByKey("ff_sv2") is not { IsDisposed: false } sv2 || !sv2.ReadOnly) {
+                problems.Add("Kernwert Skript-Variable ff_sv2 fehlt oder ReadOnly abweichend.");
+            }
+        }
+
+        if (tbl.EventScript.EventScriptVersion != new DateTime(2026, 12, 2, 15, 30, 45, DateTimeKind.Utc)) {
+            problems.Add("Kernwert EventScriptVersion abweichend: " + ZeitStempel(tbl.EventScript.EventScriptVersion));
+        }
+
+        if (tbl.Column["zahlen"] is { IsDisposed: false } zahlenKern) {
+            if (!zahlenKern.IgnoreAtRowFilter) { problems.Add("Kernwert zahlen/IgnoreAtRowFilter abweichend (false)."); }
+        } else {
+            problems.Add("Kernwert Spalte zahlen fehlt.");
+        }
+
+        if (tbl.Column["farbe"] is { IsDisposed: false } farbeKern) {
+            if (farbeKern.RelationType != RelationType.CellValues) { problems.Add("Kernwert farbe/RelationType abweichend: " + farbeKern.RelationType); }
+            if (!string.Equals(farbeKern.LinkedTableTableName, "FF_" + K + "_Zieltabelle", StringComparison.Ordinal)) { problems.Add("Kernwert farbe/LinkedTableTableName abweichend: '" + farbeKern.LinkedTableTableName + "'"); }
+            if (!string.Equals(farbeKern.ColumnKeyOfLinkedTable, "1234567890", StringComparison.Ordinal)) { problems.Add("Kernwert farbe/ColumnKeyOfLinkedTable abweichend: '" + farbeKern.ColumnKeyOfLinkedTable + "'"); }
+        } else {
+            problems.Add("Kernwert Spalte farbe fehlt.");
+        }
+
+        if (tbl.Column["anmerkung"] is { IsDisposed: false } anmerkungKern) {
+            if (!string.Equals(anmerkungKern.ControlStrategy, "Combobox", StringComparison.Ordinal)) { problems.Add("Kernwert anmerkung/ControlStrategy abweichend: '" + anmerkungKern.ControlStrategy + "'"); }
+
+            var canon = JsonCanon(anmerkungKern.ControlStrategyParameter);
+
+            if (!canon.Contains("ff-voice=", StringComparison.Ordinal) || !canon.Contains("\"FF-Stimme " + K + "\"", StringComparison.Ordinal)) { problems.Add("Kernwert anmerkung/ControlStrategyParameter abweichend: '" + canon + "'"); }
+        } else {
+            problems.Add("Kernwert Spalte anmerkung fehlt.");
+        }
+
         tbl.Dispose();
     }
 
@@ -180,7 +244,7 @@ public class TableFullFieldRoundtripTests {
     /// <summary>
     /// Befüllt alle Feldbereiche der Tabelle; liefert bei Fehlern die Meldung, sonst leer.
     /// </summary>
-    private static string AllesBefuellen(Table tbl, List<string> problems) {
+    internal static string AllesBefuellen(Table tbl, List<string> problems) {
         var error = SpaltenAnlegen(tbl);
 
         if (error is { Length: > 0 }) { return error; }
@@ -248,6 +312,7 @@ public class TableFullFieldRoundtripTests {
         menge.SortType = SortierTyp.ZahlenwertFloat;
         menge.SimilarityWeight = 1.5f;
         menge.DropDownItems = Liste("DD1-" + K, "DD2-" + K, "DD3-" + K);
+        menge.Relationship_to_First = true;
 
         // Spalte 'notiz': Mehrzeilig und Optik
         notiz.MultiLine = true;
@@ -259,8 +324,9 @@ public class TableFullFieldRoundtripTests {
         notiz.LineStyleRight = ColumnLineStyle.Dick;
         notiz.Align = AlignmentHorizontal.Zentriert;
         notiz.FixedColumnWidth = 123;
+        notiz.ShowValuesOfOtherCellsInDropdown = true;
 
-        // Spalte 'zahlen': Eingabe-Prüfung
+        // Spalte 'zahlen': Eingabe-Prüfung und Verknüpfungs-Metadaten
         zahlen.AdditionalFormatCheck = AdditionalCheck.Integer;
         zahlen.EditableWithTextInput = true;
         zahlen.EditAllowedDespiteLock = true;
@@ -271,6 +337,7 @@ public class TableFullFieldRoundtripTests {
         zahlen.ForbiddenChars = "<>|";
         zahlen.FilterOptions = FilterOptions.Enabled | FilterOptions.TextFilterEnabled;
         zahlen.ScriptType = ScriptType.Numeral_Readonly;
+        zahlen.IgnoreAtRowFilter = true;
 
         // Spalte 'anmerkung': Regeln und Rechte
         anmerkung.RegexCheck = "^FF_[0-9]+$";
@@ -280,11 +347,17 @@ public class TableFullFieldRoundtripTests {
         anmerkung.AdminInfo = "FF-AdminInfo Spalte " + K;
         anmerkung.DefaultRenderer = "FF-Renderer " + K;
         anmerkung.RendererSettings = "FF-RenderSettings " + K;
+        anmerkung.ControlStrategy = "Combobox";
+        anmerkung.ControlStrategyParameter = JsonObjectBauen(["spellcheckingenabled", "textformatingallowed", "ff-voice"], [JsonValue.Create(false), JsonValue.Create(true), JsonValue.Create("FF-Stimme " + K)]);
 
-        // Spalte 'farbe': Ansichts-Verhalten
+        // Spalte 'farbe': Ansichts-Verhalten und Verknüpfungs-Metadaten (keine Zellwerte,
+        // damit die Verknüpfung den Zell-Zugriff nicht blockiert)
         farbe.FilterOptions = FilterOptions.ExtendedFilterEnabled;
         farbe.ScriptType = ScriptType.String_Readonly;
         farbe.Align = AlignmentHorizontal.Rechts;
+        farbe.RelationType = RelationType.CellValues;
+        farbe.ColumnKeyOfLinkedTable = "1234567890";
+        farbe.LinkedTableTableName = "FF_" + K + "_Zieltabelle";
 
         return string.Empty;
     }
@@ -312,6 +385,7 @@ public class TableFullFieldRoundtripTests {
         tbl.TemporaryTableMasterApp = "FF-App " + K;
         tbl.TemporaryTableMasterMachine = "FF-Machine " + K;
         tbl.TemporaryTableMasterId = "FF-MasterId " + K;
+        tbl.EventScript.EventScriptVersion = new DateTime(2026, 12, 2, 15, 30, 45, DateTimeKind.Utc);
     }
 
     /// <summary>
@@ -341,6 +415,27 @@ public class TableFullFieldRoundtripTests {
         script1.AverageRunTime = 1500;
         script1.AverageInvalidatedRows = 12.34;
         script1.FailedReason = "FF-Grund " + K;
+
+        // Skript-Variablen: der komplette Subbaum je Skript
+        if (!script1.SavedVariables.Add(new StringScriptVariable("ff_sv1"))) { problems.Add("Skript-Variable ff_sv1 konnte nicht aufgenommen werden."); }
+
+        if (script1.SavedVariables.GetByKey("ff_sv1") is not { IsDisposed: false } sv1) {
+            problems.Add("Skript-Variable ff_sv1 nach der Aufnahme nicht gefunden.");
+        } else {
+            sv1.ValueForReplace = "\"FF-SV 1 ÄÖÜ " + K + "\"";
+            sv1.ReadOnly = false;
+            sv1.Comment = "FF-SV-Kommentar 1 " + K;
+        }
+
+        if (!script1.SavedVariables.Add(new StringScriptVariable("ff_sv2"))) { problems.Add("Skript-Variable ff_sv2 konnte nicht aufgenommen werden."); }
+
+        if (script1.SavedVariables.GetByKey("ff_sv2") is not { IsDisposed: false } sv2) {
+            problems.Add("Skript-Variable ff_sv2 nach der Aufnahme nicht gefunden.");
+        } else {
+            sv2.ValueForReplace = "\"FF-SV 2 " + K + "\"";
+            sv2.ReadOnly = true;
+            sv2.Comment = "FF-SV-Kommentar 2 " + K;
+        }
 
         var e2 = TableFactory.AddScript(tbl, "ff_script2", "DebugPrint(\"FF-Roundtrip 2 " + K + "\");");
 
@@ -436,6 +531,20 @@ public class TableFullFieldRoundtripTests {
 
         EintragAnlegen(ansicht2, notiz, problems);
         EintragAnlegen(ansicht2, chunk, problems);
+
+        // Persistente Pin-Spalte: Kanonisches Muster — erst aufnehmen, dann die
+        // Eigenschaften über die beobachtete Instanz setzen; Werte, die vor der
+        // Aufnahme gesetzt werden, landen nicht im Journal.
+        var pinNeu = new PinColumnItem();
+
+        if (!ansicht2.Add(pinNeu, null)) { problems.Add("Ansicht 2: Pin-Eintrag konnte nicht aufgenommen werden."); }
+
+        if (ansicht2.GetByKey(PinColumnItem.ClassId) is not { IsDisposed: false } pinOk) {
+            problems.Add("Ansicht 2: Pin-Eintrag nach der Aufnahme nicht gefunden.");
+        } else {
+            pinOk.Permanent = true;
+            pinOk.Horizontal = false;
+        }
     }
 
     /// <summary>
@@ -537,7 +646,7 @@ public class TableFullFieldRoundtripTests {
     /// <summary>
     /// Nimmt den kompletten Feldstand der Tabelle als Schlüssel-Wert-Paare auf.
     /// </summary>
-    private static Dictionary<string, string> Snapshot(Table tbl, List<string> problems) {
+    internal static Dictionary<string, string> Snapshot(Table tbl, List<string> problems) {
         Dictionary<string, string> result = [];
 
         KopfSnapshot(tbl, result);
@@ -574,6 +683,7 @@ public class TableFullFieldRoundtripTests {
         result["Kopf|CliRights"] = Join(tbl.CliRights);
         result["Kopf|PermissionGroupsNewRow"] = Join(tbl.PermissionGroupsNewRow);
         result["Kopf|DictionaryWords"] = Join(tbl.DictionaryWords);
+        result["Kopf|EventScriptVersion"] = ZeitStempel(tbl.EventScript.EventScriptVersion);
     }
 
     /// <summary>
@@ -631,6 +741,16 @@ public class TableFullFieldRoundtripTests {
             result[k + "CaptionGroup3"] = c.CaptionGroup3;
             result[k + "IsFirst"] = c.IsFirst.ToString();
             result[k + "IsKeyColumn"] = c.IsKeyColumn.ToString();
+            result[k + "ControlStrategy"] = c.ControlStrategy;
+            result[k + "ControlStrategyParameter"] = JsonCanon(c.ControlStrategyParameter);
+            result[k + "IgnoreAtRowFilter"] = c.IgnoreAtRowFilter.ToString();
+            result[k + "ShowValuesOfOtherCellsInDropdown"] = c.ShowValuesOfOtherCellsInDropdown.ToString();
+            result[k + "Relationship_to_First"] = c.Relationship_to_First.ToString();
+            result[k + "RelationType"] = c.RelationType.ToString();
+            result[k + "ColumnKeyOfLinkedTable"] = c.ColumnKeyOfLinkedTable;
+            result[k + "LinkedTableTableName"] = c.LinkedTableTableName;
+            // ColumnSystemInfo bewusst NICHT im Snapshot: Sitzungs-lokaler Reparatur-Stempel,
+            // wird bei jedem Laden neu gesetzt und ist nicht persistiert.
         }
     }
 
@@ -654,6 +774,20 @@ public class TableFullFieldRoundtripTests {
             result[k + "StoppedTimeCount"] = s.StoppedTimeCount.ToString(CultureInfo.InvariantCulture);
             result[k + "AverageRunTime"] = s.AverageRunTime.ToString(CultureInfo.InvariantCulture);
             result[k + "AverageInvalidatedRows"] = s.AverageInvalidatedRows.ToString("R", CultureInfo.InvariantCulture);
+
+            var vnr = 0;
+
+            foreach (var variable in s.SavedVariables) {
+                if (variable is not { IsDisposed: false } v) { continue; }
+
+                result[k + "Var|" + vnr.ToString1() + "|KeyName"] = v.KeyName;
+                result[k + "Var|" + vnr.ToString1() + "|Value"] = v.ValueForReplace;
+                result[k + "Var|" + vnr.ToString1() + "|ReadOnly"] = v.ReadOnly.ToString();
+                result[k + "Var|" + vnr.ToString1() + "|Comment"] = v.Comment;
+                vnr++;
+            }
+
+            result[k + "VarAnzahl"] = vnr.ToString1();
         }
     }
 
@@ -719,6 +853,7 @@ public class TableFullFieldRoundtripTests {
                 if (item is not { IsDisposed: false } itemOk) { continue; }
 
                 var ik = k + "Eintrag|" + nr.ToString1() + "|";
+                result[ik + "KeyName"] = itemOk.KeyName;
                 result[ik + "Spalte"] = itemOk.Column is { IsDisposed: false } c ? c.KeyName : string.Empty;
                 result[ik + "Permanent"] = itemOk.Permanent.ToString();
                 result[ik + "Horizontal"] = itemOk.Horizontal.ToString();
@@ -802,6 +937,11 @@ public class TableFullFieldRoundtripTests {
         if (erwartet == "<fehlt>" || geladen == "<fehlt>") { return false; }
 
         if (key.StartsWith("Spalte|", StringComparison.Ordinal)) {
+            // Chunk-Spalte: Die Reparatur erzwingt IgnoreAtRowFilter=true; Chunk-Spalten zählen nie zum Zeilen-Filter.
+            if (key.EndsWith("|IgnoreAtRowFilter", StringComparison.Ordinal) && key.Contains("|CHUNK|", StringComparison.Ordinal)) {
+                return string.Equals(erwartet, "False", StringComparison.Ordinal) && string.Equals(geladen, "True", StringComparison.Ordinal);
+            }
+
             // Mindest-Länge: wird auf 0 zurückgesetzt (Bool/Numeral- und Schlüssel-Spalten auf 1).
             if (key.EndsWith("|MinTextLength", StringComparison.Ordinal)) {
                 return geladen is "0" or "1";
@@ -907,6 +1047,8 @@ public class TableFullFieldRoundtripTests {
     /// <summary>
     /// Sucht das Spalten-Format über den Instanzen-Cache.
     /// </summary>
+    internal static ColumnFormat? FormatOfPublic(string keyName) => FormatOf(keyName);
+
     private static ColumnFormat? FormatOf(string keyName) {
         foreach (var format in ColumnFormat.AllFormats.Instances) {
             if (string.Equals(format.KeyName, keyName, StringComparison.OrdinalIgnoreCase)) { return format; }
@@ -926,6 +1068,37 @@ public class TableFullFieldRoundtripTests {
     private static string Join(IEnumerable<string?>? liste) => liste is null ? string.Empty : string.Join("|", liste);
 
     private static string Join(List<string> problems) => problems is { Count: > 0 } ? string.Join("; ", problems) : string.Empty;
+
+    /// <summary>
+    /// Sekundengenaue, kind-unabhängige Textform eines Zeitstempels für Snapshot-Vergleiche.
+    /// </summary>
+    private static string ZeitStempel(DateTime zeit) => zeit.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + zeit.Kind;
+
+    /// <summary>
+    /// Schlüssel-sorteierte Kanonform eines JsonObject; damit ist der Vergleich unabhängig von der Schlüssel-Reihenfolge.
+    /// </summary>
+    private static string JsonCanon(JsonObject? objekt) {
+        if (objekt is null) { return string.Empty; }
+
+        List<string> teile = [];
+
+        foreach (var pair in objekt) {
+            teile.Add(pair.Key + "=" + (pair.Value?.ToJsonString() ?? string.Empty));
+        }
+
+        return string.Join(";", [.. teile.OrderBy(t => t, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// Baut ein JsonObject aus Schlüsseln und vorbereiteten JsonNode-Werten.
+    /// </summary>
+    private static JsonObject JsonObjectBauen(string[] keys, JsonNode?[] werte) {
+        JsonObject result = new();
+
+        for (var i = 0; i < keys.Length; i++) { result.Add(keys[i], werte[i]?.DeepClone()); }
+
+        return result;
+    }
 
     #endregion
 }

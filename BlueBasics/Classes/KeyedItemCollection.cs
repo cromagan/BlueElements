@@ -126,11 +126,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected List<TItem> Items() => [.. Internal.Values];
 
     /// <summary>
-    /// Liefert die Items in Enumerationsreihenfolge; die Basis liefert eine flache
-    /// Kopie in Dictionary-Reihenfolge. Ableitungen mit eigener Reihenfolge
-    /// überschreiben die Routine.
+    /// Liefert den Reihenfolge-Träger der Ableitung oder null, wenn keine eigene
+    /// Reihenfolge geführt wird; Enumeration, IndexOf, Move und Swap pflegt die
+    /// Basis darüber.
     /// </summary>
-    protected virtual List<TItem> Ordered() => [.. Internal.Values];
+    protected virtual List<TItem>? OrderedList() => null;
 
     /// <summary>
     /// Liefert eine flache Kopie der Schlüssel.
@@ -146,6 +146,20 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// True, wenn genau diese Instanz in der Ablage liegt.
     /// </summary>
     public bool Contains(TItem item) => item is not null && Internal.TryGetValue(item.KeyName, out var found) && ReferenceEquals(found, item);
+
+    /// <summary>
+    /// Liefert die Position des Items in der Reihenfolge der Sammlung; -1, wenn es fehlt.
+    /// </summary>
+    public virtual int IndexOf(TItem? item) {
+        if (item is null) { return -1; }
+
+        var items = Snapshot();
+        for (var i = 0; i < items.Count; i++) {
+            if (ReferenceEquals(items[i], item)) { return i; }
+        }
+
+        return -1;
+    }
 
     #endregion
 
@@ -245,17 +259,23 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// die einzige stabile Reihenfolge, die die Standard-Ablage anbieten kann.
     /// </summary>
     public virtual List<TItem> ToList() {
-        var l = Ordered();
+        var l = Snapshot();
         l.Sort((a, b) => (CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase).Compare(a.KeyName, b.KeyName));
         return l;
     }
 
     /// <summary>
-    /// Enumeriert die Items in der Reihenfolge von Ordered().
+    /// Enumeriert die Items in der Reihenfolge des Reihenfolge-Trägers
+    /// (OrderedList) bzw. in Dictionary-Reihenfolge.
     /// </summary>
-    public virtual IEnumerator<TItem> GetEnumerator() => Ordered().GetEnumerator();
+    public virtual IEnumerator<TItem> GetEnumerator() => Snapshot().GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>
+    /// Liefert eine flache Kopie der Items in Enumerationsreihenfolge.
+    /// </summary>
+    private List<TItem> Snapshot() => OrderedList() is { } order ? [.. order] : [.. Internal.Values];
 
     /// <summary>
     /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded
@@ -395,6 +415,38 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         }
 
         return ok;
+    }
+
+    /// <summary>
+    /// Verschiebt ein Element von <paramref name="oldIndex"/> nach <paramref name="newIndex"/>;
+    /// dazwischenliegende Elemente rücken entsprechend. Ohne eigene Reihenfolge
+    /// (OrderedList) eine No-Op.
+    /// </summary>
+    public virtual void Move(int oldIndex, int newIndex) {
+        if (OrderedList() is not { } order) { return; }
+        if (oldIndex < 0 || newIndex < 0 || oldIndex >= order.Count) { return; }
+        if (newIndex > order.Count) { newIndex = order.Count; }
+        if (oldIndex == newIndex) { return; }
+
+        var item = order[oldIndex];
+        order.RemoveAt(oldIndex);
+        if (newIndex > oldIndex) { newIndex--; }
+        order.Insert(newIndex, item);
+
+        OnItemsChanged();
+    }
+
+    /// <summary>
+    /// Tauscht die Positionen zweier Elemente. Ohne eigene Reihenfolge
+    /// (OrderedList) eine No-Op.
+    /// </summary>
+    public virtual void Swap(int index1, int index2) {
+        if (OrderedList() is not { } order) { return; }
+        if (index1 < 0 || index2 < 0 || index1 >= order.Count || index2 >= order.Count) { return; }
+        if (index1 == index2) { return; }
+        (order[index1], order[index2]) = (order[index2], order[index1]);
+
+        OnItemsChanged();
     }
 
     /// <summary>
@@ -623,8 +675,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Nach jeder Aufnahme oder Entfernung: der Bestand hat sich geändert;
-    /// Ableitungen pflegen hier z. B. abgeleitete Zeiger oder Caches.
+    /// Nach jeder Aufnahme, Entfernung oder Positionsänderung: der Bestand bzw.
+    /// seine Reihenfolge hat sich geändert; Ableitungen pflegen hier z. B.
+    /// abgeleitete Zeiger oder Caches.
     /// </summary>
     protected virtual void OnItemsChanged() { }
 

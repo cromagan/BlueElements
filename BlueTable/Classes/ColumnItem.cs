@@ -603,7 +603,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             if (_columnKeyOfLinkedTable == value) { return; }
 
-            _columnKeyOfLinkedTable = value.IsFormat(Formats.LongFormat.Instance, false) is { Length: > 0 } ? value : string.Empty;
+            _columnKeyOfLinkedTable = value.IsFormat(Formats.LongFormat.Instance, false) is { Length: 0 } ? value : string.Empty;
             Invalidate_ColumAndContent(true);
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKeyOfLinkedTable, _columnKeyOfLinkedTable));
         }
@@ -963,7 +963,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_linkedTableTableName == value) { return; }
 
             _linkedTableTableName = value;
-            Invalidate_LinkedTable();
             Invalidate_LinkedTable();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedTableTableName, _linkedTableTableName));
         }
@@ -2942,7 +2941,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
                 break;
 
             case ColumnFragmentType.ColumnKeyOfLinkedTable:
-                _columnKeyOfLinkedTable = record.StringContent.IsFormat(Formats.LongFormat.Instance, false) is { Length: > 0 } ? record.StringContent : string.Empty;
+                _columnKeyOfLinkedTable = record.StringContent.IsFormat(Formats.LongFormat.Instance, false) is { Length: 0 } ? record.StringContent : string.Empty;
                 break;
 
             case ColumnFragmentType.SortType:

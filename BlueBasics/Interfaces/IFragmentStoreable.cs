@@ -284,13 +284,17 @@ public static class FragmentStoreableExtension {
                 }
 
                 if (!sender.DeserializeThis(stream, record)) {
-                    Develop.DebugError("IFragmentStoreable.Deserialize: false von " + sender.GetType().Name + ", Leaf=" + record.LeafType + ", T" + record.Depth + ", Content=" + record.ReadableContent().Left(60));
+                    // Kontrakt: false bei echten Lesefehlern — der Aufrufer (ParseMainContent,
+                    // DeserializeList) friert den Stand ein oder skippt das Segment. Ein Throw
+                    // würde stattdessen Hintergrund-Threads (Refresh, Chunk-Laden) ungefiltert
+                    // beenden; die Meldung bleibt sichtbar und der Stand bleibt geschützt.
+                    Develop.Message(ErrorType.Error, sender, ImageCode.Warnung, $"IFragmentStoreable.Deserialize: false von {sender.GetType().Name}, Leaf={record.LeafType}, T{record.Depth}, Content={record.ReadableContent().Left(60)} Aufrufstack={Develop.DiagStack()}");
                     return false;
                 }
             }
 
             if (!sender.ParseFinished()) {
-                Develop.DebugError("IFragmentStoreable.Deserialize: ParseFinished false von " + sender.GetType().Name);
+                Develop.Message(ErrorType.Error, sender, ImageCode.Warnung, $"IFragmentStoreable.Deserialize: ParseFinished false von {sender.GetType().Name} Aufrufstack={Develop.DiagStack()}");
                 return false;
             }
 

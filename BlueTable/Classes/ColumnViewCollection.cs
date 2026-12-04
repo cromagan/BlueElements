@@ -401,7 +401,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     protected override void OnItemAdded(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
         _internal.Add(columnViewItem);
-        Invalidated = true;
 
         base.OnItemAdded(columnViewItem, reason);
     }
@@ -435,7 +434,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             : _internal.Count;
         insertIndex = Math.Min(insertIndex, _internal.Count);
         _internal.Insert(insertIndex, columnViewItem);
-        Invalidated = true;
+        OnItemsChanged();
 
         return true;
     }
@@ -445,10 +444,10 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public ColumnViewItem? First() => _internal.Find(thisViewItem => thisViewItem?.Column is not null);
 
     /// <summary>
-    /// Liefert die persistenten Ansichts-Einträge in ihrer gespeicherten Reihenfolge;
-    /// die on-demand Spalten bleiben außen vor.
+    /// Reihenfolge-Träger der persistenten Einträge; Ordered, IndexOf, Move und
+    /// Swap pflegt die Basis darüber.
     /// </summary>
-    protected override List<ColumnViewItem> Ordered() => [.. _internal];
+    protected override List<ColumnViewItem>? OrderedList() => _internal;
 
     public void HideSystemColumns() {
         foreach (var thisViewItem in this) {
@@ -460,8 +459,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             }
         }
     }
-
-    public int IndexOf(ColumnViewItem? columnViewItem) => columnViewItem is null ? -1 : _internal.IndexOf(columnViewItem);
 
     public override string IsNowEditable() {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
@@ -479,26 +476,10 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         return colList;
     }
 
-    /// <summary>
-    /// Verschiebt ein Element von <paramref name="oldIndex"/> nach <paramref name="newIndex"/>.
-    /// Alle dazwischenliegenden Elemente werden entsprechend verschoben.
-    /// </summary>
-    public void Move(int oldIndex, int newIndex) {
-        if (oldIndex < 0 || newIndex < 0 || oldIndex >= _internal.Count) { return; }
-        if (newIndex > _internal.Count) { newIndex = _internal.Count; }
-        if (oldIndex == newIndex) { return; }
-
-        var item = _internal[oldIndex];
-        _internal.RemoveAt(oldIndex);
-        if (newIndex > oldIndex) { newIndex--; }
-        _internal.Insert(newIndex, item);
-        Invalidated = true;
-    }
-
     public ColumnViewItem? NextVisible(ColumnViewItem? viewItem) {
         if (viewItem is null) { return null; }
 
-        var viewItemNo = _internal.IndexOf(viewItem);
+        var viewItemNo = IndexOf(viewItem);
 
         if (viewItemNo < 0) { return null; }
         do {
@@ -511,7 +492,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public ColumnViewItem? PreviousVisible(ColumnViewItem? viewItem) {
         if (viewItem is null) { return null; }
 
-        var viewItemNo = _internal.IndexOf(viewItem);
+        var viewItemNo = IndexOf(viewItem);
 
         do {
             viewItemNo--;
@@ -611,10 +592,14 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     protected override void OnItemRemoved(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
         _ = _internal.Remove(columnViewItem);
-        Invalidated = true;
 
         base.OnItemRemoved(columnViewItem, reason);
     }
+
+    /// <summary>
+    /// Jede Bestands- oder Reihenfolge-Änderung macht die Darstellung veraltet.
+    /// </summary>
+    protected override void OnItemsChanged() => Invalidated = true;
 
     /// <summary>
     /// Entfernt einen Ansichts-Eintrag still (Parse, Reparatur, Journal-Replay);
@@ -714,13 +699,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
                 _ = Add(new ColumnViewItem(thisColumn), null);
             }
         }
-    }
-
-    public void Swap(int index1, int index2) {
-        if (index1 < 0 || index2 < 0 || index1 >= _internal.Count || index2 >= _internal.Count) { return; }
-        if (index1 == index2) { return; }
-        (_internal[index1], _internal[index2]) = (_internal[index2], _internal[index1]);
-        Invalidated = true;
     }
 
     public QuickImage? SymbolForReadableText() => null;

@@ -66,10 +66,10 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     #region Methods
 
     /// <summary>
-    /// Liefert die Ansichten in ihrer gespeicherten Reihenfolge — Index 0
-    /// ist die Standard-Ansicht.
+    /// Reihenfolge-Träger der Ansichten; Ordered, IndexOf, Move und Swap pflegt
+    /// die Basis darüber.
     /// </summary>
-    protected override List<ColumnViewCollection> Ordered() => [.. _internal];
+    protected override List<ColumnViewCollection>? OrderedList() => _internal;
 
     /// <summary>
     /// Nach einer erfolgreichen Aufnahme: die Ansicht in die Eigenreihenfolge übernehmen.
