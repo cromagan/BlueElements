@@ -385,7 +385,9 @@ public abstract class CliCommand : IHasKeyName {
         var newestUtc = DateTime.MinValue;
         var limitUtc = DateTime.UtcNow.AddMinutes(-5);
 
-        foreach (var file in GetFiles(directory, tbl.KeyName.ToUpperInvariant() + "-*." + suffix, SearchOption.TopDirectoryOnly)) {
+        // Alle Journale des tabelleneigenen Arbeitsordners — auch Alt-Bestand
+        // mit Tabellennamen im Dateinamen.
+        foreach (var file in GetFiles(directory, "*." + suffix, SearchOption.TopDirectoryOnly)) {
             var info = GetFileInfo(file);
 
             if (info is null || info.LastWriteTimeUtc < limitUtc) { continue; }

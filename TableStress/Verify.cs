@@ -259,7 +259,7 @@ public static class Verify {
         // Kopf-Dateien (Snapshots und Journale, neues Format und Legacy) liegen im
         // Arbeitsverzeichnis und werden ebenso auf Name und Abschluss geprüft.
         // Das eigene, während des Laufs offene Journal bleibt außen vor.
-        var eigenesJournalMuster = datei.FileNameWithoutSuffix().ToUpperInvariant() + "-" + Generic.UserName + "-";
+        var eigenesJournalMuster = "_" + Generic.UserName + "-";
         var loseDateien = Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly);
         var kopfNeu = 0;
         var kopfLegacy = 0;

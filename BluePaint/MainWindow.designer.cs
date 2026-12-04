@@ -241,7 +241,7 @@ namespace BluePaint
             // 
             this.btnOK.ButtonStyle = BlueControls.Enums.ButtonStyle.Button_Big_Borderless;
             this.btnOK.ImageCode = "Häkchen";
-            this.btnOK.Location = new System.Drawing.Point(760, 0);
+            this.btnOK.Location = new System.Drawing.Point(920, 0);
             this.btnOK.Name = "btnOK";
             this.btnOK.Size = new System.Drawing.Size(56, 72);
             this.btnOK.TabIndex = 1;

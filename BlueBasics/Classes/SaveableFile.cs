@@ -1624,7 +1624,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // nächsten Aufruf erneut gelesen - lieber doppelt als verloren.
         var readStartedUtc = DateTime.UtcNow;
 
-        var fragmentFiles = IO.GetFiles(BaseChunkFolder(), Filename.FileNameWithoutSuffix().ToUpperInvariant() + "-*." + SuffixOfFragments, SearchOption.TopDirectoryOnly).ToList();
+        // Alle Journale des tabelleneigenen Arbeitsordners lesen — auch
+        // Alt-Bestand mit Tabellennamen im Dateinamen.
+        var fragmentFiles = IO.GetFiles(BaseChunkFolder(), "*." + SuffixOfFragments, SearchOption.TopDirectoryOnly).ToList();
         fragmentFiles.Remove(_myJournalFile);
 
         var undoRecords = GetLastChanges(fragmentFiles);
@@ -2288,11 +2290,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 if (!string.IsNullOrEmpty(EditableError(false))) { return; }
                 CheckPath();
 
-                // Der Benutzer gehört in den Namen: Jeder Benutzer führt sein eigenes
+                // Der Ordner benennt bereits die Tabelle; die Datei beginnt mit "_"
+                // und führt Benutzer und Maschine: Jeder Benutzer führt sein eigenes
                 // Journal, und mehrere Prozesse auf derselben Maschine kollidieren nicht
                 // mehr. CreateNew entscheidet atomar, wem die Datei gehört; der Verlierer
                 // probiert die nächste Sekunde.
-                var wunschName = (Filename.FileNameWithoutSuffix() + "-" + UserName + "-" + Environment.MachineName).ReduceToChars(Char_Numerals + " _+-#" + Char_Buchstaben + Char_Buchstaben.ToUpperInvariant());
+                var wunschName = ("_" + UserName + "-" + Environment.MachineName).ReduceToChars(Char_Numerals + " _+-#" + Char_Buchstaben + Char_Buchstaben.ToUpperInvariant());
 
                 if (wunschName.Length > 60) { wunschName = wunschName[..60]; } // Platz für Zeitstempel lassen
 
