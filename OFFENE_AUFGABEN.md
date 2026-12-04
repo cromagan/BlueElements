@@ -221,8 +221,10 @@ Combobox darf nicht für Multiline verwendet werden
 ## Aufgabe
 TableViewForm, Kontextmenu Eintrag: Mit Textfeld bearbeiten (natürlich wo es möglich ist)
 
-
-
+## Aufgabe
+ChangeFlags und Suspress Events - zwei Komponenten, die das selbe Bewirken.
+was ist die bessere Lösung?
+Diese soll dann komplett für IFragmentStoreable umgesetzt werden.
 		
 
 

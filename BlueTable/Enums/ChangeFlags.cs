@@ -3,34 +3,27 @@
 namespace BlueTable.Enums;
 
 /// <summary>
-/// Flags, die steuern, wie eine Tabellen-Änderung angewendet wird (Undo, Events, Nachbereitung, Ausnahmen).
+/// Flags, die steuern, wie eine Tabellen-Änderung angewendet wird (Pipeline, Events, Systempflege, Ausnahmen).
 /// </summary>
 [Flags]
 public enum ChangeFlags : byte {
 
     /// <summary>
-    /// Kein Sonderverhalten: Nur-Speicher-Schreibzugriff ohne Logging, Events oder Nachbereitung.
+    /// Kein Sonderverhalten: Nur-Speicher-Schreibzugriff ohne Pipeline-Log, Events oder Systempflege.
     /// </summary>
     None = 0,
 
     /// <summary>
-    /// Fügt der Änderung einen Undo-Eintrag hinzu. In InvalidateRowState steuert dieser Wert zusätzlich,
-    /// ob über die Änderungs-Pipeline (Festplatte/Server) oder nur im Speicher geschrieben wird.
+    /// In InvalidateRowState: Der Schreibzugriff läuft über die Änderungs-Pipeline
+    /// (Festplatte/Server, inkl. Undo-Eintrag) statt nur im Speicher.
     /// </summary>
     LogUndo = 1,
 
     /// <summary>
-    /// Feuert die Change-Events, damit die zugehörigen Steuerelemente reagieren und sich anpassen.
-    /// Weitere Schritte (Logs, Nachbereitung) bleiben bewusst aus, z. B. wenn Daten nachgeladen
-    /// werden und die Laderoutine diese selbst übernimmt.
+    /// Vollständiger benutzerinitiierter Schreibzugriff: feuert die Change-Events, pflegt die
+    /// Systemspalten und führt Ereignis-Skripte (z. B. row_deleting) aus.
     /// </summary>
-    RaiseEvents = 2,
-
-    /// <summary>
-    /// Führt die Nachbereitung der Änderung aus: Systemspalten pflegen, Ersteller-Stempel setzen
-    /// und Ereignis-Skripte (z. B. row_deleting) ausführen.
-    /// </summary>
-    PostProcess = 4,
+    UserCommand = 2,
 
     /// <summary>
     /// Umgeht die Freeze-Prüfung, z. B. beim Laden oder bei Bulk-Vorgängen.
@@ -43,9 +36,4 @@ public enum ChangeFlags : byte {
     /// Unterdrückt die Systemspalten-Pflege (DoSystemColumns) für diesen Schreibzugriff.
     /// </summary>
     IgnoreSystemColumns = 16,
-
-    /// <summary>
-    /// Vollständiger benutzerinitiierter Schreibzugriff: Undo, Events und Nachbereitung.
-    /// </summary>
-    UserCommand = LogUndo | RaiseEvents | PostProcess,
 }

@@ -1306,8 +1306,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Fehler werden gemeldet, nicht an den Aufrufer zurückgegeben.
     /// </summary>
     public OperationResult Save() {
+        Develop.Diagnose("SaveableFile.Save", $"Entry: SaveRequired={SaveRequired}, AllReadOnly={Develop.AllReadOnly}");
         if (Develop.AllReadOnly) { return OperationResult.Success; }
-        if (!SaveRequired) { return OperationResult.Success; }
+        if (!SaveRequired) { Develop.Diagnose("SaveableFile.Save", "SaveRequired false — kein Speichern."); return OperationResult.Success; }
 
         lock (_saveLock) {
             if (_saveTask is { IsCompleted: false }) {
@@ -1413,6 +1414,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// sie nach.
     /// </summary>
     private string SaveInternal() {
+        Develop.Diagnose("SaveInternal", $"Entry: SaveRequired={SaveRequired}, ChunkPath={ChunkPath.Count}, Scoped={ScopedSaveChunkIds is not null}");
         // Scoped-Chunk-Save (z. B. Konvertierung eines einzelnen Chunks): Der
         // Kopf-Journal-Flush ist dort ohne Bedeutung — nur die Ziel-Chunks schreiben.
         if (!InitialSavePending && ScopedSaveChunkIds is not null) {
@@ -2651,11 +2653,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Ohne Chunk-Pfad gibt es keine Chunk-Verteilung: ALLES wird im
         // Kopf-Fragment geführt (Snapshot und Journal).
-        if (ChunkPath is not { Count: > 0 }) { return string.Empty; }
+        if (ChunkPath is not { Count: > 0 }) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: ChunkPath leer."); return string.Empty; }
 
         // Ohne Chunk-Ordner und ohne Items mit Chunk-Wert gibt es nichts zu tun —
         // das Verhalten ist vollständig das des Fragment-Journals.
-        if (!IO.DirectoryExists(BaseChunkFolder()) && KnownChunkIds().Count == 0) { return string.Empty; }
+        if (!IO.DirectoryExists(BaseChunkFolder()) && KnownChunkIds().Count == 0) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: kein Chunk-Ordner und keine bekannten Chunks."); return string.Empty; }
 
         var x = LastChangeUtc;
         var timestamp = GenerateChunkTimestamp();
@@ -2682,7 +2684,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             }
         }
 
-        if (dataChunkIds.Count == 0) { return string.Empty; }
+        if (dataChunkIds.Count == 0) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: keine Daten-Chunks ermittelt."); return string.Empty; }
 
         // Ein Daten-Chunk wird nur gespeichert, wenn er vorher geladen wurde —
         // der Inhalt wird aus dem Fragment-Baum geschnitten. Wandert ein Wert
@@ -2751,13 +2753,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             // Vollständigen Inhalt aufbauen (inkl. Stempel und Abschluss-Marker)
             var fullContent = BuildChunkContent(idLower, source, sourceRecords, itemIds);
-            if (fullContent.Count == 0) { return; }
+            if (fullContent.Count == 0) { Develop.Diagnose("SaveChunks", $"Chunk '{idLower}': BuildChunkContent liefert leer (Items={itemIds.Count})."); return; }
 
             var fullHash = Generic.GetSHA256HashString(ChunkCompareBasis([.. fullContent]));
             newHashes[idLower] = fullHash;
 
             // Unchanged-Check: bei identischem Inhalt keine neue Datei schreiben
-            if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { return; }
+            if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { Develop.Diagnose("SaveChunks", $"Chunk '{idLower}': unverändert (Hash-Skip)."); return; }
 
             chunkData[$"{GetChunkFolder(idLower)}{timestamp}.{SuffixOfChunks}"] = fullContent;
             changedChunkIds[idLower] = default;

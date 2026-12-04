@@ -229,15 +229,20 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Bricht bei Benutzeraktivität oder nach Zeitlimit ab, solange AllowProcessingAborts true ist.
     /// </summary>
     public static void ExecuteValueChangedEvent() {
+        Develop.Diagnose("ExecuteValueChangedEvent", "Aufgerufen");
         // Lock-freie Implementierung mit Interlocked für bessere Performance und Deadlock-Vermeidung
         if (Interlocked.CompareExchange(ref _executingchangedrows, 1, 0) != 0) {
+            Develop.Diagnose("ExecuteValueChangedEvent", "Bereits in Ausführung - Abbruch.");
             return; // Bereits in Ausführung
         }
 
         try {
             var l = GetTablesByLastUse();
-            if (l.Count == 0) { return; }
+
+            if (l.Count == 0) { Develop.Diagnose("ExecuteValueChangedEvent", "Keine Tabellen in GetTablesByLastUse."); return; }
             var tim = Stopwatch.StartNew();
+
+            var abgearbeitet = 0;
 
             while (NextCheckableRowOfAllTables() is { IsDisposed: false } row) {
                 if (row.IsDisposed || row.Table is not { IsDisposed: false } tbl) { break; }
@@ -253,19 +258,24 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                 WaitDelay = Pendingworker.Count * 5;
                 if (Pendingworker.Count > 2) { break; }
 
-                if (!tbl.CanDoValueChangedScript(true)) { break; }
+                if (!tbl.CanDoValueChangedScript(true)) { Develop.Diagnose("ExecuteValueChangedEvent", "CanDoValueChangedScript false."); break; }
 
                 var f = tbl.ExternalAbortScriptReasonExtended();
-                if (!string.IsNullOrEmpty(f)) { break; }
 
-                if (Table.ExecutingScriptThreadsAnyTable.Count > 0) { break; }
+                if (!string.IsNullOrEmpty(f)) { Develop.Diagnose("ExecuteValueChangedEvent", "ExternalAbort: " + f); break; }
+
+                if (Table.ExecutingScriptThreadsAnyTable.Count > 0) { Develop.Diagnose("ExecuteValueChangedEvent", "ExecutingScriptThreadsAnyTable=" + Table.ExecutingScriptThreadsAnyTable.Count); break; }
 
                 // Andere Threads (z. B. InvalidatedRowsManager) können die Zeile inzwischen bereits abgearbeitet haben
                 if (!row.NeedsRowUpdate()) { continue; }
 
                 var feedback = row.UpdateRow(true, "Allgemeines Update (User Idle)");
 
+                abgearbeitet++;
+
                 if (feedback.Failed) {
+                    Develop.Diagnose("ExecuteValueChangedEvent", $"UpdateRow fehlgeschlagen: {feedback.FailedReason} GiveItAnotherTry={feedback.GiveItAnotherTry}");
+
                     // Fehlschlag ohne Wiedervorlage-Merkmal: Zeile sperren, damit der Row-Manager
                     // nicht im Kreis dreht; nach der Sperrzeit wird sie automatisch erneut versucht.
                     if (!feedback.GiveItAnotherTry && !row.IsDisposed) {
@@ -280,6 +290,8 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                     if (tim.ElapsedMilliseconds > 30 * 1000) { break; }
                 }
             }
+
+            Develop.Diagnose("ExecuteValueChangedEvent", "Ende. Abgearbeitet=" + abgearbeitet.ToString1());
 
             WaitDelay = Math.Min(WaitDelay + 5, 100);
         } finally {
@@ -338,7 +350,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             foreach (var thisTb in allfiles) {
                 if (thisTb is { IsDisposed: false } tb) {
                     try {
-                        if (!tb.CanDoValueChangedScript(false)) { continue; }
+                        if (!tb.CanDoValueChangedScript(false)) { Develop.Diagnose("NextCheckableRow", "Tabelle " + tb.KeyName + ": CanDoValueChangedScript(false) false."); continue; }
 
                         var rowToCheck = tb.Row?.NextRowToCheck(false);
                         if (rowToCheck is not null) { return rowToCheck; }
@@ -997,7 +1009,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     /// <summary>
     /// Fügt eine neue Zeile mit dem Schlüssel hinzu: Fragment-Journal der Zeile,
-    /// Systemspalten-Pflege (PostProcess) und Events (RaiseEvents).
+    /// Systemspalten-Pflege und Events (UserCommand).
     /// </summary>
     internal OperationResult Add(string rowkey, ChangeFlags reason, string? user, DateTime? datetimeutc, string comment) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
@@ -1010,11 +1022,11 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         if (!Add(row)) { return OperationResult.Failed("Hinzufügen fehlgeschlagen."); }
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) {
+        if (reason.HasFlag(ChangeFlags.UserCommand)) {
             OnRowAdded(new RowEventArgs(row));
         }
 
-        if (user is not null && datetimeutc is { } dt && reason.HasFlag(ChangeFlags.PostProcess)) {
+        if (user is not null && datetimeutc is { } dt && reason.HasFlag(ChangeFlags.UserCommand)) {
             if (tb.Column.SysRowCreator is { IsDisposed: false } src) { row.CellSetInMemory(src, user, string.Empty); }
             if (tb.Column.SysRowCreateDate is { IsDisposed: false } scd) { row.CellSetInMemory(scd, dt.ToString5(), string.Empty); }
             if (tb.Column.SysRowCreateComment is { IsDisposed: false } srcc) { row.CellSetInMemory(srcc, comment, string.Empty); }
@@ -1027,8 +1039,8 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Entfernt die Zeile mit dem Schlüssel: Zellen leeren, row_deleting-Skript
-    /// (PostProcess), Events (RaiseEvents) und Sortier-Lücke schließen.
+    /// Entfernt die Zeile mit dem Schlüssel: Zellen leeren, row_deleting-Skript,
+    /// Events (UserCommand) und Sortier-Lücke schließen.
     /// </summary>
     internal OperationResult Remove(string rowkey, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
@@ -1040,9 +1052,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             ? row.CellGetStringCore(sortCol)
             : string.Empty;
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnRowRemoving(new RowEventArgs(row)); }
+        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnRowRemoving(new RowEventArgs(row)); }
 
-        if (reason.HasFlag(ChangeFlags.PostProcess)) {
+        if (reason.HasFlag(ChangeFlags.UserCommand)) {
             tb.ExecuteScript(ScriptEventTypes.row_deleting, string.Empty, true, row, null, true, false, 3);
         }
 
@@ -1064,7 +1076,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             tb.NormalizeSortIndexRows(null, sortOld, string.Empty, "Zeile gelöscht");
         }
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnRowRemoved(new RowEventArgs(row)); }
+        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnRowRemoved(new RowEventArgs(row)); }
         return OperationResult.SuccessTrue;
     }
 
@@ -1196,6 +1208,35 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Property-Blätter.
     /// </summary>
     protected override bool ApplyItemAdd(string keyName, string typeName) => RowCreateOrGet(keyName) is not null;
+
+    /// <summary>
+    /// Übernimmt den Quell-Stand einer Zeile nur zellweise, ohne neuere Eigenwerte
+    /// durch ältere Quellwerte zu ersetzen: Eine veraltete Chunk-Datei (z. B. der
+    /// leere Erstanlage-Stand) darf Zellwerte, die nach ihrem Schreiben über das
+    /// Journal eingespielt wurden, nicht löschen. Leere Quellzellen überschreiben
+    /// deshalb keine gefüllten Eigenzellen; ein Voll-Snapshot ohne Wert kann nicht
+    /// zwischen „geleert" und „noch nie geschrieben" unterscheiden.
+    /// </summary>
+    protected override string UpdateExistingItem(RowItem existing, RowItem quelle) {
+        if (Table is not { IsDisposed: false } tb || quelle.Table is not { IsDisposed: false } qt) { return existing.Update(quelle); }
+
+        foreach (var sourceColumn in qt.Column) {
+            if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
+
+            var quellWert = quelle.CellGetString(sourceColumn);
+
+            if (quellWert is not { Length: > 0 } && existing.CellGetStringCore(targetColumn) is { Length: > 0 }) {
+                Develop.Diagnose("UpdateExistingItem", $"Zeile {existing.KeyName}, Spalte {targetColumn.KeyName}: Quellwert leer, Eigenwert behalten.");
+                continue;
+            }
+
+            var error = existing.CellSet(targetColumn, quellWert, "Update aus Chunk-Datei");
+
+            if (error is { Length: > 0 }) { return error; }
+        }
+
+        return string.Empty;
+    }
 
     /// <summary>
     /// Liefert die Zeile zum RowKey des ItemAdd-Kopfs einer Zeilen-Liste;

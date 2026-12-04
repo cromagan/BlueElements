@@ -150,7 +150,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             // Sortier-Definition als Fragment-Kind verdrahten; eine neue Tabelle startet ohne Sortierung.
             SortDefinition = new(this, [], false);
-            
+
             this.Register(SortDefinition);
 
             Column.ColumnDisposed += Column_ColumnChanged;
@@ -484,32 +484,19 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     public IReadOnlyList<FragmentRecord> Undos => Saveable?.Undos ?? [];
 
-    /// <summary>
+    ///// <summary>
     /// Basisordner der Chunks und Fragment-Journale; leer bei Dummy-Instanzen.
     /// </summary>
     public string BaseChunkFolder() => Saveable?.BaseChunkFolder() ?? string.Empty;
 
-    /// <summary>
+
+    ///// <summary>
     /// Setzt das Fragment-Journal an der genannten, sauber abgeschlossenen Datei fort
     /// (hängt sofort einen ContinueEOF-Marker an). Liefert bei Problemen die Fehlermeldung,
     /// sonst leer; Dummy-Instanzen melden leer.
     /// </summary>
     public string ContinueFragment(string fragmentFilename) => Saveable?.ContinueFragment(fragmentFilename) ?? string.Empty;
 
-    /// <summary>
-    /// True, solange die Erstanlage der Datei-Verwaltung noch nicht gespeichert wurde.
-    /// </summary>
-    public bool InitialSavePending => Saveable?.InitialSavePending ?? false;
-
-    /// <summary>
-    /// True, wenn die Datei-Verwaltung ihren Hauptbestand geladen hat.
-    /// </summary>
-    public bool MainLoadDone => Saveable?.MainLoadDone ?? false;
-
-    /// <summary>
-    /// Der Chunk-Pfad der Datei-Verwaltung (leer = alles im Kopf-Fragment).
-    /// </summary>
-    public IReadOnlyList<byte> ChunkPath => Saveable?.ChunkPath ?? [];
 
     /// <summary>
     /// Datum/Uhrzeit der letzten Speicherung der Hauptdatei (UTC).
@@ -1545,7 +1532,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             UpdateScript(script, scf, scp.DebugOutput, timew, row, extended, produktivphase, ignoreError, scp.InvalidierteZeilen);
 
-            if (scf.Failed) { return scf; }
+            if (scf.Failed) {
+                Develop.Diagnose("ExecuteScript", $"Skript {script.KeyName}: failed={scf.Failed}, Grund={scf.FailedReason}, Methoden={meth.Count}, Variablen={varCount}, extended={extended}, produktiv={produktivphase}");
+                return scf;
+            }
 
             if (row is not null && !script.ValuesReadOnly) {
                 if (row.IsDisposed) { return new ScriptEndedFeedback("Die geprüfte Zeile wurde verworfen", false, false, script.KeyName); }
@@ -1813,9 +1803,14 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     public bool IsRowScriptPossible() {
-        if (Column.SysRowChangeDate is null) { return false; }
-        if (Column.SysRowState is null) { return false; }
-        return string.IsNullOrEmpty(IsGenericEditable(false));
+        if (Column.SysRowChangeDate is null) { Develop.Diagnose("IsRowScriptPossible", "SysRowChangeDate fehlt."); return false; }
+        if (Column.SysRowState is null) { Develop.Diagnose("IsRowScriptPossible", "SysRowState fehlt."); return false; }
+
+        var edit = IsGenericEditable(false);
+
+        if (!string.IsNullOrEmpty(edit)) { Develop.Diagnose("IsRowScriptPossible", "Nicht editierbar: " + edit); return false; }
+
+        return true;
     }
 
     /// <summary>
@@ -3005,19 +3000,33 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         Enum? navigationType = null;
 
         switch (sender) {
-            case ColumnCollection: navigationType = TableFragmentType.Columns; break;
+            case ColumnCollection:
+                navigationType = TableFragmentType.Columns;
+                break;
 
-            case RowCollection: navigationType = TableFragmentType.Rows; break;
+            case RowCollection:
+                navigationType = TableFragmentType.Rows;
+                break;
 
-            case UniqueValueCollection: navigationType = TableFragmentType.UniqueDefinitions; break;
+            case UniqueValueCollection:
+                navigationType = TableFragmentType.UniqueDefinitions;
+                break;
 
-            case TableScriptCollection: navigationType = TableFragmentType.Scripts; break;
+            case TableScriptCollection:
+                navigationType = TableFragmentType.Scripts;
+                break;
 
-            case ColumnArrangementCollection: navigationType = TableFragmentType.ColumnArrangements; break;
+            case ColumnArrangementCollection:
+                navigationType = TableFragmentType.ColumnArrangements;
+                break;
 
-            case VariableCollection: navigationType = TableFragmentType.VariableCollection; break;
+            case VariableCollection:
+                navigationType = TableFragmentType.VariableCollection;
+                break;
 
-            case RowSortDefinition: navigationType = TableFragmentType.SortDefinition; break;
+            case RowSortDefinition:
+                navigationType = TableFragmentType.SortDefinition;
+                break;
         }
 
         if (navigationType is { } navigation) { e = e.WithNavigation(navigation, string.Empty); }

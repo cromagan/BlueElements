@@ -555,7 +555,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (stressSpalten.Count >= 25) {
             var aelteste = stressSpalten[0];
 
-            if (tbl.Column.Remove(aelteste, $"StressTest {user} Spaltenbegrenzung")) {
+            if (tbl.Column.Remove(aelteste)) {
                 prot.Write("SPALTE-WEG", $"Key={aelteste.KeyName} ok (Begrenzung)");
                 stressSpalten.RemoveAt(0);
             }
@@ -581,7 +581,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (spalten.Count == 0) { prot.Write("SPALTE-WEG", "Keine Stress-Spalte vorhanden"); return; }
 
         var column = spalten[0];
-        var ok = tbl.Column.Remove(column, $"StressTest {user} Spalte löschen");
+        var ok = tbl.Column.Remove(column);
 
         prot.Write("SPALTE-WEG", ok ? $"Key={column.KeyName} ok" : $"Key={column.KeyName} FEHLER: Remove verweigert");
     }
@@ -1002,9 +1002,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             }
 
             var ausständig = SaveRequiredAktiv();
-            List<string> sperren = [];
-
-            sperren = ForeignLockedChunkIds(tbl.Filename, user);
+            List<string> sperren = ForeignLockedChunkIds(tbl.Filename, user);
 
             var hinweis = string.Empty;
 

@@ -137,7 +137,7 @@ public static class Verify {
 
         var ok = 0;
         var fehlt = 0;
-        var gesamtSaetze = saveable.Undos.Count;
+        var gesamtSaetze = tbl.Undos.Count;
 
         foreach (var entry in entries) {
             var meta = entry.LastOrDefault(r => r.HasMeta);

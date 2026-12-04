@@ -685,11 +685,17 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         if (ReferenceEquals(existing, item)) { return true; }
 
         if (existing is not null) {
-            return existing.Update(item) is { Length: 0 };
+            return UpdateExistingItem(existing, item) is { Length: 0 };
         }
 
         return Add(item);
     }
+
+    /// <summary>
+    /// Übernimmt den Quell-Stand auf den bestehenden Eintrag; Ableitungen können
+    /// hier z. B. Änderungs-Zeitstempel vergleichen, um ältere Quellstände zu ignorieren.
+    /// </summary>
+    protected virtual string UpdateExistingItem(TItem existing, TItem quelle) => existing.Update(quelle);
 
     /// <summary>
     /// Gleicht den Teil-Bestand eines Daten-Chunks an (ItemListChunk): Items des
@@ -703,6 +709,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         var chunkKeys = new HashSet<string>(items.Select(s => s.KeyName), Internal.Comparer);
 
         foreach (var item in items) {
+            var vorhandenen = GetByKey(item.KeyName);
+            if (vorhandenen is { IsDisposed: false }) { Develop.Diagnose("UpdateChunk", $"Zeile {item.KeyName} wird per Update überschrieben (Chunk {chunkId})."); }
+
             if (!ApplyItemAdd(item)) {
                 var grund = "Hinzufügen von '" + item.KeyName + "' fehlgeschlagen";
                 return grund;
@@ -753,9 +762,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Wendet einen Journal-Block an (Nav-Satz mit Schlüssel + tiefere Sätze): Der
     /// erste Blocksatz entscheidet — ItemRemove entfernt den benannten Eintrag,
-    /// ItemAdd übernimmt den benannten Eintrag, übrige Sätze gehen als
-    /// Property-Block direkt auf den Eintrag; fehlt er, wird er über
-    /// GetOrCreateItem beschafft. Ein leerer Block wird übersprungen.
+    /// ein ItemAdd des eigenen Schlüssels übernimmt den benannten Eintrag, ein
+    /// ItemAdd eines anderen Schlüssels gehört einem Eintrag des Kindes und wird
+    /// eine Ebene tiefer gereicht, übrige Sätze gehen als Property-Block direkt
+    /// auf den Eintrag; fehlt er, wird er über GetOrCreateItem beschafft. Ein
+    /// leerer Block wird übersprungen.
     /// </summary>
     protected bool ApplySubItem(Stream stream, FragmentRecord record) {
         // Ersten Blocksatz vorab lesen: Journal-Blatt oder Property-Satz; danach zurückschauen.
@@ -769,14 +780,16 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             return ApplyItemRemove(record.StringContent);
         }
 
-        if (firstLeaf is { TagType: FragmentTagType.ItemAdd } addLeaf) {
+        if (firstLeaf is { TagType: FragmentTagType.ItemAdd } addLeaf && string.Equals(addLeaf.KeyNameContent, record.StringContent, StringComparison.OrdinalIgnoreCase)) {
             return ApplyItemAdd(record.StringContent, addLeaf.TypeContent);
         }
 
-        // Property-Journal: Eintrag beschaffen, notfalls erzeugen, Block anwenden.
-        // Fehlt der Eintrag (kein Auto-Create — nur Add-Blätter erzeugen), muss der
-        // Block dennoch konsumiert werden, damit der Stream nicht versetzt weiterliest.
+        // Property-Journal oder Enkel-ItemAdd: Eintrag beschaffen, notfalls erzeugen,
+        // Block an das Eintrag-Objekt weiterreichen. Fehlt der Eintrag (kein
+        // Auto-Create — nur Add-Blätter erzeugen), muss der Block dennoch konsumiert
+        // werden, damit der Stream nicht versetzt weiterliest.
         if (GetOrCreateItem(record.StringContent) is not { } item) {
+            Develop.Diagnose("ApplySubItem", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
             // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum
             // fehlenden Eintrag; der Stream bleibt vor dem nächsten Satz der
             // eigenen Ebene stehen, damit die Folgeblöcke korrekt lesen.

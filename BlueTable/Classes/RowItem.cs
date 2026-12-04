@@ -699,9 +699,16 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return false; }
 
         // Leer oder ohne gültigen Zeitstempel: noch nie berechnet, sofort aktualisieren
-        if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) { return true; }
+        if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) {
+            Develop.Diagnose("NeedsRowUpdate", $"Zeile {KeyName}: RowState leer/unparsbar: '{CellGetStringCore(srs)}'");
+            return true;
+        }
 
-        return dt < tb.EventScript.EventScriptVersion;
+        var update = dt < tb.EventScript.EventScriptVersion;
+
+        if (update) { Develop.Diagnose("NeedsRowUpdate", $"Zeile {KeyName}: RowState={dts} < Version={tb.EventScript.EventScriptVersion.ToString1()}"); }
+
+        return update;
     }
 
     /// <summary>
@@ -848,7 +855,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
             var ok = tb.ExecuteScript(ScriptEventTypes.value_changed, string.Empty, true, this, null, true, mustBeExtended, 2);
 
-            if (ok.Failed) { return ok; }
+            if (ok.Failed) { Develop.Diagnose("UpdateRow", $"Zeile {KeyName}: Skriptlauf fehlgeschlagen: {ok.FailedReason} Stack: {Develop.DiagStack()}"); return ok; }
 
             var reas = RepairAllLinks(false);
 
@@ -858,7 +865,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             // Wie InvalidateRowState: Der Status-Refresh ist kein Inhaltswechsel und darf
             // Änderer/Änder-Datum nicht überschreiben; geloggt wird er trotzdem.
-            CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
+            var stempelFehler = CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
+
+            if (stempelFehler is { Length: > 0 }) { Develop.Diagnose("UpdateRow", $"RowState-Stempel abgelehnt: {stempelFehler} Zeile={KeyName}"); }
 
             InvalidateCheckData();
 
@@ -1018,7 +1027,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // damit die Zell-Trigger den fertigen Stand sehen.
         DoSystemColumns(column, user, datetimeutc, comment, reason);
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) {
+        if (reason.HasFlag(ChangeFlags.UserCommand)) {
             tb.OnCellValueChanged(column, this, oldValue, value);
         }
 
@@ -1106,7 +1115,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// InvalidateRowState(ColumnItem?, string, DateTime, string, ChangeFlags) invalidiert.
     /// </summary>
     internal void DoSystemColumns(ColumnItem column, string user, DateTime datetimeutc, string comment, ChangeFlags reason) {
-        if (!reason.HasFlag(ChangeFlags.PostProcess)) { return; }
+        if (!reason.HasFlag(ChangeFlags.UserCommand)) { return; }
         if (reason.HasFlag(ChangeFlags.IgnoreSystemColumns)) { return; }
 
         if (column.RelationType == RelationType.CellValues) { return; }

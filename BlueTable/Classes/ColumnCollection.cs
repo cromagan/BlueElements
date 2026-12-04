@@ -435,7 +435,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     /// <summary>
     /// Fügt eine Spalte mit dem Namen hinzu: Erzeugung, Systemzeiger neu bilden
-    /// und Ereignis (RaiseEvents). Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung.
+    /// und Ereignis (UserCommand). Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung.
     /// </summary>
     internal string Add(string name, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
@@ -452,13 +452,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         if (this[column.KeyName] is not null) { return "Hinzufügen fehlgeschlagen."; }
         if (!Add(column)) { return "Hinzufügen fehlgeschlagen."; }
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnAdded(new ColumnEventArgs(column)); }
+        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnAdded(new ColumnEventArgs(column)); }
 
         return string.Empty;
     }
 
     /// <summary>
-    /// Entfernt die Spalte mit dem Namen: Ereignisse (RaiseEvents), Entfernen und Verwerfen.
+    /// Entfernt die Spalte mit dem Namen: Ereignisse (UserCommand), Entfernen und Verwerfen.
     /// </summary>
     internal string Remove(string name, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
@@ -470,11 +470,11 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         var c = this[name];
         if (c is null) { return "Spalte nicht gefunden!"; }
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoving(new ColumnEventArgs(c)); }
+        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnRemoving(new ColumnEventArgs(c)); }
         // Das Entfernen übernimmt die KeyedItemCollection.
         if (!Remove(name)) { return "Löschen nicht erfolgreich"; }
 
-        if (reason.HasFlag(ChangeFlags.RaiseEvents)) { OnColumnRemoved(); }
+        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnRemoved(); }
 
         c.Dispose();
 

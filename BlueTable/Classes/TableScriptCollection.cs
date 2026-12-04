@@ -75,10 +75,15 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
 
     /// <summary>
     /// Zeitstempel der Skript-Version; Zeilen mit älterem RowState benötigen ein Update.
+    /// Der Setter kapppt auf Sekunden: Die RowState-Stempel der Zeilen sind sekundengenau,
+    /// Millisekunden würden den Vergleich sonst für Stempel derselben Sekunde stets
+    /// als veraltet werten.
     /// </summary>
     public DateTime EventScriptVersion {
         get;
         set {
+            value = new(value.Year, value.Month, value.Day, value.Hour, value.Minute, value.Second, value.Kind);
+
             if (field == value) { return; }
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptCollectionFragmentType.EventScriptVersion, value));

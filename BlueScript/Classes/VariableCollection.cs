@@ -371,15 +371,15 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
     /// <summary>
     /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: die Variable wird sofort
-    /// mit dem richtigen Typ angelegt; fehlt der Typ-Anteil, bleibt das Blatt ohne Wirkung.
+    /// mit dem richtigen Typ angelegt; fehlt der Typ-Anteil, bleibt das Blatt ohne
+    /// Wirkung. Der Schreibschutz bleibt beim Konstruktor-Standard und wird vom
+    /// gespeicherten ReadOnly-Blatt bestimmt.
     /// </summary>
     protected override bool ApplyItemAdd(string keyName, string typeName) {
         if (typeName is not { Length: > 0 }) { return true; }
 
         if (ParseableItem.NewByTypeName<ScriptVariable>(typeName) is not { } newVar) { return false; }
 
-        // Die Konstruktoren erzeugen Variablen schreibgeschützt — zum Einlesen freigeben
-        newVar.ReadOnly = false;
         newVar.KeyName = keyName;
 
         return ApplyItemAdd(newVar);
@@ -439,16 +439,11 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         // Der Type-Satz (erster Satz des Variablen-Blocks) legt den konkreten Typ fest.
         if (ParseableItem.NewByTypeName<ScriptVariable>(first.StringContent) is not { } newVar) { return false; }
 
-        // Die Konstruktoren erzeugen Variablen schreibgeschützt — zum Einlesen freigeben
-        // (der Classic-Pfad via ParseVariable macht dies ebenso).
-        newVar.ReadOnly = false;
         newVar.KeyName = record.StringContent;
 
         if (!newVar.Deserialize(stream, record.Depth + 1)) { return false; }
 
-        // Gespeicherte Variablen sind immer schreibgeschützt (wie im Classic-Pfad)
-        newVar.ReadOnly = true;
-
+        // Der Schreibschutz kommt aus dem gespeicherten ReadOnly-Blatt des Blocks.
         return ApplyItemAdd(newVar);
     }
 
