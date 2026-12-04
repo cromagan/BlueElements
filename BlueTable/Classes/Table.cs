@@ -1157,7 +1157,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public OperationResult Save() {
         if (Saveable is not { } saveable) { return OperationResult.Success; }
 
-        RepairAfterParse();
+        Repair();
 
         return saveable.Save();
     }
@@ -1423,7 +1423,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         if (Column.SysRowSortIndex is not { IsDisposed: false } sortCol) { return; }
 
         Column.Remove(sortCol);
-        RepairAfterParse();
+        Repair();
     }
 
     public void Dispose() {
@@ -1443,7 +1443,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         var r = SortDefinition.SortedRows(Row);
 
         Column.AddSystem(SystemColumnKeys.RowSortIndex);
-        RepairAfterParse();
+        Repair();
 
         RenumberRows(r, "Benutzerdefinierte Sortierung aktiviert");
     }
@@ -1452,7 +1452,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // Changer gehört zum Pflicht-Set: Die Zeilenauswahl (IsMyRow) braucht ihn,
         // ohne die Spalte würde der Row-Manager keine Zeile mehr wählen.
         Column.AddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged, SystemColumnKeys.Changer);
-        Column?.Table?.RepairAfterParse();
+        Column?.Table?.Repair();
     }
 
     /// <summary>
@@ -2192,10 +2192,14 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             changed = true;
         }
 
-        if (changed) { RepairAfterParse(); }
+        if (changed) { Repair(); }
     }
 
-    public virtual void RepairAfterParse() {
+    /// <summary>
+    /// Stellt die Konsistenz der Tabelle her: Spalten, Zeilen, Sortierung,
+    /// Unique-Values, Berechtigungen, Skripte und Spaltenanordnungen.
+    /// </summary>
+    public virtual void Repair() {
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
         // Reparaturen sind keine Benutzer-Änderungen: Sie dürfen weder Undo-Journal-
@@ -2208,7 +2212,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             SortDefinition.Repair();
 
-            foreach (var uv in UniqueValues) { uv.Repair(); }
+            UniqueValues.Repair();
 
             // UniqueValueDefinitions ohne Spalten entfernen
             if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
@@ -2229,37 +2233,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 InvalidateHeadCaches();
             }
 
-            // Spaltenanordnungen reparieren: verwaiste Einträge entfernen,
-            // Ansicht 0 erhält alle Spalten, mindestens zwei Ansichten sicherstellen.
-            RepairArrangements();
+            // Spaltenanordnungen reparieren: mindestens zwei Ansichten sicherstellen,
+            // verwaiste Einträge entfernen, Ansicht 0 ausschließlich echte Spalten.
+            ColumnArrangements.Repair();
 
             // Symbol-Pfade für QuickImage neu registrieren; der Guard oben stellt sicher,
             // dass erst nach dem kompletten Laden registriert wird.
             GetSymbolFolder();
         } finally {
             EndInit();
-        }
-    }
-
-    /// <summary>
-    /// Repariert die Spaltenanordnungen direkt in der Sammlung: mindestens
-    /// zwei Ansichten, verwaiste Einträge entfernt, Ansicht 0 ausschließlich
-    /// echte Spalten.
-    /// </summary>
-    protected void RepairArrangements() {
-        if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
-
-        // Reparatur ist ein Systempfad: alle Ansichts-Änderungen ereignisstumm,
-        // der Suppress kaskadiert über die Verdrahtung auf die Ansichten und Einträge.
-        ColumnArrangements.EventSuppressor.Suppress();
-        try {
-            while (ColumnArrangements.Count < 2) { _ = ColumnArrangements.Add(new ColumnViewCollection(this), ChangeFlags.None); }
-
-            for (var z = 0; z < ColumnArrangements.Count; z++) {
-                ColumnArrangements[z].Repair(z);
-            }
-        } finally {
-            _ = ColumnArrangements.EventSuppressor.Resume();
         }
     }
 
@@ -2573,7 +2555,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Meldet den Abschluss eines Ladevorgangs: Der Lade-Marker der Tabelle wird
-    /// gesetzt, die Tabelle führt ihre Nacharbeiten aus (RepairAfterParse) und
+    /// gesetzt, die Tabelle führt ihre Nacharbeiten aus (Repair) und
     /// startet beim Erstladen ihren eigenen Watcher (Skript-Tick).
     /// </summary>
     private void SaveableLoaded(object? sender, SaveableFileLoadedEventArgs e) {
@@ -2587,7 +2569,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // Reparaturen halten sich selbst ereignisstumm (Reparaturen sind
         // keine Benutzer-Änderungen und dürfen weder Undo-Journal-Einträge
         // erzeugen noch als Änderung beim Nachspielen fremder Journale landen).
-        RepairAfterParse();
+        Repair();
 
         // Der Chunk-Pfad folgt der geladenen Chunk-Spalte; ohne Chunk-Spalte
         // läuft alles im Kopf-Fragment. Beim Laden wird bewusst nicht
@@ -2650,7 +2632,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Markiert den Bereich, in dem Daten neu eingespielt werden. In diesem Fenster
-    /// löst RepairAfterParse keine endgültigen Entfernungen in den Ansichten aus.
+    /// löst Repair keine endgültigen Entfernungen in den Ansichten aus.
     /// </summary>
     protected internal void PauseDataReload() => Interlocked.Increment(ref _dataReloadPaused);
 
@@ -2712,7 +2694,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     private void Column_ColumnChanged(object? sender, ColumnEventArgs e) {
         if (IsDisposed) { return; }
-        RepairAfterParse();
+        Repair();
     }
 
     private string ExternalAbortScriptReason(ScriptEventTypes scriptType, bool extended) {
@@ -2769,7 +2751,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         MainChunkLoadDone = true;
 
-        RepairAfterParse();
+        Repair();
 
         OnLoaded(true, true);
 
@@ -2930,7 +2912,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Zähler der aktiven Event-Unterdrückungen (ISupportInitialize/ISuppressable):
-    /// Deserialize, RepairAfterParse und Update(None) schalten damit die eigenen
+    /// Deserialize, Repair und Update(None) schalten damit die eigenen
     /// Feuerstellen stumm; die Register-Verdrahtung kaskadiert Suppress/Resume an
     /// die Fragment-Kinder. Laufzeit-Bulk-Vorgänge nutzen keine Unterdrückung —
     /// ihre Schreibzugriffe laufen über ChangeFlags.None.
@@ -2944,7 +2926,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Implementiert ISupportInitialize: schaltet die Feuerstellen der Tabelle für
-    /// Deserialize und RepairAfterParse stumm. Verschachtelungssicher.
+    /// Deserialize und Repair stumm. Verschachtelungssicher.
     /// </summary>
     public void BeginInit() => EventSuppressor.Suppress();
 

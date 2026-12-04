@@ -291,7 +291,11 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     //    Table.DevelopWarnung("Spalten-Index nicht gefunden: " + column.Caption);
     //    return -1;
     //}
-    public void Repair() {
+    /// <summary>
+    /// Stellt die Konsistenz der Spalten her: Systemspalten sicherstellen und
+    /// den Bestand per Basis reparieren.
+    /// </summary>
+    public override void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
         if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
@@ -340,9 +344,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         //    }
         //} while (true);
 
-        foreach (var thisColumn in this) {
-            thisColumn.Repair();
-        }
+        base.Repair();
     }
 
     /// <summary>

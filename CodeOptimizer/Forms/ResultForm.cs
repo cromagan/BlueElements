@@ -53,11 +53,11 @@ public sealed partial class ResultForm : Form {
         tb.Column.Add("Art", "Art", null, string.Empty);
         tb.Column.Add("Meldung", "Meldung", null, string.Empty);
 
-        // Row.Add braucht eine definierte Erstspalte; RepairAfterParse füllt den Zeiger Column.First.
+        // Row.Add braucht eine definierte Erstspalte; Repair füllt den Zeiger Column.First.
         if (tb.Column["Modul"] is { IsDisposed: false } modulColumn) {
             modulColumn.IsFirst = true;
         }
-        tb.RepairAfterParse();
+        tb.Repair();
 
         // Ansichten aufbauen: Ansicht 0 erhält alle Spalten, die Standard-Ansicht wird gefüllt —
         // eine leere Standard-Ansicht zeigt die TableView als „Ansicht nicht definiert“.

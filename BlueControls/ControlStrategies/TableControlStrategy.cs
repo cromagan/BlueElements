@@ -369,7 +369,7 @@ public class TableControlStrategy : ControlStrategy {
         // Systemspalten für Zeilen-Skripte (rowdelete) bereitstellen.
         _table.Column.AddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged);
 
-        _table.RepairAfterParse();
+        _table.Repair();
 
         if (AutoSort) {
             _table.DisableCustomSort();

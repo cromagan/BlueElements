@@ -633,6 +633,16 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
+    /// Repariert alle Items der Sammlung; die Items tragen die eigentliche Reparatur.
+    /// Ableitungen überschreiben die Routine und rufen die Basis für den Bestand auf.
+    /// </summary>
+    public virtual void Repair() {
+        foreach (var item in this) {
+            item.Repair();
+        }
+    }
+
+    /// <summary>
     /// Nach einer erfolgreichen Aufnahme: verdrahtet das Kind neu, pflegt den
     /// Bestand (OnItemsChanged), löst ItemAdded aus und meldet die Aufnahme als
     /// Journal-Blatt ItemAdd mit „KeyName|TypeName“ ans Root — direkt unter dem

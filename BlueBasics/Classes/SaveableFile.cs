@@ -556,7 +556,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Meldet den Abschluss eines Ladevorgangs; die Nacharbeiten des besitzenden
-    /// Objekts (RepairAfterParse) erfolgen in dessen Behandlung.
+    /// Objekts (Repair) erfolgen in dessen Behandlung.
     /// </summary>
     public event EventHandler<SaveableFileLoadedEventArgs>? Loaded;
 
@@ -2167,7 +2167,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             Interlocked.Increment(ref _doingChanges);
             // Während des Einspielens sind Schlüssel kurzzeitig nicht
             // auflösbar. In diesem Fenster dürfen Ansichten keine Einträge
-            // endgültig entfernen (RepairArrangements), sonst verschwinden
+            // endgültig entfernen (Repair), sonst verschwinden
             // Bereiche dauerhaft aus der Ansicht.
             PauseDataReload();
             try {
@@ -2255,7 +2255,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                     DoWorkAfterLastChanges(fragmentFiles, readStartedUtc);
                     TryToSetMeTemporaryMaster();
                     OnInvalidateView();
-                    // Loaded zuletzt: Die Nacharbeiten (RepairAfterParse) des
+                    // Loaded zuletzt: Die Nacharbeiten (Repair) des
                     // besitzenden Objekts laufen in dessen Loaded-Behandlung.
                     OnLoaded(false);
                 }

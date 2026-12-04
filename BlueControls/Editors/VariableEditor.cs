@@ -96,7 +96,7 @@ public partial class VariableEditor : EditorEasy {
             tb.PermissionGroupsNewRow = new([Everybody]);
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
 
         // Systempfad (Aufbau der Variablen-Tabelle): ereignisstumm.
         tb.ColumnArrangements.EventSuppressor.Suppress();

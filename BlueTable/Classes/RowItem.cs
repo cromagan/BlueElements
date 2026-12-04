@@ -1222,7 +1222,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         }
     }
 
-    internal void Repair() {
+    public void Repair() {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
         if (tb.Column.SysCorrect is { IsDisposed: false } sc) {

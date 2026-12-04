@@ -168,7 +168,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
             cSymbol.RendererSettings = o.ParseableItems().FinishParseable();
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
 
         // Systempfad (Aufbau der Fragment-Ansicht): ereignisstumm.
         tb.ColumnArrangements.EventSuppressor.Suppress();
@@ -179,7 +179,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
 
         tblFragments.Table = tb;
         tblFragments.Arrangement = string.Empty;
@@ -209,7 +209,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
         }
 
         tb.ReloadViews();
-        tb.RepairAfterParse();
+        tb.Repair();
     }
 
     /// <summary>

@@ -1097,12 +1097,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return OperationResult.SuccessTrue;
     }
 
-    internal void Repair() {
-        foreach (var thisRow in this) {
-            thisRow.Repair();
-        }
-    }
-
     /// <summary>
     /// Liefert alle aktiven Tabellen absteigend nach LastUsedDate. Wird die Instanz-Liste
     /// während des Kopierens geändert, wird der Vorgang maximal dreimal wiederholt.

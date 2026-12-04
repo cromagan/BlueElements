@@ -335,7 +335,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
         tb.Column.AddSystem();
-        tb.RepairAfterParse();
+        tb.Repair();
     }
 
     private void cbxChunkSpalte_TextChanged(object sender, System.EventArgs e) {

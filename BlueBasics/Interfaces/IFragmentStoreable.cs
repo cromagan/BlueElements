@@ -140,6 +140,14 @@ public interface IFragmentStoreable : ISuppressable {
     bool ParseFinished() => true;
 
     /// <summary>
+    /// Stellt die Datenkonsistenz des Objekts wieder her: fehlende Pflicht-Werte
+    /// ergänzen und Verweise auf entfernte Objekte aufräumen. Reparatur ist ein
+    /// Systempfad ohne Journal-Einträge und ohne Ansichts-Events; die Standard-
+    /// Implementierung macht nichts.
+    /// </summary>
+    void Repair() { }
+
+    /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus
     /// (Pendant zu PropertyChanged).
     /// </summary>

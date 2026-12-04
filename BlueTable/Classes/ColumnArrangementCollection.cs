@@ -109,6 +109,25 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         return true;
     }
 
+    /// <summary>
+    /// Repariert die Ansichten: mindestens zwei Anordnungen sicherstellen und
+    /// jede Ansicht anhand ihrer Position reparieren (Index 0 = Standard-Ansicht).
+    /// </summary>
+    public override void Repair() {
+        if (Table is not { IsDisposed: false } tb) { return; }
+
+        // Reparatur ist ein Systempfad: alle Ansichts-Änderungen ereignisstumm,
+        // der Suppress kaskadiert über die Verdrahtung auf die Ansichten und Einträge.
+        EventSuppressor.Suppress();
+        try {
+            while (Count < 2) { _ = Add(new ColumnViewCollection(tb), ChangeFlags.None); }
+
+            base.Repair();
+        } finally {
+            _ = EventSuppressor.Resume();
+        }
+    }
+
     #endregion
 
     #region IFragmentStoreable

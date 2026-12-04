@@ -38,7 +38,7 @@ public sealed partial class InputBoxTableSelect : DialogWithOkAndCancel {
             thisRow.CellSet(_choose, "-", string.Empty);
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
         tb.Column.DisableAllEditing();
 
         // Systempfad (Aufbau des Auswahldialogs): ereignisstumm.

@@ -81,7 +81,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             t.CellValueChanged -= SpaltenTabelle_CellValueChanged;
             t.Dispose();
         }
-        if (Table is { IsDisposed: false } rt) { rt.RepairAfterParse(); }
+        if (Table is { IsDisposed: false } rt) { rt.Repair(); }
         _columnByRowKey.Clear();
         Table = null;
     }
@@ -309,7 +309,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             }
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
 
         // Systempfad (Aufbau der Spaltenübersicht): ereignisstumm.
         tb.ColumnArrangements.EventSuppressor.Suppress();

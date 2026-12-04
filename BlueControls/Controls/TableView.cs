@@ -665,7 +665,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (colText is { IsDisposed: false }) { r.CellSet(colText, eintrag.Wert, string.Empty); }
         }
 
-        tb.RepairAfterParse();
+        tb.Repair();
 
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {

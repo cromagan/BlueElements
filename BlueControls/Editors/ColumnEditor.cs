@@ -920,7 +920,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             };
             b.RendererSettings = s.ReadableText();
 
-            tb.RepairAfterParse();
+            tb.Repair();
 
             // Systempfad (Neuaufbau der Verknüpfungs-Tabelle): ereignisstumm.
             tb.ColumnArrangements.EventSuppressor.Suppress();
@@ -943,7 +943,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             tblFilterliste.FilterFix.Add(new FilterItem(vis, FilterType.Istgleich, "+"));
         }
 
-        linkedTb.RepairAfterParse(); // Dass ja die 0 Ansicht stimmt
+        linkedTb.Repair(); // Dass ja die 0 Ansicht stimmt
 
         var columnFromLinkedTb = linkedTb.Column[cbxTargetColumn.Text];
 
