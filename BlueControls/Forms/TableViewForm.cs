@@ -652,16 +652,26 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
     private void cbxColumnArr_UpDownClicked(object? sender, System.EventArgs e) {
         if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
-        var orderedKeys = cbxColumnArr.Items().Select(i => i.KeyName).ToList();
 
         // Reihenfolge des Auswahlfelds übernehmen; Ansichten, die das Feld
-        // nicht führt, behalten ihre relative Reihenfolge am Ende.
-        var z = 0;
-        foreach (var key in orderedKeys) {
-            if (tb.ColumnArrangements.GetByKey(key) is not { IsDisposed: false } view) { continue; }
+        // nicht führt (z. B. ohne Zeigen-Recht), behalten ihre bisherige Position.
+        var sichtbar = cbxColumnArr.Items()
+            .Select(i => tb.ColumnArrangements.GetByKey(i.KeyName))
+            .OfType<ColumnViewCollection>()
+            .Where(v => !v.IsDisposed)
+            .ToList();
 
-            if (tb.ColumnArrangements.IndexOf(view) != z) { _ = tb.ColumnArrangements.Add(view, z, ChangeFlags.None); }
-            z++;
+        var sichtbarSet = new HashSet<ColumnViewCollection>(sichtbar);
+        var warteschlange = new Queue<ColumnViewCollection>(sichtbar);
+        var ziel = new List<ColumnViewCollection>();
+
+        foreach (var view in tb.ColumnArrangements) {
+            if (view is not { IsDisposed: false } v) { continue; }
+            ziel.Add(sichtbarSet.Contains(v) ? warteschlange.Dequeue() : v);
+        }
+
+        for (var z = 0; z < ziel.Count; z++) {
+            if (tb.ColumnArrangements.IndexOf(ziel[z]) != z) { _ = tb.ColumnArrangements.Add(ziel[z], z, ChangeFlags.None); }
         }
     }
 

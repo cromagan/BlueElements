@@ -1011,14 +1011,11 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         columnArrangementSelector.DropDownStyle = DropDownMode.DropDownList;
 
         if (table is { IsDisposed: false } tb) {
-            var addedCount = 0;
-
             foreach (var thisArrangement in tb.ColumnArrangements) {
                 if (tb.PermissionCheck(thisArrangement.PermissionGroups_Show, null, true)) {
                     var item = ItemOf(thisArrangement as IReadableTextWithKey);
-                    if (addedCount < 2) { item.MoveLocked = true; item.RemoveLocked = true; }
+                    if (tb.ColumnArrangements.IndexOf(thisArrangement) < 2) { item.MoveLocked = true; item.RemoveLocked = true; }
                     columnArrangementSelector.ItemAdd(item);
-                    addedCount++;
                 }
             }
         }

@@ -110,22 +110,47 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     }
 
     /// <summary>
+    /// Gleicht den Bestand an die Quelle an und übernimmt anschließend deren
+    /// Reihenfolge: Index 0 der Quelle wird die Standard-Ansicht.
+    /// </summary>
+    public override string Update(IEnumerable<ColumnViewCollection> sourceItems, ChangeFlags reason) {
+        var fehler = base.Update(sourceItems, reason);
+        if (fehler is { Length: > 0 }) { return fehler; }
+
+        var z = 0;
+        foreach (var item in sourceItems) {
+            if (item.IsDisposed || GetByKey(item.KeyName) is not { } bekannt) { continue; }
+            if (IndexOf(bekannt) != z) { _ = Add(bekannt, z, ChangeFlags.None); }
+            z++;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
     /// Repariert die Ansichten: mindestens zwei Anordnungen sicherstellen und
     /// jede Ansicht anhand ihrer Position reparieren (Index 0 = Standard-Ansicht).
+    /// Die Ereignis-Unterdrückung übernimmt der Aufrufer (Table.Repair) über die Kaskade.
     /// </summary>
     public override void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
 
-        // Reparatur ist ein Systempfad: alle Ansichts-Änderungen ereignisstumm,
-        // der Suppress kaskadiert über die Verdrahtung auf die Ansichten und Einträge.
-        EventSuppressor.Suppress();
-        try {
-            while (Count < 2) { _ = Add(new ColumnViewCollection(tb), ChangeFlags.None); }
+        // Neue Ansichten brauchen vorab einen eindeutigen Namen: Das Add legt
+        // am KeyName ab und nimmt keine zweite Ansicht mit gleichem Key auf.
+        while (Count < 2) {
+            var view = new ColumnViewCollection(tb);
+            var num = Count;
+            do {
+                num++;
+                if (num == 1) { view.KeyName = "Alle Spalten"; }
+                else if (num == 2) { view.KeyName = "Standard"; }
+                else { view.KeyName = "Ansicht " + num; }
+            } while (Contains(view.KeyName));
 
-            base.Repair();
-        } finally {
-            _ = EventSuppressor.Resume();
+            _ = Add(view, ChangeFlags.None);
         }
+
+        base.Repair();
     }
 
     #endregion

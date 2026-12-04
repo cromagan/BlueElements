@@ -558,10 +558,13 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
             case ScriptFragmentType.ValuesReadOnly:
                 ValuesReadOnly = record.BoolContent;
+                // Bestände ohne sauberes Blatt normalisieren (Pendant zu ParseFinished)
+                if (MustBeReadonly(EventTypes)) { ValuesReadOnly = true; }
                 break;
 
             case ScriptFragmentType.Events:
                 EventTypes = (ScriptEventTypes)record.IntContent;
+                if (MustBeReadonly(EventTypes)) { ValuesReadOnly = true; }
                 break;
 
             case ScriptFragmentType.StoppedTimeCount:

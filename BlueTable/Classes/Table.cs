@@ -148,6 +148,16 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             UniqueValues = new UniqueValueCollection(this);
             ColumnArrangements = new ColumnArrangementCollection(this);
 
+            // Sammlungen als Fragment-Kinder verdrahten: ihre Änderungen bubblen an
+            // die Tabelle, und die Event-Unterdrückung der Tabelle kaskadiert auf sie —
+            // auch bei Dummy-Tabellen ohne Datei-Verwaltung.
+            this.Register(Variables);
+            this.Register(EventScript);
+            this.Register(UniqueValues);
+            this.Register(ColumnArrangements);
+            this.Register(Column);
+            this.Register(Row);
+
             // Sortier-Definition als Fragment-Kind verdrahten; eine neue Tabelle startet ohne Sortierung.
             SortDefinition = new(this, [], false);
 
@@ -199,29 +209,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // reorganisiert.
         Column.ColumnRemoved += ColumnCollectionColumnRemoved;
         Column.ColumnDisposed += ColumnCollectionColumnDisposed;
-
-        // Kopf-Variablen als Fragment-Kind verdrahten (Navigationssatz = SubVariableCollection, leerer Key)
-        this.Register(Variables);
-
-        // Skript-Sammlung als Fragment-Kind verdrahten; ihre Journal-Events tragen
-        // den Scripts-Navigationssatz (Key = Skriptname) bereits selbst, die Tabelle leitet durch.
-        this.Register(EventScript);
-
-        // Unique-Sammlung als Fragment-Kind verdrahten; ihre Journal-Events tragen
-        // den Uniques-Navigationssatz (Key = Definitionsschlüssel) bereits selbst, die Tabelle leitet durch.
-        this.Register(UniqueValues);
-
-        // Ansichten-Sammlung als Fragment-Kind verdrahten; ihre Journal-Events tragen
-        // den ColumnArrangements-Navigationssatz (Key = Ansichtsname) bereits selbst, die Tabelle leitet durch.
-        this.Register(ColumnArrangements);
-
-        // Spalten-Sammlung durchreichen: Die Sammlung verdrahtet ihre Spalten
-        // selbst mit dem SubColumn-Navigationssatz, die Tabelle ergänzt kein eigenes Segment.
-        this.Register(Column);
-
-        // Zeilen-Sammlung durchreichen: Die Sammlung verdrahtet ihre Zeilen
-        // selbst mit dem SubRow-Navigationssatz, die Tabelle ergänzt kein eigenes Segment.
-        this.Register(Row);
 
         // Eine neue Tabelle ist vollständig im Speicher; der Datei-Stand entsteht mit der Erstanlage.
         MainChunkLoadDone = true;
@@ -2545,16 +2532,16 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 Develop.DebugError("Fehler beim Dispose: " + ex.Message);
             }
 
-            if (Saveable is { } saveable) {
-                // Fragment-Bubbling der Kinder abmelden
-                this.Unregister(Variables);
-                this.Unregister(EventScript);
-                this.Unregister(UniqueValues);
-                this.Unregister(Column);
-                this.Unregister(Row);
-                this.Unregister(SortDefinition);
-                this.Unregister(ColumnArrangements);
+            // Fragment-Bubbling und Suppress-Kaskade der Kinder abmelden
+            this.Unregister(Variables);
+            this.Unregister(EventScript);
+            this.Unregister(UniqueValues);
+            this.Unregister(Column);
+            this.Unregister(Row);
+            this.Unregister(SortDefinition);
+            this.Unregister(ColumnArrangements);
 
+            if (Saveable is { } saveable) {
                 // Lebenszyklus der Datei-Verwaltung abmelden
                 saveable.Loading -= SaveableLoading;
                 saveable.Loaded -= SaveableLoaded;

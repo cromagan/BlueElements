@@ -421,6 +421,11 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
 
     private void chkAuslöser_newrow_CheckedChanged(object sender, System.EventArgs e) {
         if (_item is null) { return; }
+
+        // Auslöser, die nur lesen dürfen, setzen den Schutz automatisch
+        chkReadOnly.SetChecked(() => chkReadOnly.Checked || TableScriptDescription.MustBeReadonly(ComputeEventTypes()));
+        chkReadOnly.Enabled = !TableScriptDescription.MustBeReadonly(ComputeEventTypes());
+
         OnPropertyChanged("Trigger");
     }
 
