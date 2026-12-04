@@ -84,6 +84,62 @@ public class NeustartKomplettierungTests {
         }
     }
 
+    /// <summary>
+    /// Kopie über Table.Create mit Quelle: Der Erstanlage-Snapshot der Kopie muss die
+    /// Änderungs-Historie der Quelle enthalten, sonst entsteht ein praktisch leerer Kopf.
+    /// </summary>
+    [TestMethod]
+    public void Kopie_Erhaelt_UndoHistorie() {
+        var dir = TestDirs.NewLayoutFolder("NeustartKomplettierung");
+        var quelldatei = Path.Combine(dir, "quelle.btb");
+        var kopiedatei = Path.Combine(dir, "kopie.btb");
+
+        // Quelle anlegen, befüllen, speichern — die Historie entsteht.
+        var opr = Table.Create(quelldatei, null);
+
+        if (opr.IsFailed) { Assert.Fail("Anlegen fehlgeschlagen: " + opr.FailedReason + "\r\nOrdner behalten: " + dir); }
+
+        List<string> problems = [];
+        var quelle = TableAccess.LoadExisting(quelldatei, problems);
+
+        if (quelle is null) { Assert.Fail(FailText(dir, "Laden der Quelle", problems)); }
+
+        var error = TableFactory.Fill(quelle, 6, true);
+
+        if (error is { Length: > 0 }) {
+            quelle.Dispose();
+            Assert.Fail("Befüllen: " + error + "\r\nOrdner behalten: " + dir);
+        }
+
+        error = TableAccess.SaveAndWait(quelle);
+
+        if (error is { Length: > 0 }) {
+            quelle.Dispose();
+            Assert.Fail("Speichern der Quelle: " + error + "\r\nOrdner behalten: " + dir);
+        }
+
+        var historieDerQuelle = CountUndoEntries(quelle.Undos);
+
+        // Kopie mit Quellen-Übernahme: die Historie muss in den Erstanlage-Snapshot wandern.
+        var oprK = Table.Create(kopiedatei, quelle);
+
+        quelle.Dispose();
+
+        if (oprK.IsFailed) { Assert.Fail("Kopie fehlgeschlagen: " + oprK.FailedReason + "\r\nOrdner behalten: " + dir); }
+
+        var undoBloeckeImKopfSnapshot = UndoHistoryCountOfNewestSnapshot(dir, kopiedatei);
+
+        if (!TestDirs.KeepRequested()) { TestDirs.TryDeleteFolder(dir); }
+
+        if (historieDerQuelle <= 0) {
+            Assert.Fail("Die Quelle hat keine Änderungs-Historie aufgebaut — Test kann den Übernahme-Pfad nicht prüfen.\r\nOrdner behalten: " + dir);
+        }
+
+        if (undoBloeckeImKopfSnapshot < historieDerQuelle) {
+            Assert.Fail("Der Erstanlage-Snapshot der Kopie verwirft die Änderungs-Historie: " + undoBloeckeImKopfSnapshot + " Undo-Blöcke statt mindestens " + historieDerQuelle + "\r\nOrdner behalten: " + dir);
+        }
+    }
+
     #endregion
 
     #region Helpers
