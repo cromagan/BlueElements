@@ -53,9 +53,9 @@ public sealed class PageCollection : KeyedItemCollection<CollectionPadItem> {
     /// <summary>
     /// Setzt den Besitzer der aufgenommenen Seite und meldet die Aufnahme als Journal-Blatt ans Root.
     /// </summary>
-    protected override void OnItemAdded(CollectionPadItem page) {
+    protected override void OnItemAdded(CollectionPadItem page, ChangeFlags reason) {
         page.Parent = _owner;
-        base.OnItemAdded(page);
+        base.OnItemAdded(page, reason);
     }
 
     #endregion

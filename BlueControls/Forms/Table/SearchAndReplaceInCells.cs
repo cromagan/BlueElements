@@ -190,35 +190,32 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
 
         // Jeder CellSet löst synchron Events aus, die die UI neu aufbauen.
         // Bei vielen Ersetzungen entsteht pro Zelle ein voller Layout-Durchlauf.
-        // SuppressEvents hält die Events zurück, ResumeEvents macht am Ende
-        // einmalig den Aufbau.
-        tb.SuppressEvents();
-        try {
-            for (var i = 0; i < targetRows.Count; i++) {
-                progress.Update(i + 1);
-                Develop.DoEvents();
+        // Die Ersetzungen laufen stumm (ChangeFlags.None), ReloadViews macht am
+        // Ende einmalig den Aufbau.
+        for (var i = 0; i < targetRows.Count; i++) {
+            progress.Update(i + 1);
+            Develop.DoEvents();
 
-                if (progress.IsCancelRequested) {
-                    progress.Close();
-                    QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");
-                    _isWorking = false;
-                    return;
-                }
-
-                foreach (var column in columns) {
-                    var originalText = targetRows[i].CellGetString(column);
-                    if (!MatchesSearchCriteria(originalText, suchText)) { continue; }
-
-                    var newText = ComputeReplacementText(originalText, suchText, ersetzText);
-                    if (newText == originalText) { continue; }
-
-                    replaceCount++;
-                    targetRows[i].CellSet(column, newText, "Suchen und Ersetzen");
-                }
+            if (progress.IsCancelRequested) {
+                progress.Close();
+                QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");
+                _isWorking = false;
+                return;
             }
-        } finally {
-            tb.ResumeEvents();
+
+            foreach (var column in columns) {
+                var originalText = targetRows[i].CellGetString(column);
+                if (!MatchesSearchCriteria(originalText, suchText)) { continue; }
+
+                var newText = ComputeReplacementText(originalText, suchText, ersetzText);
+                if (newText == originalText) { continue; }
+
+                replaceCount++;
+                targetRows[i].CellSet(column, newText, "Suchen und Ersetzen", ChangeFlags.None);
+            }
         }
+
+        tb.ReloadViews();
 
         progress.Close();
         Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.", ImageCode.Information, "OK");

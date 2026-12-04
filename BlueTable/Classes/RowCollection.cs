@@ -430,41 +430,36 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     public static bool RepairUniques(Table? table, bool abortIfToMany, int maxRows, bool dryRun, ProgressDelegate? progress, object? state) {
         if (table is not { IsDisposed: false } tb) { return false; }
 
-        // Combine/RemoveYoungest feuern pro Duplikat-Gruppe mehrere Events.
-        // SuppressEvents bündelt alles, ResumeEvents macht am Ende einen
-        // einzigen Aufbau. Die frühen `return` im Loop werden über finally
-        // sicher wieder freigegeben. Im Trockenlauf bleibt die Tabelle unangetastet.
-        if (!dryRun) { tb.SuppressEvents(); }
-        try {
-            var gesamt = tb.Row.Count;
-            var bearbeitet = 0;
-            if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
+        var gesamt = tb.Row.Count;
+        var bearbeitet = 0;
+        if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
 
-            foreach (var thisDef in tb.UniqueValues) {
-                // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
-                var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
-                if (keyColumns.Count == 0) { continue; }
+        foreach (var thisDef in tb.UniqueValues) {
+            // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
+            var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
+            if (keyColumns.Count == 0) { continue; }
 
-                foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
-                    bearbeitet += rows.Count;
-                    if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
+            foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
+                bearbeitet += rows.Count;
+                if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
 
-                    if (rows.Count > maxRows) {
-                        // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
-                        if (dryRun || abortIfToMany) { return false; }
-                    }
-
-                    if (dryRun) { continue; }
-
-                    var error = tb.Row.Combine(rows).FailedReason;
-                    if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true).FailedReason; }
-
-                    if (!string.IsNullOrEmpty(error)) { return false; }
+                if (rows.Count > maxRows) {
+                    // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
+                    if (dryRun || abortIfToMany) { return false; }
                 }
+
+                if (dryRun) { continue; }
+
+                // Sammel-Reparatur: ChangeFlags.None hält jeden Einzel-Schritt ohne
+                // Journal und ohne Events; die Ansichten frischt ReloadViews einmalig auf.
+                var error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
+                if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None).FailedReason; }
+
+                if (!string.IsNullOrEmpty(error)) { return false; }
             }
-        } finally {
-            if (!dryRun) { tb.ResumeEvents(); }
         }
+
+        if (!dryRun) { tb.ReloadViews(); }
 
         return true;
     }
@@ -524,8 +519,8 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (r.Count > 1) {
             if (!tb.IsThisScriptOk(ScriptEventTypes.row_deleting, true)) { return OperationResult.Failed($"In der Tabelle '{tb.Caption}' sind die Skripte defekt"); }
 
-            tb.Row.Combine(r);
-            tb.Row.RemoveYoungest(r, true);
+            tb.Row.Combine(r, ChangeFlags.UserCommand);
+            tb.Row.RemoveYoungest(r, true, ChangeFlags.UserCommand);
 
             r = filter.Rows;
             if (r.Count != 1) {
@@ -557,10 +552,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Alle Angegebenen Zeilen werden die gleichen Werte erhalten.
+    /// Alle Angegebenen Zeilen werden die gleichen Werte erhalten. Mit ChangeFlags.UserCommand
+    /// erzeugen die Zellschreibzugriffe Journal-Einträge und Events.
     /// </summary>
-    /// <param name="rows"></param>
-    public OperationResult Combine(ICollection<RowItem> rows) {
+    public OperationResult Combine(ICollection<RowItem> rows, ChangeFlags reason) {
         if (rows.Count < 2) { return OperationResult.SuccessFalse; }
 
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
@@ -583,7 +578,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             #region Wert in leere Zellen reinscheiben
 
             foreach (var thisR2 in rows) {
-                if (string.IsNullOrEmpty(thisR2.CellGetString(thisC))) { thisR2.CellSet(thisC, wert, "Zeilenbereinigungs-Dialog"); }
+                if (string.IsNullOrEmpty(thisR2.CellGetString(thisC))) { thisR2.CellSet(thisC, wert, "Zeilenbereinigungs-Dialog", reason); }
             }
 
             #endregion
@@ -601,7 +596,13 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Kollidiert die Kombination mit einer Unique-Definition, wird die vorhandene Zeile zurückgegeben (Get-or-Create).
     /// Muss-Spalten (erste Spalte, Chunk- und Unique-Spalten) müssen per Filter gesetzt sein; leere Filterwerte sind erlaubt.
     /// </summary>
-    public OperationResult Add(FilterItem[] filter, string comment) {
+    public OperationResult Add(FilterItem[] filter, string comment) => Add(filter, comment, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt eine Zeile auf; mit ChangeFlags.None bleibt die Aufnahme ohne Journal
+    /// und ohne RowAdded-Event (Bulk-Import).
+    /// </summary>
+    public OperationResult Add(FilterItem[] filter, string comment, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabellen verworfen"); }
 
         foreach (var thisfi in filter) {
@@ -685,7 +686,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         uniqueFilter.Dispose();
 
         // Fehlerbehandlung für Zeilen-Erstellung
-        var createResult = tb.Row.Add(s, ChangeFlags.UserCommand, u, d, comment);
+        var createResult = tb.Row.Add(s, reason, u, d, comment);
         if (createResult.IsFailed) { return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen: {createResult.FailedReason}"); }
 
         if (GetByKey(s) is not { } nRow) { return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen, Zeile nicht gefunden: {s}"); }
@@ -703,7 +704,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         foreach (var thisColumn in setOrder) {
             if (thisColumn is not { IsDisposed: false } || initValues[thisColumn] is not { } val) { continue; }
             try {
-                var cellResult = nRow.CellSet(thisColumn, val, "Initialwert neuer Zeile");
+                var cellResult = nRow.CellSet(thisColumn, val, "Initialwert neuer Zeile", reason);
                 if (!string.IsNullOrEmpty(cellResult)) {
                     initErrors.Add($"Spalte {thisColumn.KeyName}: {cellResult}");
                 }
@@ -714,7 +715,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         // Bei kritischen Initialwert-Fehlern Zeile wieder löschen
         if (initErrors.Count > 0) {
-            Remove(nRow, "Cleanup nach Initialwert-Fehler");
+            _ = Remove(nRow.KeyName, reason);
             return OperationResult.FailedRetryable($"Initialwert-Fehler: {string.Join("; ", initErrors)}");
         }
 
@@ -726,7 +727,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                 var v = thisRow.CellGetStringCore(sortCol);
                 if (int.TryParse(v, out var iv) && iv > maxIndex) { maxIndex = iv; }
             }
-            nRow.CellSet(sortCol, maxIndex + 1, "SortIndex neue Zeile");
+            nRow.CellSet(sortCol, maxIndex + 1, "SortIndex neue Zeile", reason);
         }
 
         Develop.Message(ErrorType.DevelopInfo, tb, ImageCode.PlusZeichen, $"Neue Zeile erstellt: {tb.Caption}\\{nRow.ReadableText()}");
@@ -738,12 +739,18 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return new OperationResult(nRow);
     }
 
-    public RowItem? Add(string valueOfCellInFirstColumn, string comment) {
+    public RowItem? Add(string valueOfCellInFirstColumn, string comment) => Add(valueOfCellInFirstColumn, comment, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt eine Zeile über den Wert der ersten Spalte auf; mit ChangeFlags.None bleibt
+    /// die Aufnahme ohne Journal und ohne Events (Bulk-Import).
+    /// </summary>
+    public RowItem? Add(string valueOfCellInFirstColumn, string comment, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return null; }
 
         if (tb.Column.First is not { IsDisposed: false } cf) { return null; }
 
-        return Add([new FilterItem(cf, FilterType.Istgleich, valueOfCellInFirstColumn)], comment).Value as RowItem;
+        return Add([new FilterItem(cf, FilterType.Istgleich, valueOfCellInFirstColumn)], comment, reason).Value as RowItem;
     }
 
     public override RowItem? GetByKey(string? keyName) {
@@ -916,7 +923,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     /// <param name="rows"></param>
     /// <param name="reduceToOne"></param>
-    public OperationResult RemoveYoungest(ICollection<RowItem> rows, bool reduceToOne) {
+    public OperationResult RemoveYoungest(ICollection<RowItem> rows, bool reduceToOne, ChangeFlags reason) {
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
 
         var l = rows.Distinct().ToList();
@@ -937,12 +944,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             }
         }
 
-        var f = Remove(toDel, "RowCleanUp");
+        var f = tb.Row.Remove(toDel.KeyName, reason);
         if (f.IsFailed) { return f; }
 
         if (reduceToOne) {
             l.Remove(toDel);
-            if (l.Count > 1) { RemoveYoungest(l, true); }
+            if (l.Count > 1) { RemoveYoungest(l, true, reason); }
         }
 
         return OperationResult.SuccessTrue;
@@ -985,26 +992,25 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         // ohne das wäre jede Löschung eine O(n)-Rückung und jede Rückung eine
         // O(n)-Kettenreaktion (bei großen Tabellen Stunden). Die Quelle liefert
         // vollständige Nummern und wird zellenweise im Speicher übernommen.
-        tb.SuppressEvents();
-        try {
-            if (target.Count > 0) {
-                Remove(target.ToList(), "CopyTo - alte Zeilen entfernen");
+        if (target.Count > 0) {
+            foreach (var oldRow in target.ToList()) {
+                if (oldRow is { IsDisposed: false }) { _ = target.Remove(oldRow.KeyName, ChangeFlags.None); }
             }
-
-            foreach (var sourceRow in this) {
-                if (sourceRow is not { IsDisposed: false }) { continue; }
-
-                // Original-Key übernehmen: Die Ziel-Collection ist zuvor geleert worden,
-                // neue Timestamp-Keys würden die Row-Reihenfolge und die RowKey-Bezüge
-                // der Undo-History verfälschen.
-                var targetRow = new RowItem(tb, sourceRow.KeyName);
-                if (!target.Add(targetRow)) { continue; }
-
-                sourceRow.CopyTo(targetRow, tb.Column);
-            }
-        } finally {
-            tb.ResumeEvents();
         }
+
+        foreach (var sourceRow in this) {
+            if (sourceRow is not { IsDisposed: false }) { continue; }
+
+            // Original-Key übernehmen: Die Ziel-Collection ist zuvor geleert worden,
+            // neue Timestamp-Keys würden die Row-Reihenfolge und die RowKey-Bezüge
+            // der Undo-History verfälschen.
+            var targetRow = new RowItem(tb, sourceRow.KeyName);
+            if (!target.Add(targetRow)) { continue; }
+
+            sourceRow.CopyTo(targetRow, tb.Column);
+        }
+
+        tb.ReloadViews();
     }
 
     /// <summary>
@@ -1020,19 +1026,19 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         row = new RowItem(tb, rowkey);
 
-        if (!Add(row)) { return OperationResult.Failed("Hinzufügen fehlgeschlagen."); }
+        if (!Add(row, reason)) { return OperationResult.Failed("Hinzufügen fehlgeschlagen."); }
 
         if (reason.HasFlag(ChangeFlags.UserCommand)) {
             OnRowAdded(new RowEventArgs(row));
         }
 
         if (user is not null && datetimeutc is { } dt && reason.HasFlag(ChangeFlags.UserCommand)) {
-            if (tb.Column.SysRowCreator is { IsDisposed: false } src) { row.CellSetInMemory(src, user, string.Empty); }
-            if (tb.Column.SysRowCreateDate is { IsDisposed: false } scd) { row.CellSetInMemory(scd, dt.ToString5(), string.Empty); }
-            if (tb.Column.SysRowCreateComment is { IsDisposed: false } srcc) { row.CellSetInMemory(srcc, comment, string.Empty); }
-            if (tb.Column.SysLocked is { IsDisposed: false } sl) { row.CellSetInMemory(sl, false.ToPlusMinus(), string.Empty); }
-            if (tb.Column.SysCorrect is { IsDisposed: false } sc) { row.CellSetInMemory(sc, true.ToPlusMinus(), string.Empty); }
-            if (tb.Column.SysRowKey is { IsDisposed: false } srk) { row.CellSetInMemory(srk, rowkey, string.Empty); }
+            if (tb.Column.SysRowCreator is { IsDisposed: false } src) { row.CellSetInMemory(src, user, string.Empty, reason); }
+            if (tb.Column.SysRowCreateDate is { IsDisposed: false } scd) { row.CellSetInMemory(scd, dt.ToString5(), string.Empty, reason); }
+            if (tb.Column.SysRowCreateComment is { IsDisposed: false } srcc) { row.CellSetInMemory(srcc, comment, string.Empty, reason); }
+            if (tb.Column.SysLocked is { IsDisposed: false } sl) { row.CellSetInMemory(sl, false.ToPlusMinus(), string.Empty, reason); }
+            if (tb.Column.SysCorrect is { IsDisposed: false } sc) { row.CellSetInMemory(sc, true.ToPlusMinus(), string.Empty, reason); }
+            if (tb.Column.SysRowKey is { IsDisposed: false } srk) { row.CellSetInMemory(srk, rowkey, string.Empty, reason); }
         }
 
         return OperationResult.SuccessTrue;
@@ -1060,19 +1066,20 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         foreach (var thisColumn in tb.Column) {
             if (thisColumn is not null) {
-                row.CellSetInMemory(thisColumn, string.Empty, string.Empty);
+                row.CellSetInMemory(thisColumn, string.Empty, string.Empty, reason);
             }
         }
 
         // Das Entfernen übernimmt die KeyedItemCollection.
-        if (!Remove(row.KeyName)) { return OperationResult.Failed("Löschen nicht erfolgreich"); }
+        if (!base.Remove(row.KeyName, reason)) { return OperationResult.Failed("Löschen nicht erfolgreich"); }
 
         row.Dispose();
 
         // Benutzerdefinierte Sortierung: die Lücke der gelöschten Zeile schließen.
-        // Bei unterdrückten Events (Bulk-Vorgänge wie CopyTo) entfällt die Rückung —
-        // der Aufrufer übernimmt die vollständigen Nummern der Quelle.
-        if (!string.IsNullOrEmpty(sortOld) && !tb.IsEventsSuppressed) {
+        // Nur benutzerinitiierte Entfernungen rücken nach — bei Bulk-Vorgängen
+        // (ChangeFlags.None) entfällt die Rückung, der Aufrufer übernimmt die
+        // vollständigen Nummern der Quelle.
+        if (!string.IsNullOrEmpty(sortOld) && reason.HasFlag(ChangeFlags.UserCommand)) {
             tb.NormalizeSortIndexRows(null, sortOld, string.Empty, "Zeile gelöscht");
         }
 
@@ -1130,20 +1137,15 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     private void OnRowAdded(RowEventArgs e) {
         e.Row.RowChecked += OnRowChecked;
-        if (Table is { IsEventsSuppressed: true }) { return; }
         RowAdded?.Invoke(this, e);
     }
 
     private void OnRowChecked(object? sender, RowPrepareFormulaEventArgs e) => RowChecked?.Invoke(this, e);
 
-    private void OnRowRemoved(RowEventArgs e) {
-        if (Table is { IsEventsSuppressed: true }) { return; }
-        RowRemoved?.Invoke(this, e);
-    }
+    private void OnRowRemoved(RowEventArgs e) => RowRemoved?.Invoke(this, e);
 
     private void OnRowRemoving(RowEventArgs e) {
         e.Row.RowChecked -= OnRowChecked;
-        if (Table is { IsEventsSuppressed: true }) { return; }
         RowRemoving?.Invoke(this, e);
     }
 
@@ -1170,7 +1172,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// der betroffenen Zeile als zuletzt verwendet.
     /// </summary>
     public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed) { return; }
 
         if (Table is { IsDisposed: false } tb && GetByKey(FragmentChangedEventArgs.SenderKey(sender)) is { IsDisposed: false } row) {
             tb.TouchChunk(row.ChunkValue);
@@ -1183,10 +1185,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Stempelt den Chunk der neuen Zeile als zuletzt verwendet und reicht die
     /// Aufnahme eine Ebene höher.
     /// </summary>
-    protected override void OnItemAdded(RowItem item) {
+    protected override void OnItemAdded(RowItem item, ChangeFlags reason) {
         if (Table is { IsDisposed: false } tb && item is { IsDisposed: false }) { tb.TouchChunk(item.ChunkValue); }
 
-        base.OnItemAdded(item);
+        base.OnItemAdded(item, reason);
     }
 
     /// <summary>

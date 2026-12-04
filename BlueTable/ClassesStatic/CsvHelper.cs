@@ -145,7 +145,7 @@ public static class CsvHelper {
                     return "Abbruch,<br>ungültiger Spaltenname.";
                 }
 
-                col = table.Column.Add(zeil[0][spaltNo]);
+                col = table.Column.Add(zeil[0][spaltNo], string.Empty, null, string.Empty, ChangeFlags.None);
                 col?.Caption = zeil[0][spaltNo];
             }
 
@@ -216,7 +216,7 @@ public static class CsvHelper {
 
             if (!dictVorhanden.TryGetValue(thisD.Key, out var row)) {
                 neuZ++;
-                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile");
+                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile", ChangeFlags.None);
             } else {
                 dictVorhanden.Remove(thisD.Key); // Speedup
             }
@@ -231,7 +231,7 @@ public static class CsvHelper {
             #region Werte in die Spalten schreiben
 
             for (var colNo = 0; colNo < maxColCount; colNo++) {
-                row.CellSet(columns[colNo], thisD.Value[colNo], "CSV-Import");
+                row.CellSet(columns[colNo], thisD.Value[colNo], "CSV-Import", ChangeFlags.None);
             }
 
             #endregion

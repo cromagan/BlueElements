@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace BlueBasics.Classes;
 
-public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyChanged, IDisposableExtended, ISupportInitialize {
+public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyChanged, IDisposableExtended, ISupportInitialize, ISuppressable {
 
     #region Fields
 
@@ -29,10 +29,19 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     public bool IsDisposed => _isDisposedFlag == 1;
 
 
-    private int _eventsSuppressCount;
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; schaltet OnPropertyChanged stumm und bei
+    /// Fragment-fähigen Ableitungen auch FragmentChanged. BeginInit/EndInit und
+    /// SuppressEvents/ResumeEvents laufen auf demselben Zähler, den die Register-Verdrahtung
+    /// der Fragment-Kinder für die Kaskade nutzt.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
 
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
+    /// <summary>
+    /// Zeigt an, ob die Events aktuell unterdrückt sind (z. B. beim Parsen / Initialisieren).
+    /// </summary>
+    public bool IsEventsSuppressed => EventSuppressor.IsSuppressed;
 
     public string MyClassId {
         get {
@@ -165,8 +174,13 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     /// </summary>
     public void BeginInit() {
         if (IsDisposed) { return; }
-        _eventsSuppressCount++;
+        EventSuppressor.Suppress();
     }
+
+    /// <summary>
+    /// Unterdrückt die Events des Objekts (ISuppressable); zählbasiert, also verschachtelbar.
+    /// </summary>
+    public void SuppressEvents() => EventSuppressor.Suppress();
 
     public object Clone() {
         // GetType() liefert den konkreten Typ direkt - kein Umweg nötig über
@@ -196,8 +210,13 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     /// </summary>
     public void EndInit() {
         if (IsDisposed) { return; }
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
+        EventSuppressor.Resume();
     }
+
+    /// <summary>
+    /// Hebt die Unterdrückung von SuppressEvents wieder auf (ISuppressable).
+    /// </summary>
+    public void ResumeEvents() => EventSuppressor.Resume();
 
     /// <summary>
     /// Default: keine Sub-Items. Container-Klassen überschreiben dies.

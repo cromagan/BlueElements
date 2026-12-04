@@ -1,8 +1,8 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.IO;
+using BlueBasics.Classes;
 
 namespace BlueBasics.Interfaces;
 
@@ -13,8 +13,12 @@ namespace BlueBasics.Interfaces;
 /// der klasseneigene Switch, Sub*-Sätze (Content = Key) eröffnen den Block des
 /// Kind-Objekts, das der Empfänger sucht, notfalls erzeugt, und eine Ebene tiefer
 /// selbst per Deserialize einliest — die Einrücktiefe ersetzt den gespeicherten Pfad.
+/// Änderungen melden die Schreibstellen selbst: Nur Zugriffe mit ChangeFlags.UserCommand
+/// feuern FragmentChanged. Übernahme-Vorgänge (Laden, Zusammenführen, Undo-Nachspiel)
+/// laufen über UpdateSilently ereignisstumm; die Unterdrückung kaskadiert über die
+/// Register-Verdrahtung auf alle Fragment-Kinder.
 /// </summary>
-public interface IFragmentStoreable {
+public interface IFragmentStoreable : ISuppressable {
 
     #region Properties
 
@@ -31,13 +35,13 @@ public interface IFragmentStoreable {
     /// </summary>
     string TypeName => GetType().Name;
 
-
     /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind; SuppressEvents setzt das
-    /// für das Objekt und seine Kinder, ResumeEvents hebt es wieder auf.
-    /// Muss je Klasse implementiert werden, da der Zähler klasseneigen ist.
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert
+    /// Suppress/Resume an die Fragment-Kinder. SuppressEvents/ResumeEvents und
+    /// IsEventsSuppressed liefert die Extension SuppressableExtension; Klassen mit
+    /// ParseableItem-Basis bringen eigene Member mit.
     /// </summary>
-    bool IsEventsSuppressed { get; }
+    EventSuppressCounter EventSuppressor { get; }
 
     #endregion
 
@@ -55,6 +59,8 @@ public interface IFragmentStoreable {
 
     /// <summary>
     /// Übernimmt die Inhalte von source; liefert bei Erfolg eine leere Zeichenfolge, sonst eine Fehlermeldung.
+    /// Übernahme-Vorgänge (Laden, Zusammenführen, Undo-Nachspiel) rufen sie per UpdateSilently auf;
+    /// ein direkter Aufruf gilt als Benutzerbefehl und feuert die Setter-Events samt Journal.
     /// </summary>
     string Update(IFragmentStoreable source);
 
@@ -135,19 +141,6 @@ public interface IFragmentStoreable {
     bool ParseFinished() => true;
 
     /// <summary>
-    /// Unterdrückt FragmentChanged-Events; zählbasiert, also verschachtelbar — jedes SuppressEvents
-    /// braucht ein ResumeEvents. Muss je Klasse deklariert werden (klasseneigener Zähler);
-    /// Container reichen die Unterdrückung dort an ihre Kinder weiter.
-    /// </summary>
-    void SuppressEvents();
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf. Muss je Klasse deklariert werden
-    /// (klasseneigener Zähler); Container heben sie dort auch bei ihren Kindern auf.
-    /// </summary>
-    void ResumeEvents();
-
-    /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus
     /// (Pendant zu PropertyChanged).
     /// </summary>
@@ -190,12 +183,14 @@ public static class FragmentStoreableExtension {
 
     /// <summary>
     /// Verdrahtet ein neues Fragment-Kind für das Bubbling: Bei einer Kind-Änderung wird
-    /// ChildFragmentChanged des Parents aufgerufen.
+    /// ChildFragmentChanged des Parents aufgerufen, und die Event-Unterdrückung des
+    /// Parents kaskadiert auf das Kind.
     /// </summary>
     public static void Register(this IFragmentStoreable parent, IFragmentStoreable? child) {
         if (child is null) { return; }
 
         child.FragmentChanged += parent.ChildFragmentChanged;
+        parent.EventSuppressor.RegisterChild(child.EventSuppressor);
     }
 
     /// <summary>
@@ -205,6 +200,7 @@ public static class FragmentStoreableExtension {
         if (child is null) { return; }
 
         child.FragmentChanged -= parent.ChildFragmentChanged;
+        parent.EventSuppressor.UnregisterChild(child.EventSuppressor);
     }
 
     /// <summary>
@@ -267,6 +263,21 @@ public static class FragmentStoreableExtension {
     }
 
     /// <summary>
+    /// Übernimmt die Inhalte von source ereignisstumm: Die Unterdrückung gilt für das
+    /// Ziel und kaskadiert über die Register-Verdrahtung auf dessen Fragment-Kinder.
+    /// Journallierte Übernahmen laufen stattdessen über UpdateChild mit ChangeFlags.UserCommand.
+    /// </summary>
+    public static string UpdateSilently(this IFragmentStoreable target, IFragmentStoreable source) {
+        target.SuppressEvents();
+
+        try {
+            return target.Update(source);
+        } finally {
+            target.ResumeEvents();
+        }
+    }
+
+    /// <summary>
     /// Liest den eigenen Block bis zu seinem Ende: Sätze genau der Tiefe depth gehen an
     /// DeserializeThis, ein Satz anderer Tiefe beendet den Block (der Stream bleibt an
     /// dessen Satzanfang stehen). Steuer-Sätze der Datei-Ebene werden übersprungen;
@@ -277,8 +288,9 @@ public static class FragmentStoreableExtension {
     public static bool Deserialize(this IFragmentStoreable sender, Stream stream, int depth) {
         // Ereignisgeschützt laden (Pendant zum Text-Parsen): Property-Setter dürfen
         // während des Deserialisierens keine Change-Seiten-Effekte auslösen, sonst
-        // verfälschen z. B. Version-Zähler den Roundtrip.
-        if (sender is ISupportInitialize pi) { pi.BeginInit(); }
+        // verfälschen z. B. Version-Zähler den Roundtrip. Die Unterdrückung kaskadiert
+        // über die Register-Verdrahtung auf die Kinder.
+        sender.SuppressEvents();
 
         try {
             while (FragmentRecord.TryReadNext(stream, depth) is { } record) {
@@ -300,7 +312,7 @@ public static class FragmentStoreableExtension {
 
             return true;
         } finally {
-            if (sender is ISupportInitialize pi2) { pi2.EndInit(); }
+            sender.ResumeEvents();
         }
     }
 

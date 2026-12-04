@@ -211,17 +211,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     public virtual string TypeName => MyClassId;
 
     /// <summary>
-    /// Unterdrückt Fragment- und Änderungs-Events über den Zähler der Basis (BeginInit/EndInit),
-    /// damit Parse- und Fragment-Unterdrückung zusammenlaufen.
-    /// </summary>
-    void IFragmentStoreable.SuppressEvents() => BeginInit();
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    void IFragmentStoreable.ResumeEvents() => EndInit();
-
-    /// <summary>
     /// Löst das FragmentChanged-Event aus; unterdrückt im Suppress-Zustand und nach dem Verwerfen.
     /// Der Bereichs-Cache fällt dabei stets weg — auch beim Laden, damit nach einem Parse
     /// kein veralteter CanvasUsedArea steht.

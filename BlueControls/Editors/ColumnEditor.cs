@@ -605,7 +605,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             c.ColumnKeyOfLinkedTable = string.Empty;
         }
 
-        c.Invalidate_ColumAndContent();
+        c.Invalidate_ColumAndContent(true);
         GetLinkedCellFilter();
 
         c.Repair();

@@ -78,14 +78,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     public bool IsDisposed => _isDisposedFlag == 1;
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung der Items kaskadiert Suppress/Resume.
     /// </summary>
-    private int _eventsSuppressCount;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// True, wenn Schlüssel groß-/kleinschreibungssensitiv abgelegt und gesucht werden. Default: false.
@@ -263,37 +258,61 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>
-    /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded.
+    /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded
+    /// und erzeugt den Journal-Satz (Benutzer-Befehl). Lade- und Replay-Pfade nutzen
+    /// die Variante mit ChangeFlags.None.
     /// </summary>
-    public virtual bool Add(TItem? item) {
+    public virtual bool Add(TItem? item) => Add(item, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded.
+    /// Mit ChangeFlags.UserCommand erzeugt die Aufnahme den Journal-Satz und feuert FragmentChanged,
+    /// mit ChangeFlags.None läuft sie still (Laden, Zusammenführen, Bulk).
+    /// </summary>
+    public virtual bool Add(TItem? item, ChangeFlags reason) {
         if (IsDisposed || item is null) { return false; }
 
         lock (_mutationLock) {
             if (IsDisposed || !Internal.TryAdd(item.KeyName, item)) { return false; }
         }
 
-        OnItemAdded(item);
+        OnItemAdded(item, reason);
         return true;
     }
 
     /// <summary>
     /// Nimmt mehrere Items auf; true, wenn alle erfolgreich aufgenommen wurden.
     /// </summary>
-    public bool AddRange(IEnumerable<TItem> items) {
+    public bool AddRange(IEnumerable<TItem> items) => AddRange(items, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt mehrere Items auf; true, wenn alle erfolgreich aufgenommen wurden.
+    /// Mit ChangeFlags.None läuft die Aufnahme still (Laden, Bulk).
+    /// </summary>
+    public bool AddRange(IEnumerable<TItem> items, ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         var ok = true;
         foreach (var item in items) {
-            if (!Add(item)) { ok = false; }
+            if (!Add(item, reason)) { ok = false; }
         }
 
         return ok;
     }
 
     /// <summary>
-    /// Entfernt das Item zum KeyName; die Entfernung meldet OnItemRemoved.
+    /// Entfernt das Item zum KeyName; die Entfernung meldet OnItemRemoved
+    /// und erzeugt den Journal-Satz (Benutzer-Befehl). Lade- und Replay-Pfade
+    /// nutzen die Variante mit ChangeFlags.None.
     /// </summary>
-    public virtual bool Remove(string keyName) {
+    public virtual bool Remove(string keyName) => Remove(keyName, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Entfernt das Item zum KeyName; die Entfernung meldet OnItemRemoved.
+    /// Mit ChangeFlags.UserCommand erzeugt die Entfernung den Journal-Satz und feuert FragmentChanged,
+    /// mit ChangeFlags.None läuft sie still (Laden, Zusammenführen, Bulk).
+    /// </summary>
+    public virtual bool Remove(string keyName, ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         TItem? item;
@@ -302,24 +321,37 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             if (IsDisposed || !Internal.TryRemove(keyName, out item)) { return false; }
         }
 
-        OnItemRemoved(item);
+        OnItemRemoved(item, reason);
         return true;
     }
 
     /// <summary>
-    /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved.
+    /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved
+    /// und erzeugt den Journal-Satz (Benutzer-Befehl).
     /// </summary>
     public virtual bool Remove(TItem? item) => item is not null && Remove(item.KeyName);
 
     /// <summary>
+    /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved.
+    /// Mit ChangeFlags.None läuft sie still (Laden, Bulk).
+    /// </summary>
+    public virtual bool Remove(TItem? item, ChangeFlags reason) => item is not null && Remove(item.KeyName, reason);
+
+    /// <summary>
     /// Entfernt mehrere Items (Schlüssel); true, wenn alle erfolgreich entfernt wurden.
     /// </summary>
-    public bool RemoveRange(IEnumerable<string> keyNames) {
+    public bool RemoveRange(IEnumerable<string> keyNames) => RemoveRange(keyNames, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Entfernt mehrere Items (Schlüssel); true, wenn alle erfolgreich entfernt wurden.
+    /// Mit ChangeFlags.None läuft die Entfernung still (Laden, Bulk).
+    /// </summary>
+    public bool RemoveRange(IEnumerable<string> keyNames, ChangeFlags reason) {
         if (IsDisposed || keyNames is null) { return false; }
 
         var ok = true;
         foreach (var keyName in keyNames) {
-            if (!Remove(keyName)) { ok = false; }
+            if (!Remove(keyName, reason)) { ok = false; }
         }
 
         return ok;
@@ -328,26 +360,38 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Entfernt mehrere Items; true, wenn alle erfolgreich entfernt wurden.
     /// </summary>
-    public bool RemoveRange(IEnumerable<TItem?> items) {
+    public bool RemoveRange(IEnumerable<TItem?> items) => RemoveRange(items, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Entfernt mehrere Items; true, wenn alle erfolgreich entfernt wurden.
+    /// Mit ChangeFlags.None läuft die Entfernung still (Laden, Bulk).
+    /// </summary>
+    public bool RemoveRange(IEnumerable<TItem?> items, ChangeFlags reason) {
         if (IsDisposed || items is null) { return false; }
 
         var ok = true;
         foreach (var item in items) {
-            if (!Remove(item)) { ok = false; }
+            if (!Remove(item, reason)) { ok = false; }
         }
 
         return ok;
     }
 
     /// <summary>
-    /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved.
+    /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved mit Journal-Satz.
     /// </summary>
-    public virtual bool Clear() {
+    public virtual bool Clear() => Clear(ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved.
+    /// Mit ChangeFlags.None läuft sie still (Laden, Bulk).
+    /// </summary>
+    public virtual bool Clear(ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         var ok = true;
         foreach (var item in ToList()) {
-            if (!Remove(item.KeyName)) { ok = false; }
+            if (!Remove(item.KeyName, reason)) { ok = false; }
         }
 
         return ok;
@@ -379,6 +423,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     public virtual string Update(IEnumerable<TItem> sourceItems) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
 
+        // Laden/Übernahme: stumm (ChangeFlags.None) — der Journal-Eintrag eines
+        // Nachspielens wäre ein Echo.
         var source = sourceItems.Where(s => !s.IsDisposed).ToList();
         var sourceKeys = new HashSet<string>(source.Select(s => s.KeyName), Internal.Comparer);
         var obsolete = new List<TItem>();
@@ -389,14 +435,14 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             // Direkt in der Ablage nachsehen, nicht über den Indexer: Verworfene Rest-Items
             // (z. B. Skripte, die sich beim Disposed-Event der Tabelle selbst verwerfen)
             // werden beim Aufräumen still entfernt statt als interner Fehler zu gelten.
-            if (!Internal.TryGetValue(keyName, out var item) || !Remove(keyName)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
+            if (!Internal.TryGetValue(keyName, out var item) || !Remove(keyName, ChangeFlags.None)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
 
             obsolete.Add(item);
         }
 
         foreach (var sourceItem in source) {
             if (GetByKey(sourceItem.KeyName) is not { } existing) {
-                if (!Add(sourceItem)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
+                if (!Add(sourceItem, ChangeFlags.None)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
             } else if (!ReferenceEquals(existing, sourceItem)) {
                 // Identische Instanz: nichts zu übernehmen — ein Selbst-Update würde
                 // Inhalte zerstören (Clear + AddRange derselben Liste).
@@ -419,24 +465,24 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// sodass Add/Remove die Journal-Sätze erzeugen. Inhaltlich unveränderte Items
     /// (erkennbar bei IStringable) erzeugen keinen Journal-Eintrag. Ableitungen mit
     /// granular journallenden Items überschreiben die Routine.
+    /// Mit ChangeFlags.UserCommand erzeugen Entfernung und Aufnahme die Journal-Sätze.
     /// Liefert true, wenn mindestens ein Item aufgenommen, entfernt oder geändert wurde.
     /// </summary>
-    public virtual bool UpdateChild(IEnumerable<TItem> sourceItems) {
+    public virtual bool UpdateChild(IEnumerable<TItem> sourceItems, ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         var changed = false;
         var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), Internal.Comparer);
 
         foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName); }
+            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName, reason); }
         }
 
         foreach (var sourceItem in sourceItems) {
             var existing = ExistingOrThis(sourceItem);
 
             // Neu: als Aufnahme melden
-            if (existing is null) { _ = Add(sourceItem); changed = true; continue; }
-
+            if (existing is null) { _ = Add(sourceItem, reason); changed = true; continue; }
             // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
             if (!ReferenceEquals(existing, sourceItem)
                 && existing is IStringable existingStringable
@@ -444,8 +490,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
                 && existingStringable.ParseableItems().FinishParseable() == sourceStringable.ParseableItems().FinishParseable()) { continue; }
 
             // Entfernung und Aufnahme melden die Journal-Sätze selbst
-            _ = Remove(existing.KeyName);
-            _ = Add(sourceItem);
+            _ = Remove(existing.KeyName, reason);
+            _ = Add(sourceItem, reason);
             changed = true;
         }
 
@@ -525,14 +571,18 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Bestand (OnItemsChanged), löst ItemAdded aus und meldet die Aufnahme als
     /// Journal-Blatt ItemAdd mit „KeyName|TypeName“ ans Root — direkt unter dem
     /// eigenen Segment, ohne Nav-Satz und ohne Item-Block; die Eigenschaften
-    /// tragen die Property-Blätter. Ableitungen überschreiben die Routine,
+    /// tragen die Property-Blätter. Der Journal-Satz und FragmentChanged entstehen
+    /// nur bei ChangeFlags.UserCommand. Ableitungen überschreiben die Routine,
     /// um z. B. Caches zu invalidieren.
     /// </summary>
-    protected virtual void OnItemAdded(TItem item) {
+    protected virtual void OnItemAdded(TItem item, ChangeFlags reason) {
+        Develop.Diagnose("ItemAdd", $"'{item.KeyName}' reason={reason} feuert={reason.HasFlag(ChangeFlags.UserCommand)}");
         this.Reregister(item);
         OnItemsChanged();
 
         ItemAdded?.Invoke(this, item);
+
+        if (!reason.HasFlag(ChangeFlags.UserCommand)) { return; }
 
         OnFragmentChanged(new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, item));
     }
@@ -541,13 +591,16 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Nach einer erfolgreichen Entfernung: löst die Verdrahtung, pflegt den
     /// Bestand (OnItemsChanged), löst ItemRemoved aus und meldet die Entfernung
     /// mit Navigationssatz (Nav-Schlüssel = KeyName des Items) und ItemRemove-Blatt
-    /// ans Root. Ableitungen überschreiben die Routine, um z. B. Caches zu invalidieren.
+    /// ans Root. Journal-Satz und FragmentChanged entstehen nur bei ChangeFlags.UserCommand.
+    /// Ableitungen überschreiben die Routine, um z. B. Caches zu invalidieren.
     /// </summary>
-    protected virtual void OnItemRemoved(TItem item) {
+    protected virtual void OnItemRemoved(TItem item, ChangeFlags reason) {
         this.Unregister(item);
         OnItemsChanged();
 
         ItemRemoved?.Invoke(this, item);
+
+        if (!reason.HasFlag(ChangeFlags.UserCommand)) { return; }
 
         var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemRemove, string.Empty)
             .WithNavigation(FragmentTagType.ItemPath, item.KeyName);
@@ -562,10 +615,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected virtual void OnItemsChanged() { }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); nach dem Verwerfen wird nicht mehr versendet.
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); nach dem Verwerfen oder während einer Unterdrückung wird nicht mehr versendet.
     /// </summary>
     public virtual void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }
@@ -576,27 +629,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// unmittelbar vor dem Blatt-Satz.
     /// </summary>
     public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed) { return; }
 
         // Nur das Blatt liefert seinen Blatt-Satz; diese Stufe feuert mit ihrem
         // eigenen Navigationssatz weiter.
         FragmentChanged?.Invoke(this, e.WithNavigation(FragmentTagType.ItemPath, FragmentChangedEventArgs.SenderKey(sender)));
-    }
-
-    /// <summary>
-    /// Unterdrückt FragmentChanged-Events der Sammlung und aller enthaltenen Items.
-    /// </summary>
-    public void SuppressEvents() {
-        _eventsSuppressCount++;
-        foreach (var item in Items()) { item.SuppressEvents(); }
-    }
-
-    /// <summary>
-    /// Hebt die Unterdrückung der Sammlung und aller enthaltenen Items wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-        foreach (var item in Items()) { item.ResumeEvents(); }
     }
 
     /// <summary>
@@ -673,7 +710,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
     /// <summary>
     /// Übernimmt ein deserialisiertes Item aus einem Journal-Add-Blatt: fehlt der
-    /// Eintrag, wird er aufgenommen; sonst behält die bestehende Instanz ihre
+    /// Eintrag, wird er still aufgenommen (ChangeFlags.None — das Nachspielen eines
+    /// fremden Journals erzeugt kein Echo); sonst behält die bestehende Instanz ihre
     /// Identität (Werte per Item-Update übernommen, ein Fehlergrund ergibt false).
     /// CreateItem bereits angehängte Instanzen gelten als angewendet.
     /// </summary>
@@ -688,7 +726,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             return UpdateExistingItem(existing, item) is { Length: 0 };
         }
 
-        return Add(item);
+        return Add(item, ChangeFlags.None);
     }
 
     /// <summary>
@@ -746,7 +784,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         if (IsDisposed || GetByKey(keyName) is null) { return true; }
 
 
-        var removed = Remove(keyName);
+        var removed = Remove(keyName, ChangeFlags.None);
 
 
         return removed;

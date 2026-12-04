@@ -74,17 +74,17 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// <summary>
     /// Nach einer erfolgreichen Aufnahme: die Ansicht in die Eigenreihenfolge übernehmen.
     /// </summary>
-    protected override void OnItemAdded(ColumnViewCollection item) {
+    protected override void OnItemAdded(ColumnViewCollection item, ChangeFlags reason) {
         _internal.Add(item);
-        base.OnItemAdded(item);
+        base.OnItemAdded(item, reason);
     }
 
     /// <summary>
     /// Nach einer erfolgreichen Entfernung: die Ansicht aus der Eigenreihenfolge nehmen.
     /// </summary>
-    protected override void OnItemRemoved(ColumnViewCollection item) {
+    protected override void OnItemRemoved(ColumnViewCollection item, ChangeFlags reason) {
         _ = _internal.Remove(item);
-        base.OnItemRemoved(item);
+        base.OnItemRemoved(item, reason);
     }
 
     #endregion

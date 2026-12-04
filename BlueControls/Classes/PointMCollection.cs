@@ -54,7 +54,7 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
 
     /// <summary>
     /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: ein fehlender Punkt
-    /// wird erzeugt und aufgenommen, ein bestehender behält seine Identität.
+    /// wird still erzeugt und aufgenommen, ein bestehender behält seine Identität.
     /// </summary>
     protected override bool ApplyItemAdd(string keyName, string typeName) {
         if (GetByKey(keyName) is not null) { return true; }
@@ -62,7 +62,7 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
         if (ParseableItem.NewByTypeName<PointM>(typeName) is not { } item) { return false; }
 
         item.KeyName = keyName;
-        return Add(item);
+        return Add(item, ChangeFlags.None);
     }
 
     /// <summary>

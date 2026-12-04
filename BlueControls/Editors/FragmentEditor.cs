@@ -194,19 +194,17 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
             ? FragmentChanges.Of<Table>(_records, null)
             : FragmentChanges.Of(_records, null);
 
-        tb.SuppressEvents();
-        try {
-            tb.Row.Clear();
+        // Die Anzeige-Zeilen laufen stumm (ChangeFlags.None), ReloadViews frischt
+        // die Ansichten einmalig auf; die Reparaturen halten sich selbst stumm.
+        tb.Row.Clear();
 
-            var nr = 0;
-            foreach (var eintrag in einträge) {
-                nr++;
-                AddEntryRow(tb, nr, eintrag, _records[eintrag.Leaf]);
-            }
-        } finally {
-            tb.ResumeEvents();
+        var nr = 0;
+        foreach (var eintrag in einträge) {
+            nr++;
+            AddEntryRow(tb, nr, eintrag, _records[eintrag.Leaf]);
         }
 
+        tb.ReloadViews();
         tb.RepairAfterParse();
     }
 
@@ -215,17 +213,17 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
     /// Meta kommen vom Blatt-Satz.
     /// </summary>
     private static void AddEntryRow(Table tb, int nr, (int Start, int Leaf, string Pfad, string Wert, string Benutzer, DateTime ZeitUtc, string Kommentar) eintrag, FragmentRecord blatt) {
-        var r = tb.Row.Add(nr.ToString1(), string.Empty);
+        var r = tb.Row.Add(nr.ToString1(), string.Empty, ChangeFlags.None);
         if (r is not { IsDisposed: false }) { return; }
 
-        r.CellSet("Typ", eintrag.Pfad, string.Empty);
-        r.CellSet("Datentyp", blatt.DataType.ToString(), string.Empty);
-        r.CellSet("Wert", eintrag.Wert, string.Empty);
-        r.CellSet("Benutzer", eintrag.Benutzer, string.Empty);
-        if (blatt.HasMeta) { r.CellSet("Zeit", eintrag.ZeitUtc, string.Empty); }
-        r.CellSet("Kommentar", eintrag.Kommentar, string.Empty);
-        r.CellSet("Symbol", SymbolFor(blatt), string.Empty);
-        r.CellSet("Quelle", eintrag.Leaf, string.Empty);
+        r.CellSet("Typ", eintrag.Pfad, string.Empty, ChangeFlags.None);
+        r.CellSet("Datentyp", blatt.DataType.ToString(), string.Empty, ChangeFlags.None);
+        r.CellSet("Wert", eintrag.Wert, string.Empty, ChangeFlags.None);
+        r.CellSet("Benutzer", eintrag.Benutzer, string.Empty, ChangeFlags.None);
+        if (blatt.HasMeta) { r.CellSet("Zeit", eintrag.ZeitUtc, string.Empty, ChangeFlags.None); }
+        r.CellSet("Kommentar", eintrag.Kommentar, string.Empty, ChangeFlags.None);
+        r.CellSet("Symbol", SymbolFor(blatt), string.Empty, ChangeFlags.None);
+        r.CellSet("Quelle", eintrag.Leaf, string.Empty, ChangeFlags.None);
     }
 
     private void LoadFragments(List<FragmentRecord> fragments) {

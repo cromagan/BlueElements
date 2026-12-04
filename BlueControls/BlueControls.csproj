@@ -91,12 +91,12 @@
   <Using Include="BlueBasics.Classes" />
   <Using Include="BlueControls.Classes" />
   <Using Include="BlueBasics.Interfaces" />
-  <Using Include="BlueTable.Enums" />
   <Using Include="BlueBasics.Extensions" Static="true" />
   <Using Include="BlueControls.Enums" />
   <Using Include="BlueControls.Forms" />
   <Using Include="BlueControls.Interfaces" />
   <Using Include="BlueBasics.Enums" />
+  <Using Include="BlueTable.Enums" />
   <Using Include="BlueScript.ScriptCommands" />
   <Using Include="BlueBasics.ClassesStatic.Generic" Static="true" />
   <Using Include="BlueBasics.ClassesStatic.Constants" Static="true" />

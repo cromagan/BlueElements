@@ -284,7 +284,7 @@ public class TableScriptCliCommand : CliCommand {
 
         scripts.Add(script);
 
-        _ = tbl.EventScript.UpdateChild(scripts);
+        _ = tbl.EventScript.UpdateChild(scripts, ChangeFlags.UserCommand);
 
         Console.Out.WriteLine("Skript gespeichert: " + script.KeyName);
         return SaveTable(tbl);

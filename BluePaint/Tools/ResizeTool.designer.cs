@@ -1,8 +1,8 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.ControlStrategies;
 using BlueTable.Enums;
+using BlueControls.ControlStrategies;
 using System;
 using System.Diagnostics;
 using System.Drawing;

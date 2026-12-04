@@ -172,8 +172,8 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
         var rows = FilterOutput.Rows;
         if (rows.Count is < 2 or > MaxRepairRows) { return; }
 
-        var error = tb.Row.Combine(rows).FailedReason;
-        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true).FailedReason; }
+        var error = tb.Row.Combine(rows, ChangeFlags.UserCommand).FailedReason;
+        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand).FailedReason; }
         if (!string.IsNullOrEmpty(error)) { return; }
 
         if (FilterOutput.Rows.Count >= rows.Count) { return; }

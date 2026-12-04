@@ -263,11 +263,25 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public string CellGetStringCore(ColumnItem? column) => Table?.Cell[column, this]?.Value ?? string.Empty;
 
-    public string CellSet(string columnKey, bool value, string comment) => CellSet(Table?.Column[columnKey], value.ToPlusMinus(), comment);
+    public string CellSet(string columnKey, bool value, string comment) => CellSet(columnKey, value, comment, ChangeFlags.UserCommand);
 
-    public string CellSet(ColumnItem column, bool value, string comment) => CellSet(column, value.ToPlusMinus(), comment);
+    /// <summary>
+    /// Setzt den Zellwert über den Spalten-Schlüssel; mit ChangeFlags.None bleibt der
+    /// Schreibzugriff ohne Journal und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(string columnKey, bool value, string comment, ChangeFlags reason) => CellSet(Table?.Column[columnKey], value.ToPlusMinus(), comment, reason);
 
-    public string CellSet(string columnKey, string value, string comment) => CellSet(Table?.Column[columnKey], value, comment);
+    public string CellSet(ColumnItem column, bool value, string comment) => CellSet(column, value.ToPlusMinus(), comment, ChangeFlags.UserCommand);
+
+    public string CellSet(ColumnItem column, bool value, string comment, ChangeFlags reason) => CellSet(column, value.ToPlusMinus(), comment, reason);
+
+    public string CellSet(string columnKey, string value, string comment) => CellSet(columnKey, value, comment, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Setzt den Zellwert über den Spalten-Schlüssel; mit ChangeFlags.None bleibt der
+    /// Schreibzugriff ohne Journal und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(string columnKey, string value, string comment, ChangeFlags reason) => CellSet(Table?.Column[columnKey], value, comment, reason);
 
     public string CellSet(string columnKey, double value, string comment) => CellSet(Table?.Column[columnKey], value.ToString1_5(), comment);
 
@@ -277,6 +291,18 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public string CellSet(ColumnItem column, int value, string comment) => CellSet(column, value.ToString1(), comment);
 
+    /// <summary>
+    /// Setzt den Zellwert über den Spalten-Schlüssel; mit ChangeFlags.None bleibt der
+    /// Schreibzugriff ohne Journal und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(string columnKey, int value, string comment, ChangeFlags reason) => CellSet(Table?.Column[columnKey], value.ToString1(), comment, reason);
+
+    /// <summary>
+    /// Setzt den Zellwert; mit ChangeFlags.None bleibt der Schreibzugriff ohne Journal
+    /// und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(ColumnItem column, int value, string comment, ChangeFlags reason) => CellSet(column, value.ToString1(), comment, reason);
+
     public string CellSet(string columnKey, IEnumerable<string>? value, string comment) => CellSet(Table?.Column[columnKey], value is not null ? string.Join('\r', value) : string.Empty, comment);
 
     public string CellSet(ColumnItem column, IEnumerable<string>? value, string comment) => CellSet(column, value is not null ? string.Join('\r', value) : string.Empty, comment);
@@ -284,6 +310,12 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public string CellSet(string columnKey, DateTime value, string comment) => CellSet(Table?.Column[columnKey], value.ToString5(), comment);
 
     public string CellSet(ColumnItem column, DateTime value, string comment) => CellSet(column, value.ToString5(), comment);
+
+    /// <summary>
+    /// Setzt den Zellwert über den Spalten-Schlüssel; mit ChangeFlags.None bleibt der
+    /// Schreibzugriff ohne Journal und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(string columnKey, DateTime value, string comment, ChangeFlags reason) => CellSet(Table?.Column[columnKey], value.ToString5(), comment, reason);
 
     /// <summary>
     /// Lenkt den Wert evtl. auf die verlinkte Zelle um
@@ -421,7 +453,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         foreach (var col in tb.Column) {
             if (targetColumns[col.KeyName] is not { } targetCol) { continue; }
             var val = CellGetString(col);
-            if (!string.IsNullOrEmpty(val)) { _ = targetRow.CellSetInMemory(targetCol, val, string.Empty); }
+            if (!string.IsNullOrEmpty(val)) { _ = targetRow.CellSetInMemory(targetCol, val, string.Empty, ChangeFlags.None); }
         }
     }
 
@@ -527,9 +559,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             CellSet(srs, newState, comment, writeReason);
             CellSet(scd, datetimeutc, comment, writeReason);
         } else {
-            if (tb.Column.SysRowChanger is { IsDisposed: false } src && src != sourceColumn) { CellSetInMemory(src, user, string.Empty); }
-            CellSetInMemory(srs, newState, string.Empty);
-            CellSetInMemory(scd, datetimeutc.ToString5(), string.Empty);
+            if (tb.Column.SysRowChanger is { IsDisposed: false } src && src != sourceColumn) { CellSetInMemory(src, user, string.Empty, ChangeFlags.None); }
+            CellSetInMemory(srs, newState, string.Empty, ChangeFlags.None);
+            CellSetInMemory(scd, datetimeutc.ToString5(), string.Empty, ChangeFlags.None);
         }
 
         // Erst stempeln, dann einreihen — der Manager prüft den Status über NeedsRowUpdate()
@@ -968,7 +1000,11 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     internal string CellSet(ColumnItem column, DateTime value, string comment, ChangeFlags reason) => CellSet(column, value.ToString5(), comment, reason);
 
-    internal string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason) => CellSet(column, value, comment, reason, UserName, DateTime.UtcNow);
+    /// <summary>
+    /// Setzt den Zellwert; mit ChangeFlags.None bleibt der Schreibzugriff ohne Journal
+    /// und ohne Events (Bulk-Kontexte).
+    /// </summary>
+    public string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason) => CellSet(column, value, comment, reason, UserName, DateTime.UtcNow);
 
     /// <summary>
     /// Setzt den Zellwert dauerhaft (Speicher + Fragment-Journal) und pflegt die Systemspalten
@@ -1018,10 +1054,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         column.UcaseNamesSortedByLength = null;
 
         if (!column.SaveContent) {
-            return CellSetInMemory(column, value, comment);
+            return CellSetInMemory(column, value, comment, reason);
         }
 
-        if (CellSetInMemory(column, value, comment) is { Length: > 0 } writeError) { return writeError; }
+        if (CellSetInMemory(column, value, comment, reason) is { Length: > 0 } writeError) { return writeError; }
 
         // Systemspalten-Pflege und Events erst nach dem erfolgreichen Schreiben,
         // damit die Zell-Trigger den fertigen Stand sehen.
@@ -1043,10 +1079,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         // SYS_ROWSORTINDEX: die Nummern bleiben lückenlos. Erst NACH dem Schreiben auslösen,
         // damit die Kettenreaktion der Rückungen jeweils ins freigewordene Feld läuft.
-        // Unterdrückte Events (Bulk-Lade-/Reparatur-Kontexte und die Rückungen der
-        // Normalisierung selbst) lösen keine Kettenreaktion aus — die Aufrufer
-        // schreiben vollständige Nummern oder regeln die Lücken explizit.
-        if (column == tb.Column.SysRowSortIndex && !tb.IsEventsSuppressed) {
+        // Nur benutzerinitiierte Schreibzugriffe lösen die Kette aus — die Rückungen selbst
+        // laufen mit ChangeFlags.None (Aufrufer schreiben vollständige Nummern oder
+        // regeln die Lücken explizit).
+        if (column == tb.Column.SysRowSortIndex && reason.HasFlag(ChangeFlags.UserCommand)) {
             tb.NormalizeSortIndexRows(this, oldValue, value, comment);
         }
 
@@ -1056,12 +1092,13 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// <summary>
     /// Setzt den Wert direkt im Speicher, ohne Undo-Logging, Events oder Reparaturen.
     /// Orchestrierung (Events, SysRowState-Reset) erfolgt durch den Aufrufer.
-    /// Der Änderungs-Kommentar geht in den Meta-Stempel der Fragment-Meldung ein.
+    /// Mit ChangeFlags.UserCommand meldet die Zelle ihren Inhalt als Fragment-Meldung;
+    /// der Änderungs-Kommentar geht in den Meta-Stempel der Fragment-Meldung ein.
     /// </summary>
     /// <param name="column"></param>
     /// <param name="value"></param>
     /// <param name="comment"></param>
-    internal string CellSetInMemory(ColumnItem column, string value, string comment) {
+    internal string CellSetInMemory(ColumnItem column, string value, string comment, ChangeFlags reason) {
         var tries = 0;
         var startTime = DateTime.UtcNow;
 
@@ -1075,7 +1112,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
 
             if (tb.Cell.TryGetCell(column, this, out var c) && c is not null) {
-                c.SetValue(value, comment); // Auf jeden Fall setzen. Auch falls es nachher entfernt wird, so ist es sicher leer
+                c.SetValue(value, comment, reason); // Auf jeden Fall setzen. Auch falls es nachher entfernt wird, so ist es sicher leer
                 if (string.IsNullOrEmpty(value)) {
                     if (!tb.Cell.TryRemove(column, this)) {
                         // Exponential backoff: Wartezeit verdoppelt sich mit jedem Versuch
@@ -1098,7 +1135,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                         this.Reregister(newCell);
                         // Erst nach der Anmeldung setzen — der Konstruktor-Wert würde
                         // vor dem Bubbling verloren gehen (Satz fehlt im Fragment-Journal).
-                        newCell.SetValue(value, comment);
+                        newCell.SetValue(value, comment, reason);
                     }
                 }
             }
@@ -1122,9 +1159,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         if (IsDisposed || column.Table is not { IsDisposed: false } tb) { return; }
 
-        if (tb.Column.SysRowChanger is { IsDisposed: false } src && src != column) { CellSetInMemory(src, user, string.Empty); }
-        if (tb.Column.SysRowChangeDate is { IsDisposed: false } scd && scd != column) { CellSetInMemory(scd, datetimeutc.ToString5(), string.Empty); }
-        if (tb.Column.SysRowChangeComment is { IsDisposed: false } scc && scc != column) { CellSetInMemory(scc, comment, string.Empty); }
+        if (tb.Column.SysRowChanger is { IsDisposed: false } src && src != column) { CellSetInMemory(src, user, string.Empty, reason); }
+        if (tb.Column.SysRowChangeDate is { IsDisposed: false } scd && scd != column) { CellSetInMemory(scd, datetimeutc.ToString5(), string.Empty, reason); }
+        if (tb.Column.SysRowChangeComment is { IsDisposed: false } scc && scc != column) { CellSetInMemory(scc, comment, string.Empty, reason); }
 
         // user durchreichen: Bei nachgeladenen Fragmenten ist das der Original-Autor,
         // nicht der lokale Benutzer. Sonst würde der Stempel den Autor überschreiben.
@@ -1190,19 +1227,19 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         if (tb.Column.SysCorrect is { IsDisposed: false } sc) {
             if (string.IsNullOrEmpty(CellGetStringCore(sc))) {
-                CellSetInMemory(sc, true.ToPlusMinus(), string.Empty);
+                CellSetInMemory(sc, true.ToPlusMinus(), string.Empty, ChangeFlags.None);
             }
         }
 
         if (tb.Column.SysLocked is { IsDisposed: false } sl) {
             if (string.IsNullOrEmpty(CellGetStringCore(sl))) {
-                CellSetInMemory(sl, false.ToPlusMinus(), string.Empty);
+                CellSetInMemory(sl, false.ToPlusMinus(), string.Empty, ChangeFlags.None);
             }
         }
 
         if (tb.Column.SysRowKey is { IsDisposed: false } srk) {
             if (string.IsNullOrEmpty(CellGetStringCore(srk))) {
-                CellSetInMemory(srk, KeyName, string.Empty);
+                CellSetInMemory(srk, KeyName, string.Empty, ChangeFlags.None);
             }
         }
     }
@@ -1507,29 +1544,6 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
-    /// Zell-Events stoppen damit an der Zeile, ohne dass die Zellen einzeln verdrahtet werden müssen.
-    /// </summary>
-    private int _eventsSuppressCount;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt FragmentChanged-Events der Zeile; zählbasiert, also verschachtelbar — jedes SuppressEvents braucht ein ResumeEvents.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
-
-    /// <summary>
     /// Pfad-Typen der Zeile im binären Fragment-Format; intern sichtbar, damit
     /// der Änderungspfad der Undo-Einträge lesbar gebaut werden kann.
     /// </summary>
@@ -1551,6 +1565,11 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Schreibt den RowKey und danach die Zellen der Zeile: SaveContent-Spalten
@@ -1671,7 +1690,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (sender is not CellItem cell) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed) { return; }
 
         foreach (var column in tb.Column) {
             if (tb.Cell.TryGetCell(column, this, out var c) && ReferenceEquals(c, cell)) {
@@ -1684,10 +1703,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged).
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }

@@ -149,29 +149,25 @@ public sealed partial class RowCleanUp : FormWithStatusBar, IHasTable {
 
         // Combine/RemoveYoungest feuern pro Duplikat-Gruppe mehrere Events
         // (CellSet + Remove). Bei vielen Gruppen baut sich die UI wiederholt
-        // auf. SuppressEvents bündelt alles, ResumeEvents macht am Ende einen
-        // einzigen Aufbau. Die frühen `return` im Loop werden über finally
-        // sicher wieder freigegeben.
-        tb.SuppressEvents();
-        try {
-            foreach (var rows in RowCollection.DuplicateGroups(tb, columns, r, chkGroßKlein.Checked)) {
-                if (optFülle.Checked) {
-                    error = tb.Row.Combine(rows).FailedReason;
-                } else if (optLöschen.Checked) {
-                    error = tb.Row.RemoveYoungest(rows, false).FailedReason;
-                } else {
-                    MessageBox.Show("Modus unbekannt.", ImageCode.Information, "OK");
-                    return;
-                }
-
-                if (!string.IsNullOrEmpty(error)) {
-                    MessageBox.Show($"Abbruch:\r\n{error}", ImageCode.Information, "OK");
-                    return;
-                }
+        // auf. ChangeFlags.None hält die Einzel-Schritte stumm, ReloadViews
+        // frischt die Ansichten einmalig am Ende auf.
+        foreach (var rows in RowCollection.DuplicateGroups(tb, columns, r, chkGroßKlein.Checked)) {
+            if (optFülle.Checked) {
+                error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
+            } else if (optLöschen.Checked) {
+                error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None).FailedReason;
+            } else {
+                MessageBox.Show("Modus unbekannt.", ImageCode.Information, "OK");
+                return;
             }
-        } finally {
-            tb.ResumeEvents();
+
+            if (!string.IsNullOrEmpty(error)) {
+                MessageBox.Show($"Abbruch:\r\n{error}", ImageCode.Information, "OK");
+                return;
+            }
         }
+
+        tb.ReloadViews();
     }
 
     private void lstColumns_ItemClicked(object sender, ListItemEventArgs e) => CheckButtons();

@@ -8,7 +8,7 @@ using static BlueBasics.ClassesStatic.Geometry;
 
 namespace BlueControls.Classes;
 
-public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, INotifyPropertyChanged {
+public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, INotifyPropertyChanged, ISupportInitialize {
 
     #region Fields
 
@@ -27,11 +27,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     private float _x;
     private float _y;
 
-    /// <summary>
-    /// Zähler für SuppressEvents; im geladenen/Initialisierungs-Zustand feuern keine Fragment- und Änderungs-Events.
-    /// </summary>
-    private int _eventsSuppressCount;
-
     #endregion
 
     #region IFragmentStoreable
@@ -49,27 +44,16 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     }
 
     /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen (ISupportInitialize/ISuppressable);
+    /// die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
+
+    /// <summary>
     /// Bubbling-Event für Fragment-Änderungen; der Besitzer-Punkt-Container
     /// reich die Änderung mit Navigationssatz zum Root weiter.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
-
-    /// <summary>
-    /// Zeigt an, ob Fragment- und Änderungs-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt Fragment- und Änderungs-Events; zählbasiert und verschachtelbar.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
 
     /// <summary>
     /// Schreibt den Punkt-Block: Name, Position und die gespeicherten Polar-Werte.
@@ -87,7 +71,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     }
 
     /// <summary>
-    /// Verarbeitet den Punkt-Block; der Suppress-Zustand des Ladens verhindert Ereignis-Stürme.
+    /// Verarbeitet den Punkt-Block; der Initialisierungs-Zustand des Ladens verhindert Ereignis-Stürme.
     /// </summary>
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((PointFragmentType)record.LeafType) {
@@ -134,12 +118,22 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event aus; unterdrückt im Suppress-Zustand und nach dem Verwerfen.
+    /// Löst das FragmentChanged-Event aus; stumm während der Unterdrückung und nach dem Verwerfen.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
         FragmentChanged?.Invoke(this, e);
     }
+
+    /// <summary>
+    /// Implementiert ISupportInitialize: schaltet die Events des Punktes für das Laden stumm.
+    /// </summary>
+    public void BeginInit() => EventSuppressor.Suppress();
+
+    /// <summary>
+    /// Implementiert ISupportInitialize: hebt die Unterdrückung von BeginInit wieder auf.
+    /// </summary>
+    public void EndInit() => EventSuppressor.Resume();
 
     #endregion
 
@@ -423,7 +417,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
     private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 

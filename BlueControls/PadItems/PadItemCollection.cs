@@ -91,18 +91,18 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
     /// Adoptiert das Element per AddedToCollection, meldet die Aufnahme
     /// zuerst dem Besitzer-Ereignis, danach als Journal-Blatt ans Root.
     /// </summary>
-    protected override void OnItemAdded(PadItem item) {
+    protected override void OnItemAdded(PadItem item, ChangeFlags reason) {
         item.AddedToCollection(_owner);
-        base.OnItemAdded(item);
+        base.OnItemAdded(item, reason);
     }
 
     /// <summary>
     /// Löst die Adoption des Elements, meldet die Entfernung
     /// zuerst dem Besitzer-Ereignis, danach als Journal-Blatt ans Root.
     /// </summary>
-    protected override void OnItemRemoved(PadItem item) {
+    protected override void OnItemRemoved(PadItem item, ChangeFlags reason) {
         item.Parent = null;
-        base.OnItemRemoved(item);
+        base.OnItemRemoved(item, reason);
     }
     private static int ByZOrder(PadItem x, PadItem y) {
         var c = x.ZOrder.CompareTo(y.ZOrder);

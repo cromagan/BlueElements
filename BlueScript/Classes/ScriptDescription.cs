@@ -98,11 +98,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
     private volatile int _isDisposedFlag;
 
-    /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
-    /// </summary>
-    private int _eventsSuppressCount;
-
     #endregion
 
     #region Constructors
@@ -123,6 +118,10 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         Script = script;
         UserGroups = userGroups;
         FailedReason = failedReason;
+
+        // Die gespeicherten Variablen bubble ihre Änderungen über ChildFragmentChanged
+        // zum Skript; Stummschaltung braucht es nicht — das Laden läuft über
+        // ISupportInitialize an den Variablen selbst.
         SavedVariables.ReplaceWith(savedVariables);
     }
 
@@ -148,6 +147,11 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     #endregion
 
@@ -211,11 +215,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     }
 
     public bool IsDisposed => _isDisposedFlag == 1;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
 
     public string KeyName {
         get;
@@ -436,26 +435,10 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     #region IFragmentStoreable
 
     /// <summary>
-    /// Unterdrückt FragmentChanged-Events des Skripts und seiner gespeicherten Variablen.
-    /// </summary>
-    public void SuppressEvents() {
-        _eventsSuppressCount++;
-        SavedVariables.SuppressEvents();
-    }
-
-    /// <summary>
-    /// Hebt die Unterdrückung des Skripts und seiner gespeicherten Variablen wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-        SavedVariables.ResumeEvents();
-    }
-
-    /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus.
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus; während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public virtual void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }
@@ -467,7 +450,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     /// SubVariableCollection-Navigationssatz (leerer Key = Segmenteintritt) weiter.
     /// </summary>
     public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed) { return; }
 
         OnFragmentChanged(e.WithNavigation(ScriptFragmentType.SubVariableCollection, string.Empty));
     }

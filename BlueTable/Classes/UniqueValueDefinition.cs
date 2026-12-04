@@ -195,28 +195,6 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     #region IFragmentStoreable
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
-    /// </summary>
-    private int _eventsSuppressCount;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt FragmentChanged-Events; zählbasiert, also verschachtelbar — jedes SuppressEvents braucht ein ResumeEvents.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
-
-    /// <summary>
     /// Empfänger-Typen der Unique-Wert-Definition im binären Fragment-Format.
     /// Nur der Definition selbst bekannt.
     /// </summary>
@@ -232,6 +210,11 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Eine Unique-Wert-Definition hat keine Sub-Items.
@@ -280,10 +263,10 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged).
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsEventsSuppressed) { return; }
+        if (EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }

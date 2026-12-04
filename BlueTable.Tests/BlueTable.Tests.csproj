@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -57,11 +57,11 @@
     <Using Include="BlueBasics.Classes" />
     <Using Include="BlueBasics.ClassesStatic" />
     <Using Include="BlueBasics.Enums" />
+    <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.Interfaces" />
     <Using Include="BlueScript.Classes" />
     <Using Include="BlueTable.Classes" />
     <Using Include="BlueTable.ClassesStatic" />
-    <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.ClassesStatic.Develop" Static="true" />
     <Using Include="BlueBasics.ClassesStatic.Generic" Static="true" />
     <Using Include="BlueBasics.ClassesStatic.Constants" Static="true" />

@@ -4,7 +4,6 @@ using BlueControls.Controls;
 using BlueControls.ControlStrategies;
 using BlueControls.Enums;
 using BlueControls.EventArgs;
-using BlueTable.Enums;
 using System;
 using System.Diagnostics;
 using System.Drawing;

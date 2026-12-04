@@ -30,7 +30,7 @@ namespace BlueTable.Classes;
 /// Datei-Verwaltung rein im Speicher.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableExtended, IFragmentStoreable, IHasChunkItems, IHasKeyName, IHasScript, IEditable {
+public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableExtended, IFragmentStoreable, IHasChunkItems, IHasKeyName, IHasScript, IEditable, ISupportInitialize {
 
     #region Fields
 
@@ -460,8 +460,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     public bool IsDisposed => _isDisposedFlag == 1;
 
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
     public bool IsFreezed => !string.IsNullOrEmpty(FreezedReason);
 
     public string KeyName { get; }
@@ -484,10 +482,41 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     public IReadOnlyList<FragmentRecord> Undos => Saveable?.Undos ?? [];
 
+    /// <summary>
+    /// True: Der Stand ist gegenüber der Datei-Verwaltung ungesichert geändert;
+    /// der nächste Speichervorgang schreibt. Dummy-Instanzen melden false.
+    /// </summary>
+    public bool SaveRequired => Saveable?.SaveRequired ?? false;
+
+    /// <summary>
+    /// Freeze-Grund der Datei-Verwaltung; leer, wenn die Verwaltung frei gegeben ist.
+    /// </summary>
+    public string SaveableFrozenReason => Saveable?.FrozenReason ?? string.Empty;
+
+    /// <summary>
+    /// True, solange die Erstanlage der Datei-Verwaltung noch nicht gespeichert wurde.
+    /// </summary>
+    public bool InitialSavePending => Saveable?.InitialSavePending ?? false;
+
+    /// <summary>
+    /// True, wenn die Hauptdatei der Datei-Verwaltung vollständig geladen ist.
+    /// </summary>
+    public bool MainLoadDone => Saveable?.MainLoadDone ?? false;
+
+    /// <summary>
+    /// Der Chunk-Pfad der Datei-Verwaltung; leer bei Dummy-Instanzen.
+    /// </summary>
+    public IReadOnlyList<byte> ChunkPath => Saveable?.ChunkPath ?? [];
+
     ///// <summary>
     /// Basisordner der Chunks und Fragment-Journale; leer bei Dummy-Instanzen.
     /// </summary>
     public string BaseChunkFolder() => Saveable?.BaseChunkFolder() ?? string.Empty;
+
+    /// <summary>
+    /// Die der Datei-Verwaltung bekannten Chunk-Bezeichner; leer bei Dummy-Instanzen.
+    /// </summary>
+    public List<string> KnownChunkIds() => Saveable?.KnownChunkIds() ?? [];
 
 
     ///// <summary>
@@ -1249,8 +1278,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             }
         }
 
-        // Granularer Schreibweg: je Skript granular in die Fragmente.
-        if (EventScript.UpdateChild(scriptCopies)) {
+        // Granularer Schreibweg: je Skript granular in die Fragmente. Die Übernahme
+        // ist kein Benutzer-Befehl und läuft daher ohne Journal-Sätze (ChangeFlags.None).
+        if (EventScript.UpdateChild(scriptCopies, ChangeFlags.None)) {
             InvalidateHeadCaches();
             Row.InvalidateAllCheckData();
         }
@@ -1985,39 +2015,32 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         // Von der Lücke aus rücken: absteigend beim Hochschieben, aufsteigend beim
         // Heruntschieben — so trifft jede Rückung auf ein bereits freies Feld.
+        // Die Rückungen sind Folgeschreibzugriffe des eigenen Schreibzugriffs:
+        // ChangeFlags.None hält sie ohne Journal und ohne erneute Kette.
         toShift.Sort((x, y) => shiftUp ? y.Value.CompareTo(x.Value) : x.Value.CompareTo(y.Value));
 
-        SuppressEvents();
-        try {
-            foreach (var (r, v) in toShift) {
-                r.CellSet(sortCol, shiftUp ? v + 1 : v - 1, reason);
-            }
-        } finally {
-            ResumeEvents();
+        foreach (var (r, v) in toShift) {
+            _ = r.CellSet(sortCol, shiftUp ? v + 1 : v - 1, reason, ChangeFlags.None);
         }
     }
 
     public void OnCanDoScript(CanDoScriptEventArgs e) {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         CanDoScript?.Invoke(this, e);
     }
 
     public void OnInvalidateView() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         InvalidateView?.Invoke(this, System.EventArgs.Empty);
     }
 
     public void OnScriptChanged() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         ScriptChanged?.Invoke(this, System.EventArgs.Empty);
     }
 
     public void OnViewChanged() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         ViewChanged?.Invoke(this, System.EventArgs.Empty);
     }
 
@@ -2175,40 +2198,47 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public virtual void RepairAfterParse() {
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
-        Column.Repair();
+        // Reparaturen sind keine Benutzer-Änderungen: Sie dürfen weder Undo-Journal-
+        // Einträge erzeugen noch als Änderung beim Nachspielen fremder Journale landen.
+        BeginInit();
+        try {
+            Column.Repair();
 
-        Row.Repair();
+            Row.Repair();
 
-        SortDefinition.Repair();
+            SortDefinition.Repair();
 
-        foreach (var uv in UniqueValues) { uv.Repair(); }
+            foreach (var uv in UniqueValues) { uv.Repair(); }
 
-        // UniqueValueDefinitions ohne Spalten entfernen
-        if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
-            _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList());
+            // UniqueValueDefinitions ohne Spalten entfernen
+            if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
+                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList());
+            }
+
+            PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
+            TableAdmin = RepairUserGroups(TableAdmin).AsReadOnly();
+
+            // Bei gleichnamigen Skripten das mit dem weniger Inhalt verwerfen
+            if (EventScript.GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) {
+                var deduplicated = EventScript
+                    .GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.OrderByDescending(s => s.Script.Length).First())
+                    .ToList();
+                deduplicated.Sort();
+                _ = EventScript.Update(deduplicated);
+                InvalidateHeadCaches();
+            }
+
+            // Spaltenanordnungen reparieren: verwaiste Einträge entfernen,
+            // Ansicht 0 erhält alle Spalten, mindestens zwei Ansichten sicherstellen.
+            RepairArrangements();
+
+            // Symbol-Pfade für QuickImage neu registrieren; der Guard oben stellt sicher,
+            // dass erst nach dem kompletten Laden registriert wird.
+            GetSymbolFolder();
+        } finally {
+            EndInit();
         }
-
-        PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
-        TableAdmin = RepairUserGroups(TableAdmin).AsReadOnly();
-
-        // Bei gleichnamigen Skripten das mit dem weniger Inhalt verwerfen
-        if (EventScript.GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) {
-            var deduplicated = EventScript
-                .GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.OrderByDescending(s => s.Script.Length).First())
-                .ToList();
-            deduplicated.Sort();
-            _ = EventScript.Update(deduplicated);
-            InvalidateHeadCaches();
-        }
-
-        // Spaltenanordnungen reparieren: verwaiste Einträge entfernen,
-        // Ansicht 0 erhält alle Spalten, mindestens zwei Ansichten sicherstellen.
-        RepairArrangements();
-
-        // Symbol-Pfade für QuickImage neu registrieren; der Guard oben stellt sicher,
-        // dass erst nach dem kompletten Laden registriert wird.
-        GetSymbolFolder();
     }
 
     /// <summary>
@@ -2228,35 +2258,18 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// Nimmt die Auslösung von Events wieder auf.
-    /// Wenn der Zähler auf 0 zurückgeht, werden InvalidateView und ViewChanged einmalig ausgelöst,
-    /// um die UI auf den neuesten Stand zu bringen.
+    /// Frischt nach einem abgeschlossenen Bulk-Vorgang (Import, Kopieren, Sammel-Reparatur)
+    /// die Ansichten einmalig auf: Loaded signalisiert den Daten-Reload (FilterCollection
+    /// und TableView bauen ihre Row-Sets neu auf), ViewChanged übernimmt Arrangement-
+    /// Änderungen, InvalidateView löst den Repaint aus. Ersatz für die gebündelten
+    /// Einzel-Events, die Bulk-Vorgänge über ChangeFlags.None unterdrücken.
     /// </summary>
-    public void ResumeEvents() {
+    public void ReloadViews() {
         if (IsDisposed) { return; }
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-
-        // Kinder manuell mit aufheben: Spalten, Zeilen, Skripte, Uniques,
-        // Kopf-Variablen, Sortier-Definition und Ansichten.
-        Column.ResumeEvents();
-        Row.ResumeEvents();
-        EventScript.ResumeEvents();
-        UniqueValues.ResumeEvents();
-        Variables.ResumeEvents();
-        SortDefinition.ResumeEvents();
-        ColumnArrangements.ResumeEvents();
-
-        if (_eventsSuppressCount > 0) { return; }
-
-        // _eventsSuppressCount ist jetzt 0 — On-Methoden feuern wieder.
-        // Reihenfolge: Loaded first (signalisiert Daten-Reload, FilterCollection
-        // und TableView bauen ihre Row-Sets neu auf), dann ViewChanged für
-        // Arrangement/ViewItems, dann InvalidateView für reinen Repaint.
         OnLoaded(false, false);
         OnViewChanged();
         OnInvalidateView();
     }
-
 
     /// <summary>
     /// Liefert die nicht-disposed Zeilen dieser Tabelle in der Reihenfolge,
@@ -2270,25 +2283,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         var rows = Row.Where(r => !r.IsDisposed).ToList();
 
         return SortDefinition.SortedRows(rows);
-    }
-
-    /// <summary>
-    /// Unterbricht die Auslösung aller Events (außer Disposed), auch bei den
-    /// Fragment-Kindern: Spalten, Zeilen, Skripte, Uniques, Kopf-Variablen,
-    /// Sortier-Definition und Ansichten.
-    /// Mehrfache Aufrufe sind möglich und müssen durch entsprechend viele ResumeEvents-Aufrufe aufgehoben werden.
-    /// </summary>
-    public void SuppressEvents() {
-        if (IsDisposed) { return; }
-        _eventsSuppressCount++;
-
-        Column.SuppressEvents();
-        Row.SuppressEvents();
-        EventScript.SuppressEvents();
-        UniqueValues.SuppressEvents();
-        Variables.SuppressEvents();
-        SortDefinition.SuppressEvents();
-        ColumnArrangements.SuppressEvents();
     }
 
     /// <summary>
@@ -2477,11 +2471,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
 
         column.UcaseNamesSortedByLength = null;
-        if (!IsEventsSuppressed) {
-            // Reparatur passiert verzögert beim Anzeigen der Zeile in einer TableView (RepairLinkedCellIfDue).
-            rowItem.LastLinkedCellCheck = DateTime.UtcNow.Subtract(new TimeSpan(0, 0, 5));
-            CellValueChanged?.Invoke(this, new CellEventArgs(column, rowItem));
-        }
+        // Reparatur passiert verzögert beim Anzeigen der Zeile in einer TableView (RepairLinkedCellIfDue).
+        rowItem.LastLinkedCellCheck = DateTime.UtcNow.Subtract(new TimeSpan(0, 0, 5));
+        CellValueChanged?.Invoke(this, new CellEventArgs(column, rowItem));
     }
 
     protected virtual void Checker_Tick(object? state) {
@@ -2585,15 +2577,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // alle weiteren Läufe spielen nur Zeilen-/Zell-Daten nach.
         OnLoaded(e.IsFirst, e.IsFirst);
 
-        // Nacharbeiten immer nach dem Loaded-Durchlauf der Ansichten. Stumm:
-        // Reparaturen sind keine Benutzer-Änderungen und dürfen weder Undo-Journal-
-        // Einträge erzeugen noch als Änderung beim Nachspielen fremder Journale landen.
-        SuppressEvents();
-        try {
-            RepairAfterParse();
-        } finally {
-            ResumeEvents();
-        }
+        // Nacharbeiten immer nach dem Loaded-Durchlauf der Ansichten; die
+        // Reparaturen halten sich selbst ereignisstumm (Reparaturen sind
+        // keine Benutzer-Änderungen und dürfen weder Undo-Journal-Einträge
+        // erzeugen noch als Änderung beim Nachspielen fremder Journale landen).
+        RepairAfterParse();
 
         // Der Chunk-Pfad folgt der geladenen Chunk-Spalte; ohne Chunk-Spalte
         // läuft alles im Kopf-Fragment. Beim Laden wird bewusst nicht
@@ -2636,8 +2624,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     #endregion
 
     protected internal void OnLoaded(bool isFirst, bool affectingHead) {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         Loaded?.Invoke(this, new FirstEventArgs(isFirst, affectingHead));
         // Schreibzugriff kann sich durch den Ladevorgang geändert haben
         // (z.B. MainChunkLoadDone, LoadedVersion oder Chunk-Locks), deshalb erneut prüfen.
@@ -2645,14 +2632,12 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     protected internal void OnLoading() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         Loading?.Invoke(this, System.EventArgs.Empty);
     }
 
     protected void OnWriteAccessChanged() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         var reason = IsValueEditable(string.Empty);
         WriteAccessChanged?.Invoke(this, new WriteAccessChangedEventArgs(string.IsNullOrEmpty(reason), reason));
     }
@@ -2798,8 +2783,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
     private void OnSortParameterChanged() {
-        if (IsDisposed) { return; }
-        if (IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
         SortParameterChanged?.Invoke(this, System.EventArgs.Empty);
     }
 
@@ -2850,7 +2834,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             if (arrangement[column] is not null) {
                 // Der Umbenennungs-Journal-Eintrag kommt von der Spalte; hier nur den
                 // Speicherstand markieren, damit die angepassten Ansichten geschrieben werden.
-                if (Saveable is { } s && !IsEventsSuppressed) { s.MarkChanged(); }
+                Saveable?.MarkChanged();
                 return;
             }
         }
@@ -2948,10 +2932,29 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged
-    /// und die übrigen On-Methoden.
+    /// Zähler der aktiven Event-Unterdrückungen (ISupportInitialize/ISuppressable):
+    /// Deserialize, RepairAfterParse und UpdateSilently schalten damit die eigenen
+    /// Feuerstellen stumm; die Register-Verdrahtung kaskadiert Suppress/Resume an
+    /// die Fragment-Kinder. Laufzeit-Bulk-Vorgänge nutzen keine Unterdrückung —
+    /// ihre Schreibzugriffe laufen über ChangeFlags.None.
     /// </summary>
-    private int _eventsSuppressCount;
+    public EventSuppressCounter EventSuppressor { get; } = new();
+
+    /// <summary>
+    /// Zeigt an, ob die Tabelle gerade initialisiert oder repariert wird.
+    /// </summary>
+    public bool IsInitializing => EventSuppressor.IsSuppressed;
+
+    /// <summary>
+    /// Implementiert ISupportInitialize: schaltet die Feuerstellen der Tabelle für
+    /// Deserialize und RepairAfterParse stumm. Verschachtelungssicher.
+    /// </summary>
+    public void BeginInit() => EventSuppressor.Suppress();
+
+    /// <summary>
+    /// Implementiert ISupportInitialize: hebt die Unterdrückung von BeginInit wieder auf.
+    /// </summary>
+    public void EndInit() => EventSuppressor.Resume();
 
     /// <summary>
     /// Löst das Fragment-Änderungs-Event aus; die Kopf-Property-Setter und die
@@ -2965,12 +2968,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         LastChange = DateTime.UtcNow;
 
-        if (IsEventsSuppressed) { return; }
+        if (IsInitializing) { return; }
 
-        // Stumm-Läufe (Laden, Reparatur, Nachspielen fremder Journale) sind keine
-        // Benutzer-Änderungen: Ihr persistierbarer Journal-Impuls ist unterdrückt,
-        // also darf der Speicher nicht angefordert werden — sonst bleibt der
-        // Speicherwillen dauerhaft bestehen, ohne dass je etwas geschrieben wird.
+        Develop.Diagnose("TableFC", $"sel={e.TypeSelector} src={e.SourceKey} navs={e.UndoRecords().Count}");
+
         if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
             s.MarkChanged();
             s.LogUndoEntry(e.UndoRecords());
@@ -2995,7 +2996,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// (UI-Events, abgeleitete Caches) hängt je Quelle an.
     /// </summary>
     public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || IsInitializing) { return; }
 
         Enum? navigationType = null;
 

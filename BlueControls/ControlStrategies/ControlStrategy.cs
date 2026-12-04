@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace BlueControls.ControlStrategies;
 
-public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize, IReadableTextWithKey, ISimpleEditor, IErrorCheckable, IInputFormat {
+public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize, ISuppressable, IReadableTextWithKey, ISimpleEditor, IErrorCheckable, IInputFormat {
 
     #region Fields
 
@@ -29,8 +29,6 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
     private GroupBox? _borderBox;
 
     private volatile int _isDisposedFlag;
-
-    private int _suspendCount;
 
     #endregion
 
@@ -271,11 +269,17 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
     public bool IsDisposed => _isDisposedFlag == 1;
 
     /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen (ISuppressable/ISupportInitialize);
+    /// BeginInit/EndInit und SuppressEvents/ResumeEvents laufen auf demselben Zähler.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
+
+    /// <summary>
     /// True, während sich die Strategie in einer Initialisierungs- oder
     /// Parse-Phase befindet (zwischen BeginInit und
     /// EndInit). Property-Setter lösen dann kein ApplyStyle aus.
     /// </summary>
-    public bool IsEventsSuppressed => _suspendCount > 0;
+    public bool IsEventsSuppressed => EventSuppressor.IsSuppressed;
 
     /// <summary>
     /// True, wenn die Strategie nichts anzeigt, aber ein einfacher Klick
@@ -725,8 +729,18 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
 
     public void BeginInit() {
         if (IsDisposed) { return; }
-        _suspendCount++;
+        EventSuppressor.Suppress();
     }
+
+    /// <summary>
+    /// Unterdrückt die Events der Strategie (ISuppressable); zählbasiert, also verschachtelbar.
+    /// </summary>
+    public void SuppressEvents() => BeginInit();
+
+    /// <summary>
+    /// Hebt die Unterdrückung von SuppressEvents wieder auf (ISuppressable).
+    /// </summary>
+    public void ResumeEvents() => EndInit();
 
     /// <summary>
     /// Berechnet den benötigten Bereich für das Control. <paramref name="bounds"/> ist der
@@ -756,8 +770,8 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
     }
 
     public void EndInit() {
-        if (IsDisposed || _suspendCount == 0) { return; }
-        _suspendCount--;
+        if (IsDisposed || !EventSuppressor.IsSuppressed) { return; }
+        _ = EventSuppressor.Resume();
         if (!IsEventsSuppressed) { ApplyStyle(); }
     }
 

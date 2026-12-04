@@ -63,9 +63,9 @@
     <Using Include="BlueBasics" />
     <Using Include="BlueTable.Classes" />
     <Using Include="BlueBasics.ClassesStatic" />
-    <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.Interfaces" />
     <Using Include="BlueBasics.Enums" />
+    <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.Classes" />
     <Using Include="BlueTable.Interfaces" />
     <Using Include="BlueBasics.Extensions" Static="true" />

@@ -538,14 +538,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     #region IFragmentStoreable
 
     /// <summary>
-    /// Die Verwaltung ist passiv; ihre Events sind nie unterdrückt.
-    /// </summary>
-    public bool IsEventsSuppressed => false;
-
-    /// <summary>
     /// Bubbling-Event der Schnittstelle; die Verwaltung löst es nie aus.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Verwaltung feuert nie eigene Blätter.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Eine Verwaltung hat keine übernehmbaren Inhalte; jede Übernahme wird abgelehnt.
@@ -565,23 +565,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public bool DeserializeThis(Stream stream, FragmentRecord record) => true;
 
     /// <summary>
-    /// Die Verwaltung hat keinen Event-Bestand.
-    /// </summary>
-    public void SuppressEvents() {
-        // Absichtlich leer
-    }
-
-    /// <summary>
-    /// Die Verwaltung hat keinen Event-Bestand.
-    /// </summary>
-    public void ResumeEvents() {
-        // Absichtlich leer
-    }
-
-    /// <summary>
     /// Löst das FragmentChanged-Event aus; die Verwaltung ändert sich nie über diesen Weg.
     /// </summary>
-    public void OnFragmentChanged(FragmentChangedEventArgs e) => FragmentChanged?.Invoke(this, e);
+    public void OnFragmentChanged(FragmentChangedEventArgs e) {
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
+        FragmentChanged?.Invoke(this, e);
+    }
 
     #endregion
 
@@ -1586,13 +1575,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Beim Laden, beim Einspielen fremder Fragmente und im Nur-Lese-Modus still.
     /// </summary>
     public void LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
-        if (IsDataReloading) { return; }
+        if (IsDataReloading) { Develop.Diagnose("LogUndo", $"SKIP IsDataReloading count={entry.Count}"); return; }
 
-        if (IsDisposed || Ending) { return; }
-        if (Develop.AllReadOnly) { return; }
-        if (InitialSavePending) { return; }
-        if (_doingChanges > 0) { return; }
-        if (entry is not { Count: > 0 }) { return; }
+        if (IsDisposed || Ending) { Develop.Diagnose("LogUndo", $"SKIP DisposedEnding count={entry.Count}"); return; }
+        if (Develop.AllReadOnly) { Develop.Diagnose("LogUndo", "SKIP AllReadOnly"); return; }
+        if (InitialSavePending) { Develop.Diagnose("LogUndo", $"SKIP InitialSavePending count={entry.Count}"); return; }
+        if (_doingChanges > 0) { Develop.Diagnose("LogUndo", $"SKIP doingChanges={_doingChanges} count={entry.Count}"); return; }
+        if (entry is not { Count: > 0 }) { Develop.Diagnose("LogUndo", "SKIP leere entry"); return; }
 
         try {
             lock (_writerLock) {

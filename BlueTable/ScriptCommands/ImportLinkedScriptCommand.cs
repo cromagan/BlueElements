@@ -57,8 +57,8 @@ public class ImportLinkedScriptCommand : TableGenericScriptCommand {
                 // Mehrere Treffer sind Zeilen-Duplikate. Wie im Zeilenbereinigungs-Dialog
                 // (RowCleanUp) leere Zellen füllen und die Gruppe auf eine Zeile
                 // reduzieren — ohne Rückfragen. Danach das Ergebnis neu prüfen.
-                _ = linkedTable.Row.Combine(rows);
-                _ = linkedTable.Row.RemoveYoungest(rows, true);
+                _ = linkedTable.Row.Combine(rows, ChangeFlags.UserCommand);
+                _ = linkedTable.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand);
 
                 fc.Invalidate_FilteredRows();
                 rows = fc.Rows;

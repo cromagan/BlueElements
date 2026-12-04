@@ -49,11 +49,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     private readonly PageCollection _pages;
 
-    /// <summary>
-    /// Zähler für SuppressEvents; das Laden und die Reparaturen laufen ereignisgeschützt.
-    /// </summary>
-    private int _eventsSuppressCount;
-
     #endregion
 
     #region Constructors
@@ -84,6 +79,11 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Bubbling-Event für Fragment-Änderungen der Seiten und deren Elemente.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Ereignis, das ausgelöst wird, wenn die Datei-Verwaltung neue Daten eingespielt hat.
@@ -151,28 +151,11 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     #region IFragmentStoreable
 
     /// <summary>
-    /// Zeigt an, ob Fragment-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt Fragment- und Änderungs-Events; zählbasiert und verschachtelbar.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
-
-    /// <summary>
     /// Reicht eine Änderung weiter; Seiten-Änderungen bekommen den Pages-Segmenteintrag
     /// vorangestellt, den Item-Nav-Satz mit dem Seiten-Schlüssel stellt die Sammlung selbst.
     /// </summary>
     public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed) { return; }
 
         // Nur _pages ist als Fragment-Kind verdrahtet; den Item-Nav-Satz
         // mit dem Seiten-Schlüssel stellt die Sammlung selbst.
@@ -181,10 +164,11 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// Löst das FragmentChanged-Event aus und reicht die Änderung an die
-    /// Datei-Verwaltung weiter: Journal-Eintrag schreiben, Speicherstand als geändert markieren.
+    /// Datei-Verwaltung weiter: Journal-Eintrag schreiben, Speicherstand als geändert
+    /// markieren. Während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
         if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
             s.MarkChanged();
@@ -369,13 +353,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         var cf = new ConnectedFormula(legacyFilename);
 
         try {
-            cf.SuppressEvents();
-
-            try {
-                _ = cf.LoadLegacyContent();
-            } finally {
-                cf.ResumeEvents();
-            }
+            _ = cf.LoadLegacyContent();
 
             var r = cf.SaveAs(targetFilename);
 
@@ -639,25 +617,12 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         // Legacy-Format: konvertieren (automatisch oder nach Rückfrage); sonst nur lesen.
         if (ConvertLegacyAutomatically) {
-            SuppressEvents();
-
-            try {
-                _ = LoadLegacyContent();
-            } finally {
-                ResumeEvents();
-            }
-
+            _ = LoadLegacyContent();
             ConvertLegacyToNewFormat();
             return;
         }
 
-        SuppressEvents();
-
-        try {
-            _ = LoadLegacyContent();
-        } finally {
-            ResumeEvents();
-        }
+        _ = LoadLegacyContent();
     }
 
 
@@ -726,18 +691,14 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     }
 
     /// <summary>
-    /// Erstellt bei Bedarf die Datei-Verwaltung und lädt die Datei ereignisgeschützt.
+    /// Erstellt bei Bedarf die Datei-Verwaltung und lädt die Datei. Die Seiten-Items
+    /// schalten sich beim Parsen selbst stumm (ISupportInitialize), die Aufnahme
+    /// läuft ohne Journal (ChangeFlags.None).
     /// </summary>
     private SaveableFile? LoadSaveable(string freeze) {
         var s = CreateSaveable();
 
-        SuppressEvents();
-
-        try {
-            s.LoadFromFile(Filename, freeze);
-        } finally {
-            ResumeEvents();
-        }
+        s.LoadFromFile(Filename, freeze);
 
         return s;
     }
@@ -752,8 +713,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     /// <summary>
     /// Führt die Standard-Sicherungen aus (Default-Head, RowEntryItem,
-    /// GridShow/GridSnap) und repariert die Receiver. Die Aufrufer laufen
-    /// ereignisgeschützt, damit die Reparaturen keine Journal-Einträge erzeugen.
+    /// GridShow/GridSnap) und repariert die Receiver.
     /// </summary>
     private void RunRepairs() {
         IsParsed = true;
@@ -804,20 +764,13 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     private void OnEditing(EditingEventArgs e) => Editing?.Invoke(this, e);
 
     /// <summary>
-    /// Meldet den Abschluss eines Ladevorgangs: die Standard-Reparaturen laufen
-    /// ereignisgeschützt, damit sie keine Journal-Einträge erzeugen.
+    /// Meldet den Abschluss eines Ladevorgangs: die Standard-Reparaturen laufen.
     /// </summary>
     private void Saveable_Loaded(object? sender, SaveableFileLoadedEventArgs e) {
         if (IsDisposed) { return; }
 
-        SuppressEvents();
-
-        try {
-            RunRepairs();
-            EnsureCreateStamps();
-        } finally {
-            ResumeEvents();
-        }
+        RunRepairs();
+        EnsureCreateStamps();
     }
 
     /// <summary>

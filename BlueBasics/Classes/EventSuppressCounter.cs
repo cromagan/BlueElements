@@ -1,0 +1,81 @@
+﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
+
+namespace BlueBasics.Classes;
+
+/// <summary>
+/// Zähler der aktiven Event-Unterdrückungen; Werte größer 0 schalten die Feuerstellen stumm.
+/// Verschachtelbar: jedes Suppress braucht ein Resume. Er dient der Konstruktions-,
+/// Initialisierungs- und Übernahme-Unterdrückung (ISupportInitialize, UpdateSilently);
+/// Daten-Änderungen steuern ihre Events stattdessen über ChangeFlags an der Schreibstelle.
+/// Über RegisterChild/UnregisterChild — verdrahtet zusammen mit dem Event-Bubbling per
+/// Register — kaskadiert ein Suppress an alle Kinder; Kinder, die während einer aktiven
+/// Unterdrückung verdrahtet werden, werden nachgezogen.
+/// </summary>
+public sealed class EventSuppressCounter {
+
+    #region Fields
+
+    private int _count;
+
+    /// <summary>
+    /// Verdrahtete Kind-Zähler; ein Suppress/Resume des eigenen Zählers reicht an sie weiter.
+    /// </summary>
+    private readonly List<EventSuppressCounter> _children = [];
+
+    #endregion
+
+    #region Properties
+
+    /// <summary>
+    /// Zeigt an, ob Events aktuell unterdrückt sind.
+    /// </summary>
+    public bool IsSuppressed => _count > 0;
+
+    #endregion
+
+    #region Methods
+
+    /// <summary>
+    /// Erhöht den Zähler und reicht die Unterdrückung an die verdrahteten Kinder weiter.
+    /// </summary>
+    public void Suppress() {
+        _count++;
+        foreach (var child in _children) { child.Suppress(); }
+    }
+
+    /// <summary>
+    /// Verringert den Zähler (bleibt bei 0 stehen) und hebt die Weiterreichung bei den
+    /// Kindern auf. Liefert true, wenn der Zähler dadurch 0 erreicht hat.
+    /// </summary>
+    public bool Resume() {
+        if (_count <= 0) { return false; }
+
+        _count--;
+        foreach (var child in _children) { _ = child.Resume(); }
+        return _count == 0;
+    }
+
+    /// <summary>
+    /// Verdrahtet einen Kind-Zähler; bereits verdrahtete bleiben wirkungslos. Läuft der
+    /// eigene Zähler, wird das Kind direkt nachgezogen.
+    /// </summary>
+    public void RegisterChild(EventSuppressCounter? child) {
+        if (child is null || child == this) { return; }
+        if (!_children.AddIfNotExists(child)) { return; }
+
+        if (IsSuppressed) { child.Suppress(); }
+    }
+
+    /// <summary>
+    /// Löst die Verdrahtung eines Kind-Zählers; läuft der eigene Zähler, wird die
+    /// Weiterreichung beim Kind aufgehoben.
+    /// </summary>
+    public void UnregisterChild(EventSuppressCounter? child) {
+        if (child is null) { return; }
+        if (!_children.Remove(child)) { return; }
+
+        if (IsSuppressed) { _ = child.Resume(); }
+    }
+
+    #endregion
+}

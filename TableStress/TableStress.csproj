@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -52,11 +52,11 @@
     <Using Include="BlueBasics.Classes" />
     <Using Include="BlueBasics.ClassesStatic" />
     <Using Include="BlueBasics.Enums" />
+    <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.Interfaces" />
     <Using Include="BlueScript.Classes" />
     <Using Include="BlueTable.Classes" />
     <Using Include="BlueTable.ClassesStatic" />
-    <Using Include="BlueTable.Enums" />
     <Using Include="BlueControls.Controls.ConnectedFormula" />
     <Using Include="BlueControls.PadItems" />
     <Using Include="BlueControls.PadItems.Abstract" />

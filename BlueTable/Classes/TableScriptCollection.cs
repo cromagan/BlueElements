@@ -111,11 +111,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// <summary>
     /// Übernimmt den Stand ohne Journal-Eintrag — beim Einlesen und bei der Tabellen-Übernahme.
     /// </summary>
-    internal void SetEventScriptVersion(DateTime value) {
-        SuppressEvents();
-        EventScriptVersion = value;
-        ResumeEvents();
-    }
+    internal void SetEventScriptVersion(DateTime value) => EventScriptVersion = value;
 
     /// <summary>
     /// Setzt den abgeleiteten Skript-Merker zurück; nach Skript-Änderungen neu bewerten.
@@ -128,15 +124,16 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// unter dem Pfad Scripts/Skriptname. Fehlt das Skript, wird es als Aufnahme
     /// gemeldet; bei Namenswechsel als Entfernung unter dem alten und Aufnahme unter
     /// dem neuen Namen. Inhaltlich unveränderte Skripte erzeugen keinen Journal-Eintrag.
+    /// Mit ChangeFlags.UserCommand tragen Aufnahme und Entfernung die Journal-Sätze.
     /// </summary>
-    public bool Update(TableScriptDescription? script) {
+    public bool Update(TableScriptDescription? script, ChangeFlags reason) {
         if (script is null) { return false; }
 
         // Bestehende Instanz suchen: gleicher Name oder gleiche Instanz (umbenannt)
         var existing = ExistingOrThis(script);
 
         // Neu: als Aufnahme melden
-        if (existing is null) { return AddNew(script); }
+        if (existing is null) { return AddNew(script, reason); }
 
         // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
         if (!ReferenceEquals(existing, script) && existing.ParseableItems().FinishParseable() == script.ParseableItems().FinishParseable()) { return true; }
@@ -147,8 +144,8 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         }
 
         // Umbenennung: Entfernung unter dem alten und Aufnahme unter dem neuen Namen
-        _ = Remove(existing.KeyName);
-        return AddNew(script);
+        _ = Remove(existing.KeyName, reason);
+        return AddNew(script, reason);
     }
 
     /// <summary>
@@ -156,25 +153,26 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// Setter — nur so tragen die Property-Blätter (Skript-Text, Auslöser, ...) den
     /// Journal-Eintrag; ein vorgefülltes Item würde nur den Kopf ohne Inhalt journale.
     /// </summary>
-    private bool AddNew(TableScriptDescription script) {
+    private bool AddNew(TableScriptDescription script, ChangeFlags reason) {
         var neu = new TableScriptDescription(Table, script.KeyName, string.Empty);
-        return Add(neu) && neu.Update(script) is { Length: 0 };
+        return Add(neu, reason) && neu.Update(script) is { Length: 0 };
     }
 
     /// <summary>
     /// Gleicht die Sammlung granular an: Fehlende Skripte werden entfernt, neue als
     /// Aufnahme gemeldet; geänderte übernehmen die Werte auf die beobachtete Instanz,
-    /// sodass nur geänderte Blätter journalt werden. Liefert true, wenn sich der
+    /// sodass nur geänderte Blätter journalt werden. Mit ChangeFlags.UserCommand
+    /// tragen Entfernung und Aufnahme die Journal-Sätze. Liefert true, wenn sich der
     /// Bestand oder ein Skript-Inhalt geändert hat.
     /// </summary>
-    public override bool UpdateChild(IEnumerable<TableScriptDescription> sourceItems) {
+    public override bool UpdateChild(IEnumerable<TableScriptDescription> sourceItems, ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         var changed = false;
         var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), StringComparer.OrdinalIgnoreCase);
 
         foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName); }
+            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName, reason); }
         }
 
         foreach (var sourceItem in sourceItems) {
@@ -185,7 +183,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
                 && existing.ParseableItems().FinishParseable() == sourceItem.ParseableItems().FinishParseable()) { continue; }
 
             changed = true;
-            _ = Update(sourceItem);
+            _ = Update(sourceItem, reason);
         }
 
         return changed;
@@ -199,7 +197,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         if (GetByKey(keyName) is { } script) { return script; }
 
         var neu = new TableScriptDescription(Table, keyName, string.Empty);
-        _ = Add(neu);
+        _ = Add(neu, ChangeFlags.None);
         return neu;
     }
 

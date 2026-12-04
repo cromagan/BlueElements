@@ -75,13 +75,15 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     /// Es wird absteigend sortiert, der größte Wert kommt zuerst.
     /// </summary>
     public bool Reverse {
-        get;
+        get => _reverse;
         private set {
-            if (field == value) { return; }
-            field = value;
+            if (_reverse == value) { return; }
+            _reverse = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.Reverse, value));
         }
     }
+
+    private bool _reverse;
 
     public Table Table { get; }
 
@@ -220,31 +222,14 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     #region IFragmentStoreable
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
-    /// </summary>
-    private int _eventsSuppressCount;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt FragmentChanged-Events; zählbasiert, also verschachtelbar — jedes SuppressEvents braucht ein ResumeEvents.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
-
-    /// <summary>
     /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Schreibt die Sortier-Definition: Reverse-Blatt, danach die Sortier-Spalten
@@ -281,9 +266,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
         switch ((SortDefinitionFragmentType)record.LeafType) {
             case SortDefinitionFragmentType.Reverse:
                 // Stumm anwenden: Das Bubbling wäre beim Laden/Replay ein Echo ins Journal.
-                SuppressEvents();
-                Reverse = record.BoolContent;
-                ResumeEvents();
+                _reverse = record.BoolContent;
                 break;
 
             case SortDefinitionFragmentType.ColumnKeyName:
@@ -338,10 +321,11 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
 
     /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged);
-    /// den Segment-Satz stellt der Empfänger (Table) in deren ChildFragmentChanged voran.
+    /// den Segment-Satz stellt der Empfänger (Table) in deren ChildFragmentChanged voran;
+    /// während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsEventsSuppressed) { return; }
+        if (EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }

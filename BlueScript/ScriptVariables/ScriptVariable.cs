@@ -324,17 +324,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     #region IFragmentStoreable
 
     /// <summary>
-    /// Unterdrückt FragmentChanged-Events über den Zähler der Basis (BeginInit/EndInit),
-    /// damit Parse- und Fragment-Unterdrückung zusammenlaufen.
-    /// </summary>
-    void IFragmentStoreable.SuppressEvents() => BeginInit();
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    void IFragmentStoreable.ResumeEvents() => EndInit();
-
-    /// <summary>
     /// Stabiler Typ-Bezeichner: die ClassId (z. B. „str“), damit ItemAdd-Köpfe
     /// und Journal-Blätter per NewByTypeName auflösbar sind.
     /// </summary>

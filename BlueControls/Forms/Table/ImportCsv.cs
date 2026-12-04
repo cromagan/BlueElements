@@ -87,15 +87,12 @@ public sealed partial class ImportCsv : FormWithStatusBar, IHasTable {
 
             RowCollection.RepairUniques(tb, false, 5, false, null, null);
 
-            // Import erzeugt viele Add- und CellSet-Aufrufe; ohne
-            // Suppression feuert jeder sofort Events und baut die UI mehrfach auf.
-            // SuppressEvents bündelt sie, ResumeEvents macht am Ende einen Aufbau.
-            tb.SuppressEvents();
-            try {
-                m = tb.ImportCsv(_originalImportText, optZeilenZuorden.Checked, tr, chkDoppelteTrennzeichen.Checked, chkTrennzeichenAmAnfang.Checked);
-            } finally {
-                tb.ResumeEvents();
-            }
+            // Import erzeugt viele Add- und CellSet-Aufrufe; diese laufen stumm
+            // (ChangeFlags.None in CsvHelper), ReloadViews frischt die Ansichten
+            // einmalig am Ende auf.
+            m = tb.ImportCsv(_originalImportText, optZeilenZuorden.Checked, tr, chkDoppelteTrennzeichen.Checked, chkTrennzeichenAmAnfang.Checked);
+
+            if (string.IsNullOrEmpty(m)) { tb.ReloadViews(); }
         }
 
         if (!string.IsNullOrEmpty(m)) {

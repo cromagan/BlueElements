@@ -144,7 +144,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     public ColumnItem? Add() => Add(Freename(string.Empty), string.Empty, null, string.Empty);
 
-    public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo) {
+    public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo) => Add(keyName, caption, format, quickinfo, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt eine Spalte auf. Mit ChangeFlags.None bleibt die Aufnahme ohne Journal
+    /// und ohne ColumnAdded-Event (Bulk-Import, Laden).
+    /// </summary>
+    public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo, ChangeFlags reason) {
         if (!ColumnItem.IsValidColumnKey(keyName)) {
             Develop.DebugError($"Spaltenname (Schlüssel) nicht erlaubt: '{keyName}'");
             return null;
@@ -152,7 +158,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
 
-        if (Add(keyName, ChangeFlags.UserCommand) is { Length: > 0 }) { return null; }
+        if (Add(keyName, reason) is { Length: > 0 }) { return null; }
 
         var item = this[keyName];
         if (item is null) {
@@ -450,7 +456,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         column = new ColumnItem(Table, name);
 
         if (this[column.KeyName] is not null) { return "Hinzufügen fehlgeschlagen."; }
-        if (!Add(column)) { return "Hinzufügen fehlgeschlagen."; }
+        if (!Add(column, reason)) { return "Hinzufügen fehlgeschlagen."; }
 
         if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnAdded(new ColumnEventArgs(column)); }
 

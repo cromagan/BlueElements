@@ -398,12 +398,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Nimmt einen Ansichts-Eintrag ans Ende auf; verdrahtet PropertyChanged und
     /// hängt ihn in die Eigenreihenfolge ein. Die Journal-Meldung macht die Basis.
     /// </summary>
-    protected override void OnItemAdded(ColumnViewItem columnViewItem) {
+    protected override void OnItemAdded(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
         _internal.Add(columnViewItem);
         Invalidated = true;
 
-        base.OnItemAdded(columnViewItem);
+        base.OnItemAdded(columnViewItem, reason);
     }
 
     /// <summary>
@@ -411,13 +411,22 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// <paramref name="insertAfterColumn"/> ein; liegt die Instanz bereits in der
     /// Ablage, wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
     /// </summary>
-    public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn) {
+    public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn) => Add(columnViewItem, insertAfterColumn, ChangeFlags.UserCommand);
+
+    /// <summary>
+    /// Nimmt einen Ansichts-Eintrag auf und hängt ihn hinter
+    /// <paramref name="insertAfterColumn"/> ein; liegt die Instanz bereits in der
+    /// Ablage, wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
+    /// Mit ChangeFlags.None bleibt die Aufnahme ohne Journal (Journal kann vor der
+    /// Aufnahme eintreffen).
+    /// </summary>
+    public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn, ChangeFlags reason) {
         if (columnViewItem is null || IsDisposed) { return false; }
 
         if (GetByKey(columnViewItem.KeyName) is { } bekannt) {
             // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
             if (!ReferenceEquals(bekannt, columnViewItem)) { return false; }
-        } else if (!Add(columnViewItem)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
+        } else if (!Add(columnViewItem, reason)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
 
         // Position einhalten
         _ = _internal.Remove(columnViewItem);
@@ -599,12 +608,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Eintrag aus der Eigenreihenfolge nehmen; die Basis löst die Verdrahtung
     /// (Unregister) und meldet den Journal-Block.
     /// </summary>
-    protected override void OnItemRemoved(ColumnViewItem columnViewItem) {
+    protected override void OnItemRemoved(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
         _ = _internal.Remove(columnViewItem);
         Invalidated = true;
 
-        base.OnItemRemoved(columnViewItem);
+        base.OnItemRemoved(columnViewItem, reason);
     }
 
     /// <summary>
@@ -763,12 +772,9 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             return null;
         }
 
-        SuppressEvents();
-        try {
-            _ = Add(newItem, null);
-        } finally {
-            ResumeEvents();
-        }
+        // Standard-Aufnahme stumm (ChangeFlags.None) — das still angehängte
+        // On-demand-Item erzeugt keinen Journal-Eintrag.
+        _ = Add(newItem, null, ChangeFlags.None);
 
         return newItem;
     }

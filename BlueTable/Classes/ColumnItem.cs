@@ -604,7 +604,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_columnKeyOfLinkedTable == value) { return; }
 
             _columnKeyOfLinkedTable = value.IsFormat(Formats.LongFormat.Instance, false) is { Length: > 0 } ? value : string.Empty;
-            Invalidate_ColumAndContent();
+            Invalidate_ColumAndContent(true);
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKeyOfLinkedTable, _columnKeyOfLinkedTable));
         }
     }
@@ -1040,7 +1040,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_multiLine == value) { return; }
 
             _multiLine = value;
-            Invalidate_ColumAndContent();
+            Invalidate_ColumAndContent(true);
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MultiLine, _multiLine));
         }
     }
@@ -1112,7 +1112,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_relationType == value) { return; }
 
             _relationType = value;
-            Invalidate_ColumAndContent();
+            Invalidate_ColumAndContent(true);
 
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RelationType, (int)_relationType));
         }
@@ -1247,7 +1247,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _value_for_Chunk = value;
             Table?.Column.GetSystems();
-            Invalidate_ColumAndContent();
+            Invalidate_ColumAndContent(true);
 
             OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk));
 
@@ -1660,10 +1660,15 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         return result;
     }
 
-    public void Invalidate_ColumAndContent() {
+    /// <summary>
+    /// Invalidiert abgeleitete Inhalte der Spalte und der verknüpften Tabelle;
+    /// mit raiseViewChanged wird die Tabellen-Ansicht zur Auffrischung aufgefordert.
+    /// Bulk-Aufrufer übergeben false und lösen OnViewChanged einmalig selbst aus.
+    /// </summary>
+    public void Invalidate_ColumAndContent(bool raiseViewChanged) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
         Invalidate_LinkedTable();
-        Table.OnViewChanged();
+        if (raiseViewChanged) { Table.OnViewChanged(); }
     }
 
     /// <summary>
@@ -2618,31 +2623,14 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     #region IFragmentStoreable
 
     /// <summary>
-    /// Zähler der aktiven SuppressEvents-Aufrufe; Werte größer 0 unterdrücken FragmentChanged.
-    /// </summary>
-    private int _eventsSuppressCount;
-
-    /// <summary>
-    /// Zeigt an, ob FragmentChanged-Events aktuell unterdrückt sind.
-    /// </summary>
-    public bool IsEventsSuppressed => _eventsSuppressCount > 0;
-
-    /// <summary>
-    /// Unterdrückt FragmentChanged-Events; zählbasiert, also verschachtelbar — jedes SuppressEvents braucht ein ResumeEvents.
-    /// </summary>
-    public void SuppressEvents() => _eventsSuppressCount++;
-
-    /// <summary>
-    /// Hebt die Unterdrückung von SuppressEvents wieder auf.
-    /// </summary>
-    public void ResumeEvents() {
-        if (_eventsSuppressCount > 0) { _eventsSuppressCount--; }
-    }
-
-    /// <summary>
     /// Bubbling-Event für Fragment-Änderungen.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+
+    /// <summary>
+    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
+    /// </summary>
+    public EventSuppressCounter EventSuppressor { get; } = new();
 
     /// <summary>
     /// Schreibt alle Spalten-Werte als Fragment-Sätze; der ColumnKey kommt zuerst,
@@ -2980,10 +2968,10 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus.
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus; während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || IsEventsSuppressed) { return; }
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
         FragmentChanged?.Invoke(this, e);
     }

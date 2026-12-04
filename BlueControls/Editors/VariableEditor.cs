@@ -127,27 +127,26 @@ public partial class VariableEditor : EditorEasy {
         if (IsDisposed || tableVariablen?.Table is not { IsDisposed: false } tb) { return false; }
         if (toEdit is not VariableCollection vc) { return false; }
 
-        tb.SuppressEvents();
-        try {
-            foreach (var thisv in vc) {
-                var ro = RowOfVariable(thisv) ?? tb.Row.Add(thisv.KeyName, "Neue Variable");
+        // Die Anzeige-Zeilen laufen stumm (ChangeFlags.None), ReloadViews frischt
+        // die Ansichten einmalig am Ende auf.
+        foreach (var thisv in vc) {
+            var ro = RowOfVariable(thisv) ?? tb.Row.Add(thisv.KeyName, "Neue Variable", ChangeFlags.None);
 
-                if (ro is not null) {
-                    ro.CellSet("typ", thisv.MyClassId, string.Empty);
-                    ro.CellSet("RO", thisv.ReadOnly, string.Empty);
+            if (ro is not null) {
+                ro.CellSet("typ", thisv.MyClassId, string.Empty, ChangeFlags.None);
+                ro.CellSet("RO", thisv.ReadOnly, string.Empty, ChangeFlags.None);
 
-                    var tmpi = thisv.ValueForCell;
-                    if (Mode == EditorMode.OnlyShow && tmpi.Length > 3990) {
-                        tmpi = tmpi[..3990] + "...";
-                    }
-
-                    ro.CellSet("Inhalt", tmpi, string.Empty);
-                    ro.CellSet("Kommentar", thisv.Comment, string.Empty);
+                var tmpi = thisv.ValueForCell;
+                if (Mode == EditorMode.OnlyShow && tmpi.Length > 3990) {
+                    tmpi = tmpi[..3990] + "...";
                 }
+
+                ro.CellSet("Inhalt", tmpi, string.Empty, ChangeFlags.None);
+                ro.CellSet("Kommentar", thisv.Comment, string.Empty, ChangeFlags.None);
             }
-        } finally {
-            tb.ResumeEvents();
         }
+
+        tb.ReloadViews();
 
         return true;
     }

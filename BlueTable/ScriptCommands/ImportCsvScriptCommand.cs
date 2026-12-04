@@ -39,15 +39,13 @@ internal class ImportCsvScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback("Import abgebrochen: Die Zeilen verletzen eine Unique-Definition und konnten nicht automatisch repariert werden.", false);
         }
 
-        // Import erzeugt viele Add- und CellSet-Aufrufe; ohne
-        // Suppression feuert jeder sofort Events und baut die UI mehrfach auf.
-        tb.SuppressEvents();
+        // Import erzeugt viele Add- und CellSet-Aufrufe; diese laufen stumm
+        // (ChangeFlags.None in CsvHelper), ReloadViews frischt die Ansichten
+        // einmalig am Ende auf.
         string sx;
-        try {
-            sx = tb.ImportCsv(txt, true, sep, false, false);
-        } finally {
-            tb.ResumeEvents();
-        }
+        sx = tb.ImportCsv(txt, true, sep, false, false);
+
+        if (string.IsNullOrEmpty(sx)) { tb.ReloadViews(); }
 
         return string.IsNullOrEmpty(sx) ? DoItFeedback.Null() : new DoItFeedback(sx, true);
     }
