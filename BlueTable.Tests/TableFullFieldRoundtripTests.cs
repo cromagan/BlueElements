@@ -122,6 +122,148 @@ public class TableFullFieldRoundtripTests {
     }
 
     /// <summary>
+    /// Kopier-Roundtrip: Eine befüllte Quelle wird über <see cref="Table.Update"/> in eine
+    /// zweite Datei übernommen. Die Kopie muss nach dem Verwerfen und Neu-Laden den
+    /// kompletten Feldstand der Quelle tragen; die Quelle darf durch den Kopiervorgang
+    /// weder im Speicher (Variablen-Stand) noch auf der Datei (SaveRequired, Datei-Stand)
+    /// verändert werden.
+    /// </summary>
+    [TestMethod]
+    public void Kopie_Roundtrip_QuelleUnveraendert() {
+        var dir = TestDirs.NewLayoutFolder("Table_Kopie");
+        var quelldatei = Path.Combine(dir, "fq" + TestSetup.RunId + ".btb");
+        var kopiedatei = Path.Combine(dir, "fk" + TestSetup.RunId + ".btb");
+        List<string> problems = [];
+
+        // 1. Quelle anlegen, befüllen, speichern, verwerfen, sauber laden.
+        var opr = Table.Create(quelldatei, null);
+
+        if (opr.IsFailed) {
+            Assert.Fail("Quelle anlegen fehlgeschlagen: " + opr.FailedReason + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        List<string> ladefehler = [];
+        var quelle = TableAccess.LoadExisting(quelldatei, ladefehler);
+        problems.AddRange(ladefehler);
+
+        if (quelle is null) {
+            Assert.Fail("Quelle nach dem Anlegen nicht benutzbar: " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        var befuellFehler = AllesBefuellen(quelle, problems);
+        var saveQ = TableAccess.SaveAndWait(quelle);
+        quelle.Dispose();
+
+        if (befuellFehler is { Length: > 0 } || saveQ is { Length: > 0 } || problems.Count > 0) {
+            Assert.Fail("Quelle befüllen/speichern: " + befuellFehler + "; " + saveQ + "; " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        ladefehler.Clear();
+        quelle = TableAccess.LoadExisting(quelldatei, ladefehler);
+        problems.AddRange(ladefehler);
+
+        if (quelle is null) {
+            Assert.Fail("Quelle nach dem Laden nicht benutzbar: " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        var snapshotQuelle = Snapshot(quelle, problems);
+        var variablenVorher = VariablenZustand(quelle);
+
+        // 2. Kopie anlegen und den Stand übernehmen.
+        var oprK = Table.Create(kopiedatei, null);
+
+        if (oprK.IsFailed) {
+            quelle.Dispose();
+            Assert.Fail("Kopie anlegen fehlgeschlagen: " + oprK.FailedReason + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        ladefehler.Clear();
+        var kopie = TableAccess.LoadExisting(kopiedatei, ladefehler);
+        problems.AddRange(ladefehler);
+
+        if (kopie is null) {
+            quelle.Dispose();
+            Assert.Fail("Kopie nach dem Anlegen nicht benutzbar: " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        var updateFehler = kopie.Update(quelle);
+
+        if (updateFehler is { Length: > 0 }) { problems.Add("Übernehmen: " + updateFehler); }
+
+        // Die Quelle darf der Kopiervorgang nicht anfassen: Variablen-Stand unverändert,
+        // kein ausstehender Speicherstand (früher Zwang auf ReadOnly=true und doppelte
+        // Verkabelung haben die Quelle dirty gesetzt).
+        var variablenNachher = VariablenZustand(quelle);
+
+        foreach (var pair in variablenVorher) {
+            if (!variablenNachher.TryGetValue(pair.Key, out var nachher)) {
+                problems.Add("QuelleVariable fehlt nach der Kopie: " + pair.Key);
+                continue;
+            }
+
+            if (nachher != pair.Value) { problems.Add("QuelleVariable '" + pair.Key + "' nach der Kopie verändert: " + nachher + ", vorher " + pair.Value); }
+        }
+
+        foreach (var key in variablenNachher.Keys) {
+            if (!variablenVorher.ContainsKey(key)) { problems.Add("QuelleVariable unerwartet nach der Kopie: " + key); }
+        }
+
+        if (quelle.SaveRequired) { problems.Add("Quelle durch den Kopiervorgang verändert (SaveRequired)."); }
+
+        var saveK = TableAccess.SaveAndWait(kopie);
+        kopie.Dispose();
+        quelle.Dispose();
+
+        if (saveK is { Length: > 0 } || problems.Count > 0) {
+            Assert.Fail("Kopie speichern: " + saveK + "; " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        // 3. Kopie verwerfen, neu laden, kompletten Feldstand gegen die Quelle vergleichen.
+        ladefehler.Clear();
+        var kopie2 = TableAccess.LoadExisting(kopiedatei, ladefehler);
+        problems.AddRange(ladefehler);
+
+        if (kopie2 is null) {
+            Assert.Fail("Kopie nach dem Laden nicht benutzbar: " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        var snapshotKopie = Snapshot(kopie2, problems);
+        Vergleiche(snapshotQuelle, snapshotKopie, "Kopie Feldstand", problems);
+        kopie2.Dispose();
+
+        // 4. Quelle erneut laden: Auch ihr Datei-Stand muss unverändert sein.
+        ladefehler.Clear();
+        var quelle2 = TableAccess.LoadExisting(quelldatei, ladefehler);
+        problems.AddRange(ladefehler);
+
+        if (quelle2 is null) {
+            Assert.Fail("Quelle nach der Kopie nicht benutzbar: " + Join(problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        Vergleiche(snapshotQuelle, Snapshot(quelle2, problems), "Quelle nach Kopie", problems);
+        quelle2.Dispose();
+
+        // 5. Kernwerte direkt in der Kopie prüfen (inkl. ReadOnly der Variablen, GUI-Kennung, Pin/Similarity).
+        KernwertePruefen(kopiedatei, problems);
+
+        if (problems.Count > 0) {
+            Assert.Fail("Kopier-Roundtrip abweichend:\r\n  - " + string.Join("\r\n  - ", problems) + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        if (!TestDirs.KeepRequested()) { TestDirs.TryDeleteFolder(dir); }
+    }
+
+    /// <summary>
     /// Prüft zentrale unverkennbare Werte direkt gegen die geladene Tabelle.
     /// </summary>
     private static void KernwertePruefen(string mainFile, List<string> problems) {
@@ -185,6 +327,18 @@ public class TableFullFieldRoundtripTests {
                 if (!pinOk.Permanent) { problems.Add("Kernwert Pin-Eintrag/Permanent abweichend (false)."); }
                 if (pinOk.Horizontal) { problems.Add("Kernwert Pin-Eintrag/Horizontal abweichend (true)."); }
             }
+
+            // Persistente Ähnlichkeits-Spalte: muss als SimilarityColumnItem mit VIR_SIMILARITY zurückkehren.
+            var simEintrag = ansicht2Pin.GetByKey("VIR_SIMILARITY");
+
+            if (simEintrag is not SimilarityColumnItem) {
+                problems.Add("Kernwert Ähnlichkeits-Eintrag: nicht vom Typ SimilarityColumnItem, sondern " + (simEintrag?.GetType().Name ?? "fehlt") + ".");
+            } else if (simEintrag is not { IsDisposed: false } simOk) {
+                problems.Add("Kernwert Ähnlichkeits-Eintrag ist verworfen.");
+            } else {
+                if (!simOk.Permanent) { problems.Add("Kernwert Ähnlichkeits-Eintrag/Permanent abweichend (false)."); }
+                if (!simOk.Horizontal) { problems.Add("Kernwert Ähnlichkeits-Eintrag/Horizontal abweichend (false)."); }
+            }
         }
 
         // Skript-Variablen von ff_script1
@@ -204,6 +358,11 @@ public class TableFullFieldRoundtripTests {
             if (sk.SavedVariables.GetByKey("ff_sv2") is not { IsDisposed: false } sv2 || !sv2.ReadOnly) {
                 problems.Add("Kernwert Skript-Variable ff_sv2 fehlt oder ReadOnly abweichend.");
             }
+        }
+
+        // Skript 2 trägt einen GUI-Befehl; UsesGuiCommands muss den Stand überleben.
+        if (tbl.EventScript.GetByKey("ff_script2") is not { IsDisposed: false } guiScript || !guiScript.UsesGuiCommands) {
+            problems.Add("Kernwert Skript ff_script2 fehlt oder UsesGuiCommands abweichend (false).");
         }
 
         if (tbl.EventScript.EventScriptVersion != new DateTime(2026, 12, 2, 15, 30, 45, DateTimeKind.Utc)) {
@@ -437,7 +596,9 @@ public class TableFullFieldRoundtripTests {
             sv2.Comment = "FF-SV-Kommentar 2 " + K;
         }
 
-        var e2 = TableFactory.AddScript(tbl, "ff_script2", "DebugPrint(\"FF-Roundtrip 2 " + K + "\");");
+        // Skript 2 mit GUI-Befehl: Der Text leitet UsesGuiCommands=true ab; das
+        // Blatt muss den abgeleiteten Wert persistieren.
+        var e2 = TableFactory.AddScript(tbl, "ff_script2", "Execute(\"FF-Shell " + K + "\", \"\");");
 
         if (e2 is { Length: > 0 }) { problems.Add("Skript 2 anlegen: " + e2); }
     }
@@ -545,6 +706,18 @@ public class TableFullFieldRoundtripTests {
             pinOk.Permanent = true;
             pinOk.Horizontal = false;
         }
+
+        // Persistente Ähnlichkeits-Spalte: gleicher Mechanismus wie der Pin-Eintrag.
+        var simNeu = new SimilarityColumnItem();
+
+        if (!ansicht2.Add(simNeu, null)) { problems.Add("Ansicht 2: Ähnlichkeits-Eintrag konnte nicht aufgenommen werden."); }
+
+        if (ansicht2.GetByKey(SimilarityColumnItem.ClassId) is not { IsDisposed: false } simOk) {
+            problems.Add("Ansicht 2: Ähnlichkeits-Eintrag nach der Aufnahme nicht gefunden.");
+        } else {
+            simOk.Permanent = true;
+            simOk.Horizontal = true;
+        }
     }
 
     /// <summary>
@@ -620,6 +793,21 @@ public class TableFullFieldRoundtripTests {
         var error = row.CellSet(column, value, "bluetable.tests Feld-Roundtrip");
 
         if (error is { Length: > 0 }) { problems.Add("Zeile " + index.ToString1() + ", Spalte '" + column.KeyName + "': " + error); }
+    }
+
+    /// <summary>
+    /// Nimmt die Kopf-Variablen mit Wert, Schreibschutz und Kommentar auf; Schlüssel sind die Variablen-Namen.
+    /// </summary>
+    private static Dictionary<string, (string Wert, bool ReadOnly, string Kommentar)> VariablenZustand(Table tbl) {
+        Dictionary<string, (string, bool, string)> result = [];
+
+        foreach (var variable in tbl.Variables) {
+            if (variable is not { IsDisposed: false } v) { continue; }
+
+            result[v.KeyName] = (v.ValueForReplace, v.ReadOnly, v.Comment);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -749,8 +937,7 @@ public class TableFullFieldRoundtripTests {
             result[k + "RelationType"] = c.RelationType.ToString();
             result[k + "ColumnKeyOfLinkedTable"] = c.ColumnKeyOfLinkedTable;
             result[k + "LinkedTableTableName"] = c.LinkedTableTableName;
-            // ColumnSystemInfo bewusst NICHT im Snapshot: Sitzungs-lokaler Reparatur-Stempel,
-            // wird bei jedem Laden neu gesetzt und ist nicht persistiert.
+            result[k + "SystemInfo"] = c.ColumnSystemInfo;
         }
     }
 
@@ -774,6 +961,7 @@ public class TableFullFieldRoundtripTests {
             result[k + "StoppedTimeCount"] = s.StoppedTimeCount.ToString(CultureInfo.InvariantCulture);
             result[k + "AverageRunTime"] = s.AverageRunTime.ToString(CultureInfo.InvariantCulture);
             result[k + "AverageInvalidatedRows"] = s.AverageInvalidatedRows.ToString("R", CultureInfo.InvariantCulture);
+            result[k + "UsesGuiCommands"] = s.UsesGuiCommands.ToString();
 
             var vnr = 0;
 
@@ -972,6 +1160,12 @@ public class TableFullFieldRoundtripTests {
             // Einzeilige Spalten verbieten Zeilenumbrüche; die Reparatur ergänzt die Zeichen.
             if (key.EndsWith("|ForbiddenChars", StringComparison.Ordinal)) {
                 return string.Equals(NurVergleichszeichen(erwartet), NurVergleichszeichen(geladen), StringComparison.Ordinal);
+            }
+
+            // System-Info: Die Ladereparatur setzt beim ersten Laden den 'Seit UTC:'-Stempel;
+            // danach bleibt der Wert stabil in der Datei.
+            if (key.EndsWith("|SystemInfo", StringComparison.Ordinal)) {
+                return erwartet.Length == 0 && geladen.StartsWith("Seit UTC: ", StringComparison.Ordinal);
             }
         }
 

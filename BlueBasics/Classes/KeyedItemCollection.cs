@@ -750,7 +750,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => CreateItem(first)) is not { } items) { return false; }
 
             var upFehler = Update(items, ChangeFlags.None);
-            if (upFehler is { Length: > 0 }) { return false; }
+
+            if (upFehler is { Length: > 0 }) {
+                Develop.Message(ErrorType.Error, this, ImageCode.Warnung, $"Liste nicht vollständig übernommen von {GetType().Name} ({record.ValueId}): {upFehler}");
+                return false;
+            }
 
             return true;
         }
@@ -761,7 +765,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => CreateItem(first)) is not { } items) { return false; }
 
             var chunkFehler = UpdateChunk(items, record.StringContent);
-            if (chunkFehler is { Length: > 0 }) { return false; }
+
+            if (chunkFehler is { Length: > 0 }) {
+                Develop.Message(ErrorType.Error, this, ImageCode.Warnung, $"Chunk '{record.StringContent}' nicht vollständig übernommen von {GetType().Name} ({record.ValueId}): {chunkFehler}");
+                return false;
+            }
 
             return true;
         }

@@ -183,6 +183,7 @@ public class TableStressRoundtripTests {
         if (e1 is { Length: > 0 }) { return "Skript anlegen: " + e1; }
 
         zustand.Skripte["stress_skript"] = "DebugPrint(\"Stress\");";
+        zustand.SkriptGui["stress_skript"] = false;
 
         if (tbl.EventScript.GetByKey("stress_skript") is not { IsDisposed: false } skript) {
             return "Skript stress_skript nach der Aufnahme nicht gefunden.";
@@ -554,17 +555,24 @@ public class TableStressRoundtripTests {
             }
 
             _ = zustand.Skripte.Remove(wegName);
+            _ = zustand.SkriptGui.Remove(wegName);
             return;
         }
 
         if (zustand.Skripte.ContainsKey(name)) {
-            var neuText = "DebugPrint(\"Stress Runde " + runde.ToString1() + "\");";
+            // Text mit und ohne GUI-Befehl abwechseln: UsesGuiCommands leitet sich
+            // aus dem Text ab und muss dennoch als Blatt stabil bleiben.
+            var gui = runde % 2 == 0;
+            var neuText = gui
+                ? "Execute(\"Stress " + runde.ToString1() + "\", \"\");"
+                : "DebugPrint(\"Stress Runde " + runde.ToString1() + "\");";
             var script = tbl.EventScript.GetByKey(name);
 
             if (script is not { IsDisposed: false } s) { problems.Add("Skript '" + name + "' zum Ändern nicht gefunden."); return; }
 
             s.Script = neuText;
             zustand.Skripte[name] = neuText;
+            zustand.SkriptGui[name] = gui;
             return;
         }
 
@@ -573,6 +581,7 @@ public class TableStressRoundtripTests {
         if (e is { Length: > 0 }) { problems.Add("Skript anlegen: " + e); return; }
 
         zustand.Skripte[name] = "DebugPrint(\"Stress neu\");";
+        zustand.SkriptGui[name] = false;
     }
 
     /// <summary>
@@ -599,6 +608,11 @@ public class TableStressRoundtripTests {
         foreach (var script in tbl.EventScript) {
             if (script is { IsDisposed: false } s && !zustand.Skripte.ContainsKey(s.KeyName)) {
                 problems.Add(phase + ": Skript unerwartet vorhanden: " + s.KeyName);
+                continue;
+            }
+
+            if (script is { IsDisposed: false } ok && ok.UsesGuiCommands != zustand.SkriptGui.GetValueOrDefault(ok.KeyName)) {
+                problems.Add(phase + ": Skript '" + ok.KeyName + "' UsesGuiCommands abweichend: " + ok.UsesGuiCommands + ", erwartet " + zustand.SkriptGui.GetValueOrDefault(ok.KeyName));
             }
         }
 
@@ -788,6 +802,9 @@ public class TableStressRoundtripTests {
 
         /// <summary>Skript-Schlüssel → erwarteter Text.</summary>
         public Dictionary<string, string> Skripte { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Skript-Schlüssel → erwartete GUI-Kennung (leitet sich aus dem Text ab, Blatt wird separat persistiert).</summary>
+        public Dictionary<string, bool> SkriptGui { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Chunk-Wert → erwarteter Restbestand (nur für Abgleich beim Löschen).</summary>
         public Dictionary<string, int> ChunkAderlaenge { get; } = new(StringComparer.Ordinal);

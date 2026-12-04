@@ -1247,7 +1247,13 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
             var error = existing.CellSet(targetColumn, quellWert, "Update aus Chunk-Datei");
 
-            if (error is { Length: > 0 }) { return error; }
+            if (error is { Length: > 0 }) {
+                // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
+                // gelöschte Spalte): Eigenwert behalten und den Merge fortsetzen — ein
+                // Abbruch würde den kompletten Chunk-Merge verwerfen; der nächste
+                // Snapshot gleicht den Stand erneut ab.
+                Develop.Diagnose("UpdateExistingItem", $"Zeile {existing.KeyName}, Spalte {targetColumn.KeyName}: Quellwert nicht übernehmbar ({error}).");
+            }
         }
 
         return string.Empty;

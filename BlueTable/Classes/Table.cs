@@ -295,6 +295,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public static List<string> ExecutingScriptThreadsAnyTable { get; } = [];
 
     /// <summary>
+    /// Sperr-Objekt für <see cref="ExecutingScriptThreadsAnyTable"/>; Skript-Threads laufen parallel.
+    /// </summary>
+    private static readonly object ExecutingScriptThreadsLock = new();
+
+    /// <summary>
     /// Ordner mit zusätzlichen Dateien zur Tabelle, z. B. Spaltenbilder und Layouts.
     /// </summary>
     public string AssetFolder {
@@ -1030,7 +1035,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     public static void WaitScriptsDone() {
         var sw = Stopwatch.StartNew();
-        var runTimeID = string.Join('\r', ExecutingScriptThreadsAnyTable);
+        string runTimeID;
+        lock (ExecutingScriptThreadsLock) { runTimeID = string.Join('\r', ExecutingScriptThreadsAnyTable); }
 
         var myThread = Environment.CurrentManagedThreadId.ToString10();
 
@@ -1039,7 +1045,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 // Automatischer Nebenlauf beim Warten: Zu lang laufende Extended-Skripte bleiben Wiedervorlage
                 RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, false, null);
                 Pause(1, true);
-                var newRunTimeID = string.Join('\r', ExecutingScriptThreadsAnyTable);
+                string newRunTimeID;
+                lock (ExecutingScriptThreadsLock) { newRunTimeID = string.Join('\r', ExecutingScriptThreadsAnyTable); }
 
                 if (runTimeID != newRunTimeID) {
                     // Aktivität erkannt - Timer zurücksetzen
@@ -1070,8 +1077,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             }
         }
 
-        var suffixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SuffixMainFile };
-        return GetFiles(path).Where(f => suffixes.Contains(f.FileSuffix())).ToArray();
+        // Mit Suchmuster statt Nachfilter: Auf Netzlaufwerken wandert nur die
+        // handhabbare Treffermenge über die Leitung.
+        return GetFiles(path, "*." + SuffixMainFile, SearchOption.TopDirectoryOnly);
     }
 
     /// <summary>
@@ -1285,12 +1293,27 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             Row.InvalidateAllCheckData();
         }
 
-        var headVariables = sourceTable.Variables.ToStringableListVariable();
-        foreach (var thisv in headVariables) {
-            thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
+        // Variablen tief kopieren: Live-Instanzen der Quelle würden doppelt
+        // verkabelt (Journale in beide Dateien) und die Quelle durch die
+        // ReadOnly-Änderung verändern — der gleiche Grund, warum Skripte,
+        // Uniques und Ansichten als Kopien übernommen werden.
+        List<ScriptVariable> variableCopies = [];
+
+        foreach (var thisvar in sourceTable.Variables.ToStringableListVariable()) {
+            var kopie = ParseableItem.NewByTypeName<ScriptVariable>(thisvar.MyClassId);
+
+            if (kopie is null) {
+                Develop.DebugPrint(nameof(Update) + ": Variablen-Typ " + thisvar.MyClassId + " konnte nicht erzeugt werden.");
+                continue;
+            }
+
+            kopie.KeyName = thisvar.KeyName;
+            _ = kopie.Update(thisvar);
+            kopie.ReadOnly = thisvar.ReadOnly;
+            variableCopies.Add(kopie);
         }
 
-        _ = Variables.Update(headVariables, ChangeFlags.None);
+        _ = Variables.Update(variableCopies, ChangeFlags.None);
 
         MainChunkLoadDone = true;
 
@@ -1499,9 +1522,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         if (!script.ValuesReadOnly) {
             WaitScriptsDone();
 
-            if (!ExecutingScriptThreadsAnyTable.Contains(scriptThreadId)) {
-                ExecutingScriptThreadsAnyTable.Add(scriptThreadId);
-                isNewId = true;
+            lock (ExecutingScriptThreadsLock) {
+                if (!ExecutingScriptThreadsAnyTable.Contains(scriptThreadId)) {
+                    ExecutingScriptThreadsAnyTable.Add(scriptThreadId);
+                    isNewId = true;
+                }
             }
         }
 
@@ -1584,7 +1609,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             // Vor dem Count-Check entfernen, damit die Prüfung korrekt ist.
             // isNewId zurücksetzen, damit das finally das Remove nicht wiederholt.
             if (isNewId) {
-                ExecutingScriptThreadsAnyTable.Remove(scriptThreadId);
+                lock (ExecutingScriptThreadsLock) { ExecutingScriptThreadsAnyTable.Remove(scriptThreadId); }
                 isNewId = false;
             }
 
@@ -2683,7 +2708,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     private static bool HasActiveThreadsExcept(string excludeThreadId) {
         try {
-            return ExecutingScriptThreadsAnyTable.Exists(thread => thread != excludeThreadId);
+            lock (ExecutingScriptThreadsLock) { return ExecutingScriptThreadsAnyTable.Exists(thread => thread != excludeThreadId); }
         } catch (Exception ex) {
             // Kein Wiederholen per Rekursion: Ein bleibender Fehler würde den Stack aufbrauchen.
             Develop.DebugPrint(ErrorType.Warning, "HasActiveThreadsExcept fehlgeschlagen", ex);
