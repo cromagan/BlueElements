@@ -60,7 +60,7 @@ public class BoolScriptVariable : ScriptVariable {
         if (variable is not BoolScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
         ValueBool = v.ValueBool;
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 

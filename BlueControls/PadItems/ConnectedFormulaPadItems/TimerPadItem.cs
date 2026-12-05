@@ -44,7 +44,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Disableable, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Disableable, field, "Property intern geändert"));
         }
     }
 
@@ -59,7 +59,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (field == value) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.MinIdle, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.MinIdle, field, "Property intern geändert"));
         }
     }
 
@@ -72,7 +72,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Script, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Script, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -87,7 +87,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (field == value) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Seconds, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Seconds, field, "Property intern geändert"));
         }
     } = 5;
 
@@ -100,7 +100,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Active, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Active, field, "Property intern geändert"));
         }
     } = true;
 
@@ -113,7 +113,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             if (value == field) { return; }
             field = value;
             this.RaiseVersion();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Text, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Text, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -339,8 +339,8 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
     /// <summary>
     /// Übernimmt die Timer-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not TimerPadItem tp) { return "Quelltyp ungültig"; }

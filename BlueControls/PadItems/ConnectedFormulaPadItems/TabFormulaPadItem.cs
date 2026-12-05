@@ -218,8 +218,8 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     /// <summary>
     /// Übernimmt die Kind-Formulare aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not TabFormulaPadItem src) { return "Quelltyp ungültig"; }
@@ -344,7 +344,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
         }
 
         //_childs.AddRange(((BlueControls.Controls.ListBox)sender).Checked);
-        OnFragmentChanged(new FragmentChangedEventArgs(this, TabFormulaPadItemFragmentType.Childs, _childs));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, TabFormulaPadItemFragmentType.Childs, _childs, "Property intern geändert"));
         this.RaiseVersion();
         OnDoUpdateSideOptionMenu();
     }

@@ -21,11 +21,12 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// <summary>
     /// Kern-Konstruktor: legt den fertig kodierten Content und den ContentType fest.
     /// </summary>
-    private FragmentChangedEventArgs(object sender, byte typeSelector, FragmentDataType contentType, byte[] content) {
+    private FragmentChangedEventArgs(object sender, byte typeSelector, FragmentDataType contentType, byte[] content, string comment) {
         SourceKey = (sender as IHasKeyName)?.KeyName ?? sender.GetType().Name;
         TypeSelector = typeSelector;
         ContentType = contentType;
         Content = content;
+        Comment = comment;
     }
 
     /// <summary>
@@ -44,88 +45,89 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// <summary>
     /// Bool-Wert; Content als "+/-".
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, bool content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Bool, Encoding.Latin1.GetBytes(content.ToPlusMinus())) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, bool content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Bool, Encoding.Latin1.GetBytes(content.ToPlusMinus()), comment) { }
 
     /// <summary>
     /// String-Wert; Content als UTF-8.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, string content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.String, Encoding.UTF8.GetBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, string content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.String, Encoding.UTF8.GetBytes(content), comment) { }
 
     /// <summary>
     /// Schlüssel-Objekt (z. B. Aufnahme in eine Sammlung); Content als
     /// „KeyName|TypeName“ (FragmentDataType.KeyNameType), damit der Empfänger
     /// beim Einlesen sofort den richtigen Typ erzeugen kann.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.KeyNameType, Encoding.UTF8.GetBytes(((content as IHasKeyName)?.KeyName ?? string.Empty) + "|" + content.TypeName)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.KeyNameType, Encoding.UTF8.GetBytes(((content as IHasKeyName)?.KeyName ?? string.Empty) + "|" + content.TypeName), comment) { }
 
     /// <summary>
     /// Int-Wert; Content als 4 Little-Endian-Bytes.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, int content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Int, FragmentRecord.IntBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, int content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Int, FragmentRecord.IntBytes(content), comment) { }
 
 
     /// <summary>
     /// Long-Wert; Content als 8 Little-Endian-Bytes.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, long content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Long, FragmentRecord.LongBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, long content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Long, FragmentRecord.LongBytes(content), comment) { }
 
     /// <summary>
     /// Float-Wert; Content als 4 Little-Endian-Bytes.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, float content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Float, FragmentRecord.FloatBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, float content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Float, FragmentRecord.FloatBytes(content), comment) { }
 
     /// <summary>
     /// SizeF-Wert; Content als 8 Little-Endian-Bytes (Width, Height).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, SizeF content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.SizeF, [.. FragmentRecord.FloatBytes(content.Width), .. FragmentRecord.FloatBytes(content.Height)]) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, SizeF content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.SizeF, [.. FragmentRecord.FloatBytes(content.Width), .. FragmentRecord.FloatBytes(content.Height)], comment) { }
 
     /// <summary>
     /// Double-Wert; Content als 8 Little-Endian-Bytes.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, double content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Double, FragmentRecord.DoubleBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, double content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Double, FragmentRecord.DoubleBytes(content), comment) { }
 
     /// <summary>
     /// Decimal-Wert; Content als 16 Little-Endian-Bytes.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, decimal content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Decimal, FragmentRecord.DecimalBytes(content)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, decimal content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Decimal, FragmentRecord.DecimalBytes(content), comment) { }
 
     /// <summary>
     /// DateTime-Wert; Content als 8 Tick-Bytes (Little-Endian).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, DateTime content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.DateTime, FragmentRecord.LongBytes(content.Ticks)) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, DateTime content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.DateTime, FragmentRecord.LongBytes(content.Ticks), comment) { }
 
     /// <summary>
     /// Color-Wert; Content als 4 ARGB-Bytes (Little-Endian).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, Color content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Color, FragmentRecord.IntBytes(content.ToArgb())) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, Color content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Color, FragmentRecord.IntBytes(content.ToArgb()), comment) { }
 
     /// <summary>
     /// Padding-Wert; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, System.Windows.Forms.Padding content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Padding, [.. FragmentRecord.IntBytes(content.Left), .. FragmentRecord.IntBytes(content.Top), .. FragmentRecord.IntBytes(content.Right), .. FragmentRecord.IntBytes(content.Bottom)]) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, System.Windows.Forms.Padding content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Padding, [.. FragmentRecord.IntBytes(content.Left), .. FragmentRecord.IntBytes(content.Top), .. FragmentRecord.IntBytes(content.Right), .. FragmentRecord.IntBytes(content.Bottom)], comment) { }
 
     /// <summary>
     /// Bild-Wert; Content als PNG-Bytes, null als leerer Content.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, Bitmap? content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Bitmap, BitmapBytes(content, ImageFormat.Png) ?? []) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, Bitmap? content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Bitmap, BitmapBytes(content, ImageFormat.Png) ?? [], comment) { }
 
     /// <summary>
     /// JsonObject-Wert; Content als ToJsonString-Text (UTF-8).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, JsonObject content) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Json, Encoding.UTF8.GetBytes(content.ToJsonString())) { }
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, JsonObject content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Json, Encoding.UTF8.GetBytes(content.ToJsonString()),  comment) { }
 
     /// <summary>
     /// String-Liste als ListSet-Satz: die Einträge werden je UTF-8-kodiert und sofort
     /// zum Content (je Eintrag 2 Längenbytes, Inhalt) zusammengebaut; der
     /// Writer schreibt diesen Content unverändert (kein Join, kein Sort, kein Trim).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, IReadOnlyList<string> content) {
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, IReadOnlyList<string> content, string comment) {
         var payload = FragmentRecord.EncodeListPayload(content) ?? throw Develop.DebugError($"Ein List-Eintrag überschreitet {FragmentRecord.MaxListEntryLength} Bytes.");
 
         SourceKey = (sender as IHasKeyName)?.KeyName ?? sender.GetType().Name;
         TypeSelector = FragmentRecord.EnumByte(typeSelector);
         ContentType = FragmentDataType.ListSet;
         Content = payload;
+        Comment = comment;
     }
 
     #endregion

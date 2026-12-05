@@ -219,12 +219,12 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// <summary>
     /// Übernimmt die Kopf-Angaben und die Seiten aus der Quelle.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not ConnectedFormula scf) { return "Quelltyp ungültig"; }
 
         CreateDate = scf.CreateDate;
         Creator = scf.Creator;
-        return _pages.Update(scf.Pages, ChangeFlags.None);
+        return _pages.Update(scf.Pages, ChangeFlags.None, "Update aus Quell-Formel");
     }
 
     #endregion

@@ -587,7 +587,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Eine Verwaltung hat keine übernehmbaren Inhalte; jede Übernahme wird abgelehnt.
     /// </summary>
-    public string Update(IFragmentStoreable source) => "Verwaltung hat keine übernehmbaren Inhalte";
+    public string Update(IFragmentStoreable source, string comment) => "Verwaltung hat keine übernehmbaren Inhalte";
 
     /// <summary>
     /// Die Verwaltung hat keine eigenen Blatt-Sätze; ihre Identität trägt der
@@ -1916,6 +1916,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         CleanupOldSnapshots(snapshots, startTimeUtc);
 
         if (fragmentFiles is { Count: >= 1 } && MasterNeeded && AmITemporaryMaster()) {
+            // Erst-Laden noch nicht abgeschlossen: Der Speicherstand enthält noch
+            // nicht alle Chunk-Dateien und Journal-Einträge. Eine Komplettierung
+            // würde einen unvollständigen Stand als neuen Basis-Stempel schreiben;
+            // alle älteren Journal-Einträge galten danach als "im Stand enthalten"
+            // und wären dauerhaft verloren. Der nächste Zyklus nach dem Laden
+            // komplettiert dann mit vollem Stand.
+            if (!MainLoadDone) { return; }
+
             // Fremde Snapshots nach dem eigenen Lade-Stand: Deren absorbierte Journal-
             // Einträge wurden hier per Toleranz übersprungen und fehlen im Speicher.
             // Ein Komplett-Schreiben würde sie aus dem Kopf-Stand zurückrollen.

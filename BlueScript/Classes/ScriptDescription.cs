@@ -122,7 +122,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
         // Die gespeicherten Variablen bubble ihre Änderungen über ChildFragmentChanged
         // zum Skript; die Übernahme selbst läuft ereignisstumm (Laden).
-        SavedVariables.Update(savedVariables ?? [], ChangeFlags.None);
+        SavedVariables.Update(savedVariables ?? [], ChangeFlags.None, "Update aus Datei");
     }
 
     #endregion
@@ -163,7 +163,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AdminInfo, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AdminInfo, value, "Property intern geändert"));
         }
     }
 
@@ -177,7 +177,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UsesGuiCommands, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UsesGuiCommands, value, "Property intern geändert"));
         }
     }
 
@@ -200,7 +200,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.FailedReason, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.FailedReason, value, "Skript mit Fehler beendet"));
         }
     }
 
@@ -210,7 +210,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Image, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Image, value, "Property intern geändert"));
         }
     }
 
@@ -233,7 +233,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.QuickInfo, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.QuickInfo, value, "Property intern geändert"));
         }
     }
 
@@ -250,7 +250,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Script, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Script, value, "Property intern geändert"));
             UsesGuiCommands = BlueScript.Classes.Script.HasGuiCommands(value);
         }
     }
@@ -263,7 +263,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             if (!field.IsDifferentTo(value)) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UserGroups, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UserGroups, value, "Property intern geändert"));
         }
     }
 
@@ -371,7 +371,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             case "savedvariables":
                 // ReadOnly je Variable nicht überschreiben: Der gespeicherte
                 // Wert muss den Parse-Roundtrip unverändert überstehen.
-                SavedVariables.Update(VariableCollection.ParseVariable(value.FromNonCritical(), false), ChangeFlags.None);
+                SavedVariables.Update(VariableCollection.ParseVariable(value.FromNonCritical(), false), ChangeFlags.None, "Update aus Datei");
                 return true;
 
             case "usergroups":
@@ -429,7 +429,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         Image = other.Image;
         UserGroups = other.UserGroups;
         FailedReason = other.FailedReason;
-        SavedVariables.Update(other.SavedVariables);
+        SavedVariables.Update(other.SavedVariables, "Übernahme beim Journal-Nachspiel");
     }
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);

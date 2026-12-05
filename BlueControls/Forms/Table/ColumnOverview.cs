@@ -327,7 +327,7 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
-        tb.SortDefinition?.Update(new RowSortDefinition(tb, cCap, false));
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, cCap, false), "Sortierung für die Spaltenübersicht");
         tblColumns.Table = tb;
 
         tblColumns.Arrangement = string.Empty;

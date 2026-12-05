@@ -41,7 +41,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.ErrorText, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.ErrorText, field, "Filter-Konvertierung fehlgeschlagen"));
         }
     } = string.Empty;
 
@@ -66,7 +66,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Filter, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Filter, (int)field, "Property intern geändert"));
         }
     } = FilterTypeRowInputItem.Ist_schreibungsneutral;
 
@@ -80,7 +80,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Column, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Column, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -94,7 +94,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Value, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.Value, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -109,7 +109,7 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.RepairUniqueRows, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterConverterPadItemFragmentType.RepairUniqueRows, field, "Property intern geändert"));
         }
     }
 
@@ -315,8 +315,8 @@ public class FilterConverterPadItem : ReciverSenderPadItem, IItemToControl, IAut
     /// <summary>
     /// Übernimmt die Filter-Bedingung aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not FilterConverterPadItem src) { return "Quelltyp ungültig"; }

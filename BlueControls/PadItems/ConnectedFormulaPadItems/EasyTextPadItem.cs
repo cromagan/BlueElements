@@ -51,7 +51,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.AutoNext, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.AutoNext, field, "Property intern geändert"));
         }
     }
 
@@ -66,7 +66,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ButtonBar, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ButtonBar, field, "Property intern geändert"));
         }
     } = true;
 
@@ -81,7 +81,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Field, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Field, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -101,7 +101,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Default, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.Default, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -116,7 +116,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (string.Equals(value, field, StringComparison.OrdinalIgnoreCase)) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.FormatKey, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.FormatKey, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -134,7 +134,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ReadOnly, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyTextPadItemFragmentType.ReadOnly, field, "Property intern geändert"));
         }
     }
 
@@ -329,8 +329,8 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
     /// <summary>
     /// Übernimmt die Textfeld-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not EasyTextPadItem src) { return "Quelltyp ungültig"; }

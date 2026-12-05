@@ -37,7 +37,7 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.Editable, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.Editable, field, "Property intern geändert"));
         }
     }
 
@@ -51,7 +51,7 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.ImageName, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EasyPicPadItemFragmentType.ImageName, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -144,8 +144,8 @@ public class EasyPicPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     /// <summary>
     /// Übernimmt die Bild-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not EasyPicPadItem ep) { return "Quelltyp ungültig"; }

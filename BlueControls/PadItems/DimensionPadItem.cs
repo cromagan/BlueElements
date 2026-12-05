@@ -111,7 +111,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Decimal, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Decimal, field, "Property intern geändert"));
         }
     }
 
@@ -123,7 +123,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Prefix, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Prefix, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -138,7 +138,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Style, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Style, (int)field, "Property intern geändert"));
         }
     } = PadStyles.Standard;
 
@@ -150,7 +150,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Suffix, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Suffix, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -164,7 +164,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (value == Länge_In_Mm.ToString1_3()) { value = string.Empty; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextTop, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextTop, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -177,7 +177,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextBottom, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.TextBottom, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -190,7 +190,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             value = Math.Clamp(value, 0.01f, 20);
             if (Math.Abs(value - field) < DefaultTolerance) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Scale, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DimensionPadItemFragmentType.Scale, field, "Property intern geändert"));
         }
     } = 1f;
 
@@ -514,8 +514,8 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
     /// <summary>
     /// Übernimmt die Beschriftungs-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not DimensionPadItem src) { return "Quelltyp ungültig"; }

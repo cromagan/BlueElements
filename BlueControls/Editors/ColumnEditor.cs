@@ -934,7 +934,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
                 _ = tb.ColumnArrangements.EventSuppressor.Resume();
             }
 
-            tb.SortDefinition?.Update(new RowSortDefinition(tb, sp, false));
+            tb.SortDefinition?.Update(new RowSortDefinition(tb, sp, false), "Sortierung nach der verknüpften Spalte");
             tblFilterliste.Table = tb;
             //tblFilterliste.Arrangement = 1;
 

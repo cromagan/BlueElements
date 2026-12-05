@@ -125,45 +125,7 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
         return new(tb, []);
     }
 
-    /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: Der Schlüssel trägt als „;“-Liste die
-    /// Spalten-Schlüssel und damit den kompletten Zustand — die Definition wird
-    /// daraus rekonstruiert. Löst ein Anteil nicht auf, wird das Blatt konsumiert,
-    /// ohne eine unvollständige Definition zu erzeugen.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetByKey(keyName) is { } || Table is not { IsDisposed: false } tb) { return true; }
 
-        List<ColumnItem> columns = [];
-
-        foreach (var thisc in keyName.SplitBy(";")) {
-            if (tb.Column[thisc] is not { IsDisposed: false } column) { return true; }
-
-            columns.Add(column);
-        }
-
-        if (columns.Count == 0) { return true; }
-
-        // Bereits abgedeckt — gleicher Schlüssel oder gleiche Spalten, auch mit
-        // ergänzter Chunk-Spalte: das Blatt ist damit erledigt.
-        var chunkSpalten = ColumnCollection.ColumnsIncludingChunk(tb, columns);
-
-        foreach (var uvd in tb.UniqueValues) {
-            if (!SameColumns(uvd, columns) && !SameColumns(uvd, chunkSpalten)) { continue; }
-
-            return true;
-        }
-
-        _ = Add(new UniqueValueDefinition(tb, columns));
-
-        return true;
-    }
-
-    /// <summary>
-    /// True, wenn die Definition exakt dieselben Spalten umfasst (Groß-/Kleinschreibung egal).
-    /// </summary>
-    private static bool SameColumns(UniqueValueDefinition uvd, List<ColumnItem> columns) =>
-        uvd.KeyColumns.Count == columns.Count && uvd.KeyColumns.All(kc => columns.Exists(c => string.Equals(c.KeyName, kc.KeyName, StringComparison.OrdinalIgnoreCase)));
 
     #endregion
 }

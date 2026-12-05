@@ -53,7 +53,7 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
             if (value == field) { return; }
             field = value;
             RemovePic();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.LayoutFile, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.LayoutFile, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -109,7 +109,7 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
 
             field?.Disposed += _table_Disposed;
             RemovePic();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.Table, _tableName));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowFormulaPadItemFragmentType.Table, _tableName, "Property intern geändert"));
         }
     }
 
@@ -254,8 +254,8 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
     /// <summary>
     /// Übernimmt Layout und Tabellen-Bezug aus der Quelle; das Bild wird neu erzeugt.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not RowFormulaPadItem src) { return "Quelltyp ungültig"; }

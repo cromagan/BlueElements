@@ -36,7 +36,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.CreateDir, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.CreateDir, field, "Property intern geändert"));
         }
     }
 
@@ -50,7 +50,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Filter, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Filter, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -66,7 +66,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.DeleteEmptyDir, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.DeleteEmptyDir, field, "Property intern geändert"));
         }
     }
 
@@ -81,7 +81,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.PathMin, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.PathMin, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -98,7 +98,7 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Path, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FileExplorerPadItemFragmentType.Path, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -250,8 +250,8 @@ public class FileExplorerPadItem : ReciverPadItem, IItemToControl, IAutosizable 
     /// <summary>
     /// Übernimmt die Ordner-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not FileExplorerPadItem src) { return "Quelltyp ungültig"; }

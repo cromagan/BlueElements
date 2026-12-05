@@ -98,10 +98,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private string _createDate;
     private string _creator;
 
-    /// <summary>
-    /// Zähler für PauseDataReload/ResumeDataReload. Bei &gt; 0 werden gerade Daten neu eingespielt.
-    /// </summary>
-    private int _dataReloadPaused;
     private string _globalShowPass = string.Empty;
     private bool? _hasValueChangedScript;
     private volatile int _isDisposedFlag;
@@ -230,7 +226,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             // Update übernimmt die Ansichten und schaltet sie zum granularen Ändern frei.
             // Schlägt die Übernahme fehl, darf keine halbe Kopie als Erfolg gespeichert werden:
             // Die Tabelle wird eingefroren, Create() meldet den Fehler und verwirft die Datei.
-            var updateFehler = Update(source);
+            var updateFehler = Update(source, "Übernahme beim Laden");
 
             if (updateFehler is { Length: > 0 }) {
                 Freeze("Übernehmen fehlgeschlagen: " + updateFehler);
@@ -295,7 +291,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (_assetFolder == value) { return; }
             _assetFolderTemp = null;
             _assetFolder = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.AssetFolder, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.AssetFolder, value, "Property intern geändert"));
             Cell.InvalidateAllSizes();
         }
     }
@@ -308,7 +304,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_caption == value) { return; }
             _caption = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Caption, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Caption, value, "Property intern geändert"));
         }
     }
 
@@ -359,7 +355,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (!_cliRights.IsDifferentTo(repaired)) { return; }
             _cliRights.Clear();
             _cliRights.AddRange(repaired);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.CliRights, repaired));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.CliRights, repaired, "Property intern geändert"));
         }
     }
 
@@ -376,7 +372,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_createDate == value) { return; }
             _createDate = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreateDateUTC, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreateDateUTC, value, "Property intern geändert"));
         }
     }
 
@@ -386,7 +382,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             value = value.Trim();
             if (_creator == value) { return; }
             _creator = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreator, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.ContentCreator, value, "Property intern geändert"));
         }
     }
 
@@ -399,7 +395,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (!_dictionaryWords.IsDifferentTo(value)) { return; }
             _dictionaryWords.Clear();
             _dictionaryWords.AddRange(value);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.DictionaryWords, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.DictionaryWords, value, "Wörterbuch ergänzt"));
         }
     }
 
@@ -423,7 +419,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_globalShowPass == value) { return; }
             _globalShowPass = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.GlobalShowPass, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.GlobalShowPass, value, "Property intern geändert"));
         }
     }
 
@@ -448,7 +444,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Dabei sind Spaltenschlüssel kurzzeitig nicht auflösbar; Ansichten dürfen
     /// in diesem Fenster keine Einträge endgültig entfernen und nicht neu berechnet werden.
     /// </summary>
-    public  bool IsDataReloading => Saveable?.IsDataReloading ?? _dataReloadPaused > 0;
+    public bool IsDataReloading => Saveable?.IsDataReloading ?? false;
 
     public bool IsDisposed => _isDisposedFlag == 1;
 
@@ -459,7 +455,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Die zugeordnete Datei-Verwaltung. Sie verwaltet alle Datei-Aktionen;
     /// bei Dummy-Instanzen (Table.Get()) null.
     /// </summary>
-    internal SaveableFile? Saveable { get; }
+    public SaveableFile? Saveable { get; }
 
     /// <summary>
     /// Dateiname der Hauptdatei — Abfrage an die Datei-Verwaltung; leer bei Dummy-Instanzen.
@@ -510,7 +506,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             var repaired = RepairUserGroups(value).AsReadOnly();
             if (!_permissionGroupsNewRow.IsDifferentTo(repaired)) { return; }
             _permissionGroupsNewRow.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', repaired));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.PermissionGroupsNewRow, repaired));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.PermissionGroupsNewRow, repaired, "Property intern geändert"));
         }
     }
 
@@ -539,7 +535,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_rowQuickInfo == value) { return; }
             _rowQuickInfo = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.RowQuickInfo, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.RowQuickInfo, value, "Property intern geändert"));
         }
     }
 
@@ -556,7 +552,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_standardFormulaFile == value) { return; }
             _standardFormulaFile = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.StandardFormulaFile, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.StandardFormulaFile, value, "Property intern geändert"));
         }
     }
 
@@ -569,7 +565,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (_symbolFolder == value) { return; }
             _symbolFolderTemp = null;
             _symbolFolder = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.SymbolFolder, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.SymbolFolder, value, "Property intern geändert"));
             GetSymbolFolder();
             Cell.InvalidateAllSizes();
         }
@@ -581,7 +577,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             var repaired = WithoutCliAdmin(RepairUserGroups(value)).AsReadOnly();
             if (!_tableAdmin.IsDifferentTo(repaired)) { return; }
             _tableAdmin.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', repaired));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TableAdminGroups, repaired));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TableAdminGroups, repaired, "Property intern geändert"));
         }
     }
 
@@ -594,7 +590,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (!_tags.IsDifferentTo(value)) { return; }
             _tags.Clear();
             _tags.AddRange(value);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Tags, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Tags, value, "Property intern geändert"));
         }
     }
 
@@ -603,7 +599,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_temporaryTableMasterApp == value) { return; }
             _temporaryTableMasterApp = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterApp, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterApp, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -612,7 +608,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_temporaryTableMasterId == value) { return; }
             _temporaryTableMasterId = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterId, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterId, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -621,7 +617,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_temporaryTableMasterMachine == value) { return; }
             _temporaryTableMasterMachine = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterMachine, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterMachine, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -630,7 +626,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_temporaryTableMasterTimeUtc == value) { return; }
             _temporaryTableMasterTimeUtc = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterTimeUTC, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterTimeUTC, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -639,7 +635,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         set {
             if (_temporaryTableMasterUser == value) { return; }
             _temporaryTableMasterUser = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterUser, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterUser, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -1216,7 +1212,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// geladenen Zeilen, alle Kopf-Werte und die Änderungs-Historie. Das Nachladen
     /// der Zeilen der Quelle (LoadTableRows) obliegt dem Aufrufer.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Tabelle verworfen"; }
         if (source is not Table sourceTable) { return "Quelltyp ungültig"; }
         if (sourceTable.IsDisposed) { return "Quelltabelle verworfen"; }
@@ -1225,11 +1221,11 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         // unten trägt sie, damit die Historie einen Neustart übersteht.
         Saveable?.AdoptUndos(sourceTable.Undos);
 
-        var columnFehler = Column.Update(sourceTable.Column);
+        var columnFehler = Column.Update(sourceTable.Column, comment);
 
         if (columnFehler is { Length: > 0 }) { return columnFehler; }
 
-        var rowFehler = Row.Update(sourceTable.Row);
+        var rowFehler = Row.Update(sourceTable.Row, comment);
 
         if (rowFehler is { Length: > 0 }) { return rowFehler; }
 
@@ -1248,7 +1244,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         CliRights = sourceTable.CliRights;
 
         // Granularer Schreibweg: Die bestehende Definition behält ihre Instanz; das Update meldet Reverse und Spalten selbst.
-        _ = SortDefinition.Update(sourceTable.SortDefinition);
+        _ = SortDefinition.Update(sourceTable.SortDefinition, comment);
 
         List<UniqueValueDefinition> uniqueCopies = [];
 
@@ -1259,7 +1255,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
 
         // Granularer Schreibweg: je Definition granular in die Fragmente.
-        _ = UniqueValues.Update(uniqueCopies, ChangeFlags.None);
+        _ = UniqueValues.Update(uniqueCopies, ChangeFlags.None, comment);
 
         // Tief kopiert und per Update übernehmen: Bestehende Ansichten
         // behalten ihre Instanz, damit Referenzen gültig bleiben. Der
@@ -1274,7 +1270,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
         }
 
-        _ = ColumnArrangements.Update(viewsCopy, ChangeFlags.None);
+        _ = ColumnArrangements.Update(viewsCopy, ChangeFlags.None, comment);
 
         List<TableScriptDescription> scriptCopies = [];
 
@@ -1286,7 +1282,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         // Granularer Schreibweg: je Skript granular in die Fragmente. Die Übernahme
         // ist kein Benutzer-Befehl und läuft daher ohne Journal-Sätze (ChangeFlags.None).
-        if (EventScript.UpdateChild(scriptCopies, ChangeFlags.None)) {
+        if (EventScript.Update(scriptCopies, ChangeFlags.None)) {
             InvalidateHeadCaches();
             Row.InvalidateAllCheckData();
         }
@@ -1306,12 +1302,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
 
             kopie.KeyName = thisvar.KeyName;
-            _ = kopie.Update(thisvar);
+            _ = kopie.Update(thisvar, comment);
             kopie.ReadOnly = thisvar.ReadOnly;
             variableCopies.Add(kopie);
         }
 
-        _ = Variables.Update(variableCopies, ChangeFlags.None);
+        _ = Variables.Update(variableCopies, ChangeFlags.None, comment);
 
         // Metadaten direkt per Feldzuweisung übernehmen - die öffentlichen Setter
         // würden Fragment-Änderungen auslösen.
@@ -2249,7 +2245,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             // UniqueValueDefinitions ohne Spalten entfernen
             if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
-                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList(), ChangeFlags.None);
+                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList(), ChangeFlags.None, "Update aus Tabellen-Reparatur");
             }
 
             PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
@@ -2262,7 +2258,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                     .Select(g => g.OrderByDescending(s => s.Script.Length).First())
                     .ToList();
                 deduplicated.Sort();
-                _ = EventScript.Update(deduplicated, ChangeFlags.None);
+                _ = EventScript.Update(deduplicated, ChangeFlags.None, "Update aus Tabellen-Reparatur");
                 InvalidateHeadCaches();
             }
 
@@ -2408,7 +2404,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (!string.IsNullOrEmpty(failed)) {
                 // Mit UserCommand: die Variablen müssen die Datei erreichen —
                 // eine stille Übernahme würde beim Neustart weg sein.
-                _ = script.SavedVariables.Update(savedVariables ?? [], ChangeFlags.UserCommand);
+                _ = script.SavedVariables.Update(savedVariables ?? [], ChangeFlags.UserCommand, "Update aus Skript-Rückschreiben");
             }
 
             script.StoppedTimeCount = runTimeCount;
@@ -2437,7 +2433,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 // Mit UserCommand: geänderte Werte müssen die Datei erreichen —
                 // eine stille Übernahme würde beim Neustart weg sein. Unveränderte
                 // Werte feuern dank Änderungs-Guard der Setter keine Sätze.
-                _ = Variables.Update(combined, ChangeFlags.UserCommand);
+                _ = Variables.Update(combined, ChangeFlags.UserCommand, "Update aus Skript-Rückschreiben");
             }
         }
 
@@ -2553,8 +2549,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 Cell.Dispose();
 
                 // Listen leeren
-                _ = EventScript.Update([], ChangeFlags.None);
-                _ = UniqueValues.Update([], ChangeFlags.None);
+                _ = EventScript.Update([], ChangeFlags.None, "Update im Dispose");
+                _ = UniqueValues.Update([], ChangeFlags.None, "Update im Dispose");
                 _tableAdmin.Clear();
                 _cliRights.Clear();
                 _permissionGroupsNewRow.Clear();
@@ -2981,7 +2977,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// </summary>
     // TODO: Unused
     internal void OnEventScriptVersionChanged(DateTime value) =>
-        OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.EventScriptVersion, value.ToString5()));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.EventScriptVersion, value.ToString5(), "Property intern geändert"));
 
     /// <summary>
     /// Reicht eine Kind-Änderung eine Ebene höher und stellt jedem Blatt den eigenen

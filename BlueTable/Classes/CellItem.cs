@@ -51,7 +51,7 @@ public class CellItem : IFragmentStoreable {
 
         // FragmentChanged dient ausschließlich dem Bubbling des binären
         // Fragment-Formats; die Zelle hat keine Sub-Items, die Kette bleibt beim Blatt.
-        OnFragmentChanged(new FragmentChangedEventArgs(this, CellFragmentType.CellValue, value) { Comment = comment });
+        OnFragmentChanged(new FragmentChangedEventArgs(this, CellFragmentType.CellValue, value, comment));
     }
 
     #endregion
@@ -103,7 +103,7 @@ public class CellItem : IFragmentStoreable {
     /// <summary>
     /// Übernimmt den Zellinhalt; benutzerinitiierte Aufrufer melden über SetValue mit ChangeFlags.UserCommand.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not CellItem sourceCell) { return "Quelltyp ungültig"; }
 
         Value = sourceCell.Value;

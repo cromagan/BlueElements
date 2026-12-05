@@ -153,7 +153,7 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     /// Übernimmt Spalten und Schlüssel der Quelle; die Aufnahme-/Entfernungs-Meldung
     /// macht die Sammlung.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not UniqueValueDefinition sourceDefinition) { return "Quelltyp ungültig"; }
 
         _columns.Clear();

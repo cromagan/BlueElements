@@ -97,7 +97,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
 
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptCollectionFragmentType.EventScriptVersion, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptCollectionFragmentType.EventScriptVersion, value, "Property intern geändert"));
         }
     } = DateTime.MinValue;
 
@@ -152,30 +152,22 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         var existing = ExistingOrThis(script);
 
         // Neu: als Aufnahme melden
-        if (existing is null) { return AddNew(script, reason); }
+        if (existing is null) { return Add(script, reason); }
 
         // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
         if (!ReferenceEquals(existing, script) && existing.ParseableItems().FinishParseable() == script.ParseableItems().FinishParseable()) { return true; }
 
         // Gleicher Name: die Setter melden nur die tatsächlich geänderten Blätter
         if (string.Equals(existing.KeyName, script.KeyName, StringComparison.OrdinalIgnoreCase)) {
-            return existing.Update(script) is { Length: 0 };
+            return existing.Update(script, "Änderung am Tabellen-Skript") is { Length: 0 };
         }
 
         // Umbenennung: Entfernung unter dem alten und Aufnahme unter dem neuen Namen
-        _ = Remove(existing.KeyName, reason);
-        return AddNew(script, reason);
+        _ = Remove(existing.KeyName, reason, "Skript umbenannt");
+        return Add(script, reason);
     }
 
-    /// <summary>
-    /// Nimmt ein neues Skript auf: Erst der leere ItemAdd-Kopf, dann die Werte über die
-    /// Setter — nur so tragen die Property-Blätter (Skript-Text, Auslöser, ...) den
-    /// Journal-Eintrag; ein vorgefülltes Item würde nur den Kopf ohne Inhalt journale.
-    /// </summary>
-    private bool AddNew(TableScriptDescription script, ChangeFlags reason) {
-        var neu = new TableScriptDescription(Table, script.KeyName, string.Empty);
-        return Add(neu, reason) && neu.Update(script) is { Length: 0 };
-    }
+
 
     /// <summary>
     /// Gleicht die Sammlung granular an: Fehlende Skripte werden entfernt, neue als
@@ -184,7 +176,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// tragen Entfernung und Aufnahme die Journal-Sätze. Liefert true, wenn sich der
     /// Bestand oder ein Skript-Inhalt geändert hat.
     /// </summary>
-    public override bool UpdateChild(IEnumerable<TableScriptDescription> sourceItems, ChangeFlags reason) {
+    public override bool Update(IEnumerable<TableScriptDescription> sourceItems, ChangeFlags reason) {
         if (IsDisposed) { return false; }
 
         var changed = false;

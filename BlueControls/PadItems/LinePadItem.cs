@@ -73,7 +73,7 @@ public class LinePadItem : PadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Connection, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Connection, (int)field, "Property intern geändert"));
         }
     }
 
@@ -88,7 +88,7 @@ public class LinePadItem : PadItem, IStyleableOne {
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Style, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, LinePadItemFragmentType.Style, (int)field, "Property intern geändert"));
         }
     } = PadStyles.Standard;
 
@@ -567,8 +567,8 @@ public class LinePadItem : PadItem, IStyleableOne {
     /// <summary>
     /// Übernimmt die Linien-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not LinePadItem src) { return "Quelltyp ungültig"; }

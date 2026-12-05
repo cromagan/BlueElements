@@ -86,7 +86,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             _getFilterFromKeys.AddRange(value);
 
             CalculateInputColorIds();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys, "Property intern geändert"));
             OnDoUpdateSideOptionMenu();
         }
     }
@@ -127,7 +127,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             ConnectedFormula.Invalidate_VisibleFor_AllUsed();
 
             field = tmp.AsReadOnly();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.VisibleFor, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.VisibleFor, field, "Property intern geändert"));
         }
     } = new([]);
 
@@ -141,7 +141,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.XLock, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.XLock, (int)field, "Property intern geändert"));
 
             if (field != XPosition.frei) {
                 PointMoved(Plo, new MoveEventArgs(false));
@@ -429,8 +429,8 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     /// <summary>
     /// Übernimmt die Empfangs-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not ReciverPadItem src) { return "Quelltyp ungültig"; }

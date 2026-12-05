@@ -374,7 +374,7 @@ public class TableControlStrategy : ControlStrategy {
         if (AutoSort) {
             _table.DisableCustomSort();
             if (_table.Column.First is { IsDisposed: false } first) {
-                _table.SortDefinition?.Update(new RowSortDefinition(_table, first, false));
+                _table.SortDefinition?.Update(new RowSortDefinition(_table, first, false), "Einrichtung der Tabellen-Strategie");
             }
         } else {
             _table.EnableCustomSort();

@@ -105,7 +105,7 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.FontHorizontal, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.FontHorizontal, value, "Änderung in der Tabellenansicht"));
             OnPropertyChanged();
         }
     }
@@ -136,7 +136,7 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.Permanent, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.Permanent, value, "Änderung in der Tabellenansicht"));
             OnPropertyChanged();
         }
     }
@@ -410,7 +410,7 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
     /// Übernimmt die Ansichts-Eigenschaften; die Setter melden die Änderungen selbst.
     /// Der Schlüssel bleibt unverändert, da er den Eintrag identifiziert.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Eintrag ist verworfen"; }
         if (source is not ColumnViewItem sourceViewItem) { return "Quelltyp ungültig"; }
 

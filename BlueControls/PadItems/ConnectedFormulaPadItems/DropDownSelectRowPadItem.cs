@@ -45,7 +45,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.ShowFormat, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.ShowFormat, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -60,7 +60,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.Caption, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.Caption, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -73,7 +73,7 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.CaptionPosition, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, DropDownSelectRowPadItemFragmentType.CaptionPosition, (int)field, "Property intern geändert"));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -216,8 +216,8 @@ public class DropDownSelectRowPadItem : ReciverSenderPadItem, IItemToControl, IA
     /// <summary>
     /// Übernimmt die Auswahl-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not DropDownSelectRowPadItem src) { return "Quelltyp ungültig"; }

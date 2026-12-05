@@ -42,7 +42,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DoubleclickScript, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DoubleclickScript, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -60,7 +60,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.BorderStyle, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.BorderStyle, (int)field, "Property intern geändert"));
         }
     } = GroupBoxStyle.Nothing;
 
@@ -74,7 +74,7 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DefaultArrangement, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TableViewPadItemFragmentType.DefaultArrangement, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -226,8 +226,8 @@ public class TableViewPadItem : ReciverSenderPadItem, IItemToControl, IAutosizab
     /// <summary>
     /// Übernimmt die Tabellen-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not TableViewPadItem src) { return "Quelltyp ungültig"; }

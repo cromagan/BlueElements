@@ -57,7 +57,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.AdditionalColumn, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.AdditionalColumn, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -75,7 +75,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.EntityId, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.EntityId, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -91,7 +91,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.LastFailedReason, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.LastFailedReason, field, "Zeilen-Ergänzer fehlgeschlagen"));
         }
     } = string.Empty;
 
@@ -131,7 +131,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.OriginColumn, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.OriginColumn, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -146,7 +146,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             if (IsDisposed) { return; }
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.Script, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RowAdderPadItemFragmentType.Script, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -439,8 +439,8 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
     /// <summary>
     /// Übernimmt die RowAdder-Daten aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not RowAdderPadItem src) { return "Quelltyp ungültig"; }

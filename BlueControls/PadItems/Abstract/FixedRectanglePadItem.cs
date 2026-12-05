@@ -96,7 +96,7 @@ public abstract class FixedRectanglePadItem : PadItem {
             if (Math.Abs(_canvassize.Width - value.Width) < DefaultTolerance && Math.Abs(_canvassize.Height - value.Height) < DefaultTolerance) { return; }
             _canvassize = value;
             PointMoved(_pLo, new MoveEventArgs(false));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FixedRectanglePadItemFragmentType.CanvasSize, _canvassize));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, FixedRectanglePadItemFragmentType.CanvasSize, _canvassize, "Leinwandgröße angepasst"));
         }
     }
 
@@ -188,8 +188,8 @@ public abstract class FixedRectanglePadItem : PadItem {
     /// Übernimmt die feste Größe aus der Quelle; die Punkte-Angleichung läuft
     /// über die Basis.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not FixedRectanglePadItem frp) { return "Quelltyp ungültig"; }

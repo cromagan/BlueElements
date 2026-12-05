@@ -64,7 +64,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Modus, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Modus, (int)field, "Property intern geändert"));
         }
     } = SizeModes.EmptySpace;
 
@@ -79,7 +79,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             if (_bitmap == value) { return; }
             _rawImageBase64 = string.Empty; // Wird erst beim Serialisieren aus dem aktuellen Bild erzeugt
             _bitmap = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.RawImage, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.RawImage, value, "Property intern geändert"));
         }
     }
 
@@ -98,7 +98,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.WhiteBack, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.WhiteBack, field, "Property intern geändert"));
         }
     }
 
@@ -110,7 +110,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.PixelPerfect, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.PixelPerfect, field, "Property intern geändert"));
         }
     }
 
@@ -122,7 +122,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Placeholder, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Placeholder, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -137,7 +137,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Style, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, BitmapPadItemFragmentType.Style, (int)field, "Property intern geändert"));
         }
     }
 
@@ -501,8 +501,8 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
     /// <summary>
     /// Übernimmt die Bild-Eigenschaften samt Bild aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not BitmapPadItem src) { return "Quelltyp ungültig"; }

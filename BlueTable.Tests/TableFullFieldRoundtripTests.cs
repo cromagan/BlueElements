@@ -214,7 +214,7 @@ public class TableFullFieldRoundtripTests {
             if (!variablenVorher.ContainsKey(key)) { problems.Add("QuelleVariable unerwartet nach der Kopie: " + key); }
         }
 
-        if (quelle.SaveRequired) { problems.Add("Quelle durch den Kopiervorgang verändert (SaveRequired)."); }
+        if (quelle.Saveable is { SaveRequired: true }) { problems.Add("Quelle durch den Kopiervorgang verändert (SaveRequired)."); }
 
         var saveK = TableAccess.SaveAndWait(kopie);
         kopie.Dispose();
@@ -838,7 +838,7 @@ public class TableFullFieldRoundtripTests {
 
         if (tbl.IsFreezed) { problems.Add(phase + ": Tabelle eingefroren: " + tbl.FreezedReason); }
 
-        if (tbl.SaveableFrozenReason is { Length: > 0 } frozen) { problems.Add(phase + ": Datei-Verwaltung eingefroren: " + frozen); }
+        if (tbl.Saveable?.FrozenReason is { Length: > 0 } frozen) { problems.Add(phase + ": Datei-Verwaltung eingefroren: " + frozen); }
 
         snapshot = Snapshot(tbl, problems);
         tbl.Dispose();
@@ -1100,7 +1100,7 @@ public class TableFullFieldRoundtripTests {
     /// Nimmt die Systemdaten (Chunk-Verteilung) auf.
     /// </summary>
     private static void SystemSnapshot(Table tbl, Dictionary<string, string> result, List<string> problems) {
-        var chunkIds = tbl.KnownChunkIds();
+        var chunkIds = tbl.Saveable?.KnownChunkIds() ?? [];
         result["System|ChunkIds"] = Join(chunkIds.OrderBy(x => x, StringComparer.Ordinal));
 
         foreach (var erwartet in new[] { "cb0", "cb1", "cb2" }) {

@@ -43,7 +43,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoNext, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoNext, field, "Property intern geändert"));
         }
     }
 
@@ -71,7 +71,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoX, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.AutoX, field, "Property intern geändert"));
         }
     } = true;
 
@@ -84,7 +84,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Caption, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Caption, (int)field, "Property intern geändert"));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -104,7 +104,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Column, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Column, field, "Property intern geändert"));
             OnDoUpdateSideOptionMenu();
         }
     } = string.Empty;
@@ -118,7 +118,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Strategy, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.Strategy, field, "Property intern geändert"));
             OnDoUpdateSideOptionMenu();
         }
     } = TextBoxControlStrategy.ClassId;
@@ -132,7 +132,7 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
             if (IsDisposed) { return; }
             if (field.ToJsonString() == value.ToJsonString()) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.StrategyParameter, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, EditFieldPadItemFragmentType.StrategyParameter, field, "Property intern geändert"));
         }
     } = new();
 
@@ -385,8 +385,8 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     /// <summary>
     /// Übernimmt die Eingabefeld-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not EditFieldPadItem src) { return "Quelltyp ungültig"; }

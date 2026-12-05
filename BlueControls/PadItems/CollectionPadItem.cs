@@ -117,7 +117,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.AutoZoomFit, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.AutoZoomFit, field, "Property intern geändert"));
         }
     } = true;
 
@@ -126,7 +126,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.BackColor, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.BackColor, field, "Property intern geändert"));
         }
     } = Color.White;
 
@@ -144,7 +144,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Caption, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Caption, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -158,7 +158,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (value == field) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.EditMode, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.EditMode, (int)field, "Property intern geändert"));
         }
     } = EditMode.Editable;
 
@@ -169,7 +169,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (value == field) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Endless, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.Endless, field, "Property intern geändert"));
         }
     }
 
@@ -183,7 +183,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridShow, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridShow, field, "Property intern geändert"));
         }
     } = 10f;
 
@@ -197,7 +197,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridSnap, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.GridSnap, field, "Property intern geändert"));
         }
     } = 10f;
 
@@ -230,7 +230,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             var v = new Padding(Math.Max(0, value.Left), Math.Max(0, value.Top), Math.Max(0, value.Right), Math.Max(0, value.Bottom));
             if (field == v) { return; }
             field = v;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.PrintArea, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.PrintArea, field, "Property intern geändert"));
         }
     } = Padding.Empty;
 
@@ -270,7 +270,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             _referenceTableTried = true;
 
             OnDoUpdateSideOptionMenu();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName, "Property intern geändert"));
         }
     }
 
@@ -284,7 +284,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (field == value) { return; }
             field = value;
             OnStyleChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SheetStyle, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SheetStyle, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -294,7 +294,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowAlways, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowAlways, field, "Property intern geändert"));
         }
     } = true;
 
@@ -303,7 +303,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowJointPoints, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.ShowJointPoints, field, "Property intern geändert"));
         }
     }
 
@@ -317,7 +317,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SnapMode, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SnapMode, (int)field, "Property intern geändert"));
         }
     } = SnapMode.SnapToGrid;
 
@@ -1109,8 +1109,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     /// Übernimmt die Seiten-Eigenschaften aus der Quelle; die Elemente werden
     /// über die ItemList-Journale abgeglichen.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not CollectionPadItem scp) { return "Quelltyp ungültig"; }

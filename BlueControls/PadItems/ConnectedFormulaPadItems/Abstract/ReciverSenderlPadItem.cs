@@ -44,7 +44,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             if (field == value) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputColorId, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputColorId, value, "Property intern geändert"));
         }
     } = -1;
 
@@ -88,8 +88,8 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             _tableOutputHintPath = value?.Filename ?? string.Empty;
             _tableOutputTried = true;
             OnDoUpdateSideOptionMenu();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName, "Property intern geändert"));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath, "Property intern geändert"));
         }
     }
 
@@ -251,8 +251,8 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     /// <summary>
     /// Übernimmt die Ausgangs-Tabellen-Angaben feldweise aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not ReciverSenderPadItem src) { return "Quelltyp ungültig"; }

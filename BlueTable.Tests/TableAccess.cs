@@ -33,7 +33,7 @@ public static class TableAccess {
             return null;
         }
 
-        if (tbl.SaveableFrozenReason is { Length: > 0 } frozenReason) {
+        if (tbl.Saveable?.FrozenReason is { Length: > 0 } frozenReason) {
             problems.Add("Datei-Verwaltung eingefroren: " + frozenReason);
             tbl.Dispose();
             return null;
@@ -74,9 +74,9 @@ public static class TableAccess {
 
         tbl.WaitDiskOperationFinished();
 
-        if (tbl.SaveableFrozenReason is { Length: > 0 } frozenReason) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + frozenReason; }
+        if (tbl.Saveable?.FrozenReason is { Length: > 0 } frozenReason) { return "Datei-Verwaltung nach dem Speichern eingefroren: " + frozenReason; }
 
-        if (tbl.SaveRequired) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
+        if (tbl.Saveable is { SaveRequired: true }) { return "Speichern unvollständig: Es bleiben Änderungen ausständig"; }
 
         return string.Empty;
     }

@@ -276,7 +276,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         // Die Arbeitskopie zuerst ins Backend zurückschreiben, damit die
         // Duplikat-Suche die aktuellen (ggf. im Dialog geänderten) Definitionen nutzt.
-        _ = tb.UniqueValues.Update(WorkingCopyUniques(), ChangeFlags.None);
+        _ = tb.UniqueValues.Update(WorkingCopyUniques(), ChangeFlags.None, "Update aus dem Kopf-Editor");
 
         // Fortschritt und Abbrechen: Nur dort kann die Reparatur durch
         // Chunk-Zugriffe spürbar dauern.
@@ -453,7 +453,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         tmp.Remove(Administrator);
         Table.PermissionGroupsNewRow = new(tmp);
 
-        Table.SortDefinition?.Update(((IIsEditor)rowSortDefinitionEditor).OutputItem as RowSortDefinition ?? new RowSortDefinition(Table, null as ColumnItem, false));
+        Table.SortDefinition?.Update(((IIsEditor)rowSortDefinitionEditor).OutputItem as RowSortDefinition ?? new RowSortDefinition(Table, null as ColumnItem, false), "Übernahme aus dem Tabellenkopf-Editor");
 
         #region UniqueValues aufräumen
 
@@ -463,7 +463,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         var uniquesChanged = UniquesChanged(Table.UniqueValues, neueDefinitions);
 
-        _ = Table.UniqueValues.Update(neueDefinitions, ChangeFlags.None);
+        _ = Table.UniqueValues.Update(neueDefinitions, ChangeFlags.None, "Update aus dem Kopf-Editor");
 
         // Hat der Benutzer die Unique-Definitionen verändert, werden die
         // Zeilen-Duplikate aller Definitionen repariert (Warnung ab mehr als 5 gleichen Zeilen).
@@ -498,7 +498,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
                 thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
             }
 
-            _ = Table.Variables.Update(headVariables, ChangeFlags.None);
+            _ = Table.Variables.Update(headVariables, ChangeFlags.None, "Update aus dem Kopf-Editor");
         }
 
         #endregion

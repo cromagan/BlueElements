@@ -78,7 +78,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Print, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Print, field, "Property intern geändert"));
         }
     } = true;
 
@@ -108,7 +108,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Enabled, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Enabled, field, "Objekt ein-/ausgeschaltet"));
         }
     } = true;
 
@@ -122,7 +122,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.KeyName, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.KeyName, field, "Objekt umbenannt"));
         }
     }
 
@@ -139,7 +139,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Page, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.Page, field, "Objekt auf andere Seite verschoben"));
         }
     } = string.Empty;
 
@@ -171,7 +171,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.QuickInfo, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.QuickInfo, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -195,7 +195,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.ZOrder, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.ZOrder, field, "Objekt neu angeordnet"));
         }
     }
 
@@ -322,7 +322,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     /// Übernimmt die Grunddaten aus der Quelle; die Property-Setter melden die
     /// Änderungen selbst. Punkte werden schlüsselweise abgeglichen.
     /// </summary>
-    public virtual string Update(IFragmentStoreable source) {
+    public virtual string Update(IFragmentStoreable source, string comment) {
         if (source is not PadItem sp || sp.MyClassId != MyClassId) { return "Quelltyp ungültig"; }
 
         KeyName = sp.KeyName;
@@ -336,7 +336,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
         foreach (var thisPoint in sp.MovablePoint) {
             if (MovablePoint.GetByKey(thisPoint.KeyName) is not { } point) { continue; }
-            point.Update(thisPoint);
+            point.Update(thisPoint, comment);
         }
 
         return string.Empty;

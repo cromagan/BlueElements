@@ -61,7 +61,7 @@ public interface IFragmentStoreable : ISuppressable {
     /// Sammlungs-Übernahmen (Laden, Zusammenführen, Undo-Nachspiel) laufen über die Update-Überladung
     /// mit ChangeFlags.None; ein direkter Item-Aufruf gilt als Benutzerbefehl und feuert die Setter-Events samt Journal.
     /// </summary>
-    string Update(IFragmentStoreable source);
+    string Update(IFragmentStoreable source, string comment);
 
     /// <summary>
     /// Schreibt System-Bytes (FileSaveUser, Machine, FileSaveTimeUtc), den eigenen Block per

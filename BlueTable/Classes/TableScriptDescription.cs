@@ -72,7 +72,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageRunTime, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageRunTime, value, "Skriptlauf ausgeführt"));
         }
     }
 
@@ -89,7 +89,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             if (Math.Abs(field - value) < 0.01) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageInvalidatedRows, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageInvalidatedRows, value, "Skriptlauf ausgeführt"));
         }
     }
 
@@ -102,7 +102,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Events, (int)value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Events, (int)value, "Property intern geändert"));
         }
     }
 
@@ -136,7 +136,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.NeedRow, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.NeedRow, value, "Property intern geändert"));
         }
     }
 
@@ -164,7 +164,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             field = value;
             OnPropertyChanged();
             _mayAffectUser = null;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.StoppedTimeCount, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.StoppedTimeCount, value, "Skriptlauf ausgeführt"));
         }
     }
 
@@ -191,7 +191,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             if (field == value) { return; }
             field = value;
             OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.ValuesReadOnly, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.ValuesReadOnly, value, "Property intern geändert"));
         }
     }
 
@@ -453,7 +453,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     /// melden nur die tatsächlich geänderten Blätter als Fragment-Änderung. Bestehende
     /// Instanzen behalten ihre Identität; der MayAffectUser-Cache wird invalidiert.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Skript ist verworfen"; }
         if (source is not TableScriptDescription sourceScript) { return "Quelltyp ungültig"; }
 

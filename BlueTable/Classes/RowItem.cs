@@ -444,15 +444,38 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
 
     /// <summary>
-    /// Übernimmt die Zellwerte der Quellzeile über den Standard-Hook
-    /// UpdateExistingItem der Zeilen-Sammlung.
+    /// Übernimmt die Quellzeile zellweise: Leere Quellzellen überschreiben keine
+    /// gefüllten Eigenzellen, da ein Voll-Snapshot „geleert“ und „noch nie
+    /// geschrieben“ nicht unterscheiden kann. Konflikte (z. B. Unique-Konflikt)
+    /// brechen die Übernahme nicht ab; die Fehler werden diagnostiziert.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Zeile/Tabelle ungültig"; }
         if (source is not RowItem sourceRow) { return "Quelltyp ungültig"; }
-        if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false }) { return "Quellzeile ungültig"; }
+        if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false } qt) { return "Quellzeile ungültig"; }
 
-        return tb.Row.UpdateExistingItem(this, sourceRow, "Update aus Quellzeile");
+        foreach (var sourceColumn in qt.Column) {
+            if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
+
+            var quellWert = sourceRow.CellGetString(sourceColumn);
+
+            if (quellWert is not { Length: > 0 } && CellGetStringCore(targetColumn) is { Length: > 0 }) {
+                Develop.Diagnose("Update", $"Zeile {KeyName}, Spalte {targetColumn.KeyName}: Quellwert leer, Eigenwert behalten.");
+                continue;
+            }
+
+            var error = CellSet(targetColumn, quellWert, "Update aus Quellzeile", ChangeFlags.None);
+
+            if (error is { Length: > 0 }) {
+                // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
+                // gelöschte Spalte): Eigenwert behalten und den Align fortsetzen — ein
+                // Abbruch würde den kompletten Align verwerfen; der nächste
+                // Snapshot gleicht den Stand erneut ab.
+                Develop.Diagnose("Update", $"Zeile {KeyName}, Spalte {targetColumn.KeyName}: Quellwert nicht übernehmbar ({error}).");
+            }
+        }
+
+        return string.Empty;
     }
 
     public void Dispose() {

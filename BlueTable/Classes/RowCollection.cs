@@ -1151,7 +1151,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Bulk-Vorgängen (ChangeFlags.None) entfällt die Rückung. Das Verwerfen der Zeile
     /// übernimmt die Basis (DisposeOnRemove).
     /// </summary>
-    protected override void OnItemRemoved(RowItem item, ChangeFlags reason) {
+    protected override void OnItemRemoved(RowItem item, ChangeFlags reason, string comment) {
         var sortOld = _removingSortIndex;
         _removingSortIndex = string.Empty;
 
@@ -1159,7 +1159,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             tb.NormalizeSortIndexRows(null, sortOld, string.Empty, "Zeile gelöscht");
         }
 
-        base.OnItemRemoved(item, reason);
+        base.OnItemRemoved(item, reason, comment);
     }
 
     /// <summary>
@@ -1182,62 +1182,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             : GetByKey(keyName);
     }
 
-    /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: die Zeile wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) still angelegt; ihre Zellen tragen die
-    /// Property-Blätter.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetOrCreateItem(keyName) is not null) { return true; }
-
-        // Zeile momentan nicht anlegbar (z. B. Rest-Item mit gleichem Schlüssel oder
-        // laufender Umbau): den Add-Blattkopf konsumieren statt den Replay abzubrechen —
-        // die Zell-Blätter laufen über ihre Nav-Schlüssel und werden mit diesen mitgeskippt;
-        // der nächste Refresh-Zyklus spielt den Eintrag erneut ein (idempotent).
-        Develop.Diagnose("RowApplyItemAdd", $"Zeile '{keyName}' nicht anlegbar — Add-Blatt übersprungen. Stack: {Develop.DiagStack()}");
-        return true;
-    }
 
     /// <summary>
     /// Liefert die Zeile zum RowKey des ItemAdd-Kopfs einer Zeilen-Liste;
     /// fehlende Zeilen werden angelegt.
     /// </summary>
     protected override RowItem? CreateItem(string keyName, string typeName) => GetOrCreateItem(keyName);
-
-    /// <summary>
-    /// Übernimmt den Quell-Stand einer Zeile nur zellweise, ohne neuere Eigenwerte
-    /// durch ältere Quellwerte zu ersetzen: Eine veraltete Quelle (z. B. der leere
-    /// Erstanlage-Stand einer Chunk-Datei) darf Zellwerte, die nach ihrem Schreiben
-    /// über das Journal eingespielt wurden, nicht löschen. Leere Quellzellen
-    /// überschreiben deshalb keine gefüllten Eigenzellen; ein Voll-Snapshot ohne
-    /// Wert kann nicht zwischen „geleert" und „noch nie geschrieben" unterscheiden.
-    /// </summary>
-    public override string UpdateExistingItem(RowItem existing, RowItem quelle, string comment) {
-        if (Table is not { IsDisposed: false } tb || quelle.Table is not { IsDisposed: false } qt) { return existing.Update(quelle); }
-
-        foreach (var sourceColumn in qt.Column) {
-            if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
-
-            var quellWert = quelle.CellGetString(sourceColumn);
-
-            if (quellWert is not { Length: > 0 } && existing.CellGetStringCore(targetColumn) is { Length: > 0 }) {
-                Develop.Diagnose("UpdateExistingItem", $"Zeile {existing.KeyName}, Spalte {targetColumn.KeyName}: Quellwert leer, Eigenwert behalten.");
-                continue;
-            }
-
-            var error = existing.CellSet(targetColumn, quellWert, comment);
-
-            if (error is { Length: > 0 }) {
-                // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
-                // gelöschte Spalte): Eigenwert behalten und den Merge fortsetzen — ein
-                // Abbruch würde den kompletten Merge verwerfen; der nächste
-                // Snapshot gleicht den Stand erneut ab.
-                Develop.Diagnose("UpdateExistingItem", $"Zeile {existing.KeyName}, Spalte {targetColumn.KeyName}: Quellwert nicht übernehmbar ({error}).");
-            }
-        }
-
-        return string.Empty;
-    }
 
     #endregion
 }

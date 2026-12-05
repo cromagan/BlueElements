@@ -40,7 +40,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.AutoNext, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.AutoNext, field, "Property intern geändert"));
         }
     }
 
@@ -55,7 +55,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Caption, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Caption, (int)field, "Property intern geändert"));
         }
     } = CaptionPosition.Über_dem_Feld;
 
@@ -75,7 +75,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Column, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Column, field, "Property intern geändert"));
             OnDoUpdateSideOptionMenu();
         }
     } = string.Empty;
@@ -89,7 +89,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Snap, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.Snap, (int)field, "Property intern geändert"));
         }
     } = SnapFilterMode.Wenn_Vorhanden;
 
@@ -109,7 +109,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultText, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultText, (int)field, "Property intern geändert"));
         }
     } = FlexiFilterDefaultFilter.Textteil;
 
@@ -125,7 +125,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultEmpty, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, OutputFilterPadItemFragmentType.DefaultEmpty, (int)field, "Property intern geändert"));
         }
     } = FlexiFilterDefaultOutput.Alles_Anzeigen;
 
@@ -322,8 +322,8 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
     /// <summary>
     /// Übernimmt die Filter-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not OutputFilterPadItem src) { return "Quelltyp ungültig"; }

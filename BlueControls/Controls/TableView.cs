@@ -673,7 +673,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
-        tb.SortDefinition?.Update(new RowSortDefinition(tb, colDate, true));
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, colDate, true), "Rückholung eines vorherigen Eintrags");
 
         var selected = InputBoxTableSelect.Show("Vorherigen Eintrag wählen:", tb);
 

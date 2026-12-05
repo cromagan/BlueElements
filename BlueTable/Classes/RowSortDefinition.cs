@@ -79,7 +79,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
         private set {
             if (_reverse == value) { return; }
             _reverse = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.Reverse, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.Reverse, value, "Property intern geändert"));
         }
     }
 
@@ -297,7 +297,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     /// Spaltenliste als ColumnsList-Satz. Die Spalten werden in der eigenen Tabelle
     /// aufgelöst — fehlende werden übersprungen, nicht neu angelegt.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not RowSortDefinition sourceDefinition) { return "Quelltyp ungültig"; }
         if (Equals(sourceDefinition)) { return string.Empty; } // Kein Journal-Echo bei identischer Definition
 
@@ -315,7 +315,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
             }
         }
 
-        OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.ColumnsList, columnNames));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.ColumnsList, columnNames, comment));
         return string.Empty;
     }
 

@@ -64,7 +64,7 @@ public class StringScriptVariable : ScriptVariable {
             var neu = value.RestoreCriticalVariableChars(); // Variablen enthalten immer den richtigen Wert und es werden nur beim Ersetzen im Script die kritischen Zeichen entfernt
             if (_valueString == neu) { return; }
             _valueString = neu;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }
 

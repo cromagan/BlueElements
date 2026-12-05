@@ -64,7 +64,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (field == value) { return; }
             field = value;
             InvalidateText();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Alignment, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Alignment, (int)field, "Property intern geändert"));
         }
     } = Alignment.Top_Left;
 
@@ -81,7 +81,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (field == value) { return; }
             field = value;
             InvalidateText();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Style, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Style, (int)field, "Property intern geändert"));
         }
     } = PadStyles.Standard;
 
@@ -95,7 +95,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             if (Math.Abs(value - field) < DefaultTolerance) { return; }
             field = value;
             InvalidateText();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Scale, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Scale, field, "Property intern geändert"));
         }
     } = 1f;
 
@@ -111,7 +111,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             _textReplaced = value;
             InvalidateText();
             //CalculateSlavePoints();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Value, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, TextPadItemFragmentType.Value, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -357,8 +357,8 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
     /// <summary>
     /// Übernimmt die Text-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not TextPadItem src) { return "Quelltyp ungültig"; }

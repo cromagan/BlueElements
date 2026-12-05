@@ -72,7 +72,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         set {
             if (_comment == value) { return; }
             _comment = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Comment, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Comment, value, "Property intern geändert"));
         }
     }
 
@@ -106,7 +106,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value, "Property intern geändert"));
         }
     }
 
@@ -143,7 +143,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
                 Develop.DebugError($"Variablenfehler({MyClassId}): {value}");
             }
             SetValue(result);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, value, "Property intern geändert"));
         }
     }
 
@@ -399,7 +399,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     /// Property-Setter melden die Änderungen selbst. Der Schlüssel bleibt unverändert,
     /// da er die Identität der Variablen trägt.
     /// </summary>
-    public virtual string Update(IFragmentStoreable source) {
+    public virtual string Update(IFragmentStoreable source, string comment) {
         if (source is not ScriptVariable sourceVariable) { return "Quelltyp ungültig"; }
         if (sourceVariable.MyClassId != MyClassId) { return VerschiedeneTypen(sourceVariable); }
 
@@ -416,7 +416,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         // laufen häufig mit unverändertem Stand — ein Feuer bei jedem Lauf würde das
         // Journal und damit die Laufwerkszugriffe fluten.
         if (error is not { Length: > 0 } && ToStringPossible && !string.Equals(oldValue, ValueForReplace, StringComparison.Ordinal)) {
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
 
         return error;

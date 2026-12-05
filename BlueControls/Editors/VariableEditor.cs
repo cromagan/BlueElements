@@ -116,7 +116,7 @@ public partial class VariableEditor : EditorEasy {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
 
-        tb.SortDefinition?.Update(new RowSortDefinition(tb, na, false));
+        tb.SortDefinition?.Update(new RowSortDefinition(tb, na, false), "Sortierung für die Variablen-Verwaltung");
 
         tableVariablen.Table = tb;
         tableVariablen.ContextMenuDefault = false;

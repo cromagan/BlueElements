@@ -58,7 +58,7 @@ public class SnapshotRueckkopierungTests {
         tbl.ReorganizeChunks();
         tbl.WaitDiskOperationFinished();
 
-        if (tbl.SaveableFrozenReason is { Length: > 0 } freeze) { FailMitDispose(dir, tbl, "Komplettierung", freeze); }
+        if (tbl.Saveable?.FrozenReason is { Length: > 0 } freeze) { FailMitDispose(dir, tbl, "Komplettierung", freeze); }
 
         // Änderung 2 nach der Komplettierung: liegt nur im jüngsten Journal.
         error = MengeSetzen(tbl, "wert3", "2222");

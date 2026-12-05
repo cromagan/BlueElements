@@ -71,7 +71,7 @@ public abstract class SizeableRectanglePadItem : PadItem {
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SizeableRectanglePadItemFragmentType.Rotation, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SizeableRectanglePadItemFragmentType.Rotation, field, "Objekt gedreht"));
         }
     }
 
@@ -170,8 +170,8 @@ public abstract class SizeableRectanglePadItem : PadItem {
     /// <summary>
     /// Übernimmt den Drehwinkel aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not SizeableRectanglePadItem srp) { return "Quelltyp ungültig"; }

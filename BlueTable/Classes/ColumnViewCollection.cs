@@ -111,7 +111,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// werden in der eigenen Tabelle aufgelöst, der Schlüssel wird übernommen.
     /// </summary>
     public ColumnViewCollection(Table? table, ColumnViewCollection source) : this(table, source.KeyName) {
-        _ = Update((IFragmentStoreable)source);
+        _ = Update((IFragmentStoreable)source, "Kopie der Ansicht");
     }
 
     /// <summary>
@@ -133,7 +133,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.AnsichtAnzeigen, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.AnsichtAnzeigen, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -145,7 +145,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.AehnlicheAnzeigen, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.AehnlicheAnzeigen, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -154,7 +154,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (!value.IsDifferentTo(field)) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ExecuteableScripts, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ExecuteableScripts, value, "Änderung in der Tabellenansicht"));
         }
     } = new List<string>().AsReadOnly();
 
@@ -165,7 +165,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ChapterColumn, value?.KeyName ?? string.Empty));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ChapterColumn, value?.KeyName ?? string.Empty, "Änderung in der Tabellenansicht"));
         }
     }
 
@@ -179,7 +179,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ChaptersUnique, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ChaptersUnique, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -191,7 +191,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.CollapseButtonAnzeigen, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.CollapseButtonAnzeigen, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -200,7 +200,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnHeaderMode, (int)value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnHeaderMode, (int)value, "Änderung in der Tabellenansicht"));
         }
     }
 
@@ -209,7 +209,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (!value.IsDifferentTo(field)) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnsShowAlwaysFilter, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnsShowAlwaysFilter, value, "Änderung in der Tabellenansicht"));
         }
     } = new List<string>().AsReadOnly();
 
@@ -218,7 +218,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.FilterRows, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.FilterRows, value, "Änderung in der Tabellenansicht"));
         }
     } = 1;
 
@@ -231,7 +231,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (!value.IsDifferentTo(field)) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ContextmenuScripts, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ContextmenuScripts, value, "Änderung in der Tabellenansicht"));
         }
     } = new List<string>().AsReadOnly();
 
@@ -243,7 +243,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             if (l.IsDifferentTo(_permissionGroups_show)) {
                 _permissionGroups_show.Clear();
                 _permissionGroups_show.AddRange(l);
-                OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.PermissionGroups, l));
+                OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.PermissionGroups, l, "Änderung in der Tabellenansicht"));
             }
         }
     }
@@ -256,7 +256,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.PinAnzeigen, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.PinAnzeigen, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -265,7 +265,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.QuickInfo, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.QuickInfo, value, "Änderung in der Tabellenansicht"));
         }
     } = string.Empty;
 
@@ -297,7 +297,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ScaleToFit, (int)value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ScaleToFit, (int)value, "Änderung in der Tabellenansicht"));
         }
     } = ScaleToFitMode.Normal;
 
@@ -309,7 +309,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ShowHead, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ShowHead, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -322,7 +322,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.StartCollapsed, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.StartCollapsed, value, "Änderung in der Tabellenansicht"));
         }
     }
 
@@ -866,7 +866,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Auch schreibgeschützte Ansichten (Legacy-Live-Ansichten) werden beschrieben:
     /// Alle Aufrufer sind Systempfade (Einlesen, Journal, Reparatur, Tabellenkopie).
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
+    public override string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Ansicht ist verworfen"; }
         if (source is not ColumnViewCollection sourceView) { return "Quelltyp ungültig"; }
 
@@ -902,7 +902,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             var target = this[sourceItem.KeyName] ?? GetOrCreateItem(sourceItem.KeyName);
             if (target is null) { continue; }
 
-            var error = target.Update(sourceItem);
+            var error = target.Update(sourceItem, comment);
             if (error is { Length: > 0 }) { return error; }
         }
 

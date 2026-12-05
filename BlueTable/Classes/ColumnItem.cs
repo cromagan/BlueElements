@@ -353,7 +353,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_additionalFormatCheck == value) { return; }
 
             _additionalFormatCheck = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AdditionalFormatCheck, (int)_additionalFormatCheck));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AdditionalFormatCheck, (int)_additionalFormatCheck, "Property intern geändert"));
         }
     }
 
@@ -367,7 +367,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_adminInfo == value) { return; }
 
             _adminInfo = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAdminInfo, _adminInfo));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAdminInfo, _adminInfo, "Property intern geändert"));
         }
     }
 
@@ -381,7 +381,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_afterEditAutoCorrect == value) { return; }
 
             _afterEditAutoCorrect = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoCorrectAfterEdit, _afterEditAutoCorrect));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoCorrectAfterEdit, _afterEditAutoCorrect, "Property intern geändert"));
         }
     }
 
@@ -397,7 +397,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _afterEditAutoReplace.Clear();
             _afterEditAutoReplace.AddRange(v);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoReplaceAfterEdit, _afterEditAutoReplace));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoReplaceAfterEdit, _afterEditAutoReplace, "Property intern geändert"));
         }
     }
 
@@ -411,7 +411,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_afterEditDoUCase == value) { return; }
 
             _afterEditDoUCase = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoUcaseAfterEdit, _afterEditDoUCase));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoUcaseAfterEdit, _afterEditDoUCase, "Property intern geändert"));
         }
     }
 
@@ -425,7 +425,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_afterEditQuickSortRemoveDouble == value) { return; }
 
             _afterEditQuickSortRemoveDouble = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortAndRemoveDoubleAfterEdit, _afterEditQuickSortRemoveDouble));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortAndRemoveDoubleAfterEdit, _afterEditQuickSortRemoveDouble, "Property intern geändert"));
         }
     }
 
@@ -439,7 +439,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_afterEditRound == value) { return; }
 
             _afterEditRound = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AfterEditRound, _afterEditRound));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AfterEditRound, _afterEditRound, "Property intern geändert"));
         }
     }
 
@@ -453,7 +453,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_align == value) { return; }
 
             _align = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAlign, (int)_align));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnAlign, (int)_align, "Property intern geändert"));
         }
     }
 
@@ -467,7 +467,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_allowedChars == value) { return; }
 
             _allowedChars = value.DistinctCharsSorted();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AllowedChars, _allowedChars));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AllowedChars, _allowedChars, "Property intern geändert"));
         }
     }
 
@@ -483,7 +483,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_autoFilterJoker == value) { return; }
 
             _autoFilterJoker = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoFilterJoker, _autoFilterJoker));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.AutoFilterJoker, _autoFilterJoker, "Property intern geändert"));
         }
     }
 
@@ -494,7 +494,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_backColor.ToArgb() == value.ToArgb()) { return; }
 
             _backColor = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackColor, _backColor));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackColor, _backColor, "Property intern geändert"));
         }
     }
 
@@ -508,7 +508,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_backgroundStyle == value) { return; }
 
             _backgroundStyle = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackgroundStyle, (long)_backgroundStyle));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.BackgroundStyle, (long)_backgroundStyle, "Property intern geändert"));
         }
     }
 
@@ -523,7 +523,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_caption == value) { return; }
 
             _caption = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnCaption, _caption));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnCaption, _caption, "Property intern geändert"));
         }
     }
 
@@ -537,7 +537,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_captionBitmapCode == value) { return; }
 
             _captionBitmapCode = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionBitmapCode, _captionBitmapCode));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionBitmapCode, _captionBitmapCode, "Property intern geändert"));
         }
     }
 
@@ -554,7 +554,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_captionGroup1 == value) { return; }
 
             _captionGroup1 = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup1, _captionGroup1));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup1, _captionGroup1, "Property intern geändert"));
         }
     }
 
@@ -569,7 +569,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_captionGroup2 == value) { return; }
 
             _captionGroup2 = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup2, _captionGroup2));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup2, _captionGroup2, "Property intern geändert"));
         }
     }
 
@@ -584,7 +584,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_captionGroup3 == value) { return; }
 
             _captionGroup3 = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup3, _captionGroup3));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.CaptionGroup3, _captionGroup3, "Property intern geändert"));
         }
     }
 
@@ -605,7 +605,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _columnKeyOfLinkedTable = value;
             Invalidate_ColumAndContent(true);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKeyOfLinkedTable, _columnKeyOfLinkedTable));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKeyOfLinkedTable, _columnKeyOfLinkedTable, "Property intern geändert"));
         }
     }
 
@@ -616,7 +616,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_columnSystemInfo == value) { return; }
 
             _columnSystemInfo = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnSystemInfo, _columnSystemInfo));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnSystemInfo, _columnSystemInfo, "Property intern geändert"));
         }
     }
 
@@ -630,7 +630,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (!_columnTags.IsDifferentTo(value)) { return; }
 
             _columnTags = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnTags, _columnTags));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnTags, _columnTags, "Property intern geändert"));
         }
     }
 
@@ -644,7 +644,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_controlStrategy == value) { return; }
 
             _controlStrategy = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategy, _controlStrategy));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategy, _controlStrategy, "Property intern geändert"));
         }
     }
 
@@ -660,7 +660,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             _controlStrategyParameter = value;
             SpellCheckingEnabled = value.GetBool("spellcheckingenabled");
             TextFormatingAllowed = value.GetBool("textformatingallowed");
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategyParameter, _controlStrategyParameter));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ControlStrategyParameter, _controlStrategyParameter, "Property intern geändert"));
         }
     }
 
@@ -674,7 +674,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_defaultRenderer == value) { return; }
 
             _defaultRenderer = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DefaultRenderer, _defaultRenderer));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DefaultRenderer, _defaultRenderer, "Property intern geändert"));
         }
     }
 
@@ -688,7 +688,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_doOpticalTranslation == value) { return; }
 
             _doOpticalTranslation = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoOpticalTranslation, (int)_doOpticalTranslation));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DoOpticalTranslation, (int)_doOpticalTranslation, "Property intern geändert"));
         }
     }
 
@@ -702,7 +702,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (!_dropDownItems.IsDifferentTo(value)) { return; }
 
             _dropDownItems.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', value));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DropDownItems, _dropDownItems));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.DropDownItems, _dropDownItems, "Property intern geändert"));
         }
     }
 
@@ -716,7 +716,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_editableWithTextInput == value) { return; }
 
             _editableWithTextInput = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditableWithTextInput, _editableWithTextInput));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditableWithTextInput, _editableWithTextInput, "Property intern geändert"));
         }
     }
 
@@ -730,7 +730,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_editAllowedDespiteLock == value) { return; }
 
             _editAllowedDespiteLock = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditAllowedDespiteLock, _editAllowedDespiteLock));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.EditAllowedDespiteLock, _editAllowedDespiteLock, "Property intern geändert"));
         }
     }
 
@@ -744,7 +744,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_filterOptions == value) { return; }
 
             _filterOptions = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FilterOptions, (int)_filterOptions));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FilterOptions, (int)_filterOptions, "Property intern geändert"));
         }
     }
 
@@ -757,7 +757,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_fixedColumnWidth == value) { return; }
             _fixedColumnWidth = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FixedColumnWidth, _fixedColumnWidth));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.FixedColumnWidth, _fixedColumnWidth, "Property intern geändert"));
         }
     }
 
@@ -771,7 +771,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_forbiddenChars == value) { return; }
 
             _forbiddenChars = value.DistinctCharsSorted();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForbiddenChars, _forbiddenChars));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForbiddenChars, _forbiddenChars, "Property intern geändert"));
         }
     }
 
@@ -782,7 +782,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_foreColor.ToArgb() == value.ToArgb()) { return; }
 
             _foreColor = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForeColor, _foreColor));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ForeColor, _foreColor, "Property intern geändert"));
         }
     }
 
@@ -812,7 +812,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_ignoreAtRowFilter == value) { return; }
 
             _ignoreAtRowFilter = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IgnoreAtRowFilter, _ignoreAtRowFilter));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IgnoreAtRowFilter, _ignoreAtRowFilter, "Property intern geändert"));
         }
     }
 
@@ -830,7 +830,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _isFirst = value;
             Table?.Column.GetSystems();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsFirst, _isFirst));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsFirst, _isFirst, "Property intern geändert"));
         }
     }
 
@@ -850,7 +850,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_isKeyColumn == value) { return; }
 
             _isKeyColumn = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsKeyColumn, _isKeyColumn));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.IsKeyColumn, _isKeyColumn, "Property intern geändert"));
         }
     }
 
@@ -878,7 +878,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (!string.IsNullOrEmpty(f)) { return; }
 
             _keyName = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, _keyName));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, _keyName, "Property intern geändert"));
             CheckIfIAmAKeyColumn();
         }
     }
@@ -893,7 +893,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_lineStyleLeft == value) { return; }
 
             _lineStyleLeft = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleLeft, (int)_lineStyleLeft));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleLeft, (int)_lineStyleLeft, "Property intern geändert"));
         }
     }
 
@@ -907,7 +907,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_lineStyleRight == value) { return; }
 
             _lineStyleRight = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleRight, (int)_lineStyleRight));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LineStyleRight, (int)_lineStyleRight, "Property intern geändert"));
         }
     }
 
@@ -920,7 +920,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _linkedCellFilter.Clear();
             _linkedCellFilter.AddRange(l);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedCellFilter, _linkedCellFilter));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedCellFilter, _linkedCellFilter, "Property intern geändert"));
             foreach (var thisColumn in tb.Column) {
                 thisColumn.CheckIfIAmAKeyColumn();
             }
@@ -964,7 +964,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _linkedTableTableName = value;
             Invalidate_LinkedTable();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedTableTableName, _linkedTableTableName));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.LinkedTableTableName, _linkedTableTableName, "Property intern geändert"));
         }
     }
 
@@ -977,7 +977,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_maxTextLength == value) { return; }
             _maxTextLength = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLength, _maxTextLength));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLength, _maxTextLength, "Property intern geändert"));
         }
     }
 
@@ -990,7 +990,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_maxTextLineLength == value) { return; }
             _maxTextLineLength = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLineLength, _maxTextLineLength));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MaxTextLineLength, _maxTextLineLength, "Property intern geändert"));
         }
     }
 
@@ -1004,7 +1004,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_minTextLength == value) { return; }
 
             _minTextLength = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MinTextLength, _minTextLength));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MinTextLength, _minTextLength, "Property intern geändert"));
         }
     }
 
@@ -1040,7 +1040,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _multiLine = value;
             Invalidate_ColumAndContent(true);
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MultiLine, _multiLine));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.MultiLine, _multiLine, "Property intern geändert"));
         }
     }
 
@@ -1054,7 +1054,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (!_permissionGroupsChangeCell.IsDifferentTo(repaired)) { return; }
 
             _permissionGroupsChangeCell.SplitAndCutByCr_QuickSortAndRemoveDouble(string.Join('\r', repaired));
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.PermissionGroupsChangeCell, _permissionGroupsChangeCell));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.PermissionGroupsChangeCell, _permissionGroupsChangeCell, "Property intern geändert"));
         }
     }
 
@@ -1068,7 +1068,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_quickInfo == value) { return; }
 
             _quickInfo = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnQuickInfo, _quickInfo));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnQuickInfo, _quickInfo, "Property intern geändert"));
         }
     }
 
@@ -1082,7 +1082,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_regexCheck == value) { return; }
 
             _regexCheck = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RegexCheck, _regexCheck));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RegexCheck, _regexCheck, "Property intern geändert"));
         }
     }
 
@@ -1097,7 +1097,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_relationship_to_First == value) { return; }
 
             _relationship_to_First = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Relationship_to_First, _relationship_to_First));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Relationship_to_First, _relationship_to_First, "Property intern geändert"));
         }
     }
 
@@ -1113,7 +1113,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             _relationType = value;
             Invalidate_ColumAndContent(true);
 
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RelationType, (int)_relationType));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RelationType, (int)_relationType, "Property intern geändert"));
         }
     }
 
@@ -1124,7 +1124,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_rendererSettings == value) { return; }
 
             _rendererSettings = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RendererSettings, _rendererSettings));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.RendererSettings, _rendererSettings, "Property intern geändert"));
         }
     }
 
@@ -1137,7 +1137,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (IsDisposed) { return; }
             if (_saveContent == value) { return; }
             _saveContent = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SaveContent, _saveContent));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SaveContent, _saveContent, "Property intern geändert"));
         }
     }
 
@@ -1152,7 +1152,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
             _scriptType = value;
             Table?.Row.InvalidateAllCheckData();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ScriptType, (int)_scriptType));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ScriptType, (int)_scriptType, "Property intern geändert"));
         }
     }
 
@@ -1172,7 +1172,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_showValuesOfOtherCellsInDropdown == value) { return; }
 
             _showValuesOfOtherCellsInDropdown = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ShowValuesOfOtherCellsInDropdown, _showValuesOfOtherCellsInDropdown));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ShowValuesOfOtherCellsInDropdown, _showValuesOfOtherCellsInDropdown, "Property intern geändert"));
         }
     }
 
@@ -1188,7 +1188,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_similarityWeight == value) { return; }
 
             _similarityWeight = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SimilarityWeight, _similarityWeight));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SimilarityWeight, _similarityWeight, "Property intern geändert"));
         }
     }
 
@@ -1202,7 +1202,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_sortType == value) { return; }
 
             _sortType = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortType, (int)_sortType));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.SortType, (int)_sortType, "Property intern geändert"));
         }
     }
 
@@ -1248,7 +1248,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             Table?.Column.GetSystems();
             Invalidate_ColumAndContent(true);
 
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk, "Property intern geändert"));
 
             if (oldd != _value_for_Chunk) {
                 Table?.ReorganizeChunks();
@@ -1513,7 +1513,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     /// Übernimmt alle Spalten-Werte der Quellspalte inklusive Schlüssel; die
     /// Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not ColumnItem sourceColumn) { return "Quelltyp ungültig"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig"; }
 

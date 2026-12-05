@@ -37,7 +37,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Detachable, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Detachable, field, "Property intern geändert"));
         }
     }
 
@@ -52,7 +52,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Child, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.Child, field, "Property intern geändert"));
         }
     } = string.Empty;
 
@@ -69,7 +69,7 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.BorderStyle, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, RegionFormulaPadItemFragmentType.BorderStyle, (int)field, "Property intern geändert"));
         }
     } = GroupBoxStyle.Normal;
 
@@ -196,8 +196,8 @@ public class RegionFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable
     /// <summary>
     /// Übernimmt die Anzeige-Einstellungen aus der Quelle.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not RegionFormulaPadItem src) { return "Quelltyp ungültig"; }

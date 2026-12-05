@@ -43,7 +43,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BackColor, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BackColor, field, "Property intern geändert"));
         }
     }
 
@@ -55,7 +55,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (Math.Abs(field - value) < DefaultTolerance) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderWidth, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderWidth, field, "Property intern geändert"));
         }
     }
 
@@ -67,7 +67,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderColor, field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.BorderColor, field, "Property intern geändert"));
         }
     }
 
@@ -82,7 +82,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
             if (field == value) { return; }
             field = value;
             this.InvalidateFont();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Style, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Style, (int)field, "Property intern geändert"));
         }
     } = PadStyles.Standard;
 
@@ -94,7 +94,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Contour, (int)field));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, SymbolPadItemFragmentType.Contour, (int)field, "Property intern geändert"));
         }
     }
 
@@ -258,8 +258,8 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
     /// <summary>
     /// Übernimmt die Symbol-Eigenschaften aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not SymbolPadItem src) { return "Quelltyp ungültig"; }

@@ -324,21 +324,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         return newVar;
     }
 
-    /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: die Variable wird sofort
-    /// mit dem richtigen Typ angelegt; fehlt der Typ-Anteil, bleibt das Blatt ohne
-    /// Wirkung. Der Schreibschutz bleibt beim Konstruktor-Standard und wird vom
-    /// gespeicherten ReadOnly-Blatt bestimmt.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (typeName is not { Length: > 0 }) { return true; }
-
-        if (ParseableItem.NewByTypeName<ScriptVariable>(typeName) is not { } newVar) { return false; }
-
-        newVar.KeyName = keyName;
-
-        return ApplyItemAdd(newVar, "Update aus Journal");
-    }
 
     /// <summary>
     /// Verständlicher Name eines Empfänger-Typs im Variablen-Pfad: Der Listen-,
@@ -379,9 +364,9 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
         if (first is null) { return false; }
 
-        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemRemove) { return ApplyItemRemove(record.StringContent); }
+        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemRemove) { return Remove(record.StringContent); }
 
-        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemAdd) { return ApplyItemAdd(record.StringContent, first.TypeContent); }
+        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemAdd) { return Add(CreateItem(record.StringContent, first.TypeContent)); }
 
         if (first.LeafType != (byte)ScriptVariable.VariableFragmentType.Type) {
             // Bestehende Variable: Wert-/Kommentar-Sätze direkt auf die Instanz anwenden.
@@ -399,7 +384,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         if (!newVar.Deserialize(stream, record.Depth + 1)) { return false; }
 
         // Der Schreibschutz kommt aus dem gespeicherten ReadOnly-Blatt des Blocks.
-        return ApplyItemAdd(newVar, "Update aus Journal");
+        return UpdateChild(newVar, BlueBasics.Enums.ChangeFlags.None, "Update aus Journal") is { Length: 0 };
     }
 
     #endregion

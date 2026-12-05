@@ -96,7 +96,7 @@ public class ComicCompPadItem : PadItem {
             if (_width == value) { return; }
             _width = value;
             ResetCanvasUsedArea();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Width, _width));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Width, _width, "Breite angepasst"));
         }
     }
 
@@ -264,8 +264,8 @@ public class ComicCompPadItem : PadItem {
     /// <summary>
     /// Übernimmt Bild und Streifenbreite aus der Quelle; die Property-Setter melden die Änderungen selbst.
     /// </summary>
-    public override string Update(IFragmentStoreable source) {
-        var f = base.Update(source);
+    public override string Update(IFragmentStoreable source, string comment) {
+        var f = base.Update(source, comment);
         if (f is { Length: > 0 }) { return f; }
 
         if (source is not ComicCompPadItem src) { return "Quelltyp ungültig"; }
@@ -371,7 +371,7 @@ public class ComicCompPadItem : PadItem {
             P2.X = _bitmap.Width;
             P2.Y = _bitmap.Height;
         }
-        OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Bitmap, _bitmap));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Bitmap, _bitmap, "Bild ausgetauscht"));
     }
 
     private void JointMiddle_Moved(object? sender, MoveEventArgs e) {

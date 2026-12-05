@@ -106,7 +106,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     /// <summary>
     /// Übernimmt Position und Polar-Werte aus der Quelle; die Setter melden die Änderungen selbst.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public string Update(IFragmentStoreable source, string comment) {
         if (source is not PointM sp) { return "Quelltyp ungültig"; }
 
         KeyName = sp.KeyName;
@@ -199,7 +199,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (Math.Abs(_angle - value) < DefaultTolerance) { return; }
             _angle = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Angle, _angle));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Angle, _angle, "Property intern geändert"));
         }
     }
 
@@ -211,7 +211,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (Math.Abs(_distance - value) < DefaultTolerance) { return; }
             _distance = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Distance, _distance));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Distance, _distance, "Property intern geändert"));
         }
     }
 
@@ -222,7 +222,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (field == value) { return; }
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Name, value));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Name, value, "Punkt umbenannt"));
         }
     }
 
@@ -395,8 +395,8 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         OnMoved(new MoveEventArgs(byMouse));
         OnPropertyChanged("Position");
 
-        if (moveX) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.X, _x)); }
-        if (moveY) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Y, _y)); }
+        if (moveX) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.X, _x, "Punkt verschoben")); }
+        if (moveY) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Y, _y, "Punkt verschoben")); }
     }
 
     public void SetTo(PointM startPoint, float länge, float alpha, bool byMouse) {

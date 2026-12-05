@@ -329,7 +329,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         if (probleme.Count > 0) { prot.Write("FEHLER", "Konsistenz " + string.Join("; ", probleme)); }
 
-        var chunkIds = tbl.KnownChunkIds().Count;
+        var chunkIds = (tbl.Saveable?.KnownChunkIds() ?? []).Count;
 
         prot.Write("PRÜFUNG", $"Zeilen={rows.Count} Spalten={tbl.Column.Count} ChunkIds={chunkIds} Probleme={probleme.Count}");
     }
@@ -476,11 +476,11 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         // Ein Hintergrund-Speichern (automatischer Tick) kann den Bedarf zwischen
         // Zelländerung und Prüfung bereits abgearbeitet haben: erst das Ende aller
         // Schreiboperationen abwarten, dann nachsetzen, bevor ein Fehlalarm entsteht.
-        var saveRequired = tbl.SaveRequired;
+        var saveRequired = tbl.Saveable?.SaveRequired ?? false;
 
         if (!angekommen || !saveRequired) {
             tbl.WaitDiskOperationFinished();
-            saveRequired = tbl.SaveRequired;
+            saveRequired = tbl.Saveable?.SaveRequired ?? false;
         }
 
         if (!angekommen || !saveRequired) {
@@ -489,7 +489,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             if (!string.Equals(retry, row.CellGetString(column), StringComparison.Ordinal) && row.CellSet(column, retry, kommentar) is { Length: 0 }) {
                 nachher = row.CellGetString(column);
                 angekommen = !string.Equals(nachher, vorher, StringComparison.Ordinal);
-                saveRequired = tbl.SaveRequired;
+                saveRequired = tbl.Saveable?.SaveRequired ?? false;
             }
         }
 
@@ -727,7 +727,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         // Fremde Edit-Sperren halten das Chunk-Speichern bewusst offene —
         // die Änderungen sind im Kopf-Journal gesichert und gehen nicht verloren.
-        if (tbl.SaveRequired) {
+        if (tbl.Saveable is { SaveRequired: true }) {
             var sperren = ForeignLockedChunkIds(datei, user);
 
             if (sperren.Count > 0) {
@@ -1170,7 +1170,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// True, wenn die Tabelle noch ungespeicherte Änderungen meldet.
     /// </summary>
     private bool SaveRequiredAktiv() {
-        return tbl.SaveRequired;
+        return tbl.Saveable?.SaveRequired ?? false;
     }
 
     /// <summary>
@@ -1310,12 +1310,16 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// Ein Wächter-Thread protokolliert Aktionen, die länger als 60 Sekunden laufen —
     /// nur so lässt sich im Nachhinein ein Stillstand von einem langen, legitimen
     /// Nachladen (z. B. LoadTableRows über hunderte Chunk-Ordner) unterscheiden.
+    /// Der erste Tick je Benutzer wird über das 2-Sekunden-Fenster verteilt: Ohne
+    /// Versatz ticken alle zehn Instanzen gleichzeitig und multiplizieren die
+    /// Nachlade-Zeiten der gemeinsam genutzten Chunk-Ordner und Journale.
     /// </summary>
     public int Run() {
         startUtc = DateTime.UtcNow;
         prot.Write("START", $"Laufzeit={runTime.TotalMinutes:0}min Masterzeit={masterTime.TotalMinutes:0}min Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count} Master={tbl.TemporaryTableMasterUser}");
 
-        timer = new System.Threading.Timer(TimerTick, null, 2000, 2000);
+        _ = int.TryParse(user.Length > 1 ? user[1..] : string.Empty, out var eigenNummer);
+        timer = new System.Threading.Timer(TimerTick, null, 2000 + eigenNummer * 200, 2000);
 
         var wächter = new Thread(TickWächterSchleife) {
             IsBackground = true,
@@ -1369,7 +1373,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var r = tbl.Save();
         tbl.WaitDiskOperationFinished();
 
-        if (r.IsSuccessful && tbl.SaveRequired) {
+        if (r.IsSuccessful && tbl.Saveable is { SaveRequired: true }) {
             // Chunks, die durch fremde Edit-Sperren blockiert blieben, sind bewusst
             // offen — die Änderungen liegen sicher im Journal. Sichtbar machen, welche
             // Chunk-Ids noch ausständig sind, damit ein Verlust nicht still bleibt.

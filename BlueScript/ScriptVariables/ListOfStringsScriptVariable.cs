@@ -96,7 +96,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         if (variable is not ListOfStringsScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
         ValueList = v.ValueList;
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 
@@ -123,7 +123,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         if (value is not StringScriptVariable s) { return VerschiedeneTypen(value); }
 
         _list[i] = s.ValueString;
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 
