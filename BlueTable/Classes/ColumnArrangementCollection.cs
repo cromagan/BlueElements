@@ -1,7 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.IO;
-
 namespace BlueTable.Classes;
 
 /// <summary>
@@ -56,12 +54,18 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
-    public Table? Table { get; private set; }
+    public Table? Table {
+        get;
+        private set {
+            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
+            if (value == field) { return; }
 
-    /// <summary>
-    /// Die Ansicht an der gespeicherten Position; Index 0 ist die Standard-Ansicht.
-    /// </summary>
-    public ColumnViewCollection this[int index] => _internal[index];
+            field?.Disposed -= _table_Disposed;
+            field = value;
+
+            field?.Disposed += _table_Disposed;
+        }
+    }
 
     #endregion
 
@@ -74,20 +78,14 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     protected override List<ColumnViewCollection>? OrderedList() => _internal;
 
     /// <summary>
-    /// Nach einer erfolgreichen Aufnahme: die Ansicht in die Eigenreihenfolge übernehmen.
+    /// Nimmt die Ansicht in die Eigenreihenfolge auf; die Journal-Meldung macht die Basis.
     /// </summary>
-    protected override void OnItemAdded(ColumnViewCollection item, ChangeFlags reason) {
-        _internal.Add(item);
-        base.OnItemAdded(item, reason);
-    }
+    protected override void RegisterItem(ColumnViewCollection item, ChangeFlags reason) => _internal.Add(item);
 
     /// <summary>
-    /// Nach einer erfolgreichen Entfernung: die Ansicht aus der Eigenreihenfolge nehmen.
+    /// Nimmt die Ansicht aus der Eigenreihenfolge.
     /// </summary>
-    protected override void OnItemRemoved(ColumnViewCollection item, ChangeFlags reason) {
-        _ = _internal.Remove(item);
-        base.OnItemRemoved(item, reason);
-    }
+    protected override void UnregisterItem(ColumnViewCollection item) => _ = _internal.Remove(item);
 
     /// <summary>
     /// Nimmt die Ansicht an der Position auf; liegt sie bereits in der Ablage,
@@ -110,26 +108,8 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     }
 
     /// <summary>
-    /// Gleicht den Bestand an die Quelle an und übernimmt anschließend deren
-    /// Reihenfolge: Index 0 der Quelle wird die Standard-Ansicht.
-    /// </summary>
-    public override string Update(IEnumerable<ColumnViewCollection> sourceItems, ChangeFlags reason) {
-        var fehler = base.Update(sourceItems, reason);
-        if (fehler is { Length: > 0 }) { return fehler; }
-
-        var z = 0;
-        foreach (var item in sourceItems) {
-            if (item.IsDisposed || GetByKey(item.KeyName) is not { } bekannt) { continue; }
-            if (IndexOf(bekannt) != z) { _ = Add(bekannt, z, ChangeFlags.None); }
-            z++;
-        }
-
-        return string.Empty;
-    }
-
-    /// <summary>
     /// Repariert die Ansichten: mindestens zwei Anordnungen sicherstellen und
-    /// jede Ansicht anhand ihrer Position reparieren (Index 0 = Standard-Ansicht).
+    /// jede Ansicht anhand ihrer Position reparieren
     /// Die Ereignis-Unterdrückung übernimmt der Aufrufer (Table.Repair) über die Kaskade.
     /// </summary>
     public override void Repair() {
@@ -153,56 +133,42 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         base.Repair();
     }
 
+    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+
+    /// <summary>
+    /// Löst die Tabelle; die Ansichten und Events übernimmt die Basis.
+    /// </summary>
+    protected override void OnDisposing(bool disposing) {
+        if (disposing) {
+            Table = null;
+        }
+    }
+
     #endregion
 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Ansicht zum ItemAdd-Kopf des Segment-Anfangs; liegt der
+    /// Erzeugt die Ansicht zum Schlüssel des ItemAdd-Kopfs; liegt der
     /// Schlüssel bereits in der Ablage, wird die Instanz nur ans Ende der
     /// Eigenreihenfolge neu positioniert — die Datei-Reihenfolge ist maßgeblich.
     /// </summary>
-    protected override ColumnViewCollection? CreateItem(FragmentRecord first) {
+    protected override ColumnViewCollection? CreateItem(string keyName, string typeName) {
         if (Table is not { IsDisposed: false } table) { return null; }
 
-        if (GetByKey(first.KeyNameContent) is { } existing) {
+        if (GetByKey(keyName) is { } existing) {
             _ = Add(existing, int.MaxValue, ChangeFlags.None); // Bekannte Instanz: nur neu positionieren
             return existing;
         }
 
-        return new ColumnViewCollection(table, first.KeyNameContent);
+        return new ColumnViewCollection(table, keyName);
     }
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: die Ansicht wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt; ihre Einträge tragen
-    /// die Property-Blätter.
+    /// Schreibt die Ansichten in der eigenen Reihenfolge
+    /// (Index 0 = Standard-Ansicht); das Envelope übernimmt die Basis.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) => GetOrCreateItem(keyName) is not null;
-
-    /// <summary>
-    /// Liefert die Ansicht unter dem Schlüssel; fehlt sie, wird sie erzeugt und
-    /// aufgenommen (Journal kann vor der Aufnahme eintreffen).
-    /// </summary>
-    protected override ColumnViewCollection? GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { } view) { return view; }
-
-        if (Table is not { IsDisposed: false } table) { return null; }
-
-        var neu = new ColumnViewCollection(table, keyName);
-        _ = Add(neu);
-        return neu;
-    }
-
-    /// <summary>
-    /// Schreibt die Ansichten als ItemList-Satz in der eigenen Reihenfolge
-    /// (Index 0 = Standard-Ansicht).
-    /// </summary>
-    public override bool SerializeCore(Stream stream, int depth) {
-        if (IsDisposed) { return true; }
-
-        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, _internal);
-    }
+    protected override List<ColumnViewCollection> SaveOrder() => [.. _internal];
 
     #endregion
 }

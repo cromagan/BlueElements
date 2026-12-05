@@ -78,7 +78,7 @@ internal static class Program {
         // fortgeführt und verhindern das Bündeln folgender Änderungen.
         RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
 
-        foreach (var tbl in Table.AllInstances().ToList()) {
+        foreach (var tbl in Table.AllInstances()) {
             if (tbl is { IsDisposed: false }) { tbl.Dispose(); }
         }
     }

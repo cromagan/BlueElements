@@ -291,8 +291,10 @@ public class TableFullFieldRoundtripTests {
 
         if (variablen != 2) { problems.Add("Kernwert Kopf-Variablen: " + variablen.ToString1() + " von 2 vorhanden."); }
 
-        if (tbl.Variables.GetByKey("ff_var1") is { IsDisposed: false } v1 && !v1.ValueForReplace.Contains("FF-Wert 1", StringComparison.Ordinal)) {
-            problems.Add("Kernwert Variable ff_var1/Value abweichend: '" + v1.ValueForReplace + "'");
+        if (tbl.Variables.GetByKey("ff_var1") is { IsDisposed: false } v1) {
+            if (!v1.ValueForReplace.Contains("FF-Wert 1", StringComparison.Ordinal)) { problems.Add("Kernwert Variable ff_var1/Value abweichend: '" + v1.ValueForReplace + "'"); }
+
+            if (!string.Equals(v1.MyClassId, StringScriptVariable.ClassId, StringComparison.Ordinal)) { problems.Add("Kernwert Variable ff_var1/Typ abweichend: '" + v1.MyClassId + "'"); }
         }
 
         if (tbl.ColumnArrangements.GetByKey("ff_ansicht1") is { IsDisposed: false } ansicht) {
@@ -351,8 +353,10 @@ public class TableFullFieldRoundtripTests {
 
             if (sv1 is not { IsDisposed: false }) {
                 problems.Add("Kernwert Skript-Variable ff_sv1 fehlt.");
-            } else if (!sv1.ValueForReplace.Contains("FF-SV 1", StringComparison.Ordinal)) {
-                problems.Add("Kernwert Skript-Variable ff_sv1/Value abweichend: '" + sv1.ValueForReplace + "'");
+            } else {
+                if (!sv1.ValueForReplace.Contains("FF-SV 1", StringComparison.Ordinal)) { problems.Add("Kernwert Skript-Variable ff_sv1/Value abweichend: '" + sv1.ValueForReplace + "'"); }
+
+                if (!string.Equals(sv1.MyClassId, StringScriptVariable.ClassId, StringComparison.Ordinal)) { problems.Add("Kernwert Skript-Variable ff_sv1/Typ abweichend: '" + sv1.MyClassId + "'"); }
             }
 
             if (sk.SavedVariables.GetByKey("ff_sv2") is not { IsDisposed: false } sv2 || !sv2.ReadOnly) {
@@ -517,6 +521,16 @@ public class TableFullFieldRoundtripTests {
         farbe.RelationType = RelationType.CellValues;
         farbe.ColumnKeyOfLinkedTable = "1234567890";
         farbe.LinkedTableTableName = "FF_" + K + "_Zieltabelle";
+
+        // System-Info je Spalte: unverkennbarer Eintrag statt des leeren Stands, der
+        // bei jedem Laden neu mit der aktuellen Zeit gestempelt würde.
+        name.AddSystemInfo("FF-System", K);
+        menge.AddSystemInfo("FF-System", K);
+        notiz.AddSystemInfo("FF-System", K);
+        zahlen.AddSystemInfo("FF-System", K);
+        anmerkung.AddSystemInfo("FF-System", K);
+        farbe.AddSystemInfo("FF-System", K);
+        chunkSpalte.AddSystemInfo("FF-System", K);
 
         return string.Empty;
     }
@@ -969,6 +983,7 @@ public class TableFullFieldRoundtripTests {
                 if (variable is not { IsDisposed: false } v) { continue; }
 
                 result[k + "Var|" + vnr.ToString1() + "|KeyName"] = v.KeyName;
+                result[k + "Var|" + vnr.ToString1() + "|Typ"] = v.MyClassId;
                 result[k + "Var|" + vnr.ToString1() + "|Value"] = v.ValueForReplace;
                 result[k + "Var|" + vnr.ToString1() + "|ReadOnly"] = v.ReadOnly.ToString();
                 result[k + "Var|" + vnr.ToString1() + "|Comment"] = v.Comment;
@@ -987,6 +1002,7 @@ public class TableFullFieldRoundtripTests {
             if (variable is not { IsDisposed: false } v) { continue; }
 
             var k = "Variable|" + v.KeyName + "|";
+            result[k + "Typ"] = v.MyClassId;
             result[k + "Value"] = v.ValueForReplace;
             result[k + "ReadOnly"] = v.ReadOnly.ToString();
             result[k + "Comment"] = v.Comment;

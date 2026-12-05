@@ -66,7 +66,7 @@ public class AddRowScriptCommand : TableGenericScriptCommand {
 
         if (!scp.ProduktivPhase) { return DoItFeedback.TestModusInaktiv(); }
 
-        if (tb.Row[gewählt] is RowItem existingRow) {
+        if (tb.Row.ByFirstColumn(gewählt) is RowItem existingRow) {
             if (existingRow == BlockedRow(scp)) {
                 MessageBox.Show("Wert bereits vorhanden,\r\bBearbeitung aktuell nicht möglich.", ImageCode.Warnung, "OK");
             } else {

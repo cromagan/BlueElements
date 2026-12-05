@@ -191,7 +191,7 @@ public class Baugruppen2ChunkSimulation {
         var snp = Directory.Exists(arbeitsOrdner) ? Directory.GetFiles(arbeitsOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length : 0;
         var chunkSpalte = tfn.Column.ChunkValueColumn;
 
-        prot.Add($"Zustand {phase}: SaveRequired={tfn.SaveRequired} InitialSavePending={tfn.InitialSavePending}"
+        prot.Add($"Zustand {phase}: SaveRequired={tfn.SaveRequired} InitialSavePending={tfn.Saveable?.InitialSavePending ?? false}"
             + $" MainLoadDone={tfn.MainLoadDone} ChunkPathCount={tfn.ChunkPath.Count}"
             + $" ChunkSpalte={(chunkSpalte is { IsDisposed: false } cs ? cs.KeyName : "KEINE")} Journal(frg)={frg} Snapshots(snp)={snp}"
             + (tfn.SaveableFrozenReason is { Length: > 0 } frozen ? " FREEZE=" + frozen : string.Empty));

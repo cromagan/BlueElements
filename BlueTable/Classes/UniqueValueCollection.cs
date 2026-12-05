@@ -51,7 +51,18 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
-    public Table? Table { get; private set; }
+    public Table? Table {
+        get;
+        private set {
+            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
+            if (value == field) { return; }
+
+            field?.Disposed -= _table_Disposed;
+            field = value;
+
+            field?.Disposed += _table_Disposed;
+        }
+    }
 
     #endregion
 
@@ -66,11 +77,9 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     protected override UniqueValueDefinition? GetOrCreateItem(string keyName) {
         if (GetByKey(keyName) is { } unique) { return unique; }
 
-        if (Table is not { IsDisposed: false } tb) { return null; }
+        if (CreateItem(keyName, string.Empty) is not { } neu) { return null; }
 
-        var neu = new UniqueValueDefinition(tb, []);
-
-        if (Add(neu)) {
+        if (Add(neu, ChangeFlags.None)) {
             _ = RenameKey(neu.KeyName, keyName);
         }
 
@@ -90,16 +99,27 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
         _ = RenameKey(oldKey, item.KeyName);
     }
 
+    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+
+    /// <summary>
+    /// Löst die Tabelle; die Definitionen und Events übernimmt die Basis.
+    /// </summary>
+    protected override void OnDisposing(bool disposing) {
+        if (disposing) {
+            Table = null;
+        }
+    }
+
     #endregion
 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Definition zum Namens-Satz des Segment-Anfangs; den Inhalt
+    /// Erzeugt die Definition zum Schlüssel des Namens-Satzes; den Inhalt
     /// (Spalten) liefert der Block der Definition, die Übernahme in die Sammlung
-    /// macht Update (bestehende Instanzen behalten ihre Identität).
+    /// macht die Basis (bestehende Instanzen behalten ihre Identität).
     /// </summary>
-    protected override UniqueValueDefinition? CreateItem(FragmentRecord first) {
+    protected override UniqueValueDefinition? CreateItem(string keyName, string typeName) {
         if (Table is not { IsDisposed: false } tb) { return null; }
 
         return new(tb, []);

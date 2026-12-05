@@ -442,38 +442,17 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         return key.ToString();
     }
 
-    public void CopyTo(RowItem targetRow, ColumnCollection targetColumns) {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
-        // Werte direkt in den Speicher schreiben — OHNE Events und Systemspalten-Pflege.
-        // CopyTo ist ein Bulk-Ladevorgang (wie das Fragment-Laden) und darf nicht pro Zelle
-        // Relations-Reparaturen (RelationTextNameChanged, RepairRelationText) triggern,
-        // sonst entsteht O(N²)-Verhalten. DoSystemColumns würde zudem SysRowChanger/
-        // SysRowChangeDate mit dem aktuellen Benutzer/Zeitpunkt überschreiben statt die
-        // Werte der Quelle zu erhalten. Systemspalten werden als normale Spalten kopiert.
-        foreach (var col in tb.Column) {
-            if (targetColumns[col.KeyName] is not { } targetCol) { continue; }
-            var val = CellGetString(col);
-            if (!string.IsNullOrEmpty(val)) { _ = targetRow.CellSetInMemory(targetCol, val, string.Empty, ChangeFlags.None); }
-        }
-    }
 
     /// <summary>
-    /// Übernimmt die Zellwerte der Quellzeile Spalte für Spalte; das Setzen läuft
-    /// über die normale Zell-Pipeline und meldet jede Änderung selbst.
+    /// Übernimmt die Zellwerte der Quellzeile über den Standard-Hook
+    /// UpdateExistingItem der Zeilen-Sammlung.
     /// </summary>
     public string Update(IFragmentStoreable source) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Zeile/Tabelle ungültig"; }
         if (source is not RowItem sourceRow) { return "Quelltyp ungültig"; }
-        if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false } sourceTable) { return "Quellzeile ungültig"; }
+        if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false }) { return "Quellzeile ungültig"; }
 
-        foreach (var sourceColumn in sourceTable.Column) {
-            if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
-
-            var error = CellSet(targetColumn, sourceRow.CellGetString(sourceColumn), "Update aus Quellzeile");
-            if (error is { Length: > 0 }) { return error; }
-        }
-
-        return string.Empty;
+        return tb.Row.UpdateExistingItem(this, sourceRow, "Update aus Quellzeile");
     }
 
     public void Dispose() {
@@ -1044,6 +1023,16 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     internal string CellSetDirect(ColumnItem column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc) {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig!"; }
 
+        // Fremde Daten werden gerade eingespielt: Ein Schreibzugriff in diesem
+        // Fenster würde still unterschlagen (kein MarkChanged, kein Journal-Satz)
+        // und beim Neuladen verloren gehen. Kurz abwarten; läuft das Einspielen
+        // weiter, sichtbar verweigern — der Aufrufer kann wiederholen.
+        if (reason.HasFlag(ChangeFlags.UserCommand) && tb.Saveable is { IsDataReloading: true } s) {
+            for (var warte = 0; warte < 25 && s.IsDataReloading; warte++) { Thread.Sleep(20); }
+
+            if (s.IsDataReloading) { return "Tabelle spielt gerade fremde Daten ein — Schreibzugriff abgelehnt."; }
+        }
+
         value = column.AutoCorrect(value, true);
         var oldValue = CellGetStringCore(column);
         if (value == oldValue) { return string.Empty; }
@@ -1187,7 +1176,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         var t = DateTime.UtcNow.Subtract(CellGetDateTime(srcd));
 
-        if (masterToo && tb.AmITemporaryMaster(MasterTry, MasterUntil, true) && t.TotalMinutes > MyRowLost) { return true; }
+        if (masterToo && tb.AmITemporaryMaster(MasterTry, MasterUntil) && t.TotalMinutes > MyRowLost) { return true; }
 
         if (IsDisposed) { return false; } // Zweite Prüfung, da weiterer Zellzugriff folgt
 

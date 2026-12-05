@@ -82,6 +82,12 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     private volatile bool wächterBeenden;
 
+    /// <summary>
+    /// Zähler der im Schlussdrittel übersprungenen Aktionen je Typ; sie werden
+    /// gesammelt am Lauf-Ende in einer Zeile protokolliert statt je Tick.
+    /// </summary>
+    private readonly Dictionary<string, int> schlussdrittelÜbersprungen = [];
+
     #endregion
 
     #region Methods
@@ -298,7 +304,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var master = tbl.TemporaryTableMasterUser;
         var masterOk = string.Equals(master, user, StringComparison.OrdinalIgnoreCase);
 
-        prot.Write("KOMPLETTIERUNG", $"Refresh={(refreshed ? "ok" : "fehlgeschlagen")} Master={master}{(masterOk ? string.Empty : " (MasterMe erfolglos)")} KomplettierungFällig={tbl.MasterNeeded}");
+        prot.Write("KOMPLETTIERUNG", $"Refresh={(refreshed ? "ok" : "fehlgeschlagen")} Master={master}{(masterOk ? string.Empty : " (MasterMe erfolglos)")}");
     }
 
     /// <summary>
@@ -367,7 +373,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var scripts = tbl.EventScript.ToList();
         var initial = scripts.Get(ScriptEventTypes.InitialValues);
-        var teile = new List<string> { "— Diagnose:", $"Skripte={scripts.Count}", $"InitialValues={initial.Count}", $"LadenFertig={tbl.MainChunkLoadDone}" };
+        var teile = new List<string> { "— Diagnose:", $"Skripte={scripts.Count}", $"InitialValues={initial.Count}", $"LadenFertig={tbl.Saveable?.MainLoadDone ?? true}" };
 
         foreach (var s in scripts.Take(12)) {
             var ok = s.IsOk();
@@ -441,7 +447,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var kollabiert = true;
 
         for (var versuch = 0; versuch < 5; versuch++) {
-            korrigiert = column.AutoCorrect(RandomValue(), true);
+            korrigiert = column.AutoCorrect(Zellwert(column), true);
 
             if (!string.Equals(korrigiert, vorher, StringComparison.Ordinal)) {
                 kollabiert = false;
@@ -478,7 +484,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         }
 
         if (!angekommen || !saveRequired) {
-            var retry = column.AutoCorrect(RandomValue(), true);
+            var retry = column.AutoCorrect(Zellwert(column), true);
 
             if (!string.Equals(retry, row.CellGetString(column), StringComparison.Ordinal) && row.CellSet(column, retry, kommentar) is { Length: 0 }) {
                 nachher = row.CellGetString(column);
@@ -867,7 +873,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
                 // werden und erhält einen Pool-Wert.
                 wert = ZufallsChunk();
             } else if (uniqueColumns.Contains(thisColumn)) {
-                wert = RandomValue();
+                wert = Zellwert(thisColumn);
             } else {
                 wert = quelle.CellGetString(thisColumn);
             }
@@ -982,7 +988,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var row = rows[random.Next(rows.Length)];
         var column = columns[random.Next(columns.Length)];
-        var value = column == ChunkSpalte() ? ZufallsChunk() : RandomValue();
+        var value = Zellwert(column);
         var failed = row.CellSet(column, value, $"StressTest {user} Zelle ändern");
 
         prot.Write("ZELLE", failed is { Length: > 0 }
@@ -1027,12 +1033,18 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var value = random.Next(0, 50);
         var action = ActionOf(value);
 
-        // Schwere Aktionen (Neuladen, alle Daten laden) im letzten Lauf-Drittel auslassen:
-        // Sie können Minuten dauern; bricht der Watchdog mitten hinein, fehlt das ENDE.
+        // Schwere Aktionen (Neuladen, alle Daten laden, Schreib-Stichprobe mit
+        // Reload-Rundtrip) im letzten Lauf-Drittel auslassen: Sie können Minuten
+        // dauern; bricht der Watchdog mitten hinein, fehlt das ENDE.
         var restlauf = runTime - DateTime.UtcNow.Subtract(startUtc);
 
-        if (restlauf < TimeSpan.FromSeconds(90) && action is StressAction.TabelleNeuLaden or StressAction.AlleDatenLaden) {
-            prot.Write("MELDUNG", $"Warning: {action} im Schlussdrittel übersprungen (Restlauf {restlauf.TotalSeconds:0}s)");
+        if (restlauf < TimeSpan.FromSeconds(90) && action is StressAction.TabelleNeuLaden or StressAction.AlleDatenLaden or StressAction.SchreibPruefung) {
+            // Nur zählen statt je Tick melden: Die Sammelzeile am Lauf-Ende hält das Protokoll lesbar.
+            lock (schlussdrittelÜbersprungen) {
+                _ = schlussdrittelÜbersprungen.TryGetValue(action.ToString(), out var bislang);
+                schlussdrittelÜbersprungen[action.ToString()] = bislang + 1;
+            }
+
             return;
         }
 
@@ -1095,6 +1107,13 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     }
 
     private int Finish() {
+        lock (schlussdrittelÜbersprungen) {
+            if (schlussdrittelÜbersprungen.Count > 0) {
+                var text = string.Join(", ", schlussdrittelÜbersprungen.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value));
+                prot.Write("SCHLUSSDRITTEL", $"übersprungene Aktionen: {text}");
+            }
+        }
+
         if (tabellenVerlust) {
             prot.Write("ENDE", $"Tabelle verloren (NEU-LADEN) — Ticks={tickCount} Ende nach {runTime.TotalMinutes:0} Minuten");
             return 1;
@@ -1198,6 +1217,17 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private string RandomValue() => $"{user}-{DateTime.Now:HHmmss.fff}-{random.Next(1000, 9999)}";
 
     /// <summary>
+    /// Zellwert für eine Spalte: Bool-Spalten erhalten gültige Plus/Minus-Werte
+    /// (Zufallstexte würden später beim Parsen unbekannte Warnungen erzeugen),
+    /// die Chunk-Spalte einen Pool-Wert, alles andere den Zufallswert.
+    /// </summary>
+    private string Zellwert(ColumnItem column) {
+        if (column == ChunkSpalte()) { return ZufallsChunk(); }
+        if (column.ScriptType == ScriptType.Bool) { return random.Next(2) == 0 ? "+" : "-"; }
+        return RandomValue();
+    }
+
+    /// <summary>
     /// Die Chunk-Spalte der Tabelle oder null, wenn keine vorhanden ist.
     /// </summary>
     private ColumnItem? ChunkSpalte() => tbl.Column.ChunkValueColumn is { IsDisposed: false } c ? c : null;
@@ -1211,6 +1241,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     private string MussWert(ColumnItem column, ColumnItem? chunkSpalte) {
         if (column == chunkSpalte) { return ZufallsChunk(); }
+        if (column.ScriptType == ScriptType.Bool) { return random.Next(2) == 0 ? "+" : "-"; }
 
         return column.AutoCorrect(RandomValue(), true);
     }
@@ -1337,6 +1368,20 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private OperationResult SaveTable() {
         var r = tbl.Save();
         tbl.WaitDiskOperationFinished();
+
+        if (r.IsSuccessful && tbl.SaveRequired) {
+            // Chunks, die durch fremde Edit-Sperren blockiert blieben, sind bewusst
+            // offen — die Änderungen liegen sicher im Journal. Sichtbar machen, welche
+            // Chunk-Ids noch ausständig sind, damit ein Verlust nicht still bleibt.
+            var sperren = ForeignLockedChunkIds(tbl.Filename, user);
+
+            if (sperren.Count > 0) {
+                prot.Write("MELDUNG", $"Warning: SPEICHERN unvollständig, fremde Edit-Sperren: {string.Join(",", sperren)} — Änderungen im Journal");
+            } else {
+                prot.Write("MELDUNG", "Warning: SPEICHERN unvollständig, SaveRequired bleibt aktiv ohne erkennbare Sperren");
+            }
+        }
+
         return r;
     }
 

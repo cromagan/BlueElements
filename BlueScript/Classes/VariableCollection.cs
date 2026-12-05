@@ -1,6 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using BlueBasics.Enums;
 using System.IO;
 
 namespace BlueScript.ScriptVariables;
@@ -193,30 +192,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Gleicht die Variablen an die Quelle an; die Collection-Instanz bleibt erhalten und
-    /// gleichnamige Variablen behalten ihre Instanz (Wert und Kommentar werden übernommen),
-    /// damit bestehende Referenzen gültig bleiben. Variablen, die in der Quelle einen anderen
-    /// Typ haben, tauschen die Instanz, da sich nur typgleiche Werte übernehmen lassen.
-    /// </summary>
-    public override string Update(IEnumerable<ScriptVariable> sourceItems, ChangeFlags reason) {
-        List<ScriptVariable> typgetauscht = [];
-
-        foreach (var v in sourceItems) {
-            if (GetByKey(v.KeyName) is not { } existing || existing.MyClassId == v.MyClassId) { continue; }
-
-            if (!Remove(existing.KeyName, reason)) { return "Entfernen von '" + existing.KeyName + "' fehlgeschlagen"; }
-
-            typgetauscht.Add(existing);
-        }
-
-        var error = base.Update(sourceItems, reason);
-
-        foreach (var v in typgetauscht) { v.Dispose(); }
-
-        return error;
-    }
-
-    /// <summary>
     /// Erstellt bei Bedarf eine neue Variable und setzt den Wert und auch ReadOnly
     /// </summary>
     /// <param name="name"></param>
@@ -332,26 +307,20 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     #region IFragmentStoreable
 
     /// <summary>
-    /// Schreibt alle Variablen mit Textdarstellung als Liste: ein ItemList-Satz,
-    /// darunter je Variable ein ItemAdd-Kopf („KeyName|TypeName“) und der
-    /// Variablen-Block (Type-Satz zuerst).
+    /// Schreibt alle Variablen mit Textdarstellung als Liste; das Envelope übernimmt die Basis.
     /// </summary>
-    public override bool SerializeCore(Stream stream, int depth) {
-        if (IsDisposed) { return true; }
-
-        return FragmentRecord.Append(stream, depth, BlueBasics.Enums.FragmentTagType.ItemList, ToStringableListVariable());
-    }
+    protected override List<ScriptVariable> SaveOrder() => ToStringableListVariable();
 
     /// <summary>
-    /// Erzeugt die Variable zum ItemAdd-Kopf des Segment-Anfangs; der konkrete Typ
+    /// Erzeugt die Variable zum ItemAdd-Kopf („KeyName|TypeName“); der konkrete Typ
     /// liegt im Typ-Anteil. Konstruktoren erzeugen schreibgeschützt — zum Einlesen
     /// wird freigegeben (wie im Classic-Pfad).
     /// </summary>
-    protected override ScriptVariable? CreateItem(FragmentRecord first) {
-        if (ParseableItem.NewByTypeName<ScriptVariable>(first.TypeContent) is not { } newVar) { return null; }
+    protected override ScriptVariable? CreateItem(string keyName, string typeName) {
+        if (ParseableItem.NewByTypeName<ScriptVariable>(typeName) is not { } newVar) { return null; }
 
         newVar.ReadOnly = false;
-        newVar.KeyName = first.KeyNameContent;
+        newVar.KeyName = keyName;
         return newVar;
     }
 
@@ -368,7 +337,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
         newVar.KeyName = keyName;
 
-        return ApplyItemAdd(newVar);
+        return ApplyItemAdd(newVar, "Update aus Journal");
     }
 
     /// <summary>
@@ -390,7 +359,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     /// Variablen-Format (Type-Satz festlegt den konkreten Typ).
     /// </summary>
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (IsDisposed) { return false; }
+        if (IsDisposed) { return true; } // Verwerfen-Race: still aussteigen statt Lesefehler
 
         if (record.TagType == BlueBasics.Enums.FragmentTagType.ItemPath && record.DataType == BlueBasics.Enums.FragmentDataType.String) { return DeserializeVariable(stream, record); }
 
@@ -430,7 +399,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         if (!newVar.Deserialize(stream, record.Depth + 1)) { return false; }
 
         // Der Schreibschutz kommt aus dem gespeicherten ReadOnly-Blatt des Blocks.
-        return ApplyItemAdd(newVar);
+        return ApplyItemAdd(newVar, "Update aus Journal");
     }
 
     #endregion

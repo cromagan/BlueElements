@@ -118,7 +118,7 @@ public static class LanguageTool {
 
         txt = txt.Replace("\r\n", "\r");
 
-        var r = Translation?.Row[txt];
+        var r = Translation?.Row.ByFirstColumn(txt);
         if (r is not { IsDisposed: false }) {
             if (!string.IsNullOrEmpty(Translation?.IsGenericEditable(false)) || !mustTranslate) { return txt + addend; }
 

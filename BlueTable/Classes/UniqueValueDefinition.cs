@@ -34,6 +34,8 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
 
     #region Properties
 
+    public static string ClassId => "UniqueValueDefinition";
+
     public string CaptionForEditor => "Unique-Wert-Definition";
 
     public ReadOnlyCollection<ColumnItem> KeyColumns => _columns.AsReadOnly();

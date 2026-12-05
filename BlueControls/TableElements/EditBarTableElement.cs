@@ -176,7 +176,8 @@ public sealed class EditBarTableElement : TableElement {
     private bool IsView0(ColumnViewItem viewItem) {
         if (viewItem.Column?.Table is not { IsDisposed: false } table) { return false; }
         return table.ColumnArrangements.Count > 0 &&
-               string.Equals(table.ColumnArrangements[0].KeyName, Arrangement?.KeyName, StringComparison.OrdinalIgnoreCase);
+               table.ColumnArrangements[0] is { } view0 &&
+               string.Equals(view0.KeyName, Arrangement?.KeyName, StringComparison.OrdinalIgnoreCase);
     }
 
     #endregion

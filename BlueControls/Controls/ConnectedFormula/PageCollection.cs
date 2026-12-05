@@ -31,32 +31,22 @@ public sealed class PageCollection : KeyedItemCollection<CollectionPadItem> {
     /// <summary>
     /// Erzeugt die Seite zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ keine Seite ist.
     /// </summary>
-    protected override CollectionPadItem? CreateItem(FragmentRecord first) {
-        if (ParseableItem.NewByTypeName<CollectionPadItem>(first.TypeContent) is not { } page) { return null; }
+    protected override CollectionPadItem? CreateItem(string keyName, string typeName) {
+        if (ParseableItem.NewByTypeName<CollectionPadItem>(typeName) is not { } page) { return null; }
 
-        page.KeyName = first.KeyNameContent;
+        page.KeyName = keyName;
         return page;
     }
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: eine fehlende Seite wird erzeugt und aufgenommen.
+    /// Setzt den Besitzer der aufgenommenen Seite; die Journal-Meldung macht die Basis.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetByKey(keyName) is not null) { return true; }
-
-        if (ParseableItem.NewByTypeName<CollectionPadItem>(typeName) is not { } page) { return false; }
-
-        page.KeyName = keyName;
-        return Add(page);
-    }
+    protected override void RegisterItem(CollectionPadItem page, ChangeFlags reason) => page.Parent = _owner;
 
     /// <summary>
-    /// Setzt den Besitzer der aufgenommenen Seite und meldet die Aufnahme als Journal-Blatt ans Root.
+    /// Löst den Besitzer der entfernten Seite.
     /// </summary>
-    protected override void OnItemAdded(CollectionPadItem page, ChangeFlags reason) {
-        page.Parent = _owner;
-        base.OnItemAdded(page, reason);
-    }
+    protected override void UnregisterItem(CollectionPadItem page) => page.Parent = null;
 
     #endregion
 }

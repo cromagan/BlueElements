@@ -57,9 +57,9 @@ public partial class VariableEditor : EditorEasy {
         return list;
     }
 
-    public RowItem? RowOfVariable(string variable) => tableVariablen?.Table is not { IsDisposed: false } tb ? null : tb.Row[variable];
+    public RowItem? RowOfVariable(string variable) => tableVariablen?.Table is not { IsDisposed: false } tb ? null : tb.Row.ByFirstColumn(variable);
 
-    public RowItem? RowOfVariable(ScriptVariable variable) => IsDisposed || tableVariablen?.Table is not { IsDisposed: false } tb ? null : tb.Row[variable.KeyName];
+    public RowItem? RowOfVariable(ScriptVariable variable) => IsDisposed || tableVariablen?.Table is not { IsDisposed: false } tb ? null : tb.Row.ByFirstColumn(variable.KeyName);
 
     protected override void InitializeComponentDefaultValues() {
         var tb = Table.Get();
@@ -102,12 +102,15 @@ public partial class VariableEditor : EditorEasy {
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
             //if (car is not null) {
+            var view0 = tb.ColumnArrangements.Count > 0 ? tb.ColumnArrangements[0] : null;
+            var view1 = tb.ColumnArrangements.Count > 1 ? tb.ColumnArrangements[1] : null;
+
             if (Mode != EditorMode.OnlyShow) {
-                tb.ColumnArrangements[0].ShowColumns("Name", "Inhalt", "Kommentar");
-                tb.ColumnArrangements[1].ShowColumns("Name", "Inhalt", "Kommentar");
+                view0?.ShowColumns("Name", "Inhalt", "Kommentar");
+                view1?.ShowColumns("Name", "Inhalt", "Kommentar");
             } else {
-                tb.ColumnArrangements[0].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
-                tb.ColumnArrangements[1].ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
+                view0?.ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
+                view1?.ShowColumns("Name", "Typ", "RO", "System", "Inhalt", "Kommentar");
             }
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();

@@ -793,9 +793,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     private void RegisterEvents() {
-        if (_items is not null) {
-            _items.FragmentChanged += _Items_FragmentChanged;
-        }
+        _items?.FragmentChanged += _Items_FragmentChanged;
     }
 
     private void RepairPrinterData() {
@@ -830,9 +828,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     private void UnRegisterEvents() {
-        if (_items is not null) {
-            _items.FragmentChanged -= _Items_FragmentChanged;
-        }
+        _items?.FragmentChanged -= _Items_FragmentChanged;
     }
 
     #endregion

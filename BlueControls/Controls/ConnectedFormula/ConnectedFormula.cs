@@ -196,7 +196,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Verarbeitet den eigenen Block: Kopf-Angaben und den Seiten-Segmenteintrag.
     /// </summary>
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (IsDisposed) { return false; }
+        if (IsDisposed) { return true; } // Verwerfen-Race: still aussteigen statt Lesefehler
 
         switch ((ConnectedFormulaFragmentType)record.LeafType) {
             case ConnectedFormulaFragmentType.ContentCreateDate:

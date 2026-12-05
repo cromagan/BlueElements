@@ -65,7 +65,8 @@ public class TableColumnArrangementCliCommand : CliCommand {
         }
 
         for (var z = 1; z < tbl.ColumnArrangements.Count; z++) {
-            if (string.Equals(tbl.ColumnArrangements[z].KeyName, viewSpec, StringComparison.OrdinalIgnoreCase)) {
+            if (tbl.ColumnArrangements[z] is not { } view) { continue; }
+            if (string.Equals(view.KeyName, viewSpec, StringComparison.OrdinalIgnoreCase)) {
                 viewIndex = z;
                 return null;
             }
@@ -121,7 +122,8 @@ public class TableColumnArrangementCliCommand : CliCommand {
         if (tbl is null) { return 1; }
 
         for (var z = 0; z < tbl.ColumnArrangements.Count; z++) {
-            Console.Out.WriteLine(z + "\t" + tbl.ColumnArrangements[z].KeyName + "\t" + ColumnList(tbl.ColumnArrangements[z]));
+            if (tbl.ColumnArrangements[z] is not { } view) { continue; }
+            Console.Out.WriteLine(z + "\t" + view.KeyName + "\t" + ColumnList(view));
         }
 
         return 0;
@@ -147,7 +149,8 @@ public class TableColumnArrangementCliCommand : CliCommand {
         }
 
         for (var z = 0; z < tbl.ColumnArrangements.Count; z++) {
-            if (string.Equals(tbl.ColumnArrangements[z].KeyName, viewSpec, StringComparison.OrdinalIgnoreCase)) {
+            if (tbl.ColumnArrangements[z] is not { } view) { continue; }
+            if (string.Equals(view.KeyName, viewSpec, StringComparison.OrdinalIgnoreCase)) {
                 viewIndex = z;
                 return null;
             }
@@ -191,7 +194,7 @@ public class TableColumnArrangementCliCommand : CliCommand {
 
         // Direkt in der registrierten Ansicht arbeiten: der Ladepfad hat die
         // Ansichten bereits repariert, der Journal-Satz gehört zum CLI-Befehl.
-        var target = tbl.ColumnArrangements[viewIndex];
+        if (tbl.ColumnArrangements[viewIndex] is not { } target) { return UsageError($"Ansicht {viewIndex} existiert nicht."); }
 
         target.Clear();
         foreach (var column in columns) {
@@ -215,7 +218,10 @@ public class TableColumnArrangementCliCommand : CliCommand {
 
         if (viewProblem is not null) { return UsageError(viewProblem); }
 
-        Console.Out.WriteLine(ColumnList(tbl.ColumnArrangements[viewIndex]));
+        if (tbl.ColumnArrangements[viewIndex] is not { } view) { return UsageError($"Ansicht {viewIndex} existiert nicht."); }
+
+        Console.Out.WriteLine(ColumnList(view));
+
         return 0;
     }
 

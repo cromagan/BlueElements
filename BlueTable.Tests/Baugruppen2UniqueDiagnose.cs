@@ -48,13 +48,17 @@ public class Baugruppen2UniqueDiagnose {
 
             BestandProtokollieren("nach Laden", tfn, prot);
 
+            var bestandVorher = tfn.UniqueValues.Count;
+            List<string> neueSpaltenNamen = [];
+
             // Neue Unique-Definition über zwei vorhandene Nicht-System-Spalten anlegen
             var spalten = tfn.Column.Where(c => c is { IsDisposed: false } && !c.IsSystemColumn() && c != tfn.Column.ChunkValueColumn).ToList();
             if (spalten.Count < 2) {
                 problems.Add("Zu viele wenige Spalten für den Unique-Test: " + spalten.Count);
             } else {
                 var neu = new UniqueValueDefinition(tfn, [spalten[0], spalten[1]]);
-                prot.Add("Neue Definition: '" + neu.KeyName + "' über [" + string.Join(";", spalten.Take(2).Select(s => s.KeyName)) + "]");
+                neueSpaltenNamen = neu.KeyColumns.Select(s => s.KeyName).ToList();
+                prot.Add("Neue Definition: '" + neu.KeyName + "' über [" + string.Join(";", neueSpaltenNamen) + "]");
 
                 _ = tfn.UniqueValues.Add(neu);
 
@@ -82,11 +86,12 @@ public class Baugruppen2UniqueDiagnose {
                     }
                 }
 
-                // Die neue Definition muss überlebt haben (nach Repair inkl. Chunk-Spalte).
-                if (tfnNeu.UniqueValues.Count != 4) { problems.Add("Definitionsanzahl nach Nachladen falsch: " + tfnNeu.UniqueValues.Count + " (erwartet 4)"); }
+                // Die neue Definition muss überlebt haben; Repair nimmt je Definition die
+                // Chunk-Spalte auf, daher relativ zum Bestand vor der Anlage prüfen.
+                if (tfnNeu.UniqueValues.Count != bestandVorher + 1) { problems.Add("Definitionsanzahl nach Nachladen falsch: " + tfnNeu.UniqueValues.Count + " (erwartet " + (bestandVorher + 1) + ")"); }
 
-                var wiederDa = tfnNeu.UniqueValues.FirstOrDefault(uvd => uvd.KeyColumns.Count == 3 && uvd.KeyColumns.Any(c => string.Equals(c.KeyName, "PRIO", StringComparison.OrdinalIgnoreCase)) && uvd.KeyColumns.Any(c => string.Equals(c.KeyName, "PRUEF_NOTIZ", StringComparison.OrdinalIgnoreCase)));
-                if (wiederDa is null) { problems.Add("NEUE DEFINITION VERLOREN: Die Definition über PRIO/PRUEF_NOTIZ fehlt nach dem Nachladen"); }
+                var wiederDa = neueSpaltenNamen.Count > 0 ? tfnNeu.UniqueValues.FirstOrDefault(uvd => neueSpaltenNamen.All(name => uvd.KeyColumns.Any(c => string.Equals(c.KeyName, name, StringComparison.OrdinalIgnoreCase)))) : null;
+                if (wiederDa is null) { problems.Add("NEUE DEFINITION VERLOREN: Die Definition über [" + string.Join(";", neueSpaltenNamen) + "] fehlt nach dem Nachladen"); }
 
                 tfnNeu.Dispose();
             }

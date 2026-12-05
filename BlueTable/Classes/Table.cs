@@ -30,7 +30,7 @@ namespace BlueTable.Classes;
 /// Datei-Verwaltung rein im Speicher.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableExtended, IFragmentStoreable, IHasChunkItems, IHasKeyName, IHasScript, IEditable, ISupportInitialize {
+public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableExtended, IFragmentStoreable, IHasChunkItems, IHasKeyName, IHasScript, IEditable, ISupportInitialize {
 
     #region Fields
 
@@ -130,7 +130,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     #region Constructors
 
-    protected Table(string tablename) {
+    private Table(string tablename) {
         // Keine Konstruktoren mit Dateiname, Filestreams oder sonst was.
         // Weil das OnLoaded-Ereigniss nicht richtig ausgelöst wird.
         Develop.StartService();
@@ -138,7 +138,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             KeyName = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(tablename);
 
             if (!IsValidTableName(KeyName)) {
-                Develop.DebugError("Tabellenname ungültig: " + tablename);
+                throw Develop.DebugError("Tabellenname ungültig: " + tablename);
             }
 
             Cell = new CellCollection(this);
@@ -163,8 +163,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             this.Register(SortDefinition);
 
-            Column.ColumnDisposed += Column_ColumnChanged;
-            Column.ColumnRemoving += Column_ColumnChanged;
+            // Änderungen im Spalten-Bestand (Entfernen, Verwerfen über die
+            // Standard-Entfernung) erkennt die Tabelle über FragmentChanged;
+            // ist die Chunk-Spalte betroffen, wird sofort reorganisiert.
+            Column.FragmentChanged += Column_FragmentChanged;
 
             _creator = UserName;
             _createDate = DateTime.UtcNow.ToString9();
@@ -203,15 +205,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // ohne Chunk-Spalte läuft alles als Kopf-Fragment. Das Nachziehen und
         // Entfernen regelt SyncChunkPath anhand der aktuellen Spaltenlage.
         SyncChunkPath(false);
-
-        // Entfernen und Verwerfen von Spalten erkennt die Tabelle über die
-        // Spalten-Events; ist die Chunk-Spalte betroffen, wird sofort
-        // reorganisiert.
-        Column.ColumnRemoved += ColumnCollectionColumnRemoved;
-        Column.ColumnDisposed += ColumnCollectionColumnDisposed;
-
-        // Eine neue Tabelle ist vollständig im Speicher; der Datei-Stand entsteht mit der Erstanlage.
-        MainChunkLoadDone = true;
     }
 
     /// <summary>
@@ -234,8 +227,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             // bleiben die Row-Chunks ungeladen (z. B. Tabellen-Konvertierung).
             if (loadRows) { source.LoadTableRows(false, -1); }
 
-            // Update übernimmt die Ansichten und schaltet sie zum granularen Ändern frei
-            _ = Update(source);
+            // Update übernimmt die Ansichten und schaltet sie zum granularen Ändern frei.
+            // Schlägt die Übernahme fehl, darf keine halbe Kopie als Erfolg gespeichert werden:
+            // Die Tabelle wird eingefroren, Create() meldet den Fehler und verwirft die Datei.
+            var updateFehler = Update(source);
+
+            if (updateFehler is { Length: > 0 }) {
+                Freeze("Übernehmen fehlgeschlagen: " + updateFehler);
+                return;
+            }
 
             // Die Chunk-Spalte der Quelle bestimmt die Chunk-Verteilung der neuen Datei.
             SyncChunkPath(false);
@@ -448,16 +448,13 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Dabei sind Spaltenschlüssel kurzzeitig nicht auflösbar; Ansichten dürfen
     /// in diesem Fenster keine Einträge endgültig entfernen und nicht neu berechnet werden.
     /// </summary>
-    public virtual bool IsDataReloading => Saveable?.IsDataReloading ?? _dataReloadPaused > 0;
+    public  bool IsDataReloading => Saveable?.IsDataReloading ?? _dataReloadPaused > 0;
 
     public bool IsDisposed => _isDisposedFlag == 1;
 
     public bool IsFreezed => !string.IsNullOrEmpty(FreezedReason);
 
     public string KeyName { get; }
-
-    public DateTime LastChange { get; protected internal set; } = new(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     /// <summary>
     /// Die zugeordnete Datei-Verwaltung. Sie verwaltet alle Datei-Aktionen;
     /// bei Dummy-Instanzen (Table.Get()) null.
@@ -474,44 +471,13 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     public IReadOnlyList<FragmentRecord> Undos => Saveable?.Undos ?? [];
 
-    /// <summary>
-    /// True: Der Stand ist gegenüber der Datei-Verwaltung ungesichert geändert;
-    /// der nächste Speichervorgang schreibt. Dummy-Instanzen melden false.
-    /// </summary>
-    public bool SaveRequired => Saveable?.SaveRequired ?? false;
 
     /// <summary>
-    /// Freeze-Grund der Datei-Verwaltung; leer, wenn die Verwaltung frei gegeben ist.
-    /// </summary>
-    public string SaveableFrozenReason => Saveable?.FrozenReason ?? string.Empty;
-
-    /// <summary>
-    /// True, solange die Erstanlage der Datei-Verwaltung noch nicht gespeichert wurde.
-    /// </summary>
-    public bool InitialSavePending => Saveable?.InitialSavePending ?? false;
-
-    /// <summary>
-    /// True, wenn die Hauptdatei der Datei-Verwaltung vollständig geladen ist.
-    /// </summary>
-    public bool MainLoadDone => Saveable?.MainLoadDone ?? false;
-
-    /// <summary>
-    /// Der Chunk-Pfad der Datei-Verwaltung; leer bei Dummy-Instanzen.
-    /// </summary>
-    public IReadOnlyList<byte> ChunkPath => Saveable?.ChunkPath ?? [];
-
-    ///// <summary>
     /// Basisordner der Chunks und Fragment-Journale; leer bei Dummy-Instanzen.
     /// </summary>
     public string BaseChunkFolder() => Saveable?.BaseChunkFolder() ?? string.Empty;
 
     /// <summary>
-    /// Die der Datei-Verwaltung bekannten Chunk-Bezeichner; leer bei Dummy-Instanzen.
-    /// </summary>
-    public List<string> KnownChunkIds() => Saveable?.KnownChunkIds() ?? [];
-
-
-    ///// <summary>
     /// Setzt das Fragment-Journal an der genannten, sauber abgeschlossenen Datei fort
     /// (hängt sofort einen ContinueEOF-Marker an). Liefert bei Problemen die Fehlermeldung,
     /// sonst leer; Dummy-Instanzen melden leer.
@@ -523,17 +489,13 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Datum/Uhrzeit der letzten Speicherung der Hauptdatei (UTC).
     /// Wird aus dem Datei-Datum (FileInfo) der gespeicherten Datei ermittelt, nicht mehr in der Datei selbst gespeichert.
     /// </summary>
-    public virtual DateTime LastSaveMainFileUtcDate => Saveable?.LastSaveMainFileUtcDate ?? new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    public  DateTime LastSaveMainFileUtcDate => Saveable?.LastSaveMainFileUtcDate ?? new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     /// <summary>
     /// Wann die Tabelle zuletzt angeschaut / geöffnet / geladen wurde.
     /// Bestimmt die Reihenfolge der Reparaturen
     /// </summary>
     public DateTime LastUsedDate { get; set; } = DateTime.UtcNow;
-
-    public bool MainChunkLoadDone { get; protected internal set; }
-
-    public virtual bool MasterNeeded => Saveable?.MasterNeeded ?? false;
 
     /// <summary>
     /// Pro Instanz einmalig generierter Hash aus MachineName und einer Guid.
@@ -556,8 +518,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         get => _powerEditTime.Subtract(DateTime.UtcNow).TotalSeconds > 0;
 
         set {
+            var vorher = PowerEdit;
             _powerEditTime = value ? DateTime.UtcNow.AddSeconds(300) : DateTime.UtcNow.AddSeconds(-1);
-            OnViewChanged();
+            if (vorher != PowerEdit) { OnViewChanged(); }
         }
     }
 
@@ -700,7 +663,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public VariableCollection Variables { get; } = [];
 
 
-    protected internal string LoadedVersion { get; protected set; }
+    internal string LoadedVersion { get; private set; }
 
     /// <summary>
     /// Thread-static: zusätzliche Suchpfade, die von Get(string) befüllt
@@ -711,6 +674,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     [field: ThreadStatic]
     private static List<string> AdditionalSearchPathsOnThisThread => field ??= [];
 
+    /// <summary>
+    /// Thread-static: Push/Pop des Ladens in CreateInstance, aber nie gelesen.
+    /// TODO: Unused
+    /// </summary>
     [field: ThreadStatic]
     private static Stack<Table> LoadingOnThisThread => field ??= new Stack<Table>();
 
@@ -723,18 +690,24 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     #region Methods
 
     public static List<string> AllAvailableTables() {
-        if (DateTime.UtcNow.Subtract(_lastAvailableTableCheck).TotalMinutes < 20) {
-            return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+        lock (AllFilesLocker) {
+            if (DateTime.UtcNow.Subtract(_lastAvailableTableCheck).TotalMinutes < 20) {
+                return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+            }
         }
 
-        _allavailableTables.Clear();
+        // Rebuild außerhalb des Locks: Die Instanz-Routine fragt das Dateisystem ab —
+        // AllFilesLocker darf nicht über Disk-I/O hinweg gehalten werden. Der neue
+        // Stand wird erst vollständig fertig unter dem Lock veröffentlicht, damit
+        // parallele Aufrufer nie einen halb aufgebauten Stand sehen.
+        var neu = new List<string>();
 
         // Wird benutzt, um z.b. das Dateisystem nicht doppelt und dreifach abzufragen.
         // Wenn eine Tabelle z.B. im gleichen Verzeichnis liegt,
         // reicht es, das Verzeichnis einmal zu prüfen
         var allreadychecked = new List<Table>();
 
-        var allfiles = new List<Table>(LiveInstances.Values); // könnte sich ändern, deswegen Zwischenspeichern
+        var allfiles = AllInstances();
 
         foreach (var thisTb in allfiles) {
             var possibletables = thisTb.AllAvailableTables(allreadychecked);
@@ -742,12 +715,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             allreadychecked.Add(thisTb);
 
             if (possibletables is not null) {
-                _allavailableTables.AddRange(possibletables);
+                neu.AddRange(possibletables);
             }
         }
-        _allavailableTables = _allavailableTables.SortedDistinctList();
-        _lastAvailableTableCheck = DateTime.UtcNow;
-        return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+
+        lock (AllFilesLocker) {
+            _allavailableTables = neu.SortedDistinctList();
+            _lastAvailableTableCheck = DateTime.UtcNow;
+            return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+        }
     }
 
     public static void BeSureToBeUpToDate(IReadOnlyList<Table> ofTables) {
@@ -782,18 +758,48 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             return OperationResult.Failed("Zieldatei-Erweiterung wird nicht unterstützt. Erlaubt: ." + SuffixMainFile);
         }
 
-        var saveable = new SaveableFile(targetPath);
+        // Kollisionsschutz: Der Konstruktor trägt sich überschreibend in das Live-Register
+        // ein. Läuft bereits eine Tabelle mit diesem Namen, entstünden zwei lebende Instanzen
+        // auf derselben Datei mit gegenseitig überdeckenden Speicherständen.
+        var key = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(targetPath.FileNameWithoutSuffix());
 
-        var tbl = new Table(targetPath, source, saveable, true);
+        if (AllInstances().Exists(t => t is { IsDisposed: false } && string.Equals(t.KeyName, key, StringComparison.Ordinal))) {
+            return OperationResult.Failed("Eine Tabelle '" + key + "' ist bereits geöffnet. Bitte erst schließen.");
+        }
+
+        var saveable = new SaveableFile(targetPath);
+        Table tbl;
+
+        try {
+            tbl = new Table(targetPath, source, saveable, true);
+        } catch (Exception ex) {
+            saveable.Dispose();
+            Develop.DebugPrint(ErrorType.Error, "Table.Create fehlgeschlagen: " + targetPath, ex);
+            return OperationResult.Failed(ex);
+        }
+
+        // Eine halbe Kopie (Übernahmefehler im Konstruktor) wird nie auf die Platte geschrieben.
+        if (tbl.IsFreezed) {
+            var grund = tbl.FreezedReason;
+            tbl.Dispose();
+            return OperationResult.Failed(grund);
+        }
+
         saveable.WriteHeadFile();
-        return tbl.Save();
+
+        var save = tbl.Save();
+
+        if (!save.IsSuccessful) {
+            tbl.Dispose();
+            return save;
+        }
+
+        OnAdded(tbl);
+        return save;
     }
 
     public static void FreezeAll(string reason) {
-        List<Table> snapshot;
-        lock (AllFilesLocker) {
-            snapshot = [.. LiveInstances.Values];
-        }
+        var snapshot = AllInstances();
 
         foreach (var thisFile in snapshot) {
             thisFile.Freeze(reason);
@@ -851,9 +857,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             // werden dort behandelt. Create (bzw. CreateInstance) macht die
             // Datei-Suche + Laden.
             return GetOrCreate<Table>(file);
-        } catch {
-            Develop.AbortAppIfStackOverflow();
+        } catch (Exception ex) {
             // Rekursion im catch entfernt, um StackOverflow bei permanenten Fehlern zu vermeiden
+            Develop.DebugPrint(ErrorType.Warning, "Table.Get fehlgeschlagen: " + fileOrTableName, ex);
             return null;
         }
     }
@@ -969,10 +975,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public static void SaveAll() {
         Develop.Message(ErrorType.Info, null, ImageCode.Tabelle, "Speichere alle Tabellen (Hintergrund)");
 
-        List<Table> snapshot;
-        lock (AllFilesLocker) {
-            snapshot = [.. LiveInstances.Values];
-        }
+        var snapshot = AllInstances();
 
         Develop.EndLog($"Table.SaveAll: Start mit {snapshot.Count} Table(n)");
 
@@ -994,10 +997,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// andere kritische Punkte.
     /// </summary>
     public static void WaitAllSaved() {
-        List<Table> snapshot;
-        lock (AllFilesLocker) {
-            snapshot = [.. LiveInstances.Values];
-        }
+        var snapshot = AllInstances();
 
         foreach (var thisFile in snapshot) {
             thisFile.Saveable?.WaitDiskOperationFinished();
@@ -1009,7 +1009,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             var x = 9999;
             do {
                 x += 1;
-                if (x > 99999) { Develop.DebugError("Unique ID konnte nicht erzeugt werden"); }
+                if (x > 99999) { throw Develop.DebugError("Unique ID konnte nicht erzeugt werden"); }
 
                 var unique = ("X" + DateTime.UtcNow.ToString("mm.fff", CultureInfo.InvariantCulture) + x.ToString5()).RemoveChars(Char_DateiSonderZeichen + " _.");
                 var ok = IsValidTableName(unique) &&
@@ -1052,7 +1052,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// bei dateibasierten Tabellen der Ordner der eigenen Kopf-Datei; bereits
     /// geprüfte Instanzen werden übersprungen. Dummy-Instanzen liefern null.
     /// </summary>
-    public virtual string[]? AllAvailableTables(List<Table>? allreadychecked) {
+    public  string[]? AllAvailableTables(List<Table>? allreadychecked) {
         if (Saveable is not { } saveable || string.IsNullOrWhiteSpace(saveable.Filename)) { return null; }
 
         var path = saveable.Filename.FilePath();
@@ -1109,7 +1109,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     /// <param name="chunkValue">Der Chunk-Wert der Zeile.</param>
     /// <param name="trustProcessedFile">True: bereits verarbeitete Chunk-Dateien werden als aktuell vertraut. Nur die Anzeige-Reparatur (RepairVisibleRowsAfterDraw) darf true übergeben.</param>
-    public virtual OperationResult BeSureRowIsLoaded(string chunkValue, bool trustProcessedFile) {
+    public  OperationResult BeSureRowIsLoaded(string chunkValue, bool trustProcessedFile) {
         if (Saveable is not { } saveable) {
             var f = IsGenericEditable(false);
             return string.IsNullOrEmpty(f) ? OperationResult.Success : OperationResult.Failed(f);
@@ -1125,7 +1125,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Komplettierungs-Kadenz trägt der Tick der Datei-Verwaltung.
     /// Dummy-Instanzen sind immer aktuell.
     /// </summary>
-    public virtual bool BeSureToBeUpToDate(bool firstTime) {
+    public  bool BeSureToBeUpToDate(bool firstTime) {
         if (Saveable is not { } saveable) { return true; }
 
         var ok = saveable.Refresh(firstTime);
@@ -1198,8 +1198,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     public List<ColumnItem> ColumnsInSaveOrder() {
         var result = new List<ColumnItem>();
 
-        if (ColumnArrangements.Count > 1) {
-            foreach (var col in ColumnArrangements[1].ListOfUsedColumn()) {
+        if (ColumnArrangements.Count > 1 && ColumnArrangements[1] is { } standard) {
+            foreach (var col in standard.ListOfUsedColumn()) {
                 if (col is { IsDisposed: false } c && !string.IsNullOrEmpty(c.KeyName)) { result.AddIfNotExists(c); }
             }
         }
@@ -1213,19 +1213,30 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
     /// <summary>
     /// Übernimmt den kompletten Tabellenstand aus der Quelltabelle: Spalten, die
-    /// geladenen Zeilen und alle Kopf-Werte. Das Nachladen der Zeilen der Quelle
-    /// (LoadTableRows) obliegt dem Aufrufer.
+    /// geladenen Zeilen, alle Kopf-Werte und die Änderungs-Historie. Das Nachladen
+    /// der Zeilen der Quelle (LoadTableRows) obliegt dem Aufrufer.
     /// </summary>
     public string Update(IFragmentStoreable source) {
         if (IsDisposed) { return "Tabelle verworfen"; }
         if (source is not Table sourceTable) { return "Quelltyp ungültig"; }
         if (sourceTable.IsDisposed) { return "Quelltabelle verworfen"; }
 
-        sourceTable.Column.CopyTo(Column);
-        sourceTable.Row.CopyTo(Row);
+        // Die Änderungs-Historie der Quelle vorab übernehmen: Der Basis-Snapshot
+        // unten trägt sie, damit die Historie einen Neustart übersteht.
+        Saveable?.AdoptUndos(sourceTable.Undos);
+
+        var columnFehler = Column.Update(sourceTable.Column);
+
+        if (columnFehler is { Length: > 0 }) { return columnFehler; }
+
+        var rowFehler = Row.Update(sourceTable.Row);
+
+        if (rowFehler is { Length: > 0 }) { return rowFehler; }
 
         Caption = sourceTable.Caption;
         GlobalShowPass = sourceTable.GlobalShowPass;
+        // Gleiche Semantik wie das Fragment-Laden: Mit Passwort startet die Kopie gesperrt.
+        Unlocked = _globalShowPass is not { Length: > 0 };
         RowQuickInfo = sourceTable.RowQuickInfo;
         StandardFormulaFile = sourceTable.StandardFormulaFile;
         AssetFolder = sourceTable.AssetFolder;
@@ -1302,31 +1313,31 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         _ = Variables.Update(variableCopies, ChangeFlags.None);
 
-        MainChunkLoadDone = true;
-
         // Metadaten direkt per Feldzuweisung übernehmen - die öffentlichen Setter
         // würden Fragment-Änderungen auslösen.
         _creator = sourceTable._creator;
         _createDate = sourceTable._createDate;
         EventScript.SetEventScriptVersion(sourceTable.EventScript.EventScriptVersion);
         _powerEditTime = sourceTable._powerEditTime;
+        // Die Master-Stempel wandern bewusst mit: Wer die Kopie erzeugt, kennt den
+        // Quellstand und bleibt bis zum Ablauf der Sperre deren Master — das schützt
+        // die frische Kopie vor sofortigem Master-Wettlauf anderer Benutzer.
         _temporaryTableMasterUser = sourceTable._temporaryTableMasterUser;
         _temporaryTableMasterTimeUtc = sourceTable._temporaryTableMasterTimeUtc;
         _temporaryTableMasterApp = sourceTable._temporaryTableMasterApp;
         _temporaryTableMasterMachine = sourceTable._temporaryTableMasterMachine;
         _temporaryTableMasterId = sourceTable._temporaryTableMasterId;
 
-        OnUpdateCompleted(sourceTable);
+        // Der stille Kopier-Stand erzeugt keine Journal-Sätze; nur ein neuer
+        // Basis-Snapshot sichert alle übernommenen Felder dauerhaft auf der
+        // Datei. Schlägt das Schreiben fehl, geht der Fehler an den Aufrufer.
+        var basisFehler = Saveable?.RenewBaseSnapshot() ?? string.Empty;
+
+        if (!string.IsNullOrEmpty(basisFehler)) { return "Übernehmen fehlgeschlagen: " + basisFehler; }
+
+        Saveable?.ClearUndos();
 
         return string.Empty;
-    }
-
-    /// <summary>
-    /// Nachbereitung des Tabellenstands-Übernehmens: Die Kopie startet mit leerer
-    /// Änderungs-Historie; die Undo-Sätze der Übernahme werden verworfen.
-    /// </summary>
-    protected internal virtual void OnUpdateCompleted(Table sourceTable) {
-        Saveable?.ClearUndos();
     }
 
     public VariableCollection CreateVariableCollection(RowItem? row, bool allReadOnly, bool tableHeadVariables, bool virtualcolumns, bool extendedVariable, IEnumerable<FilterItem>? filter) {
@@ -1462,7 +1473,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         // Changer gehört zum Pflicht-Set: Die Zeilenauswahl (IsMyRow) braucht ihn,
         // ohne die Spalte würde der Row-Manager keine Zeile mehr wählen.
         Column.AddSystem(SystemColumnKeys.RowState, SystemColumnKeys.DateChanged, SystemColumnKeys.Changer);
-        Column?.Table?.Repair();
+        Repair();
     }
 
     /// <summary>
@@ -1602,7 +1613,13 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             if (!produktivphase) { return scf; }
 
-            if (ExecutingScriptThreadsAnyTable.Count == 0) {
+            bool keineThreads;
+
+            lock (ExecutingScriptThreadsLock) {
+                keineThreads = ExecutingScriptThreadsAnyTable.Count == 0;
+            }
+
+            if (keineThreads) {
                 // Automatischer Nachlauf: Zu lang laufende Extended-Skripte bleiben Wiedervorlage (Benutzeraktion oder oldestToo erledigt sie)
                 RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(row, false, null);
             }
@@ -1613,7 +1630,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             Develop.DebugPrint("Skript-Ausführungsfehler: ", ex);
             return new ScriptEndedFeedback("Unerwarteter Fehler: " + ex.Message, false, false, script.KeyName);
         } finally {
-            if (isNewId) { ExecutingScriptThreadsAnyTable.Remove(scriptThreadId); }
+            if (isNewId) {
+                lock (ExecutingScriptThreadsLock) { ExecutingScriptThreadsAnyTable.Remove(scriptThreadId); }
+            }
         }
     }
 
@@ -1704,7 +1723,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// übernimmt die Datei-Verwaltung, die Tabelle setzt zusätzlich den eigenen Zustand.
     /// </summary>
     /// <param name="reason"></param>
-    public virtual void Freeze(string reason) {
+    public  void Freeze(string reason) {
         if (string.IsNullOrEmpty(reason)) { reason = "Eingefroren"; }
 
         if (!IsFreezed) {
@@ -1758,6 +1777,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Zahl. Grundlage der Typ-Spalte im Fragment-Editor.
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
+        if (path.Length == 0) { return string.Empty; }
+
         // Scoped Listen-Köpfe der Chunks und Nav-Sätze benennen den Zahlraum der Folge-Sätze.
         if (path.Length > 1 && path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk) {
             return GetNameOf(path[1..]);
@@ -1812,11 +1833,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Dieser Wert kann sich im Laufe der Ausführung ändern. (z.B. wenn eine Tabelle komplett geladen wurde)
     /// Zusätzlich laufen die dateirelevanten Abfragen der Datei-Verwaltung.
     /// </summary>
-    public virtual string IsGenericEditable(bool isloading) {
+    public  string IsGenericEditable(bool isloading) {
         if (IsDisposed) { return "Tabelle verworfen."; }
         if (IsFreezed) { return $"Tabelle eingefroren: {FreezedReason}"; }
 
-        if (!isloading && !MainChunkLoadDone) { return "Laden noch nicht abgeschlossen"; }
+        if (!isloading && Saveable is not { InitialSavePending: true } && Saveable is not { MainLoadDone: true }) { return "Laden noch nicht abgeschlossen"; }
 
         if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(TableVersion.Replace(".", string.Empty))) {
             return $"Dieses Programm kann Tabellen nur bis Version {TableVersion} bearbeiten.";
@@ -1898,9 +1919,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     /// <param name="ranges">Mindestalter des Master-Eintrags in Minuten, ab dem er vertraut wird.</param>
     /// <param name="rangee">Maximalalter des Master-Eintrags in Minuten, bis dem er gilt.</param>
-    /// <param name="updateAllowed">True lädt den Master-Status zuvor von der Festplatte.</param>
+    /// 
     /// <returns></returns>
-    public virtual bool AmITemporaryMaster(int ranges, int rangee, bool updateAllowed) {
+    public  bool AmITemporaryMaster(int ranges, int rangee) {
         if (Saveable is { } saveable && !saveable.DataFreshEnough) { return false; }
         if (Saveable is null) { return true; }
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return false; }
@@ -1923,15 +1944,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Diese Routine darf nur aufgerufen werden, wenn die Daten der Tabelle von der Festplatte eingelesen wurden.
     /// </summary>
     public void TryToSetMeTemporaryMaster() {
-        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, true)) { return; }
+        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) { return; }
         if (!NewMasterPossible()) { return; }
         MasterMe();
     }
 
     public void UnMasterMe() {
         Develop.EndLog($"UnMasterMe '{KeyName}': START");
-        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, false)) {
-            if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax, true)) {
+        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) {
+            if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) {
                 TemporaryTableMasterUser = "Unset: " + UserName;
                 TemporaryTableMasterTimeUtc = DateTime.UtcNow.AddHours(-0.25).ToString5();
             }
@@ -1945,13 +1966,13 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// <param name="oldest">True wird versucht, die ältesten Zeilen zu laden. Im normalfall langsamer, das Stände verglichen werden müssen</param>
     /// <param name="count">Die Mindestanzahl der Zeilen zum laden. -1 für alle</param>
     /// <returns></returns>
-    public virtual bool LoadTableRows(bool oldest, int count) => Saveable?.EnsureDataLoaded(oldest, count) ?? true;
+    public  bool LoadTableRows(bool oldest, int count) => Saveable?.EnsureDataLoaded(oldest, count) ?? true;
 
     /// <summary>
     /// Setzt die Instanz als Master, sofern die Daten der Datei-Verwaltung aktuell genug sind;
     /// die Verwaltung erhält zusätzlich den Master-Stempel.
     /// </summary>
-    public virtual void MasterMe() {
+    public  void MasterMe() {
         if (Saveable is { } saveable) {
             if (!saveable.DataFreshEnough) { return; }
 
@@ -1985,6 +2006,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Wird nach jeder Änderung der Spalte automatisch ausgelöst; die Kettenreaktion
     /// der Rückungen endet von selbst, weil jede Rückung in ein unmittelbar zuvor
     /// freigewordenes Feld zielt und weitere Aufrufe keine Änderung mehr finden.
+    /// Die Kette arbeitet nur auf geladenen Zeilen: Bei aktiver Chunk-Spalte tragen
+    /// Zeilen in noch nicht geladenen Chunks bis zu deren Nachladen die alten Nummern.
     /// </summary>
     /// <param name="editedRow">Die geänderte Zeile, oder null, wenn sie gelöscht wurde.</param>
     /// <param name="oldValue">Der bisherige Wert der Zelle bzw. der gelöschten Zeile.</param>
@@ -2057,6 +2080,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     public void Optimize() {
+        if (IsDisposed) { return; }
         if (Row.Count < 5) { return; }
 
         foreach (var thisColumn in Column) {
@@ -2098,12 +2122,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// </summary>
     public static void GetSymbolFolder() {
         QuickImage.ResetSearchPaths();
-        List<Table> snapshot;
-        lock (AllFilesLocker) {
-            snapshot = [.. LiveInstances.Values];
-        }
+        var snapshot = AllInstances();
         foreach (var tb in snapshot) {
-            if (tb is { IsDisposed: false, MainChunkLoadDone: true }) {
+            if (tb is { IsDisposed: false } && (tb.Saveable?.MainLoadDone ?? true)) {
                 var p = tb.SymbolFolderWhole();
                 if (!string.IsNullOrEmpty(p)) { QuickImage.RegisterSearchPath(p); }
             }
@@ -2135,7 +2156,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// <summary>
     /// Setzt den LastUsed-Stempel des Datenbereichs — Delegation an die Datei-Verwaltung.
     /// </summary>
-    public virtual void TouchChunk(string chunkValue) => Saveable?.TouchChunk(chunkValue);
+    public  void TouchChunk(string chunkValue) => Saveable?.TouchChunk(chunkValue);
 
     /// <summary>
     /// Verteilt alle Zeilen nach einer Änderung der Chunk-Spalte neu: den
@@ -2146,7 +2167,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Save verteilt die Zeilen selbst. Ohne die Sperre würde die Spalten-Übernahme
     /// beim Kopieren einer Quelltabelle alle Chunk-Ordner nachladen und räumen.
     /// </summary>
-    public virtual void ReorganizeChunks() {
+    public  void ReorganizeChunks() {
         SyncChunkPath(false);
 
         if (Saveable is not { } saveable || !saveable.MainLoadDone) { return; }
@@ -2211,7 +2232,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Stellt die Konsistenz der Tabelle her: Spalten, Zeilen, Sortierung,
     /// Unique-Values, Berechtigungen, Skripte und Spaltenanordnungen.
     /// </summary>
-    public virtual void Repair() {
+    public  void Repair() {
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
         // Reparaturen sind keine Benutzer-Änderungen: Sie dürfen weder Undo-Journal-
@@ -2385,7 +2406,9 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
             script.FailedReason = failed;
 
             if (!string.IsNullOrEmpty(failed)) {
-                _ = script.SavedVariables.Update(savedVariables ?? [], ChangeFlags.None);
+                // Mit UserCommand: die Variablen müssen die Datei erreichen —
+                // eine stille Übernahme würde beim Neustart weg sein.
+                _ = script.SavedVariables.Update(savedVariables ?? [], ChangeFlags.UserCommand);
             }
 
             script.StoppedTimeCount = runTimeCount;
@@ -2411,7 +2434,10 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                     thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
                 }
 
-                _ = Variables.Update(combined, ChangeFlags.None);
+                // Mit UserCommand: geänderte Werte müssen die Datei erreichen —
+                // eine stille Übernahme würde beim Neustart weg sein. Unveränderte
+                // Werte feuern dank Änderungs-Guard der Setter keine Sätze.
+                _ = Variables.Update(combined, ChangeFlags.UserCommand);
             }
         }
 
@@ -2450,7 +2476,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         OnSortParameterChanged();
     }
 
-    internal virtual void OnCellValueChanged(ColumnItem column, RowItem rowItem, string previewsValue, string currentValue) {
+    internal  void OnCellValueChanged(ColumnItem column, RowItem rowItem, string previewsValue, string currentValue) {
         if (column.Relationship_to_First) { rowItem.RepairRelationText(column, previewsValue); }
 
         if (column.Am_A_Key_For.Count > 0) {
@@ -2476,22 +2502,27 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         CellValueChanged?.Invoke(this, new CellEventArgs(column, rowItem));
     }
 
-    protected virtual void Checker_Tick(object? state) {
-        if (Ending) { return; }
+    private  void Checker_Tick(object? state) {
+        // Eine unbehandelte Exception im Timer-Callback würde den Prozess beenden.
+        try {
+            if (Ending) { return; }
 
-        // Script-Läufe pausieren, solange eine Tabelle lädt/speichert und 30 Sekunden danach.
-        if (SaveableFile.AnyLoadSaveActiveOrRecent()) { return; }
+            // Script-Läufe pausieren, solange eine Tabelle lädt/speichert und 30 Sekunden danach.
+            if (SaveableFile.AnyLoadSaveActiveOrRecent()) { return; }
 
-        // Grundlegende Überprüfungen
-        if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
+            // Grundlegende Überprüfungen
+            if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
-        // Script-Überprüfung
-        var e = new CanDoScriptEventArgs(ScriptEventTypes.value_changed, false);
-        OnCanDoScript(e);
-        if (!e.Cancel) { RowCollection.ExecuteValueChangedEvent(); }
+            // Script-Überprüfung
+            var e = new CanDoScriptEventArgs(ScriptEventTypes.value_changed, false);
+            OnCanDoScript(e);
+            if (!e.Cancel) { RowCollection.ExecuteValueChangedEvent(); }
+        } catch (Exception ex) {
+            Develop.DebugPrint("Checker_Tick: ", ex);
+        }
     }
 
-    protected internal void CreateWatcher() {
+    internal void CreateWatcher() {
         _checker?.Dispose();
         _checker = null;
 
@@ -2501,19 +2532,20 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         }
     }
 
-    protected virtual void Dispose(bool disposing) {
+    private  void Dispose(bool disposing) {
         if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
 
         if (disposing) {
+            // Timer zuerst stoppen: Jeder spätere Fehler darf den 2-Sekunden-Tick
+            // nicht mehr auf die halb-verworfene Tabelle loslassen.
+            _checker?.Dispose();
+            _checker = null;
+
             LiveInstances.TryRemove(new KeyValuePair<string, Table>(KeyName, this));
 
             try {
                 OnDisposed();
                 UnregisterEvents();
-
-                // Timer zuerst disposen
-                _checker?.Dispose();
-                _checker = null;
 
                 // Dann Collections disposen
                 Column.Dispose();
@@ -2529,7 +2561,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 _tags.Clear();
                 _dictionaryWords.Clear();
             } catch (Exception ex) {
-                Develop.DebugError("Fehler beim Dispose: " + ex.Message);
+                Develop.DebugPrint(ErrorType.Error, "Fehler beim Dispose von " + KeyName, ex);
             }
 
             // Fragment-Bubbling und Suppress-Kaskade der Kinder abmelden
@@ -2548,10 +2580,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
                 saveable.InvalidateView -= SaveableInvalidateView;
                 saveable.RefreshDataSystems -= SaveableRefreshDataSystems;
 
-                // Spalten-Events abmelden
-                Column.ColumnRemoved -= ColumnCollectionColumnRemoved;
-                Column.ColumnDisposed -= ColumnCollectionColumnDisposed;
-
                 // Die Datei-Verwaltung schließt ihre Handles danach.
                 saveable.Dispose();
             }
@@ -2566,13 +2594,11 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     private void SaveableLoading(object? sender, System.EventArgs e) => OnLoading();
 
     /// <summary>
-    /// Meldet den Abschluss eines Ladevorgangs: Der Lade-Marker der Tabelle wird
-    /// gesetzt, die Tabelle führt ihre Nacharbeiten aus (Repair) und
-    /// startet beim Erstladen ihren eigenen Watcher (Skript-Tick).
+    /// Meldet den Abschluss eines Ladevorgangs: Die Tabelle führt ihre
+    /// Nacharbeiten aus (Repair) und startet beim Erstladen ihren eigenen
+    /// Watcher (Skript-Tick).
     /// </summary>
     private void SaveableLoaded(object? sender, SaveableFileLoadedEventArgs e) {
-        MainChunkLoadDone = true;
-
         // Erstladen = die Tabelle selbst wurde deserialisiert, also Kopf betroffen;
         // alle weiteren Läufe spielen nur Zeilen-/Zell-Daten nach.
         OnLoaded(e.IsFirst, e.IsFirst);
@@ -2610,20 +2636,21 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
     /// <summary>
-    /// Meldet das Entfernen einer Spalte; der Chunk-Pfad folgt sofort der
-    /// neuen Lage — ist die Chunk-Spalte betroffen, wird reorganisiert.
+    /// Meldet eine Änderung im Spalten-Bestand: Wird eine Spalte entfernt
+    /// (auch über ihre Verwerfung, die als Standard-Entfernung läuft), wird
+    /// repariert und der Chunk-Pfad folgt sofort der neuen Lage — ist die
+    /// Chunk-Spalte betroffen, wird reorganisiert.
     /// </summary>
-    private void ColumnCollectionColumnRemoved(object? sender, System.EventArgs e) => SyncChunkPath(true);
+    private void Column_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (IsDisposed || (FragmentTagType)e.TypeSelector != FragmentTagType.ItemRemove) { return; }
 
-    /// <summary>
-    /// Meldet das Verwerfen einer Spalte; der Chunk-Pfad folgt sofort der
-    /// neuen Lage — ist die Chunk-Spalte betroffen, wird reorganisiert.
-    /// </summary>
-    private void ColumnCollectionColumnDisposed(object? sender, ColumnEventArgs e) => SyncChunkPath(true);
+        Repair();
+        SyncChunkPath(true);
+    }
 
     #endregion
 
-    protected internal void OnLoaded(bool isFirst, bool affectingHead) {
+    internal void OnLoaded(bool isFirst, bool affectingHead) {
         if (IsDisposed || IsInitializing) { return; }
         Loaded?.Invoke(this, new FirstEventArgs(isFirst, affectingHead));
         // Schreibzugriff kann sich durch den Ladevorgang geändert haben
@@ -2631,24 +2658,16 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
         OnWriteAccessChanged();
     }
 
-    protected internal void OnLoading() {
+    internal void OnLoading() {
         if (IsDisposed || IsInitializing) { return; }
         Loading?.Invoke(this, System.EventArgs.Empty);
     }
 
-    protected void OnWriteAccessChanged() {
+    private void OnWriteAccessChanged() {
         if (IsDisposed || IsInitializing) { return; }
         var reason = IsValueEditable(string.Empty);
         WriteAccessChanged?.Invoke(this, new WriteAccessChangedEventArgs(string.IsNullOrEmpty(reason), reason));
     }
-
-    /// <summary>
-    /// Markiert den Bereich, in dem Daten neu eingespielt werden. In diesem Fenster
-    /// löst Repair keine endgültigen Entfernungen in den Ansichten aus.
-    /// </summary>
-    protected internal void PauseDataReload() => Interlocked.Increment(ref _dataReloadPaused);
-
-    protected internal void ResumeDataReload() => Interlocked.Decrement(ref _dataReloadPaused);
 
     private static Table CreateInstance(string key) {
         // Suchpfade sammeln: explizit vom Aufrufer (thread-static) plus
@@ -2704,11 +2723,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     }
 
 
-    private void Column_ColumnChanged(object? sender, ColumnEventArgs e) {
-        if (IsDisposed) { return; }
-        Repair();
-    }
-
     private string ExternalAbortScriptReason(ScriptEventTypes scriptType, bool extended) {
         var e = new CanDoScriptEventArgs(scriptType, extended);
         OnCanDoScript(e);
@@ -2730,18 +2744,15 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         if (RowCollection.WaitDelay > 90) { return true; }
 
-        if (MasterNeeded) { return true; }
+        if (Saveable?.MasterNeeded ?? false) { return true; }
 
         try {
             var masters = 0;
-            List<Table> snapshot;
-            lock (AllFilesLocker) {
-                snapshot = [.. LiveInstances.Values];
-            }
+            var snapshot = AllInstances();
 
             foreach (var thisTb in snapshot) {
                 if (thisTb is { IsDisposed: false, Saveable: not null } tbf &&
-                    tbf.AmITemporaryMaster(MasterBlockedMin, MasterCount, false)) {
+                    tbf.AmITemporaryMaster(MasterBlockedMin, MasterCount)) {
                     masters++;
                     if (masters >= MaxMasterCount) { return false; }
                 }
@@ -2761,8 +2772,6 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
         BeSureToBeUpToDate(true);
 
-        MainChunkLoadDone = true;
-
         Repair();
 
         OnLoaded(true, true);
@@ -2781,10 +2790,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     private void UnregisterEvents() {
         try {
             // Column Events
-            if (Column is not null) {
-                Column.ColumnDisposed -= Column_ColumnChanged;
-                Column.ColumnRemoving -= Column_ColumnChanged;
-            }
+            Column?.FragmentChanged -= Column_FragmentChanged;
 
             // Eigene Events auf null setzen
             CanDoScript = null;
@@ -2843,7 +2849,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Key, der Block des Kindes folgt eine Ebene tiefer und beginnt dort mit
     /// dessen eigenem Zahlraum.
     /// </summary>
-    protected enum TableFragmentType : byte {
+    private enum TableFragmentType : byte {
 
         /// <summary>
         /// Segmenteintritt in die Spalten; die Folge-Sätze liest die Sammlung.
@@ -2954,10 +2960,8 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Typ-Selektor trägt einen TableFragmentType-Wert — das Journal-Replay
     /// dispatched über dieses Enum.
     /// </summary>
-    public virtual void OnFragmentChanged(FragmentChangedEventArgs e) {
+    public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
-
-        LastChange = DateTime.UtcNow;
 
         if (IsInitializing) { return; }
 
@@ -2986,7 +2990,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Direkt geänderte Instanzen melden ihre Änderungen selbst; die Nachbereitung
     /// (UI-Events, abgeleitete Caches) hängt je Quelle an.
     /// </summary>
-    public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+    public  void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed || IsInitializing) { return; }
 
         Enum? navigationType = null;
@@ -3048,7 +3052,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// Skripte, Kopf-Variablen und Zeilen. Reihenfolge wie der Classic-Content,
     /// damit Referenzen (Spalten) vor ihren Nutzern da sind.
     /// </summary>
-    public virtual bool SerializeCore(Stream stream, int depth) {
+    public  bool SerializeCore(Stream stream, int depth) {
         var allok = true;
 
         if (IsDisposed) { return false; }
@@ -3104,18 +3108,19 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
     /// reichen an die Unter-Objekte weiter, deren Block eine Ebene tiefer gelesen
     /// wird. Undo-History-Blöcke landen direkt in der Änderungs-Historie der Datei-Verwaltung.
     /// </summary>
-    public virtual bool DeserializeThis(Stream stream, FragmentRecord record) {
+    public  bool DeserializeThis(Stream stream, FragmentRecord record) {
         if (record.TagType == FragmentTagType.UndoHistory) {
-            if (IsDisposed) { return false; }
+            // Verwerfen-Race (Dispose mitten im Nachspielen): Die Historie
+            // interessiert nicht mehr; der Block wird vom Lese-Prinzip
+            // sauber übergangen, ohne einen Lesefehler vorzutäuschen.
+            if (IsDisposed) { return true; }
 
             Saveable?.DeserializeUndo(stream, record.Depth);
 
             return true;
         }
 
-        if (IsDisposed) { return false; }
-
-        LastChange = DateTime.UtcNow;
+        if (IsDisposed) { return true; } // Verwerfen-Race: still aussteigen
 
         switch ((TableFragmentType)record.LeafType) {
             // Segmenteintritte: der Block des Kindes folgt eine Ebene tiefer und
@@ -3216,6 +3221,7 @@ public class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisposableE
 
             case TableFragmentType.AssetFolder:
                 _assetFolder = record.StringContent;
+                _assetFolderTemp = null;
                 break;
 
             case TableFragmentType.SymbolFolder:

@@ -343,8 +343,9 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     #region Indexers
 
-    public ColumnViewItem? this[int index] => index >= 0 && index < _internal.Count ? _internal[index] : null;
-
+    /// <summary>
+    /// Liefert den Ansichts-Eintrag zu einer Spalte.
+    /// </summary>
     public ColumnViewItem? this[ColumnItem? column] {
         get {
             if (column is null) { return null; }
@@ -374,14 +375,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     #region Methods
 
     /// <summary>
-    /// Nimmt einen Ansichts-Eintrag ans Ende auf; verdrahtet PropertyChanged und
-    /// hängt ihn in die Eigenreihenfolge ein. Die Journal-Meldung macht die Basis.
+    /// Nimmt einen Ansichts-Eintrag in die Eigenreihenfolge auf und verdrahtet ihn;
+    /// die Journal-Meldung macht die Basis.
     /// </summary>
-    protected override void OnItemAdded(ColumnViewItem columnViewItem, ChangeFlags reason) {
+    protected override void RegisterItem(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
         _internal.Add(columnViewItem);
-
-        base.OnItemAdded(columnViewItem, reason);
     }
 
     /// <summary>
@@ -564,15 +563,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     }
 
     /// <summary>
-    /// Nach einer erfolgreichen Entfernung: PropertyChanged abmelden und den
-    /// Eintrag aus der Eigenreihenfolge nehmen; die Basis löst die Verdrahtung
-    /// (Unregister) und meldet den Journal-Block.
+    /// Löst die Verdrahtung und nimmt den Eintrag aus der Eigenreihenfolge;
+    /// die Basis meldet den Journal-Block.
     /// </summary>
-    protected override void OnItemRemoved(ColumnViewItem columnViewItem, ChangeFlags reason) {
+    protected override void UnregisterItem(ColumnViewItem columnViewItem) {
         columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
         _ = _internal.Remove(columnViewItem);
-
-        base.OnItemRemoved(columnViewItem, reason);
     }
 
     /// <summary>
@@ -580,22 +576,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     protected override void OnItemsChanged() => Invalidated = true;
 
-    /// <summary>
-    /// Entfernt einen Ansichts-Eintrag still (Parse, Reparatur, Journal-Replay);
-    /// die Verdrahtung wird per Unregister gelöst, kein Journal-Block gemeldet.
-    /// </summary>
-    private void RemoveSilent(ColumnViewItem? columnViewItem) {
-        if (columnViewItem is null || !_internal.Contains(columnViewItem)) { return; }
 
-        columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
-        this.Unregister(columnViewItem);
-        _ = Internal.TryRemove(columnViewItem.KeyName, out _);
-        _ = _internal.Remove(columnViewItem);
-        Invalidated = true;
-    }
 
-    public void Repair(int number) {
+    public override void Repair() {
         if (Table is not { IsDisposed: false } tb) { return; }
+        var number = Math.Max(0, Table?.ColumnArrangements.IndexOf(this) ?? 0);
 
         #region Ungültige Spalten entfernen
 
@@ -620,7 +605,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             if (tb.IsDataReloading) { continue; }
 
             // Reparatur ist ein Systempfad: still entfernen, kein Journal-Eintrag
-            RemoveSilent(thisViewItem);
+            _ = Remove(thisViewItem, ChangeFlags.None);
             z--;
         }
 
@@ -687,29 +672,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     private void ColumnViewItem_PropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidated = true;
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: der Eintrag wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt und still angehängt;
-    /// seine Eigenschaften tragen die Property-Blätter.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetOrCreateItem(keyName) is not null) { return true; }
-
-        // Spalte des Eintrags fehlt im Ziel (z. B. von einem anderen Benutzer
-        // zwischenzeitlich gelöscht): das Add-Blatt konsumieren, statt den
-        // Ladevorgang abzubrechen.
-        return true;
-    }
-
-    /// <summary>
-    /// Entfernt den benannten Ansichts-Eintrag still (Journal-Replay meldet nicht zurück).
-    /// </summary>
-    protected override bool ApplyItemRemove(string keyName) {
-        if (GetByKey(keyName) is { } gone) { RemoveSilent(gone); }
-
-        return true;
-    }
-
-    /// <summary>
     /// Liefert den Ansichts-Eintrag zum Schlüssel (ColumnName bzw. StorageKey),
     /// inklusive der on-demand Spalten; fehlt er, wird er erzeugt und still
     /// angehängt (Journal kann vor der Aufnahme eintreffen).
@@ -741,24 +703,23 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// <summary>
     /// Liefert den Ansichts-Eintrag zum Schlüssel des ItemAdd-Kopfs; ein
     /// bereits vorhandener Eintrag wandert an seine Position gemäß Block — die
-    /// Datei-Reihenfolge ist maßgeblich.
+    /// Datei-Reihenfolge ist maßgeblich; fehlt er, wird er über GetOrCreateItem
+    /// erzeugt und still angehängt.
     /// </summary>
-    protected override ColumnViewItem? CreateItem(FragmentRecord first) {
-        if (GetByKey(first.KeyNameContent) is { } existing) {
+    protected override ColumnViewItem? CreateItem(string keyName, string typeName) {
+        if (GetByKey(keyName) is { } existing) {
             _ = Add(existing, null); // Bekannte Instanz: nur neu positionieren
             return existing;
         }
 
-        return GetOrCreateItem(first.KeyNameContent);
+        return GetOrCreateItem(keyName);
     }
 
     /// <summary>
     /// Räumt die Ansicht ab: on-demand Spalten verwerfen und die Tabelle lösen;
     /// die persistenten Einträge und die Events übernimmt die Basis.
     /// </summary>
-    protected override void Dispose(bool disposing) {
-        if (IsDisposed) { return; }
-
+    protected override void OnDisposing(bool disposing) {
         if (disposing) {
             Table = null;
             foreach (var item in _onDemand) {
@@ -766,8 +727,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             }
         }
         _onDemand.Clear();
-
-        base.Dispose(disposing);
     }
 
     #endregion

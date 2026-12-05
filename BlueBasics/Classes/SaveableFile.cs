@@ -780,6 +780,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
+    /// Übernimmt die Änderungs-Historie einer Quell-Datei-Verwaltung (Kopier-Vorgang).
+    /// Der nächste Basis-Snapshot trägt sie, damit die Historie einen Neustart übersteht.
+    /// </summary>
+    public void AdoptUndos(IReadOnlyList<FragmentRecord> historie) {
+        if (historie is not { Count: > 0 }) { return; }
+
+        lock (UndoLock) {
+            _undos.AddRange(historie);
+        }
+    }
+
+    /// <summary>
     /// Verständlicher Pfad eines Wert-Eintrags, universell für alle Domänen: je Stufe
     /// der über GetNameOf dynamisch gelieferte Name des Zahlraums und ihr Schlüssel;
     /// der ItemPath-Eintritt ersetzt den Kopf der Sammlung, z. B.
@@ -1010,8 +1022,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (result.IsFailed) { return result.FailedReason; }
 
         var folder = GetChunkFolder(chunkId);
-        if (!IO.DirectoryExists(folder)) { return string.Empty; }
 
+        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
+        // Ordner liefert keine Datei und damit nichts zu beanspruchen.
         if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
 
         // Bereits markiert: Die neueste Datei ist frisch und von dieser Instanz.
@@ -1067,6 +1080,90 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
+    /// Schreibt den aktuellen Speicherstand als neuen Basis-Snapshot und setzt
+    /// die eigene Journal-Verwaltung zurück; gegen laufende Speicherung
+    /// serialisiert. Liefert leer bei Erfolg, sonst den Fehler. Einige
+    /// Änderungen erzeugen keine Journal-Sätze (z. B. der stille Kopier-Stand
+    /// von Table.Update) — nur ein neuer Basis-Stand sichert sie dauerhaft.
+    /// </summary>
+    public string RenewBaseSnapshot() {
+        if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
+
+        var reserved = false;
+        try {
+            reserved = _saveSemaphore.Wait(60000);
+        } catch (ObjectDisposedException) { return "Objekt ist bereits freigegeben"; }
+
+        if (!reserved) { return $"Auf '{Filename}' läuft weiterhin ein anderer Speichervorgang."; }
+
+        try {
+            return RenewBaseSnapshotCore();
+        } finally {
+            try {
+                _saveSemaphore.Release();
+            } catch (ObjectDisposedException) { }
+        }
+    }
+
+    /// <summary>
+    /// Eigentlicher Basis-Stand-Ablauf; nur unter der Reserve-Semaphore aufrufen.
+    /// Mit Chunk-Spalte werden vorab alle Daten-Chunks aus dem Speicherstand
+    /// geschrieben; ohne Chunk-Spalte liegen alle Zeilen im Snapshot und alte
+    /// Chunk-Ordner werden entfernt.
+    /// </summary>
+    private string RenewBaseSnapshotCore() {
+        var chunkFolder = BaseChunkFolder();
+        var hasChunkPath = ChunkPath is { Count: > 0 };
+
+        if (hasChunkPath) {
+            // Mit Chunk-Spalte zuerst die alte Verteilung räumen und alle
+            // Daten-Chunks schreiben: SaveChunks überspringt sonst als
+            // verarbeitet markierte Chunks. Der Kopf-Snapshot trägt nur Items
+            // ohne Chunk-Wert — schlägt das Schreiben fehl, darf nicht
+            // komplettiert werden, sonst liegen diese Zeilen nirgends dauerhaft.
+            RemoveAllChunkFolders(chunkFolder);
+
+            var chunkError = SaveChunks();
+
+            if (!string.IsNullOrEmpty(chunkError)) { return chunkError; }
+        }
+
+        var opr = PrepareNewSnapshot();
+
+        if (opr.IsFailed) { return opr.FailedReason; }
+
+        if (opr.Value is not List<byte> content) { return OperationResult.FailedInternalError.FailedReason; }
+
+        var f = WriteSnapshotFile(content);
+
+        if (!string.IsNullOrEmpty(f)) { return f; }
+
+        if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
+
+        // Die eigene Komplettierung ist der neue Basis-Stand des Speichers.
+        _loadedSnapshotUtcDate = LastSaveMainFileUtcDate;
+
+        CloseWriter();
+        StartWriter();
+
+        MasterNeeded = false;
+        _filesNotIncluded.Clear();
+
+        if (!hasChunkPath) {
+            // Ohne Chunk-Spalte liegen alle Zeilen im Kopf-Snapshot:
+            // alle Chunk-Ordner löschen.
+            RemoveAllChunkFolders(chunkFolder);
+        }
+
+        // Der Snapshot entspricht dem Speicherstand; eine ausstehende
+        // Erstanlage ist damit erledigt.
+        InitialSavePending = false;
+        MainLoadDone = true;
+
+        return string.Empty;
+    }
+
+    /// <summary>
     /// Eigentlicher Reorganize-Ablauf; nur unter der Reserve-Semaphore aufrufen.
     /// </summary>
     private void ReorganizeCore() {
@@ -1094,60 +1191,23 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return;
         }
 
-        var hasChunkPath = ChunkPath is { Count: > 0 };
-
         MasterMe();
 
-        if (hasChunkPath) {
-            // Mit Chunk-Spalte zuerst die alte Verteilung räumen und alle
-            // Daten-Chunks schreiben: SaveChunks überspringt sonst als
-            // verarbeitet markierte Chunks. Der Kopf-Snapshot trägt nur Items
-            // ohne Chunk-Wert — schlägt das Schreiben fehl, darf nicht
-            // komplettiert werden, sonst liegen diese Zeilen nirgends dauerhaft.
-            RemoveAllChunkFolders(chunkFolder);
+        // Sofortige Komplettierung statt des zeitgesteuerten Komplettstands; die
+        // Routine schreibt bei Chunk-Spalte vorab alle Daten-Chunks und erzeugt
+        // den Kopf-Snapshot erst, wenn das Schreiben gelang.
+        var fehl = RenewBaseSnapshotCore();
 
-            var chunkError = SaveChunks();
-
-            if (!string.IsNullOrEmpty(chunkError)) {
-                Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Reorganize abgebrochen: Chunks von '{Filename}' konnten nicht gespeichert werden: {chunkError}");
-                return;
-            }
-        }
-
-        // Sofortige Komplettierung statt des zeitgesteuerten Komplettstands.
-        var opr = PrepareNewSnapshot();
-
-        if (opr.IsFailed) {
-            Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {opr.FailedReason}");
-            return;
-        }
-
-        if (opr.Value is not List<byte> content) { return; }
-
-        var f = WriteSnapshotFile(content);
-
-        if (!string.IsNullOrEmpty(f)) {
-            Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {f}");
+        if (!string.IsNullOrEmpty(fehl)) {
+            Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {fehl}");
             return;
         }
 
         if (IsDisposed) { return; }
 
-        // Die eigene Komplettierung ist der neue Basis-Stand des Speichers.
-        _loadedSnapshotUtcDate = LastSaveMainFileUtcDate;
-
-        CloseWriter();
-        StartWriter();
-
-        MasterNeeded = false;
-        _filesNotIncluded.Clear();
         OnInvalidateView();
 
-        if (hasChunkPath) { return; }
-
-        // Ohne Chunk-Spalte liegen alle Zeilen im Kopf-Snapshot:
-        // alle Chunk-Ordner löschen.
-        RemoveAllChunkFolders(chunkFolder);
+        if (ChunkPath is { Count: > 0 }) { return; }
 
         SaveRequired = true;
     }
@@ -1408,12 +1468,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
 
-    /// <summary>
-    /// Wartet auf das Ende eines laufenden Hintergrund-Speicher-Tasks —
-    /// für das Beenden und andere kritische Punkte. Während des Wartens
-    /// erscheint alle 5 Sekunden eine Statusmeldung; nach einer Minute
-    /// wird in jedem Fall fortgesetzt.
-    /// </summary>
     /// <summary>
     /// Wartet auf das Ende eines laufenden Hintergrund-Speicher-Tasks —
     /// für das Beenden und andere kritische Punkte. Während des Wartens
@@ -1850,13 +1904,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (!string.IsNullOrEmpty(EditableError(false))) { return; }
 
         // Auch fremde Komplettierungen erkennen: Neuesten Snapshot-Stand übernehmen.
-        RefreshNewestSnapshotUtc();
+        // Eine einzige Ordner-Enumeration dient beiden Prüfungen (Stempel + Aufräum),
+        // damit der Refresh-Zyklus nur ein Listing kostet.
+        var snapshots = GetSnapshotFilesNewestFirst();
+        RefreshNewestSnapshotUtc(snapshots);
 
         MasterNeeded = DateTime.UtcNow.Subtract(LastSaveMainFileUtcDate).TotalMinutes > DoComplete;
 
         // Alte Snapshots räumen immer auf — unabhängig davon, ob fremde
         // Fragmente gelesen wurden.
-        CleanupOldSnapshots(startTimeUtc);
+        CleanupOldSnapshots(snapshots, startTimeUtc);
 
         if (fragmentFiles is { Count: >= 1 } && MasterNeeded && AmITemporaryMaster()) {
             // Fremde Snapshots nach dem eigenen Lade-Stand: Deren absorbierte Journal-
@@ -1996,8 +2053,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <param name="fragmentFiles">Die zuvor ermittelten Journal-Dateien.</param>
     private OperationResult GetLastChanges(List<string> fragmentFiles) {
         if (EditableError(true) is { Length: > 0 } f) { return OperationResult.Failed(f); }
-
-        CheckPath();
 
         try {
             List<FragmentRecord> undoRecords = [];
@@ -2369,9 +2424,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// anderer Master sofort erkannt werden.
     /// </summary>
     private List<string> GetSnapshotFilesNewestFirst() {
-        if (!IO.DirectoryExists(BaseChunkFolder())) { return []; }
-
         try {
+            // Ein fehlender Arbeitsordner liefert ein leeres Ergebnis — der separate
+            // Exists-Check entfällt, um je Zyklus einen Metadaten-Roundtrip zu sparen.
             return IO.GetFiles(BaseChunkFolder())
                 .Where(f => string.Equals(f.FileSuffix(), SuffixOfSnapshots, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue)
@@ -2389,10 +2444,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Der Zeitstempel im Dateinamen (UTC) ist das Alter-Kriterium; die Frist
     /// schützt Leser, die die Datei gerade geladen haben.
     /// </summary>
-    private void CleanupOldSnapshots(DateTime startTimeUtc) {
+    private void CleanupOldSnapshots(List<string> snapshots, DateTime startTimeUtc) {
         if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { return; }
 
-        var snapshots = GetSnapshotFilesNewestFirst();
         if (snapshots.Count <= KeepSnapshots) { return; }
 
         var threshold = DateTime.UtcNow.AddHours(-DeleteSnapshotsAfterHours);
@@ -2442,8 +2496,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Übernimmt den Zeitstempel des neuesten Snapshots vom Dateisystem.
     /// Erkennt damit auch Komplettierungen anderer Master.
     /// </summary>
-    private void RefreshNewestSnapshotUtc() {
-        if (GetSnapshotFilesNewestFirst().FirstOrDefault() is not { } newest) { return; }
+    private void RefreshNewestSnapshotUtc(List<string> snapshots) {
+        if (snapshots.FirstOrDefault() is not { } newest) { return; }
         if (ExtractDateFromFileName(newest) is { } d) { LastSaveMainFileUtcDate = d; }
     }
 
@@ -2979,12 +3033,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         Parallel.ForEach(chunkData, kvp => {
             var path = kvp.Key;
 
-            if (IO.CreateDirectory(path.FilePath()).IsFailed) {
-                Freeze($"Verzeichnis für '{path}' konnte nicht erstellt werden");
-                _ = Interlocked.CompareExchange(ref writeError, $"Verzeichnis für '{path}' konnte nicht erstellt werden", null);
-                return;
-            }
-
             // Chunk-Dateien werden gezippt gespeichert
             var zipped = kvp.Value.ToArray().ZipIt();
             if (zipped is null || zipped.Length == 0) {
@@ -2993,6 +3041,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 return;
             }
 
+            // WriteAllBytes legt den Ziel-Ordner selbst an; ein fehlgeschlagenes
+            // Anlegen friert über den Write-Fehler ohnehin.
             var writeResult = IO.WriteAllBytes(path, zipped);
             if (writeResult.IsFailed) {
                 Freeze(writeResult.FailedReason);
@@ -3164,8 +3214,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private string CheckEditLock(string chunkId) {
         var folder = GetChunkFolder(chunkId);
-        if (!IO.DirectoryExists(folder)) { return string.Empty; }
 
+        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
+        // Ordner liefert keine Datei und damit keine Sperre.
         if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
 
         var fileDate = ExtractDateFromFileName(newestFile);
@@ -3257,14 +3308,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var folder = GetChunkFolder(chunkId);
 
-        // Ordner-Existenz einmal je Aufruf ermitteln; die zweite Prüfung unten
-        // greift auf das Zwischenergebnis zurück (spart auf Netzlaufwerken einen
-        // Metadaten-Roundtrip je Chunk-Zugriff).
-        var ordnerExistiert = IO.DirectoryExists(folder);
-
         // Neueste Datei im Ordner ermitteln — entscheidend für den Multi-User-Abgleich.
         // Ein anderer Benutzer konnte zwischenzeitlich eine neuere Datei ablegen.
-        var chunkFiles = ordnerExistiert ? GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray() : [];
+        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
+        // oder leerer Ordner liefert keine Datei.
+        var chunkFiles = GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray();
         string? newestFile = chunkFiles.Length > 0 ? chunkFiles[0] : null;
 
         // Bereits aktuell? (gleiche Datei wie zuletzt verarbeitet)
@@ -3275,19 +3323,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return OperationResult.SuccessFalse;
         }
 
-        if (!ordnerExistiert) {
-            // Ohne Ordner gibt es nichts zu laden — und es wird auch keiner angelegt:
-            // Das Speichern erzeugt Ordner nur für Chunks mit Inhalt; so bleiben
-            // Phantom-Ordner für unbekannte Chunk-IDs aus.
+        if (newestFile is null) {
+            // Ohne Ordner oder ohne Dateien gibt es nichts zu laden — und es wird auch
+            // kein Ordner angelegt: Das Speichern erzeugt Ordner nur für Chunks mit
+            // Inhalt; so bleiben Phantom-Ordner für unbekannte Chunk-IDs aus.
+            // Tracking-Eintrag entfernen, damit veraltete Daten nicht als "aktuell" gelten.
             // _lastUsed aktualisieren, damit nicht-existierende Chunks in Refresh
             // nicht permanent übersprungen werden, sondern nach SkipIfUnusedMinutes neu geprüft werden.
-            _lastUsed[chunkId] = DateTime.UtcNow;
-            return OperationResult.SuccessFalse;
-        }
-
-        if (newestFile is null) {
-            // Alle Dateien des Chunks wurden gelöscht — Tracking-Eintrag entfernen,
-            // damit veraltete Daten nicht als "aktuell" gelten.
             _processedFile.TryRemove(chunkId, out _);
             _lastUsed[chunkId] = DateTime.UtcNow;
             return OperationResult.SuccessFalse;
@@ -3376,9 +3418,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 && DateTime.UtcNow.Subtract(lastUsed).TotalMinutes >= SkipIfUnusedMinutes) { continue; }
 
             var folder = GetChunkFolder(chunkId);
-            if (!IO.DirectoryExists(folder)) { continue; }
 
             // Neueste Datei ermitteln und mit der zuletzt verarbeiteten vergleichen.
+            // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst.
             if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { continue; }
 
             var processedFile = _processedFile[chunkId];

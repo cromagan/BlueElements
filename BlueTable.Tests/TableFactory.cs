@@ -95,7 +95,7 @@ public static class TableFactory {
         }
 
         var filter = filters.ToArray();
-        return tbl.Row[filter];
+        return tbl.Row.ByFilter(filter);
     }
 
     /// <summary>

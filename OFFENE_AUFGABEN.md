@@ -222,10 +222,44 @@ Combobox darf nicht für Multiline verwendet werden
 TableViewForm, Kontextmenu Eintrag: Mit Textfeld bearbeiten (natürlich wo es möglich ist)
 
 ## Aufgabe
-ChangeFlags und Suspress Events - zwei Komponenten, die das selbe Bewirken.
-was ist die bessere Lösung?
-Diese soll dann komplett für IFragmentStoreable umgesetzt werden.
-		
+IFragmentStoreable 
+ internal string LoadedVersion { get; private set; }
+ und Version einbauen aus Table entfrnen
+ 
+ und in den Head die Version als feste Variable speichern.
+ 
+## Aufgabe
+        Unlocked = _globalShowPass is not { Length: > 0 };
+		und pass IFragmentStoreable einbauen und  aus Table entfrnen
+ 
+ und in den Head die Version als feste Variable speichern.
+
+## Aufgabe  
+KeyedColletin: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
+
+
+## Aufgabe
+    public  void MasterMe() {
+        if (Saveable is { } saveable) {
+            if (!saveable.DataFreshEnough) { return; }
+
+            saveable.MasterMe();
+        }
+
+        RowCollection.WaitDelay = 0;
+        TemporaryTableMasterUser = UserName;
+        TemporaryTableMasterTimeUtc = DateTime.UtcNow.ToString5();
+        TemporaryTableMasterApp = Develop.AppExe();
+        TemporaryTableMasterMachine = Environment.MachineName;
+        TemporaryTableMasterId = MyId;
+    }
+	
+	
+	Nach SaveableFile
+	
+
+## Aufgabe
+SaveableFile in Table und BeCreative / Connected Formula private machen.
 
 
 

@@ -331,7 +331,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
             }
 
             if (tzNode is JsonValue finalTzv && finalTzv.TryGetValue(out string? finalTz) && !string.IsNullOrEmpty(finalTz)) {
-                var r = tb.Row[finalTz] ?? tb.Row.GetByKey(finalTz);
+                var r = tb.Row.ByFirstColumn(finalTz) ?? tb.Row.GetByKey(finalTz);
                 if (r is { IsDisposed: false }) {
                     txbTestZeile.Text = finalTz;
                     testZeileSet = true;
@@ -511,7 +511,7 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
                 txbTestZeile.Text = tb.Row.First()?.KeyName ?? string.Empty;
             }
 
-            r = tb.Row[txbTestZeile.Text] ?? tb.Row.GetByKey(txbTestZeile.Text);
+            r = tb.Row.ByFirstColumn(txbTestZeile.Text) ?? tb.Row.GetByKey(txbTestZeile.Text);
             if (r is not { IsDisposed: false }) {
                 return new ScriptEndedFeedback("Zeile nicht gefunden.", false, false, "Allgemein");
             }

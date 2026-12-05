@@ -32,11 +32,7 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     /// Erstellt eine leere Sammlung mit Besitzer; aufgenommene Punkte erhalten diesen
     /// als Parent und werden auf Bewegungen überwacht.
     /// </summary>
-    public PointMCollection(PadItem owner) {
-        _owner = owner;
-        ItemAdded += PointAdded;
-        ItemRemoved += PointRemoved;
-    }
+    public PointMCollection(PadItem owner) => _owner = owner;
 
     #endregion
 
@@ -45,30 +41,17 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     /// <summary>
     /// Erzeugt den Punkt zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ unbekannt ist.
     /// </summary>
-    protected override PointM? CreateItem(FragmentRecord first) {
-        if (ParseableItem.NewByTypeName<PointM>(first.TypeContent) is not { } item) { return null; }
-
-        item.KeyName = first.KeyNameContent;
-        return item;
-    }
-
-    /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: ein fehlender Punkt
-    /// wird still erzeugt und aufgenommen, ein bestehender behält seine Identität.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetByKey(keyName) is not null) { return true; }
-
-        if (ParseableItem.NewByTypeName<PointM>(typeName) is not { } item) { return false; }
+    protected override PointM? CreateItem(string keyName, string typeName) {
+        if (ParseableItem.NewByTypeName<PointM>(typeName) is not { } item) { return null; }
 
         item.KeyName = keyName;
-        return Add(item, ChangeFlags.None);
+        return item;
     }
 
     /// <summary>
     /// Setzt bei Besitzer-Sammlungen den Parent des Punktes und überwacht seine Bewegungen.
     /// </summary>
-    private void PointAdded(object? sender, PointM item) {
+    protected override void RegisterItem(PointM item, ChangeFlags reason) {
         if (_owner is null) { return; }
 
         item.Parent = _owner;
@@ -78,7 +61,7 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     /// <summary>
     /// Löst bei Besitzer-Sammlungen die Bewegungs-Überwachung des Punktes.
     /// </summary>
-    private void PointRemoved(object? sender, PointM item) {
+    protected override void UnregisterItem(PointM item) {
         if (_owner is null) { return; }
 
         item.Moved -= _owner.PointMoved;

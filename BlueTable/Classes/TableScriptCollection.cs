@@ -71,7 +71,18 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
-    public Table? Table { get; private set; }
+    public Table? Table {
+        get;
+        private set {
+            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
+            if (value == field) { return; }
+
+            field?.Disposed -= _table_Disposed;
+            field = value;
+
+            field?.Disposed += _table_Disposed;
+        }
+    }
 
     /// <summary>
     /// Zeitstempel der Skript-Version; Zeilen mit älterem RowState benötigen ein Update.
@@ -112,6 +123,14 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// Übernimmt den Stand ohne Journal-Eintrag — beim Einlesen und bei der Tabellen-Übernahme.
     /// </summary>
     internal void SetEventScriptVersion(DateTime value) => EventScriptVersion = value;
+
+    /// <summary>
+    /// Nach jeder Bestands-Änderung: den abgeleiteten Skript-Merker zurücksetzen.
+    /// </summary>
+    protected override void OnItemsChanged() {
+        InvalidateScriptCache();
+        base.OnItemsChanged();
+    }
 
     /// <summary>
     /// Setzt den abgeleiteten Skript-Merker zurück; nach Skript-Änderungen neu bewerten.
@@ -189,34 +208,15 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         return changed;
     }
 
-    /// <summary>
-    /// Liefert das Skript unter dem Schlüssel; fehlt es, wird es erzeugt und
-    /// aufgenommen (Journal kann vor der Aufnahme eintreffen).
-    /// </summary>
-    protected override TableScriptDescription GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { } script) { return script; }
-
-        var neu = new TableScriptDescription(Table, keyName, string.Empty);
-        _ = Add(neu, ChangeFlags.None);
-        return neu;
-    }
-
     #endregion
 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt das Skript zum ItemAdd-Kopf des Segment-Anfangs; die Übernahme in die
-    /// Sammlung macht Update (bestehende Instanzen behalten ihre Identität).
+    /// Erzeugt das Skript zum ItemAdd-Kopf („KeyName|TypeName“); die Übernahme in die
+    /// Sammlung macht die Basis (bestehende Instanzen behalten ihre Identität).
     /// </summary>
-    protected override TableScriptDescription? CreateItem(FragmentRecord first) => new(Table, first.KeyNameContent, string.Empty);
-
-    /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: das Skript wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt; seine Werte tragen
-    /// die Property-Blätter.
-    /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) => GetOrCreateItem(keyName) is not null;
+    protected override TableScriptDescription? CreateItem(string keyName, string typeName) => new(Table, keyName, string.Empty);
 
     /// <summary>
     /// Fängt den ItemPath-Nav-Satz des Journals ab: Vor dem Anwenden wird der
@@ -257,6 +257,17 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         }
 
         return true;
+    }
+
+    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+
+    /// <summary>
+    /// Löst die Tabelle; die Skripte und Events übernimmt die Basis.
+    /// </summary>
+    protected override void OnDisposing(bool disposing) {
+        if (disposing) {
+            Table = null;
+        }
     }
 
     #endregion

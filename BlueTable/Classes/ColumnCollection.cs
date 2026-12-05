@@ -1,8 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using BlueTable.EventArgs;
-using System.IO;
-
 namespace BlueTable.Classes;
 
 public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTable {
@@ -24,19 +21,20 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     public ColumnCollection(Table table) => Table = table;
 
-    #endregion
+    /// <summary>
+    /// Die Sammlung ist einsatzbereit, solange die Tabelle lebt.
+    /// </summary>
+    protected override bool IsUsable => Table is { IsDisposed: false };
 
-    #region Events
+    /// <summary>
+    /// Spaltenschlüssel werden groß geschrieben.
+    /// </summary>
+    protected override string NormalizeKey(string key) => key.ToUpperInvariant();
 
-    public event EventHandler<ColumnEventArgs>? ColumnAdded;
-
-    public event EventHandler<ColumnEventArgs>? ColumnDisposed;
-
-    public event EventHandler<ColumnEventArgs>? ColumnPropertyChanged;
-
-    public event EventHandler? ColumnRemoved;
-
-    public event EventHandler<ColumnEventArgs>? ColumnRemoving;
+    /// <summary>
+    /// Entfernte Spalten werden verworfen.
+    /// </summary>
+    protected override bool DisposeOnRemove => true;
 
     #endregion
 
@@ -99,29 +97,24 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt: die Spalte wird anhand des Schlüssels
-    /// (Blatt-Inhalt bzw. Nav-Schlüssel) idempotent erzeugt; ihre Eigenschaften
-    /// tragen die Property-Blätter.
+    /// Liefert die Spalte zum ColumnKey des ItemAdd-Kopfs; fehlende Spalten
+    /// werden erzeugt und sofort angehängt (Journal kann vor der Aufnahme eintreffen).
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (!ColumnItem.IsValidColumnKey(keyName)) { return true; }
+    protected override ColumnItem? CreateItem(string keyName, string typeName) {
+        if (!ColumnItem.IsValidColumnKey(keyName)) { return null; }
 
-        if (this[keyName] is { IsDisposed: false }) { return true; }
+        if (this[keyName] is { IsDisposed: false } column) { return column; }
 
-        Add(keyName, ChangeFlags.IgnoreFreeze);
-        return true;
+        _ = Add(keyName, ChangeFlags.IgnoreFreeze);
+        return this[keyName];
     }
 
     /// <summary>
-    /// Liefert die Spalte zum ColumnKey des ItemAdd-Kopfs; fehlende Spalten
-    /// werden erzeugt.
+    /// Spalten sind tabellengebunden: die Übernahme (Update) fabriziert je fehlender
+    /// Quellspalte eine eigene Instanz; die Werte übernimmt die Basis per Item-Update.
     /// </summary>
-    protected override ColumnItem? CreateItem(FragmentRecord first) {
-        if (this[first.KeyNameContent] is { IsDisposed: false } column) { return column; }
-
-        Add(first.KeyNameContent, ChangeFlags.IgnoreFreeze);
-        return this[first.KeyNameContent];
-    }
+    protected override ColumnItem? CreateOwnItem(ColumnItem sourceItem) =>
+        Table is { IsDisposed: false } tb ? new ColumnItem(tb, sourceItem.KeyName) : null;
 
     /// <summary>
     /// Bildet nach jeder Aufnahme oder Entfernung die System-Spaltenzeiger neu.
@@ -148,7 +141,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     /// <summary>
     /// Nimmt eine Spalte auf. Mit ChangeFlags.None bleibt die Aufnahme ohne Journal
-    /// und ohne ColumnAdded-Event (Bulk-Import, Laden).
+    /// (Bulk-Import, Laden).
     /// </summary>
     public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo, ChangeFlags reason) {
         if (!ColumnItem.IsValidColumnKey(keyName)) {
@@ -281,17 +274,6 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Entfernt die Spalte (Benutzer-Kommando mit Schreib-Prüfung); das Entfernen
-    /// selbst übernimmt die KeyedItemCollection.
-    /// </summary>
-    public override bool Remove(ColumnItem? column) =>
-        column is { IsDisposed: false } && Table is { IsDisposed: false } &&
-        Remove(column.KeyName, ChangeFlags.UserCommand) is { Length: 0 };
-
-    //    Table.DevelopWarnung("Spalten-Index nicht gefunden: " + column.Caption);
-    //    return -1;
-    //}
-    /// <summary>
     /// Stellt die Konsistenz der Spalten her: Systemspalten sicherstellen und
     /// den Bestand per Basis reparieren.
     /// </summary>
@@ -300,68 +282,20 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
         GetSystems();
-        //for (var s1 = 0; s1 < Count; s1++) {
-        //    if (this[s1] is not null) {
-        //        for (var s2 = s1 + 1; s2 < Count; s2++) {
-        //            if (this[s2] is not null) {
-        //                // Evtl. Doppelte Namen einzigartig machen
-        //                if (string.Equals(this[s1].Name, this[s2].Name, StringComparison.OrdinalIgnoreCase)) {
-        //                    this[s2].Name = this[s2].Name + "0";
-        //                }
-        //                //// Evtl. Doppelte Identifierx eleminieren
-        //                //if (!string.IsNullOrEmpty(base[s1].Identifierx) && string.Equals(base[s1].Identifierx, base[s2].Identifierx, StringComparison.OrdinalIgnoreCase)) {
-        //                //    base[s2].Identifierx = string.Empty;
-        //                //}
-        //            }
-        //        }
-        //    }
-        //}
-
-        //// Reihengolge reparieren
-        //var colN = -1;
-        //do {
-        //    colN++;
-        //    if (colN + 2 > Count) { break; }
-
-        //    var thisc = this[colN];
-
-        //    if (thisc is null) {
-        //        Swap(colN, colN + 1);
-        //        colN = -1;
-        //    } else {
-        //        var thisc1 = this[colN + 1];
-        //        if (thisc1 is null) {
-        //            // Dummy, um nachfoldgnd nicht abfragen zu müssen
-        //        } else if (thisc.IsSystemColumn() && !thisc1.IsSystemColumn()) {
-        //            Swap(colN, colN + 1);
-        //            colN = -1;
-        //        } else if (thisc.IsSystemColumn() && thisc1.IsSystemColumn()) {
-        //            if (w.IndexOf(thisc.Name) > w.IndexOf(thisc1.Name)) {
-        //                Swap(colN, colN + 1);
-        //                colN = -1;
-        //            }
-        //        }
-        //    }
-        //} while (true);
 
         base.Repair();
     }
 
     /// <summary>
-    /// Schreibt alle Spalten als Liste in der Speicherreihenfolge: ein ItemList-
-    /// Satz, darunter je Spalte ein ItemAdd-Kopf („KeyName|TypeName“) und der
-    /// Spalten-Block (ColumnKey zuerst).
+    /// Schreibt alle Spalten in der Speicherreihenfolge (Classic-Reihenfolge: Ansicht 1,
+    /// danach alphabetisch) — das Envelope übernimmt die Basis.
     /// </summary>
-    public override bool SerializeCore(Stream stream, int depth) {
-        if (IsDisposed) { return true; }
-
+    protected override List<ColumnItem> SaveOrder() {
         // SaveOrder statt Collection-Enumeration: Die Enumerationsordnung des
-        // ConcurrentDictionary ist hash-basiert und instabil; gespeichert wird
-        // in der Classic-Reihenfolge (Ansicht 1, danach alphabetisch).
+        // ConcurrentDictionary ist hash-basiert und instabil.
         var saveColumns = Table is { IsDisposed: false } st ? st.ColumnsInSaveOrder() : [.. this];
         saveColumns.RemoveAll(column => column is not { IsDisposed: false });
-
-        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, saveColumns);
+        return saveColumns;
     }
 
     /// <summary>
@@ -387,10 +321,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     public override string ChangeKey(string oldKey, string newKey) {
-        oldKey = oldKey.ToUpperInvariant();
-        newKey = newKey.ToUpperInvariant();
-
-        if (oldKey == newKey) { return string.Empty; }
+        if (NormalizeKey(oldKey) == NormalizeKey(newKey)) { return string.Empty; }
         if (IsDisposed || Table is not { IsDisposed: false }) { return "Tabelle verworfen"; }
 
         // Zielspalte existiert bereits: Beim Nachspielen von Fragmenten möglich, wenn
@@ -400,50 +331,17 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         // Wiedereinspiel-Artefakt (Zelldaten liegen in den Zeilen, nicht in der
         // Spalte) und wird entfernt. Damit ist die Umbenennung idempotent.
         if (this[newKey] is { IsDisposed: false }) {
-            if (this[oldKey] is { IsDisposed: false } artifact) {
-                _ = Remove(oldKey);
-                artifact.Dispose();
-            }
+            _ = Remove(oldKey);
             return string.Empty;
         }
 
         return base.ChangeKey(oldKey, newKey);
     }
 
-    internal void CopyTo(ColumnCollection target) {
-        var names = new List<ColumnItem>();
-        foreach (var targetColumn in target) {
-            if (this[targetColumn.KeyName] is null) { names.Add(targetColumn); }
-        }
-        foreach (var n in names) {
-            _ = target.Remove(n);
-        }
-
-        // SaveOrder statt Collection-Enumeration: Fügt das Ziel in derselben
-        // Reihenfolge ein wie ein Ladevorgang, damit die (Hash-basierte)
-        // Enumerationsordnung der ConcurrentDictionary identisch bleibt.
-        var sourceColumns = Table is { IsDisposed: false } st ? st.ColumnsInSaveOrder() : [.. this];
-
-        foreach (var sourceColumn in sourceColumns) {
-            var l = target[sourceColumn.KeyName] ??
-                target.Add(sourceColumn.KeyName, sourceColumn.Caption, null, sourceColumn.QuickInfo);
-
-            if (l is not null) {
-                _ = l.Update(sourceColumn);
-
-                if (l.KeyName != sourceColumn.KeyName) {
-                    Develop.DebugError("Name nicht korrekt!");
-                }
-            } else {
-                // Abgelehnte Erstellung (z. B. gesperrter Chunk) ist kein Programmierfehler; Spalte überspringen.
-                continue;
-            }
-        }
-    }
-
     /// <summary>
-    /// Fügt eine Spalte mit dem Namen hinzu: Erzeugung, Systemzeiger neu bilden
-    /// und Ereignis (UserCommand). Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung.
+    /// Fügt eine Spalte mit dem Namen hinzu: Erzeugung und Systemzeiger neu bilden.
+    /// Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung; die Aufnahme übernimmt
+    /// die KeyedItemCollection (OnItemAdded).
     /// </summary>
     internal string Add(string name, ChangeFlags reason) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
@@ -452,68 +350,21 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
             if (tb.IsValueEditable(string.Empty) is { Length: > 0 } f) { return f; }
         }
 
-        var column = this[name];
-        if (column is { IsDisposed: false }) { return string.Empty; }//"Spalte " + name + " bereits vorhanden!"
+        if (this[name] is { IsDisposed: false }) { return string.Empty; }
 
-        column = new ColumnItem(Table, name);
-
-        if (this[column.KeyName] is not null) { return "Hinzufügen fehlgeschlagen."; }
-        if (!Add(column, reason)) { return "Hinzufügen fehlgeschlagen."; }
-
-        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnAdded(new ColumnEventArgs(column)); }
-
-        return string.Empty;
-    }
-
-    /// <summary>
-    /// Entfernt die Spalte mit dem Namen: Ereignisse (UserCommand), Entfernen und Verwerfen.
-    /// </summary>
-    internal string Remove(string name, ChangeFlags reason) {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
-
-        if (!reason.HasFlag(ChangeFlags.IgnoreFreeze)) {
-            if (tb.IsValueEditable(string.Empty) is { Length: > 0 } f) { return f; }
-        }
-
-        var c = this[name];
-        if (c is null) { return "Spalte nicht gefunden!"; }
-
-        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnRemoving(new ColumnEventArgs(c)); }
-        // Das Entfernen übernimmt die KeyedItemCollection.
-        if (!Remove(name)) { return "Löschen nicht erfolgreich"; }
-
-        if (reason.HasFlag(ChangeFlags.UserCommand)) { OnColumnRemoved(); }
-
-        c.Dispose();
-
-        return string.Empty;
+        var column = new ColumnItem(Table, name);
+        return Add(column, reason) ? string.Empty : "Hinzufügen fehlgeschlagen.";
     }
 
     private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
 
-    private void Column_Disposed(object? sender, System.EventArgs e) {
-        if (sender is ColumnItem c) {
-            c.Disposed -= Column_Disposed;
-            _ = Remove(c.KeyName);
-            OnColumnDisposed(new ColumnEventArgs(c));
-            //Remove(c, "Disposing");
-        }
-    }
-
-    protected override void Dispose(bool disposing) {
-        if (IsDisposed) { return; }
-
+    /// <summary>
+    /// Löst die Tabelle; die Items und Events übernimmt die Basis.
+    /// </summary>
+    protected override void OnDisposing(bool disposing) {
         if (disposing) {
-            ColumnAdded = null;
-            ColumnDisposed = null;
-            ColumnPropertyChanged = null;
-            ColumnRemoved = null;
-            ColumnRemoving = null;
-
             Table = null;
         }
-
-        base.Dispose(disposing);
     }
 
     private string Freename(string preferedName) {
@@ -545,29 +396,6 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         c = Add(sysname.ToUpperInvariant());
         c?.ResetSystemToDefault(true);
-    }
-
-    private void OnColumnAdded(ColumnEventArgs e) {
-        e.Column.Disposed += Column_Disposed;
-        ColumnAdded?.Invoke(this, e);
-    }
-
-    private void OnColumnDisposed(ColumnEventArgs e) => ColumnDisposed?.Invoke(this, e);
-
-    /// <summary>
-    /// Reicht eine Spalten-Änderung als ColumnPropertyChanged weiter; das Bubbling
-    /// der Fragmente läuft über die Basis.
-    /// </summary>
-    public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (sender is ColumnItem ci) { ColumnPropertyChanged?.Invoke(this, new ColumnEventArgs(ci)); }
-        base.ChildFragmentChanged(sender, e);
-    }
-
-    private void OnColumnRemoved() => ColumnRemoved?.Invoke(this, System.EventArgs.Empty);
-
-    private void OnColumnRemoving(ColumnEventArgs e) {
-        e.Column.Disposed -= Column_Disposed;
-        ColumnRemoving?.Invoke(this, e);
     }
 
     #endregion

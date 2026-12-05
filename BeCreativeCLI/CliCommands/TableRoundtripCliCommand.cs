@@ -439,7 +439,7 @@ public class TableRoundtripCliCommand : CliCommand {
                 return;
             }
 
-            var row = tbl.Row[ZeilenFilter(tbl, c1)];
+            var row = tbl.Row.ByFilter(ZeilenFilter(tbl, c1));
 
             if (row is not { IsDisposed: false }) {
                 Fail(failures, "Ändern", "Zeile 'wert1' nicht gefunden.");
@@ -498,7 +498,7 @@ public class TableRoundtripCliCommand : CliCommand {
                 return;
             }
 
-            var row = tbl.Row[ZeilenFilter(tbl, c1)];
+            var row = tbl.Row.ByFilter(ZeilenFilter(tbl, c1));
 
             if (row is not { IsDisposed: false }) {
                 Fail(failures, "Ändern/Nachladen", "Zeile nach Nachladen nicht gefunden.");

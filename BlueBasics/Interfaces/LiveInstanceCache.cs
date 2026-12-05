@@ -53,10 +53,10 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     #region Fields
 
     /// <summary>
-    /// Sync-Root für Snapshot-Iterationen über LiveInstances.
-    /// Die Threadsicherheit des ConcurrentDictionary selbst bleibt erhalten,
-    /// aber Aufrufer, die einen konsistenten Snapshot benötigen, sperren
-    /// darüber.
+    /// Sync-Root für Snapshot-Erzeugung über LiveInstances; AllInstances
+    /// sperrt darüber. Die Threadsicherheit des ConcurrentDictionary selbst
+    /// bleibt erhalten — das Lock serialisiert nur mit kritischen
+    /// Registrierungs-Abschnitten (z. B. Table.Get).
     /// </summary>
     public static readonly object AllFilesLocker = new();
 
@@ -110,12 +110,17 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     #region Methods
 
     /// <summary>
-    /// Liefert einen Snapshot-Iterator über alle im Register eingetragenen
-    /// Instanzen dieses Typs; bereits disposed Einträge werden ausgefiltert.
+    /// Momentaufnahme aller im Register eingetragenen Instanzen als Kopie;
+    /// bereits disposed Einträge werden ausgefiltert. Jeder Verbraucher
+    /// arbeitet auf dieser Liste, damit das Register parallel weiterändern darf.
     /// </summary>
-    public static IEnumerable<T> AllInstances() {
-        foreach (var instance in LiveInstances.Values) {
-            if (instance is { IsDisposed: false }) { yield return instance; }
+    public static List<T> AllInstances() {
+        lock (AllFilesLocker) {
+            List<T> result = [];
+            foreach (var instance in LiveInstances.Values) {
+                if (instance is { IsDisposed: false }) { result.Add(instance); }
+            }
+            return result;
         }
     }
 

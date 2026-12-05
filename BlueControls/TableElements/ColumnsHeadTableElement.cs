@@ -394,7 +394,7 @@ public sealed class ColumnsHeadTableElement : TableElement {
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
             for (var z = 0; z < tb.ColumnArrangements.Count; z++) {
-                var arr = tb.ColumnArrangements[z];
+                if (tb.ColumnArrangements[z] is not { } arr) { continue; }
                 if (z != 0 && !string.Equals(arr.KeyName, currentArrName, StringComparison.OrdinalIgnoreCase)) { continue; }
 
                 var vorhanden = column is { IsDisposed: false } belegt ? arr[belegt] is not null : arr.GetByKey(virtualKey) is not null;

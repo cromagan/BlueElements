@@ -369,7 +369,9 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
                 return true;
 
             case "savedvariables":
-                SavedVariables.Update(VariableCollection.ParseVariable(value.FromNonCritical(), true), ChangeFlags.None);
+                // ReadOnly je Variable nicht überschreiben: Der gespeicherte
+                // Wert muss den Parse-Roundtrip unverändert überstehen.
+                SavedVariables.Update(VariableCollection.ParseVariable(value.FromNonCritical(), false), ChangeFlags.None);
                 return true;
 
             case "usergroups":

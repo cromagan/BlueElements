@@ -1,5 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Threading;
+
 namespace BlueBasics.Classes;
 
 /// <summary>
@@ -34,7 +36,7 @@ public sealed class EventSuppressCounter {
     /// <summary>
     /// Zeigt an, ob Events aktuell unterdrückt sind.
     /// </summary>
-    public bool IsSuppressed => _count > 0;
+    public bool IsSuppressed => Volatile.Read(ref _count) > 0;
 
     #endregion
 
@@ -44,7 +46,7 @@ public sealed class EventSuppressCounter {
     /// Erhöht den Zähler und reicht die Unterdrückung an die verdrahteten Kinder weiter.
     /// </summary>
     public void Suppress() {
-        _count++;
+        Interlocked.Increment(ref _count);
         foreach (var child in ChildrenSnapshot()) { child.Suppress(); }
     }
 
@@ -53,11 +55,16 @@ public sealed class EventSuppressCounter {
     /// Kindern auf. Liefert true, wenn der Zähler dadurch 0 erreicht hat.
     /// </summary>
     public bool Resume() {
-        if (_count <= 0) { return false; }
+        while (true) {
+            var aktuell = Volatile.Read(ref _count);
 
-        _count--;
-        foreach (var child in ChildrenSnapshot()) { _ = child.Resume(); }
-        return _count == 0;
+            if (aktuell <= 0) { return false; }
+
+            if (Interlocked.CompareExchange(ref _count, aktuell - 1, aktuell) == aktuell) {
+                foreach (var child in ChildrenSnapshot()) { _ = child.Resume(); }
+                return aktuell - 1 == 0;
+            }
+        }
     }
 
     /// <summary>

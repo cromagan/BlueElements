@@ -314,12 +314,14 @@ public sealed partial class ColumnOverview : FormWithStatusBar, IUniqueWindow, I
         // Systempfad (Aufbau der Spaltenübersicht): ereignisstumm.
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
-            tb.ColumnArrangements[1].ShowColumns(["ID", .. OverviewKeys]);
+            if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
+                ansicht1.ShowColumns(["ID", .. OverviewKeys]);
 
-            // Erste drei Spalten (Nummer, Key, Beschriftung) als Wiederholungsspalten fixieren
-            string[] wiederholungsspalten = ["ID", "NAME", "BESCHRIFTUNG"];
-            foreach (var key in wiederholungsspalten) {
-                if (tb.ColumnArrangements[1][key] is { IsDisposed: false } vi) { vi.Permanent = true; }
+                // Erste drei Spalten (Nummer, Key, Beschriftung) als Wiederholungsspalten fixieren
+                string[] wiederholungsspalten = ["ID", "NAME", "BESCHRIFTUNG"];
+                foreach (var key in wiederholungsspalten) {
+                    if (ansicht1[key] is { IsDisposed: false } vi) { vi.Permanent = true; }
+                }
             }
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();

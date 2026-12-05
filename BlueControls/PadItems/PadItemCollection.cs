@@ -1,8 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.PadItems.Abstract;
-using System.Collections;
-using System.IO;
 
 namespace BlueControls.PadItems;
 
@@ -11,7 +9,7 @@ namespace BlueControls.PadItems;
 /// steckt als Wert in jedem Element; alle Reihenfolge-Sichten liefern sortiert
 /// nach ZOrder, bei Gleichstand entscheidet der KeyName.
 /// </summary>
-public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerable {
+public sealed class PadItemCollection : KeyedItemCollection<PadItem> {
 
     #region Fields
 
@@ -50,60 +48,36 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem>, IEnumerabl
     /// </summary>
     public override IEnumerator<PadItem> GetEnumerator() => Sorted().GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-
     /// <summary>
-    /// Schreibt die Elemente als ItemList, sortiert nach ZOrder; verworfene Elemente bleiben außen vor.
+    /// Schreibt die Elemente sortiert nach ZOrder, ohne verworfene Elemente;
+    /// das Envelope übernimmt die Basis.
     /// </summary>
-    public override bool SerializeCore(Stream stream, int depth) {
-        if (IsDisposed) { return true; }
-
+    protected override List<PadItem> SaveOrder() {
         var items = Sorted();
         items.RemoveAll(item => item is not { IsDisposed: false });
-
-        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, items);
+        return items;
     }
 
     /// <summary>
     /// Erzeugt das Element zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ unbekannt ist.
     /// </summary>
-    protected override PadItem? CreateItem(FragmentRecord first) {
-        if (ParseableItem.NewByTypeName<PadItem>(first.TypeContent) is not { } item) { return null; }
+    protected override PadItem? CreateItem(string keyName, string typeName) {
+        if (ParseableItem.NewByTypeName<PadItem>(typeName) is not { } item) { return null; }
 
-        item.KeyName = first.KeyNameContent;
+        item.KeyName = keyName;
         return item;
     }
 
     /// <summary>
-    /// Übernimmt ein Journal-Add-Blatt „KeyName|TypeName“: ein fehlendes Element
-    /// wird erzeugt und aufgenommen, ein bestehendes behält seine Identität.
+    /// Adoptiert das Element per AddedToCollection; die Journal-Meldung macht die Basis.
     /// </summary>
-    protected override bool ApplyItemAdd(string keyName, string typeName) {
-        if (GetByKey(keyName) is not null) { return true; }
-
-        if (ParseableItem.NewByTypeName<PadItem>(typeName) is not { } item) { return false; }
-
-        item.KeyName = keyName;
-        return Add(item);
-    }
+    protected override void RegisterItem(PadItem item, ChangeFlags reason) => item.AddedToCollection(_owner);
 
     /// <summary>
-    /// Adoptiert das Element per AddedToCollection, meldet die Aufnahme
-    /// zuerst dem Besitzer-Ereignis, danach als Journal-Blatt ans Root.
+    /// Löst die Adoption des Elements.
     /// </summary>
-    protected override void OnItemAdded(PadItem item, ChangeFlags reason) {
-        item.AddedToCollection(_owner);
-        base.OnItemAdded(item, reason);
-    }
+    protected override void UnregisterItem(PadItem item) => item.Parent = null;
 
-    /// <summary>
-    /// Löst die Adoption des Elements, meldet die Entfernung
-    /// zuerst dem Besitzer-Ereignis, danach als Journal-Blatt ans Root.
-    /// </summary>
-    protected override void OnItemRemoved(PadItem item, ChangeFlags reason) {
-        item.Parent = null;
-        base.OnItemRemoved(item, reason);
-    }
     private static int ByZOrder(PadItem x, PadItem y) {
         var c = x.ZOrder.CompareTo(y.ZOrder);
         return c != 0 ? c : string.Compare(x.KeyName, y.KeyName, StringComparison.Ordinal);

@@ -399,19 +399,23 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     /// Property-Setter melden die Änderungen selbst. Der Schlüssel bleibt unverändert,
     /// da er die Identität der Variablen trägt.
     /// </summary>
-    public string Update(IFragmentStoreable source) {
+    public virtual string Update(IFragmentStoreable source) {
         if (source is not ScriptVariable sourceVariable) { return "Quelltyp ungültig"; }
         if (sourceVariable.MyClassId != MyClassId) { return VerschiedeneTypen(sourceVariable); }
 
         // Der Schreibschutz wird für die Übernahme gelöst; der Endstand meldet
         // sich über den ReadOnly-Setter selbst.
+        var oldValue = ValueForReplace;
         var wasReadOnly = ReadOnly;
         ReadOnly = false;
         var error = GetValueFrom(sourceVariable);
         Comment = sourceVariable.Comment;
         ReadOnly = wasReadOnly;
 
-        if (error is not { Length: > 0 } && ToStringPossible) {
+        // Nur tatsächliche Änderungen melden: Automatische Rückläufe (Skript-Writeback)
+        // laufen häufig mit unverändertem Stand — ein Feuer bei jedem Lauf würde das
+        // Journal und damit die Laufwerkszugriffe fluten.
+        if (error is not { Length: > 0 } && ToStringPossible && !string.Equals(oldValue, ValueForReplace, StringComparison.Ordinal)) {
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace));
         }
 

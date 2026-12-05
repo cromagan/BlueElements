@@ -758,31 +758,30 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         if (_table is not null) {
             _table.Loaded += _table_Loaded;
             _table.Disposed += _table_Disposed;
-            _table.Row.RowRemoved += Row_RowRemoved;
-            //_table.Row.RowRemoved += Row_RowRemoving;
-            _table.Row.RowAdded += Row_Added;
+            _table.Row.ItemRemoved += Row_RowRemoved;
+            _table.Row.ItemAdded += Row_Added;
             _table.CellValueChanged += _Table_CellValueChanged;
         }
     }
 
-    private void Row_Added(object? sender, RowEventArgs e) {
+    private void Row_Added(object? sender, RowItem e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
         if (_rows is null) { return; }
-        if (e.Row.MatchesTo([.. _internal])) { Invalidate_FilteredRows(); }
+        if (e.MatchesTo([.. _internal])) { Invalidate_FilteredRows(); }
     }
 
-    private void Row_RowRemoved(object? sender, RowEventArgs e) {
+    private void Row_RowRemoved(object? sender, RowItem e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
         if (_rows is null) { return; }
-        if (_rows.Contains(e.Row)) { Invalidate_FilteredRows(); }
+        if (_rows.Contains(e)) { Invalidate_FilteredRows(); }
     }
 
     private void UnRegisterTableEvents() {
         if (_table is not null) {
             _table.Loaded -= _table_Loaded;
             _table.Disposed -= _table_Disposed;
-            _table.Row.RowRemoved -= Row_RowRemoved;
-            _table.Row.RowAdded -= Row_Added;
+            _table.Row.ItemRemoved -= Row_RowRemoved;
+            _table.Row.ItemAdded -= Row_Added;
             _table.CellValueChanged -= _Table_CellValueChanged;
         }
     }

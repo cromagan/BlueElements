@@ -171,7 +171,7 @@ public class RowFormulaPadItem : FixedRectangleBitmapPadItem, IHasTable, IStylea
                     return true; // Alles beim Alten
                 }
 
-                if (Table?.Row[n] is { IsDisposed: false } rowtmp) {
+                if (Table?.Row.ByFirstColumn(n) is { IsDisposed: false } rowtmp) {
                     _rowKey = rowtmp.KeyName;
                     MessageBox.Show("<b><u>Eintrag neu gefunden:</b></u><br>" + n, ImageCode.Warnung, "OK");
                 } else {

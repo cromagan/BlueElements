@@ -581,7 +581,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
 
     private void btnSaveLoad_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
-        Table.BeSureToBeUpToDate([.. Table.AllInstances()]);
+        Table.BeSureToBeUpToDate(Table.AllInstances());
     }
 
     private void btnSpaltenUebersicht_Click(object sender, System.EventArgs e) {
@@ -630,8 +630,11 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         }
 
         // Die AKTIVE Ansicht als Vorlage verwenden - nicht die erste.
-        var vorlage = tb.ColumnArrangements.GetByKey(TableView.Arrangement) ?? tb.ColumnArrangements[0];
-        _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb, vorlage, e.Text));
+        var vorlage = tb.ColumnArrangements.GetByKey(TableView.Arrangement) ?? (tb.ColumnArrangements.Count > 0 ? tb.ColumnArrangements[0] : null);
+
+        if (vorlage is not null) {
+            _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb, vorlage, e.Text));
+        }
 
         e.Cancel = true;
 

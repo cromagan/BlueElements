@@ -236,8 +236,8 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
         }
     }
 
-    protected override void TableInput_ColumnPropertyChanged(object? sender, ColumnEventArgs e) {
-        if (e.Column == _column) {
+    protected override void TableInput_ColumnFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (e.SourceKey == _column?.KeyName) {
             Invalidate_FilterInput();
         }
     }

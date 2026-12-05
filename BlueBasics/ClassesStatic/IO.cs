@@ -1103,8 +1103,6 @@ public static class IO {
         var pattern = args[0] as string;
         var option = args[1] is SearchOption so ? so : SearchOption.TopDirectoryOnly;
 
-        if (TryDirectoryExists([directory]).Value is not true) { return new(Array.Empty<string>()); }
-
         pattern = string.IsNullOrWhiteSpace(pattern) ? "*" : pattern;
 
         try {
@@ -1133,6 +1131,10 @@ public static class IO {
                         foreach (var sub in Directory.EnumerateDirectories(thisDir, "*", dirOptions)) { pending.Push(sub); }
                     }
                 } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException) {
+                    // Start-Ordner fehlt: leeres Ergebnis statt Warnung — der separate
+                    // Exists-Check entfällt, um je Suche einen Metadaten-Roundtrip zu sparen.
+                    if (ex is DirectoryNotFoundException && string.Equals(thisDir, directory, StringComparison.OrdinalIgnoreCase)) { return new(Array.Empty<string>()); }
+
                     failedDirs.Add($"{thisDir} ({ex.Message})");
                 }
             }
@@ -1253,10 +1255,8 @@ public static class IO {
         if (!filename.IsValidFilepathAndName()) { return OperationResult.Failed("Dateiname ungültig"); }
 
         try {
-            // Prüfen ob Datei existiert
-            if (TryFileExists([filename]).Value is not true) { return OperationResult.Failed("Datei existiert nicht"); }
-
-            // FileStream wirft FileNotFoundException automatisch
+            // FileStream wirft FileNotFoundException automatisch; der separate
+            // Exists-Check entfällt, um je Lesevorgang einen Metadaten-Roundtrip zu sparen.
             using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
             // Sicheres Lesen aller Bytes
@@ -1269,6 +1269,10 @@ public static class IO {
             }
 
             return new OperationResult(bytes);
+        } catch (FileNotFoundException) {
+            return OperationResult.Failed("Datei existiert nicht"); // Kein Retry: Eine fehlende Datei kommt nicht durch Warten zurück
+        } catch (DirectoryNotFoundException) {
+            return OperationResult.Failed("Ordner der Datei existiert nicht"); // Kein Retry: Ein fehlender Ordner kommt nicht durch Warten zurück
         } catch (IOException ex) {
             return OperationResult.FailedRetryable(ex);  // Retry bei I/O-Fehlern
         } catch (UnauthorizedAccessException ex) {

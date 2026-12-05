@@ -173,8 +173,10 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
         // Systempfad (Aufbau der Fragment-Ansicht): ereignisstumm.
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
-            tb.ColumnArrangements[1].ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
-            tb.ColumnArrangements[1].ScaleToFit = ScaleToFitMode.Aggressiv;
+            if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
+                ansicht1.ShowColumns("Nr", "Tiefe", "Typ", "Datentyp", "Wert", "Benutzer", "Zeit", "Kommentar", "Symbol");
+                ansicht1.ScaleToFit = ScaleToFitMode.Aggressiv;
+            }
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }

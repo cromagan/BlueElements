@@ -159,8 +159,8 @@ public class TableControlStrategy : ControlStrategy {
         UnsubscribeEvents();
         if (_table is { IsDisposed: false } tb) {
             tb.CellValueChanged += Table_ContentChanged;
-            tb.Row.RowAdded += Table_ContentChanged;
-            tb.Row.RowRemoved += Table_ContentChanged;
+            tb.Row.ItemAdded += Table_RowContentChanged;
+            tb.Row.ItemRemoved += Table_RowContentChanged;
         }
         _control?.LostFocus += Control_LostFocus;
     }
@@ -170,8 +170,8 @@ public class TableControlStrategy : ControlStrategy {
     public override void UnsubscribeEvents() {
         if (_table is { IsDisposed: false } tb) {
             tb.CellValueChanged -= Table_ContentChanged;
-            tb.Row.RowAdded -= Table_ContentChanged;
-            tb.Row.RowRemoved -= Table_ContentChanged;
+            tb.Row.ItemAdded -= Table_RowContentChanged;
+            tb.Row.ItemRemoved -= Table_RowContentChanged;
         }
         _control?.LostFocus -= Control_LostFocus;
     }
@@ -205,8 +205,8 @@ public class TableControlStrategy : ControlStrategy {
 
             if (_table is { IsDisposed: false } tb) {
                 tb.CellValueChanged -= Table_ContentChanged;
-                tb.Row.RowAdded -= Table_ContentChanged;
-                tb.Row.RowRemoved -= Table_ContentChanged;
+                tb.Row.ItemAdded -= Table_RowContentChanged;
+                tb.Row.ItemRemoved -= Table_RowContentChanged;
             }
             if (_table is { IsDisposed: false }) { _table.Dispose(); }
             _table = null;
@@ -285,7 +285,7 @@ public class TableControlStrategy : ControlStrategy {
         try {
             while (tb.ColumnArrangements.Count < 2) { _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb), ChangeFlags.None); }
 
-            var view = tb.ColumnArrangements[1];
+            if (tb.ColumnArrangements[1] is not { } view) { return; }
             view.Clear();
 
             if (!string.Equals(view.KeyName, "CSV-Ansicht", StringComparison.OrdinalIgnoreCase)) {
@@ -316,7 +316,7 @@ public class TableControlStrategy : ControlStrategy {
             // Die Kapitel-Spalte erscheint nur als Überschriften-Zeile, niemals als Datenspalte.
             view.ShowColumns(tb.Column.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).Select(c => c.KeyName).ToArray());
             if (tb.Column[_chapterColumnKey] is { } chapterCol && view[chapterCol] is { } chapterView) { _ = view.Remove(chapterView, ChangeFlags.None); }
-            view.Repair(1);
+            view.Repair();
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
@@ -333,8 +333,8 @@ public class TableControlStrategy : ControlStrategy {
                 tv.Table = null;
             }
             oldTb.CellValueChanged -= Table_ContentChanged;
-            oldTb.Row.RowAdded -= Table_ContentChanged;
-            oldTb.Row.RowRemoved -= Table_ContentChanged;
+            oldTb.Row.ItemAdded -= Table_RowContentChanged;
+            oldTb.Row.ItemRemoved -= Table_RowContentChanged;
         }
         if (_table is { IsDisposed: false }) { _table.Dispose(); }
 
@@ -508,6 +508,8 @@ public class TableControlStrategy : ControlStrategy {
             ResumeEvents();
         }
     }
+
+    private void Table_RowContentChanged(object? sender, RowItem e) => Table_ContentChanged(sender, System.EventArgs.Empty);
 
     private void Table_ContentChanged(object? sender, System.EventArgs e) {
         // Während des CSV-Imports keine Rückreaktion: ForceWriteBackValue würde

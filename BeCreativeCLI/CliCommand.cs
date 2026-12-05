@@ -99,7 +99,7 @@ public abstract class CliCommand : IHasKeyName {
     /// Liefert die Kapitelspalte der Ansicht 1 oder null, wenn keine definiert ist.
     /// </summary>
     protected static ColumnItem? ChapterColumnOfView1(Table tbl) =>
-                        tbl.ColumnArrangements.Count > 1 ? tbl.ColumnArrangements[1].ColumnForChapter : null;
+                        tbl.ColumnArrangements.Count > 1 && tbl.ColumnArrangements[1] is { } view1 ? view1.ColumnForChapter : null;
 
     /// <summary>
     /// Löst eine Spalte über die Option --column auf.

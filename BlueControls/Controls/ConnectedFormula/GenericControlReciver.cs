@@ -79,7 +79,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
             lock (_lockObject) {
                 if (field is not null) {
                     field.CellValueChanged -= TableInput_CellValueChanged;
-                    field.Column.ColumnPropertyChanged -= TableInput_ColumnPropertyChanged;
+                    field.Column.FragmentChanged -= TableInput_ColumnFragmentChanged;
                     field.Row.RowChecked -= TableInput_RowChecked;
                     field.Loaded -= TableInput_Loaded;
                     field.ScriptChanged -= TableInput_ScriptChanged;
@@ -90,7 +90,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
 
                 if (field is { IsDisposed: false }) {
                     field.CellValueChanged += TableInput_CellValueChanged;
-                    field.Column.ColumnPropertyChanged += TableInput_ColumnPropertyChanged;
+                    field.Column.FragmentChanged += TableInput_ColumnFragmentChanged;
                     field.Row.RowChecked += TableInput_RowChecked;
                     field.Loaded += TableInput_Loaded;
                     field.ScriptChanged += TableInput_ScriptChanged;
@@ -433,7 +433,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
 
     protected virtual void TableInput_CellValueChanged(object? sender, CellEventArgs e) { }
 
-    protected virtual void TableInput_ColumnPropertyChanged(object? sender, ColumnEventArgs e) { }
+    protected virtual void TableInput_ColumnFragmentChanged(object? sender, FragmentChangedEventArgs e) { }
 
     protected void TableInput_Disposed(object? sender, System.EventArgs e) => TableInput = null;
 

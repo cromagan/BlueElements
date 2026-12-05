@@ -108,7 +108,7 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
         SaveAllFilesAndWait();
         Develop.EndLog("SaveEnd: Nach SaveAllFilesAndWait()");
 
-        List<Table> allTables = [.. Table.AllInstances()];
+        List<Table> allTables = Table.AllInstances();
         Develop.EndLog($"SaveEnd: Freeze-Schleife über {allTables.Count} Tabelle(n)");
 
         var idx = 0;

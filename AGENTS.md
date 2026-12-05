@@ -110,6 +110,7 @@ Wird eine Datei verändert, zusätzlich folgende Reparaturen durchführen:
 - **Lambda Ausdrücke** - Lambda Ausdrücke wenn möglich vermeiden. Sind sie von Vorteil informiere den User vorab, ob er das so will
 - **Events** - nicht als Action oder Funct
 - **Events auslösen über `OnXxx`-Methoden** — niemals `MyEvent?.Invoke(this, e)` direkt aufrufen. Stattdessen eine geschützte `protected virtual void OnXxx(...)`-Methode definieren, die den Invoke kapselt (inkl. `IsDisposed`-Prüfung), und überall diese Methode aufrufen. So können abgeleitete Klassen das Verhalten überschreiben.
+- **Eigene Events nicht abonnieren — `OnXxx` überschreiben** — eigene Klassen reagieren auf Basis-Events (z. B. `ItemAdded`) nicht per `Event += Handler` im Konstruktor, sondern indem sie die zugehörige geschützte `OnXxx`-Routine überschreiben und dort `base.OnXxx(...)` aufrufen.
 
 ## Wichtige Hilfsklassen (BlueBasics)
 

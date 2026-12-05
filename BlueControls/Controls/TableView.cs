@@ -386,12 +386,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 tb1.Loading -= _Table_StoreView;
                 tb1.ViewChanged -= _Table_ViewChanged;
                 tb1.SortParameterChanged -= _Table_SortParameterChanged;
-                tb1.Row.RowRemoving -= Row_RowRemoving;
-                tb1.Row.RowRemoved -= Row_RowRemoved;
-                tb1.Row.RowAdded -= Row_RowAdded;
-                tb1.Column.ColumnRemoving -= Column_ItemRemoving;
-                tb1.Column.ColumnRemoved -= _Table_ViewChanged;
-                tb1.Column.ColumnAdded -= _Table_ViewChanged;
+                tb1.Row.ItemRemoving -= Row_ItemRemoving;
+                tb1.Row.ItemRemoved -= Row_ItemRemoved;
+                tb1.Row.ItemAdded -= Row_ItemAdded;
+                tb1.Column.FragmentChanged -= Column_FragmentChanged;
                 tb1.Disposed -= _table_Disposed;
                 tb1.InvalidateView -= Table_InvalidateView;
                 SaveAll();
@@ -419,12 +417,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 tb2.Loading += _Table_StoreView;
                 tb2.ViewChanged += _Table_ViewChanged;
                 tb2.SortParameterChanged += _Table_SortParameterChanged;
-                tb2.Row.RowRemoving += Row_RowRemoving;
-                tb2.Row.RowRemoved += Row_RowRemoved;
-                tb2.Row.RowAdded += Row_RowAdded;
-                tb2.Column.ColumnAdded += _Table_ViewChanged;
-                tb2.Column.ColumnRemoving += Column_ItemRemoving;
-                tb2.Column.ColumnRemoved += _Table_ViewChanged;
+                tb2.Row.ItemRemoving += Row_ItemRemoving;
+                tb2.Row.ItemRemoved += Row_ItemRemoved;
+                tb2.Row.ItemAdded += Row_ItemAdded;
+                tb2.Column.FragmentChanged += Column_FragmentChanged;
                 tb2.Disposed += _table_Disposed;
                 tb2.InvalidateView += Table_InvalidateView;
             }
@@ -669,8 +665,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
-            tb.ColumnArrangements[1].ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
-            tb.ColumnArrangements[1].ScaleToFit = ScaleToFitMode.Aggressiv;
+            if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
+                ansicht1.ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
+                ansicht1.ScaleToFit = ScaleToFitMode.Aggressiv;
+            }
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();
         }
@@ -2238,7 +2236,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     internal bool IsAnsicht0(ColumnViewCollection ca) {
         if (Table is not { IsDisposed: false } tb) { return false; }
         if (tb.ColumnArrangements.Count <= 0) { return false; }
-        return string.Equals(tb.ColumnArrangements[0].KeyName, ca.KeyName, StringComparison.OrdinalIgnoreCase);
+        return tb.ColumnArrangements[0] is { } view0 && string.Equals(view0.KeyName, ca.KeyName, StringComparison.OrdinalIgnoreCase);
     }
 
     internal void OnCellClicked(CellEventArgs e) => CellClicked?.Invoke(this, e);
@@ -3626,8 +3624,21 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         return ItemsOf(col, contentRow, 1000, renderer);
     }
 
-    private void Column_ItemRemoving(object? sender, ColumnEventArgs e) {
-        if (e.Column == CursorPosColumn?.Column) { CursorPos_Reset(); }
+    /// <summary>
+    /// Meldet Aufnahme oder Entfernung einer Spalte: die Ansicht folgt sofort
+    /// der neuen Spaltenlage; beim Entfernen der Cursor-Spalte wird der Cursor zurückgesetzt.
+    /// </summary>
+    private void Column_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        switch ((FragmentTagType)e.TypeSelector) {
+            case FragmentTagType.ItemAdd:
+                _Table_ViewChanged(sender, System.EventArgs.Empty);
+                break;
+
+            case FragmentTagType.ItemRemove:
+                if (CursorPosColumn?.Column?.KeyName == e.SourceKey) { CursorPos_Reset(); }
+                _Table_ViewChanged(sender, System.EventArgs.Empty);
+                break;
+        }
     }
 
     private ColumnViewItem? ColumnOnCoordinate(ColumnViewCollection? ca, CanvasMouseEventArgs? e, TableElement? row = null) {
@@ -4330,7 +4341,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
     }
 
-    private void Row_RowAdded(object? sender, RowEventArgs e) {
+    private void Row_ItemAdded(object? sender, RowItem e) {
         // Bulk-Batching: Invalidate_CurrentArrangement nur beim ersten Event pro Paint-Zyklus, Rest setzt _mustDoAllViewItems.
         if (_pendingRowAddedRebuild) {
             _mustDoAllViewItems = true;
@@ -4340,22 +4351,21 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         InvalidateCurrentArrangement();
     }
 
-    private void Row_RowRemoved(object? sender, RowEventArgs e) {
+    private void Row_ItemRemoved(object? sender, RowItem e) {
         // Die Zeile ist zum Event-Zeitpunkt bereits disposed — eine Abfrage über
         // GetRow scheitert immer. _rowLookup führt noch auf ihr Anzeige-Element
         // und verrät, ob sie überhaupt sichtbar war.
         if (_mustDoAllViewItems) { return; }
-        if (_rowLookup.ContainsKey(e.Row)) {
+        if (_rowLookup.ContainsKey(e)) {
             Invalidate_AllViewItems(false);
         }
     }
 
     // im Gegensatz zu Filter.RowsChanged - da sind nur die vorhandenen Zeilen geändert worden
-    private void Row_RowRemoving(object? sender, RowEventArgs e) {
+    private void Row_ItemRemoving(object? sender, RowItem e) {
         if (IsDisposed) { return; }
-        if (e.Row == CursorPosRow?.Row) { CursorPos_Reset(); }
-        if (PinnedRows.Contains(e.Row)) {
-            PinnedRows.Remove(e.Row);
+        if (e == CursorPosRow?.Row) { CursorPos_Reset(); }
+        if (PinnedRows.Remove(e)) {
             // Pin-Spalte ist von PinnedRows.Count abhängig. Ohne
             // OnPinnedChanged bleibt die virtuelle Pin-Spalte sichtbar,
             // bis ein anderes Invalidate_CurrentArrangement erfolgt.
@@ -4363,7 +4373,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
         // Veraltete Block-Zustände der entfernten Zeile verwerfen, damit
         // keine "Geister-Zustände" bei wiederholten Kapiteln übrig bleiben.
-        _collapsedBlockFirstRowKeys.Remove(e.Row.KeyName);
+        _collapsedBlockFirstRowKeys.Remove(e.KeyName);
     }
 
     /// <summary>

@@ -925,9 +925,11 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             // Systempfad (Neuaufbau der Verknüpfungs-Tabelle): ereignisstumm.
             tb.ColumnArrangements.EventSuppressor.Suppress();
             try {
-                tb.ColumnArrangements[1].Add(new ColumnViewItem(sp), null, ChangeFlags.None);
-                tb.ColumnArrangements[1].Add(new ColumnViewItem(b), null, ChangeFlags.None);
-                tb.ColumnArrangements[1].Add(new ColumnViewItem(info), null, ChangeFlags.None);
+                if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
+                    ansicht1.Add(new ColumnViewItem(sp), null, ChangeFlags.None);
+                    ansicht1.Add(new ColumnViewItem(b), null, ChangeFlags.None);
+                    ansicht1.Add(new ColumnViewItem(info), null, ChangeFlags.None);
+                }
             } finally {
                 _ = tb.ColumnArrangements.EventSuppressor.Resume();
             }
@@ -948,7 +950,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
         var columnFromLinkedTb = linkedTb.Column[cbxTargetColumn.Text];
 
         foreach (var col in linkedTb.Column) {
-            var r = tblFilterliste.Table?.Row[col.KeyName] ?? tblFilterliste.Table?.Row.Add(col.KeyName, "Neue Spalte");
+            var r = tblFilterliste.Table?.Row.ByFirstColumn(col.KeyName) ?? tblFilterliste.Table?.Row.Add(col.KeyName, "Neue Spalte");
 
             if (r is not null) {
                 r.CellSet("Spalte", col.ReadableText() + " = ", string.Empty);
@@ -1058,7 +1060,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             var x = thisFi.SplitBy("|");
 
             if (x.Length == 3) {
-                var r = tb.Row[new FilterItem(sc, FilterType.Istgleich_GroßKleinEgal, x[0])];
+                var r = tb.Row.ByFilter(new FilterItem(sc, FilterType.Istgleich_GroßKleinEgal, x[0]));
 
                 if (r?.CellGetBoolean("Visible") == true) {
                     r.CellSet("Such", x[2].FromNonCritical(), string.Empty);
