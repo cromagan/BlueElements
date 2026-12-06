@@ -301,7 +301,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         // Der Refresh-Zyklus stößt die Komplettierung an, wenn der letzte Snapshot zu alt ist.
         var refreshed = tbl.BeSureToBeUpToDate(false);
-        var master = tbl.TemporaryTableMasterUser;
+        var master = tbl.MasterUser;
         var masterOk = string.Equals(master, user, StringComparison.OrdinalIgnoreCase);
 
         prot.Write("KOMPLETTIERUNG", $"Refresh={(refreshed ? "ok" : "fehlgeschlagen")} Master={master}{(masterOk ? string.Empty : " (MasterMe erfolglos)")}");
@@ -329,7 +329,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         if (probleme.Count > 0) { prot.Write("FEHLER", "Konsistenz " + string.Join("; ", probleme)); }
 
-        var chunkIds = (tbl.Saveable?.KnownChunkIds() ?? []).Count;
+        var chunkIds = tbl.KnownChunkIds().Count;
 
         prot.Write("PRÜFUNG", $"Zeilen={rows.Count} Spalten={tbl.Column.Count} ChunkIds={chunkIds} Probleme={probleme.Count}");
     }
@@ -342,11 +342,12 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         tbl.BeSureToBeUpToDate(false);
         tbl.MasterMe();
-        var master = tbl.TemporaryTableMasterUser;
+        var master = tbl.MasterUser;
 
         // MasterMe kann still erfolglos bleiben (Chunk gesperrt, Daten nicht frisch genug) — sichtbar machen.
         if (string.Equals(master, user, StringComparison.OrdinalIgnoreCase)) {
-            prot.Write("MASTER", $"Master={master} ZeitUtc={tbl.TemporaryTableMasterTimeUtc} Rechner={tbl.TemporaryTableMasterMachine}");
+            var zeitUtc = tbl.MasterTimeUtc != DateTime.MinValue ? tbl.MasterTimeUtc.ToString5() : string.Empty;
+            prot.Write("MASTER", $"Master={master} ZeitUtc={zeitUtc} Rechner={tbl.MasterMachine}");
         } else {
             prot.Write("MASTER", $"MasterMe erfolglos, Master bleibt {master}");
         }
@@ -373,7 +374,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var scripts = tbl.EventScript.ToList();
         var initial = scripts.Get(ScriptEventTypes.InitialValues);
-        var teile = new List<string> { "— Diagnose:", $"Skripte={scripts.Count}", $"InitialValues={initial.Count}", $"LadenFertig={tbl.Saveable?.MainLoadDone ?? true}" };
+        var teile = new List<string> { "— Diagnose:", $"Skripte={scripts.Count}", $"InitialValues={initial.Count}", $"LadenFertig={tbl.MainLoadDone}" };
 
         foreach (var s in scripts.Take(12)) {
             var ok = s.IsOk();
@@ -476,11 +477,11 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         // Ein Hintergrund-Speichern (automatischer Tick) kann den Bedarf zwischen
         // Zelländerung und Prüfung bereits abgearbeitet haben: erst das Ende aller
         // Schreiboperationen abwarten, dann nachsetzen, bevor ein Fehlalarm entsteht.
-        var saveRequired = tbl.Saveable?.SaveRequired ?? false;
+        var saveRequired = tbl.SaveRequired;
 
         if (!angekommen || !saveRequired) {
             tbl.WaitDiskOperationFinished();
-            saveRequired = tbl.Saveable?.SaveRequired ?? false;
+            saveRequired = tbl.SaveRequired;
         }
 
         if (!angekommen || !saveRequired) {
@@ -489,7 +490,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             if (!string.Equals(retry, row.CellGetString(column), StringComparison.Ordinal) && row.CellSet(column, retry, kommentar) is { Length: 0 }) {
                 nachher = row.CellGetString(column);
                 angekommen = !string.Equals(nachher, vorher, StringComparison.Ordinal);
-                saveRequired = tbl.Saveable?.SaveRequired ?? false;
+                saveRequired = tbl.SaveRequired;
             }
         }
 
@@ -727,7 +728,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         // Fremde Edit-Sperren halten das Chunk-Speichern bewusst offene —
         // die Änderungen sind im Kopf-Journal gesichert und gehen nicht verloren.
-        if (tbl.Saveable is { SaveRequired: true }) {
+        if (tbl.SaveRequired) {
             var sperren = ForeignLockedChunkIds(datei, user);
 
             if (sperren.Count > 0) {
@@ -739,7 +740,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var zeilenVorher = tbl.Row.Count;
         var spaltenVorher = tbl.Column.Count;
-        var masterVorher = tbl.TemporaryTableMasterUser;
+        var masterVorher = tbl.MasterUser;
 
         tbl.Dispose();
         Thread.Sleep(1500);
@@ -764,7 +765,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         var geladen = tbl.LoadTableRows(false, -1);
 
-        prot.Write("NEU-LADEN", $"{(geladen ? "ok" : "FEHLER: Nachladen fehlgeschlagen")} Zeilen {zeilenVorher}→{tbl.Row.Count} Spalten {spaltenVorher}→{tbl.Column.Count} Master {masterVorher}→{tbl.TemporaryTableMasterUser}");
+        prot.Write("NEU-LADEN", $"{(geladen ? "ok" : "FEHLER: Nachladen fehlgeschlagen")} Zeilen {zeilenVorher}→{tbl.Row.Count} Spalten {spaltenVorher}→{tbl.Column.Count} Master {masterVorher}→{tbl.MasterUser}");
 
         if (!geladen) { prot.Write("FEHLER", "NEU-LADEN LoadTableRows fehlgeschlagen"); }
     }
@@ -1171,7 +1172,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// True, wenn die Tabelle noch ungespeicherte Änderungen meldet.
     /// </summary>
     private bool SaveRequiredAktiv() {
-        return tbl.Saveable?.SaveRequired ?? false;
+        return tbl.SaveRequired;
     }
 
     /// <summary>
@@ -1317,7 +1318,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     public int Run() {
         startUtc = DateTime.UtcNow;
-        prot.Write("START", $"Laufzeit={runTime.TotalMinutes:0}min Masterzeit={masterTime.TotalMinutes:0}min Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count} Master={tbl.TemporaryTableMasterUser}");
+        prot.Write("START", $"Laufzeit={runTime.TotalMinutes:0}min Masterzeit={masterTime.TotalMinutes:0}min Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count} Master={tbl.MasterUser}");
 
         _ = int.TryParse(user.Length > 1 ? user[1..] : string.Empty, out var eigenNummer);
         timer = new System.Threading.Timer(TimerTick, null, 2000 + eigenNummer * 200, 2000);
@@ -1374,7 +1375,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var r = tbl.Save();
         tbl.WaitDiskOperationFinished();
 
-        if (r.IsSuccessful && tbl.Saveable is { SaveRequired: true }) {
+        if (r.IsSuccessful && tbl.SaveRequired) {
             // Chunks, die durch fremde Edit-Sperren blockiert blieben, sind bewusst
             // offen — die Änderungen liegen sicher im Journal. Sichtbar machen, welche
             // Chunk-Ids noch ausständig sind, damit ein Verlust nicht still bleibt.

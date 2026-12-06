@@ -34,9 +34,9 @@ Tests (`dotnet test BlueTable.Tests`) nur nach ausdrücklicher Aufforderung ausf
 
 ## Komplett-Test der Tabelle (Trigger: „Teste die Tabelle komplett durch")
 
-Sagt der User „Teste die Tabelle komplett durch" (oder sinngemäß), gilt dieser feste Ablauf. Das zählt als ausdrückliche Test-Aufforderung — Tests dürfen dann laufen. Grundlage: `Table.cs` wurde geändert und muss komplett durchgeprüft werden.
+Sagt der User „Teste die Tabelle komplett durch" oder „Teste Tabelle" (oder sinngemäß), gilt dieser feste Ablauf. Das zählt als ausdrückliche Test-Aufforderung — Tests dürfen dann laufen. Grundlage: `Table.cs` wurde geändert und muss komplett durchgeprüft werden.
 
-1. **Alle Unit-Tests ausführen** (`dotnet test BlueTable.Tests` und weitere betroffene Test-Projekte).
+1. **Alle Unit-Tests ausführen** — sämtliche Test-Projekte der Solution (`dotnet test BlueTable.Tests` und weitere), ausdrücklich auch solche, die nicht direkt auf Tabellen abzielen (z. B. Tests für BlueBasics, BlueScript oder andere Projekte).
 2. Fehlgeschlagene Unit-Tests und die dadurch aufgedeckten Fehler im Hauptcode reparieren. Das gilt ausdrücklich auch für das Unit Tests.
 3. **Stresstest** gemäß der Anleitung `TableStress\Anleitung.md` ausführen und erneut alles Reparieren. Das gilt ausdrücklich auch für das Stresstest-Programm selbst — es darf laufend verbessert werden (fehlende/flutende Protokollzeilen, fehlender Kontext, neue Szenarien, bessere Auswertbarkeit).
 4. Bei **jeder** Reparatur sofort mitprüfen und optimieren:

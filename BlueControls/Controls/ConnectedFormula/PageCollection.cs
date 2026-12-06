@@ -8,24 +8,6 @@ namespace BlueControls.Controls.ConnectedFormula;
 /// </summary>
 public sealed class PageCollection : KeyedItemCollection<CollectionPadItem> {
 
-    #region Fields
-
-    /// <summary>
-    /// Das Formular, dem die Seiten gehören.
-    /// </summary>
-    private readonly ConnectedFormula _owner;
-
-    #endregion
-
-    #region Constructors
-
-    /// <summary>
-    /// Erstellt eine leere Seiten-Sammlung für das angegebene Formular.
-    /// </summary>
-    public PageCollection(ConnectedFormula owner) => _owner = owner;
-
-    #endregion
-
     #region Methods
 
     /// <summary>
@@ -39,15 +21,6 @@ public sealed class PageCollection : KeyedItemCollection<CollectionPadItem> {
         return page;
     }
 
-    /// <summary>
-    /// Setzt den Besitzer der aufgenommenen Seite; die Journal-Meldung macht die Basis.
-    /// </summary>
-    protected override void RegisterItem(CollectionPadItem page, ChangeFlags reason) => page.Parent = _owner;
-
-    /// <summary>
-    /// Löst den Besitzer der entfernten Seite.
-    /// </summary>
-    protected override void UnregisterItem(CollectionPadItem page) => page.Parent = null;
 
     #endregion
 }

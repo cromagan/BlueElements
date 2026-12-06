@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using static BlueBasics.ClassesStatic.Geometry;
 using System.IO;
@@ -324,11 +323,11 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         return base.ParseThis(key, value);
     }
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
-        if (sender is not PointM) { return; }
-
+    /// <summary>
+    /// Berechnet die Hilfslinien- und Pfeil-Punkte bei geänderten Punkten neu.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
         CalculateOtherPoints();
-        base.PointMoved(sender, e);
     }
 
     public override string ReadableText() => "Bemaßung";

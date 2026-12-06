@@ -382,7 +382,10 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         var t = "<b>Tabelle:</b> <tab>" + tbl.KeyName + "<br>";
         t += "<b>Zeilen:</b> <tab>" + (tbl.Row.Count - 1) + "<br>";
-        t += $"<b>Temporärer Master:</b>  <tab>{tbl.TemporaryTableMasterTimeUtc} {tbl.TemporaryTableMasterUser} {tbl.TemporaryTableMasterMachine}<br>";
+
+        // Die Meister-Registrierung führt die Datei-Verwaltung (Journal-Anspruch)
+        var masterZeit = tbl.MasterTimeUtc != DateTime.MinValue ? tbl.MasterTimeUtc.ToString5() : string.Empty;
+        t += $"<b>Temporärer Master:</b>  <tab>{masterZeit} {tbl.MasterUser} {tbl.MasterMachine}<br>";
 
         t += "<b>Letzte Speicherung der Hauptdatei:</b> <tab>" + tbl.LastSaveMainFileUtcDate.ToString7() + " UTC<br>";
 

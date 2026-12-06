@@ -1238,8 +1238,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         set {
             if (IsDisposed) { return; }
 
-            if (Table is not { Saveable: not null }) { value = ChunkType.None; }
-
             if (_value_for_Chunk == value) { return; }
 
             var oldd = _value_for_Chunk;
@@ -1949,12 +1947,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
 
                 break;
 
-            case SystemColumnKeys.RowColor_Obsolete:
-                KeyName = "ROWCOLOROLD";
-                Caption = "LÖSCHEN";
-                AdminInfo = "Früher mal Zeilenfarbe, wird nun im Skript 'Vorbereiten' gesetzt.";
-                break;
-
             case SystemColumnKeys.DateChanged:
                 _isKeyColumn = false;
                 _isFirst = false;
@@ -2541,9 +2533,6 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         }
 
         if (_value_for_Chunk != ChunkType.None) {
-            if (Table is not { Saveable: not null }) {
-                return ChunkOnlyInCbcb;
-            }
 
             if (_scriptType is not ScriptType.String_Readonly and not ScriptType.Bool_Readonly and not ScriptType.Nicht_vorhanden and not ScriptType.List_Readonly and not ScriptType.Numeral_Readonly) {
                 return ChunkScriptReadonly;

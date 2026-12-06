@@ -62,7 +62,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         Filename = filename.NormalizeFile();
         LiveInstances[Filename] = this;
 
-        _pages = new(this);
+        _pages = new();
         this.Register(_pages);
     }
 
@@ -137,7 +137,40 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Die zugeordnete Datei-Verwaltung; null, wenn die Datei im Legacy-Format
     /// nur gelesen wird (Konvertierung abgelehnt).
     /// </summary>
-    public SaveableFile? Saveable { get; private set; }
+    private SaveableFile? Saveable { get; set; }
+
+    /// <summary>
+    /// True, wenn die Datei ohne Datei-Verwaltung nur gelesen wird (Legacy-Format,
+    /// Konvertierung abgelehnt); Bearbeitung und Speichern sind dann nicht möglich.
+    /// </summary>
+    public bool IsReadOnly => Saveable is null;
+
+    /// <summary>
+    /// Endgültiger Schreibschutz der Datei-Verwaltung; false im Legacy-Nur-Lesen-Fall.
+    /// </summary>
+    public bool ReadOnly => Saveable?.ReadOnly ?? false;
+
+    /// <summary>
+    /// True, wenn noch ungespeicherte Änderungen ausständig sind; false im Legacy-Nur-Lesen-Fall.
+    /// </summary>
+    public bool SaveRequired => Saveable?.SaveRequired ?? false;
+
+    /// <summary>
+    /// Schreibgeschützte Ansicht der Änderungs-Historie der Datei-Verwaltung; leer im Legacy-Nur-Lesen-Fall.
+    /// </summary>
+    public IReadOnlyList<FragmentRecord> Undos => Saveable?.Undos ?? [];
+
+    /// <summary>
+    /// Die beim letzten Laden gelesene VersionTag-Kennung; ohne geladenen Satz leer
+    /// (das Formular schreibt keinen Versions-Satz).
+    /// </summary>
+    public string LoadedVersion { get => Saveable?.LoadedVersion ?? string.Empty; set { } }
+
+    /// <summary>
+    /// Wartet, bis laufende Speicher-/Lade-Operationen der Datei-Verwaltung abgeschlossen sind;
+    /// No-Op im Legacy-Nur-Lesen-Fall.
+    /// </summary>
+    public void WaitDiskOperationFinished() => Saveable?.WaitDiskOperationFinished();
 
     public string QuickInfo => string.Empty;
 
@@ -170,8 +203,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
-        if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
-            s.MarkChanged();
+        if (Saveable is { } s && !s.IsDataReloading) {
             s.LogUndoEntry(e.UndoRecords());
         }
 
@@ -213,6 +245,24 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
                 return true;
         }
     }
+
+    /// <summary>
+    /// Reicht den Undo-History-Block an die Änderungs-Historie der Datei-Verwaltung weiter;
+    /// ohne eine wird der Block still konsumiert, damit der Stream nicht versetzt weiterliest.
+    /// </summary>
+    public void DeserializeUndo(Stream stream, int depth) {
+        if (Saveable is { } saveable) {
+            saveable.DeserializeUndo(stream, depth);
+        } else {
+            stream.SkipBlock(depth);
+        }
+    }
+
+    /// <summary>
+    /// Reicht einen standardisierten Kopf-Blatt-Wert (Passwort, Versions-Tag) an die
+    /// Datei-Verwaltung weiter; ohne eine wird der Satz still konsumiert (true).
+    /// </summary>
+    public bool DeserializeHeadLeaf(FragmentRecord record) => Saveable?.DeserializeHeadLeaf(record) ?? false;
 
     /// <summary>
     /// Übernimmt die Kopf-Angaben und die Seiten aus der Quelle.
@@ -303,6 +353,11 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         return s.Save();
     }
+
+    /// <summary>
+    /// Markiert den Speicherstand als geändert, ohne einen Journal-Eintrag zu schreiben; die nächste Speicherung schreibt den aktuellen Stand.
+    /// </summary>
+    public void MarkChanged() => Saveable?.MarkChanged();
 
     /// <summary>
     /// Schreibt den aktuellen Inhalt als neue Datei; die bisherige Datei bleibt erhalten.
@@ -474,6 +529,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         if (Saveable is not { } s) { return "Datei im Legacy-Format — Konvertierung erforderlich."; }
 
+        if (s.ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+
         return s.EditableError(false);
     }
 
@@ -598,18 +655,19 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         if (!FileExists(Filename)) {
             // Neue Datei: die Verwaltung legt Kopf und Arbeitsordner an, der Stand
             // entsteht aus den Reparaturen (Loaded-Behandlung) und wird sofort gesichert.
-            var s = LoadSaveable(string.Empty);
+            var s = LoadSaveable(false);
 
             if (s is null) { return; }
 
-            s.MarkChanged();
+            // Die Erstanlage behält ihren Konstruktor-Impuls; der Snapshot schreibt
+            // den reparierten Stand als Basis für spätere Journale.
             _ = Save();
             s.WaitDiskOperationFinished();
             return;
         }
 
         if (SaveableFile.HasValidHead(Filename)) {
-            _ = LoadSaveable(string.Empty);
+            _ = LoadSaveable(false);
             return;
         }
 
@@ -668,7 +726,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         // Fehlgeschlagene Erstanlagen übernehmen den Kopf-Stand regulär; im
         // Regelfall ist der Aufruf ein No-Op (Erstanlage setzt MainLoadDone).
-        _ = LoadSaveable(string.Empty);
+        _ = LoadSaveable(false);
     }
 
     /// <summary>
@@ -693,10 +751,10 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// schalten sich beim Parsen selbst stumm (ISupportInitialize), die Aufnahme
     /// läuft ohne Journal (ChangeFlags.None).
     /// </summary>
-    private SaveableFile? LoadSaveable(string freeze) {
+    private SaveableFile? LoadSaveable(bool setreadonly) {
         var s = CreateSaveable();
 
-        s.LoadFromFile(Filename, freeze);
+        s.LoadFromFile(Filename, setreadonly);
 
         return s;
     }

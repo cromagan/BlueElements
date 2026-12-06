@@ -48,7 +48,7 @@ public partial class PadEditorWithFileAccess : PadEditor {
         // wird direkt bearbeitet — Änderungen laufen über das Fragment-Journal der Datei.
         var cf = ConnectedFormula.Get(fileName);
 
-        if (cf?.Saveable is null) {
+        if (cf is null || cf.IsReadOnly) {
             // Legacy-Datei ohne Konvertierung: nur lesen, keine Bearbeitung.
             Pad.Items = null;
             _lastFileName = string.Empty;
@@ -149,12 +149,12 @@ public partial class PadEditorWithFileAccess : PadEditor {
 
         var cf = ConnectedFormula.Get(_lastFileName);
 
-        if (cf?.Saveable is not { SaveRequired: true }) { return; }
+        if (cf is not { SaveRequired: true }) { return; }
 
         if (MessageBox.Show("Die Änderungen sind nicht gespeichert.\r\nJetzt speichern?", ImageCode.Diskette, "Speichern", "Verwerfen") != 0) { return; }
 
         _ = cf.Save();
-        cf.Saveable?.WaitDiskOperationFinished();
+        cf.WaitDiskOperationFinished();
     }
 
     private void LoadTab_FileOk(object sender, CancelEventArgs e) => LoadFile(LoadTab.FileName);
@@ -168,7 +168,7 @@ public partial class PadEditorWithFileAccess : PadEditor {
             _ = cf.SaveAs(SaveTab.FileName);
         }
 
-        cf.Saveable?.WaitDiskOperationFinished();
+        cf.WaitDiskOperationFinished();
 
         btnLastFiles.AddFileName(cf.Filename, string.Empty);
         _lastFileName = cf.Filename;

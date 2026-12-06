@@ -74,8 +74,6 @@ public static class Verify {
     private static string Fingerprint(FragmentRecord r) =>
         $"{r.DateTimeUtc.Ticks}|{r.User}|{r.Comment}|{r.ValueId}|{Convert.ToBase64String(r.ByteContent)}";
 
-    private static List<string> KnownChunkIds(Table tbl) => tbl.Saveable?.KnownChunkIds() ?? [];
-
     private static List<FragmentRecord> MetaSaetzeVonDatei(string file) {
         List<FragmentRecord> result = [];
 
@@ -334,7 +332,7 @@ public static class Verify {
             Write("ZEILE", $"Key={row.KeyName} ChunkValue='{row.ChunkValue}' → {row.ChunkId()}");
         }
 
-        var bekannteIds = string.Join(",", KnownChunkIds(tbl));
+        var bekannteIds = string.Join(",", tbl.KnownChunkIds());
         Write("CHUNK-IDS", $"Bekannt={bekannteIds}");
 
         var ohneOrdner = 0;

@@ -43,11 +43,27 @@ public interface IFragmentStoreable : ISuppressable {
     EventSuppressCounter EventSuppressor { get; }
 
     /// <summary>
-    /// Die zugeordnete Datei-Verwaltung, deren Änderungs-Historie Undo-History-Blöcke
-    /// füllen; null ohne Datei-Verwaltung. Der Lese-Loop reicht Undo-History-Blöcke
-    /// hierher, statt sie über DeserializeThis zu routen.
+    /// Nimmt beim Laden einen Undo-History-Block entgegen; Objekte mit Datei-Verwaltung
+    /// reichen ihn an deren Änderungs-Historie weiter. Standard: der Block wird
+    /// konsumiert, damit der Stream nicht versetzt weiterliest.
     /// </summary>
-    SaveableFile? Saveable => null;
+    void DeserializeUndo(Stream stream, int depth) { stream.SkipBlock(depth); }
+
+    /// <summary>
+    /// Nimmt beim Laden einen standardisierten Kopf-Blatt-Wert der Datei-Ebene
+    /// (Passwort, Versions-Tag) entgegen; Objekte mit Datei-Verwaltung reichen
+    /// ihn weiter. Standard: der Versions-Tag landet in LoadedVersion, das
+    /// Kennwort wird still konsumiert. Liefert true, wenn der Satz übernommen
+    /// oder still konsumiert wurde, false bei einem Fehler.
+    /// </summary>
+    bool DeserializeHeadLeaf(FragmentRecord record) {
+        if (record.TagType is FragmentTagType.VersionTag) {
+            LoadedVersion = record.StringContent.Trim();
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Versionskennung des Objekt-Typs im Fragment-Format (z. B. „5.00“ bei der
@@ -56,13 +72,15 @@ public interface IFragmentStoreable : ISuppressable {
     /// Versionierung liefern eine leere Zeichenfolge — dann wird kein Satz
     /// geschrieben.
     /// </summary>
-    string VersionTag => string.Empty;
+    string CurrentVersion => string.Empty;
 
     /// <summary>
     /// Die beim letzten Laden gelesene VersionTag-Kennung; ohne geladenen Satz
-    /// gilt die aktuelle Version des eigenen Typs als angenommen.
+    /// gilt die aktuelle Version des eigenen Typs als angenommen. Der Standard
+    /// hat keinen eigenen Speicher; den geladenen Wert hält die Klasse mit einem
+    /// echten Property, das DeserializeHeadLeaf beim Laden hier schreibt.
     /// </summary>
-    string LoadedVersion => Saveable is { LoadedVersion: { Length: > 0 } v } ? v : VersionTag;
+    string LoadedVersion { get => CurrentVersion; set { } }
 
     /// <summary>
     /// Zentrale Versions-Abfrage: Liefert eine Fehlermeldung, wenn die geladene
@@ -71,8 +89,8 @@ public interface IFragmentStoreable : ISuppressable {
     /// gleich aktuelle Stände liefern eine leere Zeichenfolge.
     /// </summary>
     string VersionError() {
-        if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(VersionTag.Replace(".", string.Empty))) {
-            return $"Dieses Programm kann {TypeName} nur bis Version {VersionTag} bearbeiten.";
+        if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(CurrentVersion.Replace(".", string.Empty))) {
+            return $"Dieses Programm kann {TypeName} nur bis Version {CurrentVersion} bearbeiten.";
         }
 
         return string.Empty;
@@ -83,14 +101,14 @@ public interface IFragmentStoreable : ISuppressable {
     /// standardisierter Kopf-Wert Password in die Datei. Ohne Datei-Verwaltung ist
     /// der Member ein No-Op, denn das Kennwort ist ein Datei-Merkmal.
     /// </summary>
-    string Password { get => Saveable?.Password ?? string.Empty; set => Saveable?.SetPassword(value, "Property intern geändert"); }
+    string Password { get => string.Empty; set { } }
 
     /// <summary>
     /// True, solange ein gesetztes Kennwort noch nicht abgefragt wurde; das Laden
     /// stellt sie bei verschlüsselten Inhalten auf false. Ohne Datei-Verwaltung
     /// bleibt das Objekt entsperrt.
     /// </summary>
-    bool Unlocked { get => Saveable?.Unlocked ?? true; set { if (Saveable is { } s) { s.Unlocked = value; } } }
+    bool Unlocked { get => true; set { } }
 
     #endregion
 
@@ -323,11 +341,12 @@ public static class FragmentStoreableExtension {
     /// Liest den eigenen Block bis zu seinem Ende: Sätze genau der Tiefe depth gehen an
     /// DeserializeThis, ein Satz anderer Tiefe beendet den Block (der Stream bleibt an
     /// dessen Satzanfang stehen). Steuer-Sätze der Datei-Ebene werden übersprungen;
-    /// Undo-History-Blöcke gehen an das Saveable des Empfängers, ItemAdd und ItemRemove
-    /// nur an eine KeyedItemCollection — bei allen anderen Empfängern werden Kopf samt
-    /// Block still konsumiert. Ist der Empfänger verworfen (Verwerfen-Race), wird der
-    /// Rest des Blocks still übergangen und true geliefert. Nach dem erfolgreichen
-    /// Block-Ende wird ParseFinished aufgerufen. Liefert false bei echten Lesefehlern.
+    /// Undo-History-Blöcke gehen an die Änderungs-Historie der Datei-Verwaltung des
+    /// Empfängers, ItemAdd und ItemRemove nur an eine KeyedItemCollection — bei allen
+    /// anderen Empfängern werden Kopf samt Block still konsumiert. Ist der Empfänger
+    /// verworfen (Verwerfen-Race), wird der Rest des Blocks still übergangen und true
+    /// geliefert. Nach dem erfolgreichen Block-Ende wird ParseFinished aufgerufen.
+    /// Liefert false bei echten Lesefehlern.
     /// </summary>
     public static bool Deserialize(this IFragmentStoreable sender, Stream stream, int depth) {
         // Ereignisgeschützt laden (Pendant zum Text-Parsen): Property-Setter dürfen
@@ -353,22 +372,17 @@ public static class FragmentStoreableExtension {
                 // Datei-Verwaltung des Empfängers; ohne eine wird der Block
                 // still konsumiert, damit der Stream nicht versetzt weiterliest.
                 if (record.TagType == FragmentTagType.UndoHistory) {
-                    if (sender.Saveable is { } saveable) {
-                        saveable.DeserializeUndo(stream, record.Depth);
-                    } else {
-                        stream.SkipBlock(record.Depth);
-                    }
-
+                    sender.DeserializeUndo(stream, record.Depth);
                     continue;
                 }
 
-                // Passwort und Versions-Tag sind standardisierte Blatt-Werte der
-                // Datei-Verwaltung; ohne eine werden sie still konsumiert, damit
-                // der Stream nicht versetzt weiterliest.
-                if (record.TagType is FragmentTagType.Password or FragmentTagType.VersionTag) {
-                    sender.Saveable?.DeserializeHeadLeaf(record);
-                    continue;
-                }
+                // Passwort und Versions-Tag sind standardisierte Kopf-Blatt-Werte;
+                // sie gehen an DeserializeHeadLeaf (Standard: der Versions-Tag
+                // landet in LoadedVersion, das Kennwort wird still konsumiert),
+                // damit der Stream nicht versetzt weiterliest.
+                if (sender.DeserializeHeadLeaf(record)) { continue; }
+
+
 
                 // ItemAdd trägt seinen Item-Block eine Ebene darunter und ist nur
                 // für eine KeyedItemCollection lesbar; ItemRemove ist rein dem

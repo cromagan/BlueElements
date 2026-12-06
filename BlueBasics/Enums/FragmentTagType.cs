@@ -103,7 +103,7 @@ public enum FragmentTagType : byte {
     Type = 237,
 
     /// <summary>
-    /// UTC-Zeitpunkt, bis zu dem der eingetragene temporäre Master erwartet wird.
+    /// UTC-Zeitpunkt des Meister-Anspruchs.
     /// </summary>
     MasterTimeUtc = 238,
 

@@ -182,7 +182,7 @@ public class ChunkUndosNachNeuladenTests {
     /// Baut je Undo-Eintrag (der Satz mit Tiefe 0 beginnt einen Eintrag) einen Fingerabdruck
     /// über Tiefe, Empfänger-Typ, Content-Typ, Content und Meta-Stempel (Benutzer, Zeit, Kommentar).
     /// </summary>
-    private static List<string> UndoFingerprints(IReadOnlyList<FragmentRecord> undos) {
+    internal static List<string> UndoFingerprints(IReadOnlyList<FragmentRecord> undos) {
         List<string> eintraege = [];
         var sb = new StringBuilder();
 
@@ -210,7 +210,7 @@ public class ChunkUndosNachNeuladenTests {
     /// <summary>
     /// Baut den Meldungstext mit Problem-Liste und behaltenem Ordner.
     /// </summary>
-    private static string FailText(string dir, string phase, List<string> problems) => phase + " fehlgeschlagen:\r\n  - " + string.Join("\r\n  - ", problems) + "\r\nOrdner behalten: " + dir;
+    internal static string FailText(string dir, string phase, List<string> problems) => phase + " fehlgeschlagen:\r\n  - " + string.Join("\r\n  - ", problems) + "\r\nOrdner behalten: " + dir;
 
     #endregion
 }

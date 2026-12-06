@@ -412,9 +412,9 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
             return;
         }
 
-        if (!freezeReported && formula.Saveable is { IsFreezed: true }) {
+        if (!freezeReported && formula.ReadOnly) {
             freezeReported = true;
-            prot.Write("FEHLER", $"Formular eingefroren: {formula.Saveable.FrozenReason}");
+            prot.Write("FEHLER", "Formular schreibgeschützt");
         }
 
         tickCount++;
@@ -468,12 +468,12 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
             var opr = Speichern();
 
             // Ein verwerfener Versuch wird einmal nachgezogen, bevor der Zustand bewertet wird.
-            if (formula.Saveable is { SaveRequired: true }) {
+            if (formula.SaveRequired) {
                 Thread.Sleep(3000);
                 opr = Speichern();
             }
 
-            var ausständig = formula.Saveable is { SaveRequired: true };
+            var ausständig = formula.SaveRequired;
             var hinweis = ausständig ? " — FEHLER: SaveRequired bleibt aktiv" : string.Empty;
 
             prot.Write("SPEICHERN", $"{reason}: {(opr.IsFailed ? "FEHLER: " + opr.FailedReason : "ok")}{hinweis}");
@@ -635,14 +635,14 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
     /// aufgerufen, überbrückt es auch das bedarfsgesteuerte Speichern — sonst erzeugt
     /// der Schreibzugriff nur ein Rollback mit Warnung.
     /// </summary>
-    private void WartenAufSpeichern() => formula.Saveable?.WaitDiskOperationFinished();
+    private void WartenAufSpeichern() => formula.WaitDiskOperationFinished();
 
     /// <summary>
     /// Speichert das Formular und wartet auf den Hintergrund-Speicher-Task.
     /// </summary>
     private OperationResult Speichern() {
         var r = formula.Save();
-        formula.Saveable?.WaitDiskOperationFinished();
+        formula.WaitDiskOperationFinished();
         return r;
     }
 

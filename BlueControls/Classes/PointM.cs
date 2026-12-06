@@ -1,14 +1,12 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using BlueControls.EventArgs;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using static BlueBasics.ClassesStatic.Geometry;
 
 namespace BlueControls.Classes;
 
-public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, INotifyPropertyChanged, ISupportInitialize {
+public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, ISupportInitialize {
 
     #region Fields
 
@@ -183,10 +181,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public event EventHandler? Disposed;
 
-    public event EventHandler<MoveEventArgs>? Moved;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-
     #endregion
 
     #region Properties
@@ -234,7 +228,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         set {
             if (_parent == value) { return; }
             _parent = value;
-            OnPropertyChanged();
         }
     }
 
@@ -276,8 +269,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
         OnDisposed();
         Disposed = null;
-        PropertyChanged = null;
-        Moved = null;
         FragmentChanged = null;
         _parent = null;
     }
@@ -302,8 +293,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     }
 
     public void Move(float x, float y, bool isMouse) => SetTo(_x + x, _y + y, isMouse);
-
-    public void OnMoved(MoveEventArgs e) => Moved?.Invoke(this, e);
 
     public List<string> ParseableItems() {
         List<string> result = [];
@@ -392,9 +381,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         if (moveX) { _x = x; }
         if (moveY) { _y = y; }
 
-        OnMoved(new MoveEventArgs(byMouse));
-        OnPropertyChanged("Position");
-
         if (moveX) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.X, _x, "Punkt verschoben")); }
         if (moveY) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Y, _y, "Punkt verschoben")); }
     }
@@ -415,11 +401,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     public override string ToString() => ParseableItems().FinishParseable();
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
-
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-    }
 
     #endregion
 }

@@ -5,6 +5,7 @@ using BlueScript.EventArgs;
 using BlueScript.Interfaces;
 using BlueTable.ClassesStatic;
 using BlueTable.EventArgs;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -42,7 +43,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Die Versionskennung der Tabelle im Fragment-Format; sie geht als
     /// standardisierter Kopf-Wert VersionTag in die Datei.
     /// </summary>
-    public string VersionTag => TableVersion;
+    public string CurrentVersion => TableVersion;
 
     /// <summary>
     /// Datei-Suffix der Kopf-Datei im Fragment-Format.
@@ -81,6 +82,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public const int MyRowLost = 15;
 
     /// <summary>
+    /// Wert in Sekunden. Nach einer abgelehnten Chunk-Schreibrechts-Anforderung
+    /// wird für denselben Chunk frühestens dann erneut versucht.
+    /// </summary>
+    private const int ChunkWriteRightsRetrySeconds = 60;
+
+    /// <summary>
     /// So viele Master of Table darf man sein
     /// </summary>
     public static int MaxMasterCount { get; set; } = 3;
@@ -117,15 +124,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private string _standardFormulaFile = string.Empty;
 
     private string _symbolFolder = string.Empty;
-    private string _temporaryTableMasterApp = string.Empty;
 
-    private string _temporaryTableMasterId = string.Empty;
-
-    private string _temporaryTableMasterMachine = string.Empty;
-
-    private string _temporaryTableMasterTimeUtc = string.Empty;
-
-    private string _temporaryTableMasterUser = string.Empty;
+    /// <summary>
+    /// Chunk-Ids mit beantragten Chunk-Schreibrechten; Wert = UTC, bis wann die
+    /// Rechte gelten (ValidUntil) und wann erneut versucht werden darf (NextTryUtc).
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (DateTime ValidUntil, DateTime NextTryUtc)> _chunkWriteRights = new(StringComparer.OrdinalIgnoreCase);
 
     #endregion
 
@@ -456,7 +460,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Die zugeordnete Datei-Verwaltung. Sie verwaltet alle Datei-Aktionen;
     /// bei Dummy-Instanzen (Table.Get()) null.
     /// </summary>
-    public SaveableFile? Saveable { get; }
+    private SaveableFile? Saveable { get; }
 
     /// <summary>
     /// Dateiname der Hauptdatei — Abfrage an die Datei-Verwaltung; leer bei Dummy-Instanzen.
@@ -468,6 +472,35 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// </summary>
     public IReadOnlyList<FragmentRecord> Undos => Saveable?.Undos ?? [];
 
+    /// <summary>
+    /// True, wenn die Datei-Verwaltung schreibgeschützt ist; Dummy-Instanzen sind es nicht.
+    /// </summary>
+    public bool ReadOnly => Saveable?.ReadOnly ?? false;
+
+    /// <summary>
+    /// True, wenn noch Änderungen auf die Festplatte ausständig sind.
+    /// </summary>
+    public bool SaveRequired => Saveable?.SaveRequired ?? false;
+
+    /// <summary>
+    /// True, solange der initiale Speichervorgang nach der Anlage ausständig ist.
+    /// </summary>
+    public bool InitialSavePending => Saveable?.InitialSavePending ?? false;
+
+    /// <summary>
+    /// True, sobald der erste Ladevorgang der Datei-Verwaltung abgeschlossen ist.
+    /// </summary>
+    public bool MainLoadDone => Saveable?.MainLoadDone ?? false;
+
+    /// <summary>
+    /// Zahl der bekannten Chunk-Abage-Ordner; 0 bei Dummy-Instanzen.
+    /// </summary>
+    public int ChunkPathCount => Saveable?.ChunkPath.Count ?? 0;
+
+    /// <summary>
+    /// Die der Datei-Verwaltung bekannten Chunk-Ids; leer bei Dummy-Instanzen.
+    /// </summary>
+    public List<string> KnownChunkIds() => Saveable?.KnownChunkIds() ?? [];
 
     /// <summary>
     /// Basisordner der Chunks und Fragment-Journale; leer bei Dummy-Instanzen.
@@ -481,6 +514,29 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// </summary>
     public string ContinueFragment(string fragmentFilename) => Saveable?.ContinueFragment(fragmentFilename) ?? string.Empty;
 
+    /// <summary>
+    /// Die beim letzten Laden gelesene VersionTag-Kennung; ohne geladenen Satz gilt die aktuelle Version.
+    /// </summary>
+    public string LoadedVersion { get => Saveable is { LoadedVersion: { Length: > 0 } v } ? v : CurrentVersion; set { } }
+
+    /// <summary>
+    /// Reicht den Undo-History-Block an die Änderungs-Historie der Datei-Verwaltung weiter;
+    /// ohne eine wird der Block still konsumiert, damit der Stream nicht versetzt weiterliest.
+    /// </summary>
+    public void DeserializeUndo(Stream stream, int depth) {
+        if (Saveable is { } saveable) {
+            saveable.DeserializeUndo(stream, depth);
+        } else {
+            stream.SkipBlock(depth);
+        }
+    }
+
+    /// <summary>
+    /// Reicht einen standardisierten Kopf-Blatt-Wert (Passwort, Versions-Tag) an die
+    /// Datei-Verwaltung weiter; ohne eine wird der Satz still konsumiert (true).
+    /// </summary>
+    public bool DeserializeHeadLeaf(FragmentRecord record) => Saveable?.DeserializeHeadLeaf(record) ?? false;
+
 
     /// <summary>
     /// Datum/Uhrzeit der letzten Speicherung der Hauptdatei (UTC).
@@ -489,17 +545,26 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public  DateTime LastSaveMainFileUtcDate => Saveable?.LastSaveMainFileUtcDate ?? new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     /// <summary>
+    /// Benutzer des zuletzt gesehenen Meister-Anspruchs der Datei-Verwaltung.
+    /// </summary>
+    public string MasterUser => Saveable?.MasterUser ?? string.Empty;
+
+    /// <summary>
+    /// Rechner des zuletzt gesehenen Meister-Anspruchs der Datei-Verwaltung.
+    /// </summary>
+    public string MasterMachine => Saveable?.MasterMachine ?? string.Empty;
+
+    /// <summary>
+    /// UTC-Zeitpunkt des zuletzt gesehenen Meister-Anspruchs der Datei-Verwaltung;
+    /// MinValue, wenn keiner gesehen wurde.
+    /// </summary>
+    public DateTime MasterTimeUtc => Saveable?.MasterTimeUtc ?? DateTime.MinValue;
+
+    /// <summary>
     /// Wann die Tabelle zuletzt angeschaut / geöffnet / geladen wurde.
     /// Bestimmt die Reihenfolge der Reparaturen
     /// </summary>
     public DateTime LastUsedDate { get; set; } = DateTime.UtcNow;
-
-    /// <summary>
-    /// Pro Instanz einmalig generierter Hash aus MachineName und einer Guid.
-    /// Unterscheidet verschiedene Tabellen-Instanzen — auch im selben Prozess.
-    /// Taucht im Dateinamen der .tblc-Dateien auf und in der Master-Id.
-    /// </summary>
-    public string MyId { get; } = $"{Environment.MachineName}|{Guid.NewGuid()}".GetMD5Hash()[..3].ToUpperInvariant();
 
     public ReadOnlyCollection<string> PermissionGroupsNewRow {
         get => new(_permissionGroupsNewRow);
@@ -527,6 +592,11 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Die Zeilen als Chunk-Quelle; nur sie tragen einen Chunk-Wert (IHasChunkValue).
     /// </summary>
     public IEnumerable<IHasKeyName> ChunkItems => Row;
+
+    /// <summary>
+    /// True, wenn die Zeilen je Chunk-Wert verteilt werden (Chunk-Spalte gesetzt).
+    /// </summary>
+    public bool IsChunked => Saveable is { } saveable && saveable.ChunkPath is { Count: > 0 };
 
     /// <summary>
     /// Vorlage für die Schnellinfo einer Zeile; Platzhalter wie ~Spaltenname~ werden ersetzt.
@@ -592,51 +662,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             _tags.Clear();
             _tags.AddRange(value);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.Tags, value, "Property intern geändert"));
-        }
-    }
-
-    public string TemporaryTableMasterApp {
-        get => _temporaryTableMasterApp;
-        set {
-            if (_temporaryTableMasterApp == value) { return; }
-            _temporaryTableMasterApp = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterApp, value, "Registrierung als temporäre Tabelle"));
-        }
-    }
-
-    public string TemporaryTableMasterId {
-        get => _temporaryTableMasterId;
-        set {
-            if (_temporaryTableMasterId == value) { return; }
-            _temporaryTableMasterId = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterId, value, "Registrierung als temporäre Tabelle"));
-        }
-    }
-
-    public string TemporaryTableMasterMachine {
-        get => _temporaryTableMasterMachine;
-        set {
-            if (_temporaryTableMasterMachine == value) { return; }
-            _temporaryTableMasterMachine = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterMachine, value, "Registrierung als temporäre Tabelle"));
-        }
-    }
-
-    public string TemporaryTableMasterTimeUtc {
-        get => _temporaryTableMasterTimeUtc;
-        set {
-            if (_temporaryTableMasterTimeUtc == value) { return; }
-            _temporaryTableMasterTimeUtc = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterTimeUTC, value, "Registrierung als temporäre Tabelle"));
-        }
-    }
-
-    public string TemporaryTableMasterUser {
-        get => _temporaryTableMasterUser;
-        set {
-            if (_temporaryTableMasterUser == value) { return; }
-            _temporaryTableMasterUser = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.TemporaryTableMasterUser, value, "Registrierung als temporäre Tabelle"));
         }
     }
 
@@ -1138,9 +1163,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// <summary>
     /// True, wenn der Datenbereich des Chunk-Werts aktuell geladen ist (geparst wurde) —
     /// Delegation an die Datei-Verwaltung. Wird für verlinkte Zellen benötigt, um
-    /// sicherzustellen, dass die Zielzeile verfügbar ist.
+    /// sicherzustellen, dass die Zielzeile verfügbar ist; ohne Datei-Verwaltung ist
+    /// alles im Speicher und damit immer geladen.
     /// </summary>
-    public bool ChunkIsLoaded(string chunkValue) => Saveable is { } saveable && saveable.ChunkIsLoaded(chunkValue);
+    public bool ChunkIsLoaded(string chunkValue) => Saveable?.ChunkIsLoaded(chunkValue) ?? true;
 
     /// <summary>
     /// Stößt das Speichern aller relevanten Dateien Fire-and-Forget im
@@ -1161,8 +1187,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Öffnet und lädt die Datei — Delegation an die Datei-Verwaltung.
     /// </summary>
     /// <param name="info">Datei-Info, z. B. Dateiname oder Chunk-Name.</param>
-    /// <param name="freeze">Optionaler Freeze-Grund nach dem Laden.</param>
-    public void LoadFromFile(string info, string freeze) => Saveable?.LoadFromFile(info, freeze);
+    /// <param name="setreadonly">Setzt die Datei schreibgeschützt.</param>
+    public void LoadFromFile(string info, bool setreadonly) => Saveable?.LoadFromFile(info, setreadonly);
 
     /// <summary>
     /// Wartet, bis laufende Speicher-/Lade-Operationen der Datei-Verwaltung
@@ -1331,14 +1357,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         _createDate = sourceTable._createDate;
         EventScript.SetEventScriptVersion(sourceTable.EventScript.EventScriptVersion);
         _powerEditTime = sourceTable._powerEditTime;
-        // Die Master-Stempel wandern bewusst mit: Wer die Kopie erzeugt, kennt den
-        // Quellstand und bleibt bis zum Ablauf der Sperre deren Master — das schützt
-        // die frische Kopie vor sofortigem Master-Wettlauf anderer Benutzer.
-        _temporaryTableMasterUser = sourceTable._temporaryTableMasterUser;
-        _temporaryTableMasterTimeUtc = sourceTable._temporaryTableMasterTimeUtc;
-        _temporaryTableMasterApp = sourceTable._temporaryTableMasterApp;
-        _temporaryTableMasterMachine = sourceTable._temporaryTableMasterMachine;
-        _temporaryTableMasterId = sourceTable._temporaryTableMasterId;
 
         // Der stille Kopier-Stand erzeugt keine Journal-Sätze; nur ein neuer
         // Basis-Snapshot sichert alle übernommenen Felder dauerhaft auf der
@@ -1729,8 +1747,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     /// <summary>
     /// Friert die Tabelle komplett ein, nur noch Ansicht möglich.
-    /// Setzt auch ReadOnly. Freeze-Grund und das Schließen der Schreib-Handles
-    /// übernimmt die Datei-Verwaltung, die Tabelle setzt zusätzlich den eigenen Zustand.
+    /// Der Freeze-Grund wird tabellenseitig gehalten; Schreibschutz und das
+    /// Schließen der Schreib-Handles übernimmt die Datei-Verwaltung.
     /// </summary>
     /// <param name="reason"></param>
     public  void Freeze(string reason) {
@@ -1740,7 +1758,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Tabelle {KeyName} wird eingefroren: {reason}");
         }
 
-        Saveable?.Freeze(reason);
+        Saveable?.SetReadOnly();
 
         FreezedReason = reason;
 
@@ -1843,10 +1861,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Dieser Wert kann sich im Laufe der Ausführung ändern. (z.B. wenn eine Tabelle komplett geladen wurde)
     /// Zusätzlich laufen die dateirelevanten Abfragen der Datei-Verwaltung.
     /// </summary>
-    public  string IsGenericEditable(bool isloading) {
+    public string IsGenericEditable(bool isloading) {
         if (IsDisposed) { return "Tabelle verworfen."; }
         if (IsFreezed) { return $"Tabelle eingefroren: {FreezedReason}"; }
-
         // Die Zustands- und Versions-Abfragen laufen zentral über die Datei-Verwaltung (EditableError).
         return Saveable?.EditableError(isloading) ?? string.Empty;
     }
@@ -1917,25 +1934,54 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public string PrepareEdit(string chunkValue) => Saveable?.PrepareEdit(chunkValue) ?? string.Empty;
 
     /// <summary>
-    /// Prüft, ob diese Instanz der registrierte Master der Tabelle ist.
-    /// Der Master-Eintrag muss mindestens <paramref name="ranges"/> Minuten alt sein (Propagations-Schutz),
+    /// True, wenn diese Instanz Schreibrechte am Chunk des Chunk-Werts hält
+    /// (gecachter Stand erfolgreicher Anforderungen; Ablauf nach EditLockSeconds).
+    /// Ohne Chunk-Wert gibt es keine Sperre. Die Zeilenprüfung greift nur auf den
+    /// Cache zu, nie aufs Laufwerk.
+    /// </summary>
+    internal bool HasChunkWriteRights(string chunkValue) {
+        if (chunkValue is not { Length: > 0 }) { return true; }
+
+        return _chunkWriteRights.TryGetValue(IHasChunkValueExtension.ChunkId(chunkValue), out var eintrag) && DateTime.UtcNow < eintrag.ValidUntil;
+    }
+
+    /// <summary>
+    /// Fordert für den Chunk des Chunk-Werts Schreibrechte an — bei Chunk ist der
+    /// Master der, der die Schreibrechte hält. Misslingt es (fremde frische
+    /// Sperre, Ladefehler), wird frühestens nach ChunkWriteRightsRetrySeconds
+    /// erneut versucht.
+    /// </summary>
+    private void RequestChunkWriteRights(string chunkValue) {
+        var jetzt = DateTime.UtcNow;
+        var chunkId = IHasChunkValueExtension.ChunkId(chunkValue);
+
+        if (_chunkWriteRights.TryGetValue(chunkId, out var eintrag) && (jetzt < eintrag.ValidUntil || jetzt < eintrag.NextTryUtc)) { return; }
+
+        // PrepareEdit prüft die Edit-Sperre selbst: Nur wenn die erlaubte Zeit es zulässt, wird beansprucht.
+        if (PrepareEdit(chunkValue) is { Length: > 0 }) {
+            _chunkWriteRights[chunkId] = (DateTime.MinValue, jetzt.AddSeconds(ChunkWriteRightsRetrySeconds));
+            return;
+        }
+
+        _chunkWriteRights[chunkId] = (jetzt.AddSeconds(SaveableFile.EditLockSeconds), DateTime.MinValue);
+    }
+
+    /// <summary>
+    /// Prüft, ob diese Instanz der registrierte Master der Tabelle ist; die
+    /// Registrierung führt die Datei-Verwaltung (Meister-Anspruch im Journal).
+    /// Der Anspruch muss mindestens <paramref name="ranges"/> Minuten alt sein (Propagations-Schutz),
     /// und älter als <paramref name="rangee"/> Minuten zählt er als abgelaufen.
     /// Nur bei frischem Datenstand der Datei-Verwaltung.
     /// </summary>
-    /// <param name="ranges">Mindestalter des Master-Eintrags in Minuten, ab dem er vertraut wird.</param>
-    /// <param name="rangee">Maximalalter des Master-Eintrags in Minuten, bis dem er gilt.</param>
-    /// 
-    /// <returns></returns>
-    public  bool AmITemporaryMaster(int ranges, int rangee) {
-        if (Saveable is { } saveable && !saveable.DataFreshEnough) { return false; }
-        if (Saveable is null) { return true; }
+    /// <param name="ranges">Mindestalter des Master-Anspruchs in Minuten, ab dem er vertraut wird.</param>
+    /// <param name="rangee">Maximalalter des Master-Anspruchs in Minuten, bis dem er gilt.</param>
+    public bool AmITemporaryMaster(int ranges, int rangee) {
+        if (Saveable is not { } saveable) { return true; } // Dummy-Tabellen ohne Datei-Verwaltung
+        if (!saveable.DataFreshEnough) { return false; }
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return false; }
+        if (!saveable.IsMaster) { return false; }
 
-        if (TemporaryTableMasterUser != UserName) { return false; }
-        if (TemporaryTableMasterMachine != Environment.MachineName) { return false; }
-
-        var d = DateTimeParse(TemporaryTableMasterTimeUtc);
-        var mins = DateTime.UtcNow.Subtract(d).TotalMinutes;
+        var mins = DateTime.UtcNow.Subtract(saveable.MasterSinceUtc).TotalMinutes;
 
         ranges = Math.Max(ranges, 0);
 
@@ -1956,10 +2002,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     public void UnMasterMe() {
         Develop.EndLog($"UnMasterMe '{KeyName}': START");
-        if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) {
-            TemporaryTableMasterUser = "Unset: " + UserName;
-            TemporaryTableMasterTimeUtc = DateTime.UtcNow.AddHours(-0.25).ToString5();
-        }
+        Saveable?.UnMasterMe();
         Develop.EndLog($"UnMasterMe '{KeyName}': ENDE");
     }
 
@@ -1973,9 +2016,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     /// <summary>
     /// Setzt die Instanz als Master, sofern die Daten der Datei-Verwaltung aktuell genug sind;
-    /// die Verwaltung erhält zusätzlich den Master-Stempel.
+    /// die Verwaltung trägt den Master-Stempel als allgemeine Sätze ins Journal.
     /// </summary>
-    public  void MasterMe() {
+    public void MasterMe() {
         if (Saveable is { } saveable) {
             if (!saveable.DataFreshEnough) { return; }
 
@@ -1983,11 +2026,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
 
         RowCollection.WaitDelay = 0;
-        TemporaryTableMasterUser = UserName;
-        TemporaryTableMasterTimeUtc = DateTime.UtcNow.ToString5();
-        TemporaryTableMasterApp = Develop.AppExe();
-        TemporaryTableMasterMachine = Environment.MachineName;
-        TemporaryTableMasterId = MyId;
     }
 
     public string NextRowKey() {
@@ -2516,6 +2554,11 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             // Grundlegende Überprüfungen
             if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
+            // Gechunkte Tabelle: Scheitert die Zeilenberechnung an fehlenden
+            // Chunk-Schreibrechten, wird genau ein Chunk je Tick angefordert —
+            // die Edit-Sperre (PrepareEdit) entscheidet über die erlaubte Zeit.
+            if (Row.ChunkNeedingWriteRights is { Length: > 0 } chunkWert) { RequestChunkWriteRights(chunkWert); }
+
             // Script-Überprüfung
             var e = new CanDoScriptEventArgs(ScriptEventTypes.value_changed, false);
             OnCanDoScript(e);
@@ -2699,7 +2742,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 var tfn = new Table(key, new SaveableFile(fsFragment));
                 LoadingOnThisThread.Push(tfn);
                 try {
-                    tfn.LoadFromFile(fsFragment, string.Empty);
+                    tfn.LoadFromFile(fsFragment, false);
                 } finally {
                     LoadingOnThisThread.Pop();
                 }
@@ -2737,17 +2780,20 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return false; }
 
-        // Master wurde bewusst freigegeben (UnMasterMe) — ein neuer Master darf sofort übernehmen.
-        if (TemporaryTableMasterUser.Contains("Unset")) { return true; }
+        if (Saveable is not { } saveable) { return true; } // Dummy-Tabellen ohne Datei-Verwaltung
 
-        if (DateTimeTryParse(TemporaryTableMasterTimeUtc, out var dt)) {
-            if (DateTime.UtcNow.Subtract(dt).TotalMinutes < MasterBlockedMax) { return false; }
-            if (DateTime.UtcNow.Subtract(dt).TotalDays > 1) { return true; }
+        // Master wurde bewusst freigegeben (UnMasterMe) — ein neuer Master darf sofort übernehmen.
+        if (saveable.MasterUser.StartsWith("Unset", StringComparison.Ordinal)) { return true; }
+
+        if (saveable.MasterTimeUtc != DateTime.MinValue) {
+            var anspruch = DateTime.UtcNow.Subtract(saveable.MasterTimeUtc);
+            if (anspruch.TotalMinutes < MasterBlockedMax) { return false; }
+            if (anspruch.TotalDays > 1) { return true; }
         }
 
         if (RowCollection.WaitDelay > 90) { return true; }
 
-        if (Saveable?.MasterNeeded ?? false) { return true; }
+        if (saveable.MasterNeeded) { return true; }
 
         try {
             var masters = 0;
@@ -2811,8 +2857,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     /// <summary>
-    /// Benennt eine Spalte um: Rechte- und Sperrprüfung, Umschlüsselung in der
-    /// Sammlung und Nachführung der Ansichten. Liefert leer bei Erfolg, sonst den Fehlergrund.
+    /// Umschlüsselt eine Spalte in der Sammlung; bei hartem Fehler Freeze.
+    /// Liefert leer bei Erfolg, sonst den Fehlergrund. Die Ansichten halten das
+    /// Spalten-Objekt und übernehmen den neuen Schlüssel beim Schreiben; den
+    /// Speicher-Bedarf setzt der Umbenennungs-Journal-Eintrag der Spalte.
     /// </summary>
     internal string RenameColumn(ColumnItem column, string newKeyName) {
         // Erst die Sammlung umschlüsseln; den Key der Spalte ändert der Aufrufer bei Erfolg.
@@ -2823,21 +2871,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             return reason;
         }
 
-        UpdateColumnArrangementsAfterRename(column);
         return string.Empty;
-    }
-
-    private void UpdateColumnArrangementsAfterRename(ColumnItem column) {
-        if (ColumnArrangements.Count == 0) { return; }
-
-        foreach (var arrangement in ColumnArrangements) {
-            if (arrangement[column] is not null) {
-                // Der Umbenennungs-Journal-Eintrag kommt von der Spalte; hier nur den
-                // Speicherstand markieren, damit die angepassten Ansichten geschrieben werden.
-                Saveable?.MarkChanged();
-                return;
-            }
-        }
     }
 
     #endregion
@@ -2890,15 +2924,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         /// </summary>
         Rows = 8,
 
-        TemporaryTableMasterTimeUTC = 10,
-
-        TemporaryTableMasterUser = 11,
-
-        TemporaryTableMasterMachine = 12,
-
-        TemporaryTableMasterApp = 13,
-
-        TemporaryTableMasterId = 14,
+        // 10 - 14 ehemals TemporaryTableMaster*; die Meister-Registrierung
+        // führt allein die Datei-Verwaltung. Alte Sätze werden verworfen.
 
         ContentCreator = 16,
 
@@ -2970,8 +2997,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         Develop.Diagnose("TableFC", $"sel={e.TypeSelector} src={e.SourceKey} navs={undoRecords.Count}");
 
-        if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
-            s.MarkChanged();
+        if (Saveable is { } s && !s.IsDataReloading && !IsFreezed) {
             s.LogUndoEntry(undoRecords);
         }
 
@@ -3061,11 +3087,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (IsDisposed) { return false; }
 
         // Kopf-Werte
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterUser, TemporaryTableMasterUser);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterTimeUTC, TemporaryTableMasterTimeUtc);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterApp, TemporaryTableMasterApp);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterMachine, TemporaryTableMasterMachine);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterId, TemporaryTableMasterId);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreator, Creator);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreateDateUTC, CreateDate);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Caption, Caption);
@@ -3140,26 +3161,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             // Blatt-Werte: Direkte Feld-Zuordnung, denn die Nummernkreise der beiden
             // Enums (Fragment/Classic) laufen künftig auseinander.
-            case TableFragmentType.TemporaryTableMasterUser:
-                _temporaryTableMasterUser = record.StringContent;
-                break;
-
-            case TableFragmentType.TemporaryTableMasterTimeUTC:
-                _temporaryTableMasterTimeUtc = record.StringContent;
-                break;
-
-            case TableFragmentType.TemporaryTableMasterApp:
-                _temporaryTableMasterApp = record.StringContent;
-                break;
-
-            case TableFragmentType.TemporaryTableMasterMachine:
-                _temporaryTableMasterMachine = record.StringContent;
-                break;
-
-            case TableFragmentType.TemporaryTableMasterId:
-                _temporaryTableMasterId = record.StringContent;
-                break;
-
+            // Alte Sätze TemporaryTableMaster* (10–14) werden bewusst verworfen;
+            // die Meister-Registrierung führt allein die Datei-Verwaltung.
             case TableFragmentType.ContentCreator:
                 _creator = record.StringContent;
                 break;

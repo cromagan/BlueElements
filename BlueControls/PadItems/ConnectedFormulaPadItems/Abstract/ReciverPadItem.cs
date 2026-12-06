@@ -2,7 +2,6 @@
 
 using BlueControls.Controls;
 using BlueControls.Controls.ConnectedFormula;
-using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -144,7 +143,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.XLock, (int)field, "Property intern geändert"));
 
             if (field != XPosition.frei) {
-                PointMoved(Plo, new MoveEventArgs(false));
+                OnPointChanged(Plo);
             }
         }
     } = XPosition.frei;
@@ -452,10 +451,13 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     /// </summary>
     internal virtual List<string> ReferencedFormulaFiles() => [];
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
+    /// <summary>
+    /// Legt die Punkte bei gesperrter X-Lage auf die Raster-Spalte der Formularseite.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
         if (X_Position == XPosition.frei ||
             Parent is not CollectionPadItem { IsDisposed: false } icpi) {
-            base.PointMoved(sender, e);
+            base.OnPointChanged(point);
             return;
         }
 
@@ -473,7 +475,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         Pr.X = xpos + wi;
         Pro.X = xpos + wi;
 
-        base.PointMoved(sender, e);
+        base.OnPointChanged(point);
     }
 
     //    var he = MmToPixel(ConnectedFormula.ConnectedFormula.StandardHöhe, ItemCollection.Dpi);

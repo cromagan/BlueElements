@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.EventArgs;
 using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
@@ -44,7 +43,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
             JointMiddle = new PointM(nameof(JointMiddle), 0, 0);
 
-            MovablePoint = new(this);
+            MovablePoint = new();
             this.Register(MovablePoint);
         } finally { EndInit(); }
     }
@@ -222,17 +221,26 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     }
 
     /// <summary>
-    /// Reicht eine Kind-Änderung an die übergeordneten Stufen weiter; Änderungen der
-    /// Punkte bekommen den Points-Segmenteintrag vorangestellt, den Item-Nav-Satz
-    /// mit dem Punkt-Schlüssel stellt die Sammlung selbst.
+    /// Reicht eine Kind-Änderung an die übergeordneten Stufen weiter; Änderungen eines
+    /// beweglichen Punktes koppeln zuvor die abgeleitete Geometrie (OnPointChanged),
+    /// den Item-Nav-Satz mit dem Punkt-Schlüssel stellt die Sammlung selbst.
     /// </summary>
     public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed || IsEventsSuppressed) { return; }
 
-        // Nur MovablePoint ist als Fragment-Kind verdrahtet; den Item-Nav-Satz
-        // mit dem Punkt-Schlüssel stellt die Sammlung selbst.
+        // Nur MovablePoint ist als Fragment-Kind verdrahtet; der Nav-Satz der Sammlung
+        // nennt den Punkt-Schlüssel als SourceKey.
+        if (MovablePoint.GetByKey(e.SourceKey) is { } point) { OnPointChanged(point); }
+
         OnFragmentChanged(e.WithNavigation(PadItemFragmentType.Points, string.Empty));
     }
+
+    /// <summary>
+    /// Reaktion auf eine Änderung eines beweglichen Punktes (Position, Polar-Werte);
+    /// die Basis macht nichts, Ableitungen koppeln ihre übrigen Punkte und
+    /// abgeleiteten Werte.
+    /// </summary>
+    protected virtual void OnPointChanged(PointM point) { }
 
     /// <summary>
     /// Schreibt die Grunddaten des Elements; Unterklassen rufen diese Methode auf
@@ -566,9 +574,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     //    ParseFinished(parsestring);
     //}
-    public virtual void PointMoved(object? sender, MoveEventArgs e) {
-        // Bewusst leer: die Punkte melden ihre Änderungen selbst per FragmentChanged.
-    }
 
     public abstract string ReadableText();
 

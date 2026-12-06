@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using System.IO;
 using static BlueBasics.ClassesStatic.Geometry;
@@ -28,6 +27,12 @@ public class ComicCompPadItem : PadItem {
 
     private Bitmap? _bitmap;
 
+    /// <summary>
+    /// True, während die Verbindungspunkte programmatisch neu ausgerichtet werden;
+    /// verhindert, dass die Ausrichtung selbst wieder die Polar-Referenz-Werte neu rechnet.
+    /// </summary>
+    private bool _jointPointsAligning;
+
     private int _width;
 
     #endregion
@@ -42,7 +47,7 @@ public class ComicCompPadItem : PadItem {
         try {
             _bitmap = bitmap;
             _width = 100;
-            JointPoints = new(this);
+            JointPoints = new();
             P1 = new PointM(this, "Punkt1", 0, 0);
             P2 = new PointM(this, "Punkt2", 0, 0);
             PointsForSuccessfullyMove.Add(P1);
@@ -51,7 +56,6 @@ public class ComicCompPadItem : PadItem {
             MovablePoint.Add(P2);
             CalculateJointMiddle(P1, P2);
             this.Register(JointPoints);
-            JointMiddle.Moved += JointMiddle_Moved;
             ImageChanged();
         } finally { EndInit(); }
     }
@@ -212,12 +216,17 @@ public class ComicCompPadItem : PadItem {
     /// <summary>
     /// Reicht eine Kind-Änderung weiter; Änderungen der Verbindungspunkte bekommen
     /// den JointPoints-Segmenteintrag vorangestellt, den Item-Nav-Satz mit dem
-    /// Punkt-Schlüssel stellt die Sammlung selbst.
+    /// Punkt-Schlüssel stellt die Sammlung selbst. Ein direkt verschobener
+    /// Verbindungspunkt bekommt seine Polar-Referenz-Werte (Distance/Angle) neu.
     /// </summary>
     public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed || IsEventsSuppressed) { return; }
 
         if (ReferenceEquals(sender, JointPoints)) {
+            if (!_jointPointsAligning && JointPoints.GetByKey(e.SourceKey) is { } point) {
+                DoJointPoint(point);
+            }
+
             OnFragmentChanged(e.WithNavigation(ComicCompPadItemFragmentType.JointPoints, string.Empty));
             return;
         }
@@ -277,14 +286,13 @@ public class ComicCompPadItem : PadItem {
 
     #endregion
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
-        if (sender == P1 || sender == P2) {
-            CalculateJointMiddle(P1, P2);
-        }
-
-        if (e.ByMouse && sender is PointM p) {
-            DoJointPoint(p);
-        }
+    /// <summary>
+    /// Rechnet die Mitte und die Lage der Verbindungspunkte neu, wenn sich die
+    /// Endpunkte der Aufspannung geändert haben.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
+        CalculateJointMiddle(P1, P2);
+        PositionJointPoints();
     }
 
     public override string ReadableText() => "Bewegliches Element";
@@ -331,7 +339,6 @@ public class ComicCompPadItem : PadItem {
     protected override void Dispose(bool disposing) {
         if (disposing) {
             JointPoints.Dispose();
-            JointMiddle.Moved -= JointMiddle_Moved;
         }
         base.Dispose(disposing);
     }
@@ -374,12 +381,21 @@ public class ComicCompPadItem : PadItem {
         OnFragmentChanged(new FragmentChangedEventArgs(this, ComicCompPadItemFragmentType.Bitmap, _bitmap, "Bild ausgetauscht"));
     }
 
-    private void JointMiddle_Moved(object? sender, MoveEventArgs e) {
+    /// <summary>
+    /// Richtet die Verbindungspunkte an der aktuellen Aufspannung aus; ihre
+    /// Polar-Referenz-Werte (Distance/Angle) bleiben erhalten.
+    /// </summary>
+    private void PositionJointPoints() {
         if (JointPoints.Count == 0) { return; }
 
-        var angle = GetAngle(P1, P2);
-        foreach (var thispoint in JointPoints) {
-            thispoint.SetTo(JointMiddle, thispoint.Distance, thispoint.Angle + angle, false);
+        _jointPointsAligning = true;
+        try {
+            var angle = GetAngle(P1, P2);
+            foreach (var thispoint in JointPoints) {
+                thispoint.SetTo(JointMiddle, thispoint.Distance, thispoint.Angle + angle, false);
+            }
+        } finally {
+            _jointPointsAligning = false;
         }
     }
 

@@ -194,53 +194,7 @@ Scripte, die den benutzer nicht stören, sollen ständig in einem separaten Proz
 ## Aufgabe
 Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
 
-## Aufgabe
-mache ich den Skript Editor zu, dann wird die TableViewForm ansicht nicht aktualisierz
-
-## Aufgabe
-Kompllettiuerung von Fragmenten zu Snaps löscht ab und zu alle Spalten!
-Zeilen gehen auch irgendwie verloren
-
-## Aufgabe
-Stimmt KeyCollection? Werden die Schlüssel richtig geschrieben und wieder gelesen?
-Ich habe den Eindruck, da gehen daten verloren.
-
-## Aufgabe
-Mach eine Kontrolle beim Komplettieren rein:
-Ohne Spalten oder ohne Zeilen darf kein neure Snap gemacht werden. Natürlich, wenn ursprrünglich welche vorhanden waren.
-
-## Aufgabe
-Der maus jiggler klappt nicht
-
-## Aufgabe
-Die Konverierrotune so abändern, dass nur Ordner mit alten Chunk Dateien durchorstet und angezeigt werden.
-
-## Aufgabe
-Combobox darf nicht für Multiline verwendet werden
-
-## Aufgabe
-TableViewForm, Kontextmenu Eintrag: Mit Textfeld bearbeiten (natürlich wo es möglich ist)
-
 ## Aufgabe  
-KeyedColletin: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
+KeyedColletion: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
 
-
-## Aufgabe
-    public  void MasterMe() {
-        if (Saveable is { } saveable) {
-            if (!saveable.DataFreshEnough) { return; }
-
-            saveable.MasterMe();
-        }
-
-        RowCollection.WaitDelay = 0;
-        TemporaryTableMasterUser = UserName;
-        TemporaryTableMasterTimeUtc = DateTime.UtcNow.ToString5();
-        TemporaryTableMasterApp = Develop.AppExe();
-        TemporaryTableMasterMachine = Environment.MachineName;
-        TemporaryTableMasterId = MyId;
-    }
-	
-	
-	Nach SaveableFile
 	

@@ -2,7 +2,6 @@
 
 using BlueControls.Controls;
 using BlueControls.ControlStrategies;
-using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
 using BlueScript.ScriptVariables;
 using System.Globalization;
@@ -199,8 +198,11 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         return base.ParseThis(key, value);
     }
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
-        base.PointMoved(sender, e);
+    /// <summary>
+    /// Baut den angezeigten Text bei geänderten Punkten neu auf.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
+        base.OnPointChanged(point);
         InvalidateText();
     }
 

@@ -54,9 +54,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public string ChunkValue {
         get {
-            if (IsDisposed || Table is not { Saveable: not null }) { return string.Empty; }
+            if (IsDisposed || Table is not { } tb) { return string.Empty; }
 
-            if (Table?.Column.ChunkValueColumn is { IsDisposed: false } spc) { return CellGetStringCore(spc); }
+            if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) { return CellGetStringCore(spc); }
             return string.Empty;
         }
     }
@@ -604,7 +604,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (result.IsFailed || result.Value is not FilterCollection { } fc) { return (targetColumn, null, result.FailedReason, false); }
         if (fc is not { Count: not 0 }) { return (targetColumn, null, "Filter konnten nicht generiert werden", false); }
 
-        if (!repairallowed && linkedTable is { Saveable: not null } && !linkedTable.ChunkIsLoaded(fc.ChunkVal)) {
+        if (!repairallowed && !linkedTable.ChunkIsLoaded(fc.ChunkVal)) {
             return (targetColumn, null, "Chunk nicht geladen", true);
         }
 
@@ -633,7 +633,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // fehlt sie, wird der eigene Wert geleert. Ein Leeren ist aber nur erlaubt, wenn das
         // "nicht gefunden" verlässlich ist: Bei einer Chunk-Tabelle ohne geladenen Chunk kann
         // die Zeile trotzdem existieren — der alte Wert bliebe sonst unwiederbringlich verloren.
-        if (repairallowed && (targetRow is not null || linkedTable is not { Saveable: not null } || !linkedTable.ChunkIsLoaded(fc.ChunkVal))) {
+        if (repairallowed && (targetRow is not null || linkedTable.ChunkIsLoaded(fc.ChunkVal))) {
             var oldvalue = CellGetStringCore(inputColumn);
             var newvalue = targetRow?.CellGetString(targetColumn) ?? string.Empty;
 
@@ -1050,10 +1050,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         // Fenster würde still unterschlagen (kein MarkChanged, kein Journal-Satz)
         // und beim Neuladen verloren gehen. Kurz abwarten; läuft das Einspielen
         // weiter, sichtbar verweigern — der Aufrufer kann wiederholen.
-        if (reason.HasFlag(ChangeFlags.UserCommand) && tb.Saveable is { IsDataReloading: true } s) {
-            for (var warte = 0; warte < 25 && s.IsDataReloading; warte++) { Thread.Sleep(20); }
+        if (reason.HasFlag(ChangeFlags.UserCommand) && tb.IsDataReloading) {
+            for (var warte = 0; warte < 25 && tb.IsDataReloading; warte++) { Thread.Sleep(20); }
 
-            if (s.IsDataReloading) { return "Tabelle spielt gerade fremde Daten ein — Schreibzugriff abgelehnt."; }
+            if (tb.IsDataReloading) { return "Tabelle spielt gerade fremde Daten ein — Schreibzugriff abgelehnt."; }
         }
 
         value = column.AutoCorrect(value, true);
@@ -1192,8 +1192,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     internal bool IsMyRow(double maxMinutes, bool masterToo) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
 
-        if (tb is not { Saveable: not null }) { return true; } // Ohne Mehrbenutzer-Verwaltung gibt es keine Zeitsperre
-
+        // Ohne Changer und DateChanged gibt es keinen Besitz und keine Zeitsperre;
+        // solche Zeilen wählt der Row-Manager bewusst nicht.
         if (tb.Column.SysRowChanger is not { IsDisposed: false } src) { return false; }
         if (tb.Column.SysRowChangeDate is not { IsDisposed: false } srcd) { return false; }
 
@@ -1201,7 +1201,13 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         var t = DateTime.UtcNow.Subtract(CellGetDateTime(srcd));
 
-        if (masterToo && tb.AmITemporaryMaster(MasterTry, MasterUntil) && t.TotalMinutes > MyRowLost) { return true; }
+        // Verwaiste Zeilen: Bei gechunkten Tabellen ist der Chunk-Master der, der die
+        // Schreibrechte am Chunk der Zeile hält; sonst der registrierte Master.
+        if (masterToo && t.TotalMinutes > MyRowLost) {
+            if (tb.IsChunked) {
+                if (tb.HasChunkWriteRights(ChunkValue)) { return true; }
+            } else if (tb.AmITemporaryMaster(MasterTry, MasterUntil)) { return true; }
+        }
 
         if (IsDisposed) { return false; } // Zweite Prüfung, da weiterer Zellzugriff folgt
 

@@ -182,7 +182,7 @@ public partial class FormulaRoundtripCliCommand : CliCommand {
         }
 
         try {
-            if (cf.Saveable is null) {
+            if (cf.IsReadOnly) {
                 Fail(failures, cycle + " / Laden (neu)", "Keine Datei-Verwaltung vorhanden.");
                 return false;
             }

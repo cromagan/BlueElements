@@ -12,6 +12,8 @@ namespace CodeOptimizer.Plugins;
 /// allen Implementierungen entfernt. Delegat-Deklarationen bleiben unverändert. Ein Löschen unterbleibt bei
 /// Mehrdeutigkeiten (Überladungen mit gleicher oder Ziel-Arity, benannte Argumente, Methodengruppen-Referenzen,
 /// params-Parameter, Konstruktor-Ketten mit unklarer Basis). Veraltete 'TODO: Unused'-Marker werden entfernt.
+/// Optional erhalten Parameter, die an allen Aufrufstellen dasselbe Argument bekommen, einen
+/// 'TODO: Constant'-Marker, der wieder verschwindet, sobald die Situation entfällt.
 /// </summary>
 public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
@@ -19,12 +21,19 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
     private const string MarkerPrefix = "// TODO: Unused: ";
 
+    private const string ConstantMarkerPrefix = "// TODO: Constant: ";
+
     private const int RowHeight = 27;
 
     /// <summary>
     /// True: Parameter gemäß Event-Handler-Muster (sender, e) werden nicht gelöscht.
     /// </summary>
     private bool _skipEventHandlers = true;
+
+    /// <summary>
+    /// True: Parameter, die an allen Aufrufstellen dasselbe Argument bekommen, erhalten einen Constant-Marker.
+    /// </summary>
+    private bool _markConstantArguments;
 
     #endregion
 
@@ -34,7 +43,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
     public override int Order => 70;
 
-    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen.";
+    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen. Die Option 'Immer gleiche Argumente markieren' setzt bei Parametern, die an allen Aufrufstellen denselben Wert bekommen, einen '// TODO: Constant'-Marker.";
 
     public override ImageCode Symbol => ImageCode.Trichter;
 
@@ -99,16 +108,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
         foreach (var entry in files) {
             foreach (var member in entry.Members) {
-                if (member.Category == "Delegates" || member.IsOverride) { continue; }
-
-                if (member.Category == "Constructors") {
-                    if (!member.HasBody) { continue; }
-                } else if (member.Category == "Methods") {
-                    if (member.Name is not { Length: > 0 }) { continue; }
-                    if (!member.HasBody && !member.TypeIsInterface && !member.IsAbstract) { continue; }
-                } else {
-                    continue;
-                }
+                if (!IsRootCandidate(member)) { continue; }
 
                 var visible = visibleByFile[member.File];
                 var indices = new List<int>();
@@ -155,11 +155,32 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         foreach (var (member, indices, chain) in specs) {
             if (chain.Exists(claimed.Contains)) { continue; }
 
-            var sites = member.Category == "Constructors"
-                ? CtorCallSpans(member, indices, files, baseByType, headerRangesByFile)
-                : NameReferencesAreCalls(member.Name, files) ? MethodCallSpans(member, indices, files, headerRangesByFile) : null;
+            var sites = CallSitesOf(member, files, baseByType, headerRangesByFile);
 
             if (sites is null) { continue; }
+
+            // Die Argument-Spans je Datei in Entfernungs-Bereiche überführen; eine nicht sicher
+            // umschreibbare Stelle verwirft die Spec komplett
+            var rewritable = true;
+            var siteSpans = new List<(string File, List<(int Start, int End)> Spans)>();
+
+            foreach (var (file, argSites) in sites) {
+                var content = contentByFile[file];
+                var kinds = kindsByFile[file];
+                var spans = new List<(int Start, int End)>();
+
+                foreach (var args in argSites) {
+                    var removal = ArgRemovalSpans(args, indices, member.Parameters, content, kinds);
+
+                    if (removal is null) { rewritable = false; break; }
+                    spans.AddRange(removal);
+                }
+
+                if (!rewritable) { break; }
+                if (spans.Count > 0) { siteSpans.Add((file, spans)); }
+            }
+
+            if (!rewritable) { continue; }
 
             foreach (var c in chain) { claimed.Add(c); }
 
@@ -168,10 +189,77 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                 AddSpans(editsByFile, c.File, ParamDocSpans(linesByFile[c.File], offsetsByFile[c.File], c, indices));
             }
 
-            foreach (var (file, spans) in sites) { AddSpans(editsByFile, file, spans); }
+            foreach (var (file, spans) in siteSpans) { AddSpans(editsByFile, file, spans); }
 
             var names = indices.Select(i => member.Parameters[i]);
             deleted.Add(Path.GetFileName(member.File) + ": " + MemberLabel(member) + "(" + string.Join(", ", names) + ")");
+        }
+
+        // Pass 3b: Parameter mit an allen Aufrufstellen gleichem Argument markieren
+        var constantsFound = new List<string>();
+        var insertionsByFile = new Dictionary<string, List<(int Offset, string Text)>>(StringComparer.Ordinal);
+
+        if (_markConstantArguments) {
+            var markedChains = new HashSet<CsMemberInfo>();
+            var deletedParams = new HashSet<(CsMemberInfo Member, int Index)>();
+
+            foreach (var (m, idx, chain) in specs) {
+                foreach (var c in chain) {
+                    foreach (var i in idx) { deletedParams.Add((c, i)); }
+                }
+            }
+
+            foreach (var entry in files) {
+                foreach (var member in entry.Members) {
+                    if (!IsRootCandidate(member)) { continue; }
+
+                    var chain = CsCodeScan.ImplementationChain(member, methodsByName, interfaceNames);
+
+                    if (chain.Exists(markedChains.Contains)) { continue; }
+
+                    // Kettenglieder mit anderer Arität brechen das Index-Mapping; fremde Member gleicher
+                    // Arität machen die Aufrufstellen unzuordenbar
+                    var arity = member.Parameters.Count;
+                    var siblings = member.Category == "Constructors" ? ctorsByType.GetValueOrDefault(member.TypeName) ?? [] : methodsByName.GetValueOrDefault(member.Name) ?? [];
+                    var usable = arity > 0 && chain.All(c => c.Parameters.Count == arity) && !siblings.Any(o => !chain.Contains(o) && o.Parameters.Count == arity);
+
+                    if (!usable) { continue; }
+
+                    var sites = CallSitesOf(member, files, baseByType, headerRangesByFile);
+
+                    if (sites is null) { continue; }
+
+                    var found = ConstantArgumentsOf(member, sites, contentByFile, kindsByFile);
+
+                    if (found is null) { continue; }
+
+                    foreach (var c in chain) { markedChains.Add(c); }
+
+                    var (values, siteCount) = found.Value;
+                    var indentLine = entry.Lines[member.TriviaStart];
+                    var indent = indentLine[..(indentLine.Length - indentLine.TrimStart().Length)];
+                    var newline = entry.Content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+                    if (!insertionsByFile.TryGetValue(member.File, out var inserts)) { inserts = []; insertionsByFile.Add(member.File, inserts); }
+
+                    foreach (var (index, value) in values) {
+                        if (deletedParams.Contains((member, index))) { continue; }
+
+                        // Unbenutzte Parameter löscht das Plugin ohnehin; nur benutzte werden markiert
+                        var used = false;
+
+                        foreach (var c in chain) {
+                            if (c.HasBody && BodyContains(visibleByFile[c.File], c, member.Parameters[index])) { used = true; break; }
+                        }
+
+                        if (!used) { continue; }
+
+                        var compact = CompactValue(value);
+                        constantsFound.Add(Path.GetFileName(member.File) + ": " + MemberLabel(member) + "(" + member.Parameters[index] + ") immer " + compact + " (" + siteCount + " Stellen)");
+                        inserts.Add((entry.Offsets[member.TriviaStart], indent + ConstantMarkerPrefix + MemberLabel(member) + "(" + member.Parameters[index] + ") immer " + compact + " (" + siteCount + " Stellen)" + newline));
+                    }
+                }
+            }
         }
 
         // Pass 4: veraltete Marker entfernen
@@ -180,6 +268,12 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                 if (member.Category == "Delegates") {
                     staleRemoved += TrailingMarkerSpan(entry, member.EndLine, editsByFile);
                     continue;
+                }
+
+                // Constant-Marker über dem Member entfallen; sie werden bei Bedarf in Pass 3b neu gesetzt
+                for (var j = member.TriviaStart; j < member.HeaderStart; j++) {
+                    if (!entry.Lines[j].TrimStart().StartsWith(ConstantMarkerPrefix, StringComparison.Ordinal)) { continue; }
+                    AddSpans(editsByFile, entry.File, [(entry.Offsets[j], entry.Offsets[j + 1])]);
                 }
 
                 if (member.BodyStart >= 0) {
@@ -206,9 +300,13 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         // Pass 5: Dateien schreiben
         var filesChanged = 0;
 
-        foreach (var (file, spans) in editsByFile) {
-            var content = contentByFile[file];
-            var result = ApplySpans(content, spans);
+        foreach (var (file, content) in contentByFile) {
+            var spans = editsByFile.GetValueOrDefault(file) ?? [];
+            var insertions = insertionsByFile.GetValueOrDefault(file) ?? [];
+
+            if (spans.Count == 0 && insertions.Count == 0) { continue; }
+
+            var result = ApplySpans(content, spans, insertions);
 
             if (result == content) { continue; }
 
@@ -219,6 +317,12 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         var report = new StringBuilder();
         report.AppendLine("=== Ungenutzte Parameter ===");
         report.AppendLine(CultureInfo.InvariantCulture, $"Parameter gelöscht:        {deleted.Count}");
+
+        if (_markConstantArguments) {
+            report.AppendLine(CultureInfo.InvariantCulture, $"Immer gleiche Argumente:   {constantsFound.Count}");
+            foreach (var entry in constantsFound) { report.AppendLine("  " + entry); }
+        }
+
         report.AppendLine(CultureInfo.InvariantCulture, $"Veraltete Marker entfernt: {staleRemoved}");
         report.AppendLine(CultureInfo.InvariantCulture, $"Dateien geändert:          {filesChanged}");
         foreach (var entry in deleted) { report.AppendLine("  " + entry); }
@@ -241,16 +345,53 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         btnSkip.Click += BtnSkip_Click;
         result.Add(btnSkip);
 
+        var btnMark = new Button {
+            ButtonStyle = ButtonStyle.Yes_or_No,
+            Checked = _markConstantArguments,
+            Size = new Size(widthOfControl, RowHeight),
+            Text = "Immer gleiche Argumente markieren"
+        };
+        btnMark.Click += BtnMark_Click;
+        result.Add(btnMark);
+
         return result;
     }
 
     public override JsonObject SaveSettings() {
         var json = new JsonObject();
         json.Set("SkipEventHandlers", _skipEventHandlers);
+        json.Set("MarkConstantArguments", _markConstantArguments);
         return json;
     }
 
-    public override void LoadSettings(JsonObject settings) => _skipEventHandlers = settings.GetBool("SkipEventHandlers", true);
+    public override void LoadSettings(JsonObject settings) {
+        _skipEventHandlers = settings.GetBool("SkipEventHandlers", true);
+        _markConstantArguments = settings.GetBool("MarkConstantArguments", false);
+    }
+
+    /// <summary>
+    /// Liefert true, wenn das Member als Wurzel für Parameter-Prüfungen in Frage kommt: Methode oder
+    /// Konstruktor mit Körper; Delegaten und Overrides laufen über ihre Kette.
+    /// </summary>
+    private static bool IsRootCandidate(CsMemberInfo member) {
+        if (member.Category == "Delegates" || member.IsOverride) { return false; }
+
+        if (member.Category == "Constructors") { return member.HasBody; }
+
+        if (member.Category == "Methods") {
+            return member.Name is { Length: > 0 } && (member.HasBody || member.TypeIsInterface || member.IsAbstract);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Liefert die sicher auswertbaren Aufrufstellen des Members; null bei Methoden, deren Name auch als
+    /// bloße Referenz ohne Aufrufklammer vorkommt.
+    /// </summary>
+    private static List<(string File, List<List<(int Start, int End)>> Sites)>? CallSitesOf(CsMemberInfo member, List<(string File, List<string> Lines, string Content, string Kinds, int[] Offsets, List<CsMemberInfo> Members)> files, Dictionary<string, string> baseByType, Dictionary<string, List<(int Start, int End)>> headerRangesByFile) => member.Category == "Constructors"
+        ? CtorCallSites(member, files, baseByType, headerRangesByFile)
+        : NameReferencesAreCalls(member.Name, files) ? MethodCallSites(member, files, headerRangesByFile) : null;
 
     /// <summary>
     /// Liefert true, wenn der Parametername im bereinigten Member vorkommt; auf der Körper-Kopf-Zeile startet die
@@ -403,18 +544,18 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
     }
 
     /// <summary>
-    /// Liefert je Datei die zu entfernenden Argument-Bereiche aller Methoden-Aufrufstellen;
-    /// null, wenn eine Stelle nicht sicher umschreibbar ist.
+    /// Liefert je Datei die Argument-Spans aller sicher auswertbaren Methoden-Aufrufstellen; nur Stellen
+    /// mit zur Signatur passender Arität.
     /// </summary>
-    private static List<(string File, List<(int Start, int End)> Spans)>? MethodCallSpans(CsMemberInfo member, List<int> indices, List<(string File, List<string> Lines, string Content, string Kinds, int[] Offsets, List<CsMemberInfo> Members)> files, Dictionary<string, List<(int Start, int End)>> headerRangesByFile) {
+    private static List<(string File, List<List<(int Start, int End)>> Sites)> MethodCallSites(CsMemberInfo member, List<(string File, List<string> Lines, string Content, string Kinds, int[] Offsets, List<CsMemberInfo> Members)> files, Dictionary<string, List<(int Start, int End)>> headerRangesByFile) {
         var name = member.Name;
-        var result = new List<(string File, List<(int Start, int End)> Spans)>();
+        var result = new List<(string File, List<List<(int Start, int End)>> Sites)>();
 
         foreach (var entry in files) {
             var content = entry.Content;
             var kinds = entry.Kinds;
             var ranges = headerRangesByFile[entry.File];
-            var spans = new List<(int Start, int End)>();
+            var sites = new List<List<(int Start, int End)>>();
             var pos = 0;
 
             while ((pos = content.IndexOf(name, pos, StringComparison.Ordinal)) >= 0) {
@@ -450,36 +591,32 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                     if (openPos >= 0) {
                         var (args, closed) = ParseArgs(content, kinds, openPos);
 
-                        if (closed && args.Count == member.Parameters.Count) {
-                            var removal = ArgRemovalSpans(args, indices, member.Parameters, content, kinds);
-                            if (removal is null) { return null; }
-                            spans.AddRange(removal);
-                        }
+                        if (closed && args.Count == member.Parameters.Count) { sites.Add(args); }
                     }
                 }
 
                 pos = end;
             }
 
-            if (spans.Count > 0) { result.Add((entry.File, spans)); }
+            if (sites.Count > 0) { result.Add((entry.File, sites)); }
         }
 
         return result;
     }
 
     /// <summary>
-    /// Liefert je Datei die zu entfernenden Argument-Bereiche aller Konstruktor-Aufrufstellen
-    /// ('new Typ(' sowie ': this(' und ': base(' in Konstruktor-Köpfen); null bei nicht sicher umschreibbaren Stellen.
+    /// Liefert je Datei die Argument-Spans aller Konstruktor-Aufrufstellen ('new Typ(' sowie ': this(' und
+    /// ': base(' in Konstruktor-Köpfen); nur Stellen mit zur Signatur passender Arität.
     /// </summary>
-    private static List<(string File, List<(int Start, int End)> Spans)>? CtorCallSpans(CsMemberInfo member, List<int> indices, List<(string File, List<string> Lines, string Content, string Kinds, int[] Offsets, List<CsMemberInfo> Members)> files, Dictionary<string, string> baseByType, Dictionary<string, List<(int Start, int End)>> headerRangesByFile) {
+    private static List<(string File, List<List<(int Start, int End)>> Sites)> CtorCallSites(CsMemberInfo member, List<(string File, List<string> Lines, string Content, string Kinds, int[] Offsets, List<CsMemberInfo> Members)> files, Dictionary<string, string> baseByType, Dictionary<string, List<(int Start, int End)>> headerRangesByFile) {
         var typeName = member.TypeName;
-        var result = new List<(string File, List<(int Start, int End)> Spans)>();
+        var result = new List<(string File, List<List<(int Start, int End)>> Sites)>();
         var pattern = "new " + typeName;
 
         foreach (var entry in files) {
             var content = entry.Content;
             var kinds = entry.Kinds;
-            var spans = new List<(int Start, int End)>();
+            var sites = new List<List<(int Start, int End)>>();
             var pos = 0;
 
             while ((pos = content.IndexOf(pattern, pos, StringComparison.Ordinal)) >= 0) {
@@ -493,11 +630,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                     if (j < content.Length && content[j] == '(') {
                         var (args, closed) = ParseArgs(content, kinds, j);
 
-                        if (closed && args.Count == member.Parameters.Count) {
-                            var removal = ArgRemovalSpans(args, indices, member.Parameters, content, kinds);
-                            if (removal is null) { return null; }
-                            spans.AddRange(removal);
-                        }
+                        if (closed && args.Count == member.Parameters.Count) { sites.Add(args); }
                     }
                 }
 
@@ -537,18 +670,14 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                     if (colonOk && j < content.Length && content[j] == '(') {
                         var (args, closed) = ParseArgs(content, kinds, j);
 
-                        if (closed && args.Count == member.Parameters.Count) {
-                            var removal = ArgRemovalSpans(args, indices, member.Parameters, content, kinds);
-                            if (removal is null) { return null; }
-                            spans.AddRange(removal);
-                        }
+                        if (closed && args.Count == member.Parameters.Count) { sites.Add(args); }
                     }
 
                     p = hit + token.Length;
                 }
             }
 
-            if (spans.Count > 0) { result.Add((entry.File, spans)); }
+            if (sites.Count > 0) { result.Add((entry.File, sites)); }
         }
 
         return result;
@@ -709,6 +838,76 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
     }
 
     /// <summary>
+    /// Liefert je Parameter-Index den Argument-Wert, wenn er an allen Aufrufstellen identisch ist, samt
+    /// Stellenzahl; null, wenn eine Stelle nicht sicher zuzuordnen ist.
+    /// </summary>
+    private static (Dictionary<int, string> Values, int Sites)? ConstantArgumentsOf(CsMemberInfo member, List<(string File, List<List<(int Start, int End)>> Sites)> sites, Dictionary<string, string> contentByFile, Dictionary<string, string> kindsByFile) {
+        var siteCount = sites.Sum(s => s.Sites.Count);
+
+        if (siteCount == 0) { return null; }
+
+        var first = new string?[member.Parameters.Count];
+        var deviates = new bool[member.Parameters.Count];
+
+        foreach (var (file, argSites) in sites) {
+            var content = contentByFile[file];
+            var kinds = kindsByFile[file];
+
+            foreach (var args in argSites) {
+                var resolved = new string?[member.Parameters.Count];
+
+                for (var a = 0; a < args.Count; a++) {
+                    var value = ArgValueOf(args[a], content, kinds);
+                    int index;
+
+                    if (ArgNameOf(args[a], content, kinds) is { Length: > 0 } name) {
+                        index = member.Parameters.IndexOf(name);
+
+                        if (index < 0) { return null; }
+                    } else {
+                        index = a;
+                    }
+
+                    if (resolved[index] is not null) { return null; }
+                    resolved[index] = value;
+                }
+
+                for (var i = 0; i < resolved.Length; i++) {
+                    var value = resolved[i];
+
+                    if (value is null) { return null; }
+
+                    if (first[i] is null) {
+                        first[i] = value;
+                    } else if (first[i] != value) {
+                        deviates[i] = true;
+                    }
+                }
+            }
+        }
+
+        var values = new Dictionary<int, string>();
+
+        for (var i = 0; i < first.Length; i++) {
+            if (first[i] is { Length: > 0 } value && !deviates[i]) { values.Add(i, value); }
+        }
+
+        return (values, siteCount);
+    }
+
+    /// <summary>
+    /// Liefert den Wert-Text eines Arguments; bei benannten Argumenten den Wert hinter dem Namen.
+    /// </summary>
+    private static string ArgValueOf((int Start, int End) arg, string content, string kinds) {
+        var text = content[arg.Start..arg.End].Trim();
+
+        if (ArgNameOf(arg, content, kinds) is null) { return text; }
+
+        var colon = text.IndexOf(':');
+        return text[(colon + 1)..].Trim();
+    }
+
+    /// <summary>
     /// Liefert die Position der schließenden generischen Klammer; -1 ohne Balance.
     /// </summary>
     private static int MatchingAngle(string content, string kinds, int openPos) {
@@ -756,9 +955,10 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
     }
 
     /// <summary>
-    /// Entfernt die Bereiche aus dem Text; sich überschneidende Bereiche werden verworfen (der äußere gewinnt).
+    /// Entfernt die Bereiche und setzt die Einfügungen ab; sich überschneidende Bereiche werden verworfen
+    /// (der äußere gewinnt). Gleiche Position: Entfernung zuerst, dann Einfügung.
     /// </summary>
-    private static string ApplySpans(string content, List<(int Start, int End)> spans) {
+    private static string ApplySpans(string content, List<(int Start, int End)> spans, List<(int Offset, string Text)> insertions) {
         var accepted = new List<(int Start, int End)>();
 
         foreach (var span in spans.OrderBy(s => s.Start)) {
@@ -766,17 +966,33 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
             accepted.Add(span);
         }
 
-        if (accepted.Count == 0) { return content; }
+        if (accepted.Count == 0 && insertions.Count == 0) { return content; }
 
+        var orderedSpans = accepted.OrderByDescending(s => s.Start).ToList();
+        var orderedInsertions = insertions.OrderByDescending(i => i.Offset).ToList();
         var result = new StringBuilder(content.Length);
-        var pos = 0;
+        var pos = content.Length;
+        var s = 0;
+        var t = 0;
 
-        foreach (var (start, end) in accepted) {
-            result.Append(content[pos..start]);
-            pos = Math.Max(pos, end);
+        // Von hinten nach vorn bauen; bei gleicher Position gilt die Entfernung zuerst
+        while (s < orderedSpans.Count || t < orderedInsertions.Count) {
+            var takeSpan = t >= orderedInsertions.Count || (s < orderedSpans.Count && orderedSpans[s].Start >= orderedInsertions[t].Offset);
+
+            if (takeSpan) {
+                var (start, end) = orderedSpans[s];
+                result.Append(content[Math.Min(end, pos)..pos]);
+                pos = start;
+                s++;
+            } else {
+                var (offset, text) = orderedInsertions[t];
+                result.Append(text);
+                pos = Math.Min(offset, pos);
+                t++;
+            }
         }
 
-        result.Append(content[pos..]);
+        result.Append(content[..pos]);
         return result.ToString();
     }
 
@@ -813,10 +1029,25 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
     /// </summary>
     private static string MemberLabel(CsMemberInfo member) => member.Name is { Length: > 0 } ? member.Name : member.TypeName;
 
+    /// <summary>
+    /// Liefert den Wert kompakt: Weißraum zu einfachen Leerzeichen zusammengefasst, maximal 60 Zeichen.
+    /// </summary>
+    private static string CompactValue(string value) {
+        var compact = string.Join(" ", value.Split(['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
+        return compact.Length > 60 ? compact.Left(57) + "..." : compact;
+    }
+
     private void BtnSkip_Click(object? sender, EventArgs e) {
         if (sender is not Button btn) { return; }
 
         _skipEventHandlers = btn.Checked;
+        OnOptionsChanged();
+    }
+
+    private void BtnMark_Click(object? sender, EventArgs e) {
+        if (sender is not Button btn) { return; }
+
+        _markConstantArguments = btn.Checked;
         OnOptionsChanged();
     }
 

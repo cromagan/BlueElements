@@ -161,8 +161,8 @@ public class TableRoundtripCliCommand : CliCommand {
             // und Daten-Chunks auf der Festplatte und der Vergleich ist deterministisch.
             saveable.WaitDiskOperationFinished();
 
-            if (saveable.IsFreezed) {
-                Fail(failures, "Erstes Speichern", "eingefroren: " + saveable.FrozenReason);
+            if (saveable.ReadOnly) {
+                Fail(failures, "Erstes Speichern", "Datei schreibgeschützt");
                 return false;
             }
 
@@ -194,10 +194,10 @@ public class TableRoundtripCliCommand : CliCommand {
 
         try {
             tbl = new Table(head.FileNameWithoutSuffix(), saveable);
-            tbl.LoadFromFile(head, string.Empty);
+            tbl.LoadFromFile(head, false);
 
-            if (saveable.IsFreezed) {
-                Fail(failures, "Laden", "eingefroren: " + saveable.FrozenReason);
+            if (saveable.ReadOnly) {
+                Fail(failures, "Laden", "Datei schreibgeschützt");
                 tbl.Dispose();
                 return null;
             }
@@ -360,8 +360,8 @@ public class TableRoundtripCliCommand : CliCommand {
             // Hintergrund-Speicher-Task abschließen, bevor der Datei-Bestand verglichen wird.
             copySaveable.WaitDiskOperationFinished();
 
-            if (copySaveable.IsFreezed) {
-                Fail(failures, "Kopie", "eingefroren: " + copySaveable.FrozenReason);
+            if (copySaveable.ReadOnly) {
+                Fail(failures, "Kopie", "Datei schreibgeschützt");
                 return;
             }
 

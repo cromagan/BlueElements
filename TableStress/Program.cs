@@ -209,7 +209,7 @@ internal static class Program {
             // Bleibt SaveRequired aktiv, konnten (Teil-)Daten nicht gesichert werden.
             tbl.WaitDiskOperationFinished();
 
-            if (opr.IsSuccessful && tbl.Saveable is { SaveRequired: true }) {
+            if (opr.IsSuccessful && tbl.SaveRequired) {
                 // Fremde Edit-Sperren (z. B. frische Chunk-Dateien der Vorrunde)
                 // halten das Chunk-Speichern bewusst offen — die Änderungen
                 // liegen sicher im Kopf-Journal und werden später nachgezogen.
@@ -285,7 +285,7 @@ internal static class Program {
                 return 1;
             }
 
-            if (cf.Saveable is null) {
+            if (cf.IsReadOnly) {
                 prot.Write("FEHLER", $"Formular {cf.KeyName} hat keine Datei-Verwaltung (Legacy nicht konvertierbar)");
                 cf.Dispose();
                 return 1;

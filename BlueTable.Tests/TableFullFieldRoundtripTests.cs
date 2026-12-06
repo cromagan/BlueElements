@@ -214,7 +214,7 @@ public class TableFullFieldRoundtripTests {
             if (!variablenVorher.ContainsKey(key)) { problems.Add("QuelleVariable unerwartet nach der Kopie: " + key); }
         }
 
-        if (quelle.Saveable is { SaveRequired: true }) { problems.Add("Quelle durch den Kopiervorgang verändert (SaveRequired)."); }
+        if (quelle.SaveRequired) { problems.Add("Quelle durch den Kopiervorgang verändert (SaveRequired)."); }
 
         var saveK = TableAccess.SaveAndWait(kopie);
         kopie.Dispose();
@@ -553,11 +553,6 @@ public class TableFullFieldRoundtripTests {
         tbl.CliRights = Liste(CliRights.DeleteRow, CliRights.EditScript);
         tbl.PermissionGroupsNewRow = Liste("FF_" + K + "_PgA", "FF_" + K + "_PgB");
         tbl.DictionaryWords = Liste("FFWort1" + K, "FFWort2" + K, "FFWort3" + K);
-        tbl.TemporaryTableMasterUser = "FF-MasterUser " + K;
-        tbl.TemporaryTableMasterTimeUtc = "2026-12-02 " + K;
-        tbl.TemporaryTableMasterApp = "FF-App " + K;
-        tbl.TemporaryTableMasterMachine = "FF-Machine " + K;
-        tbl.TemporaryTableMasterId = "FF-MasterId " + K;
         tbl.EventScript.EventScriptVersion = new DateTime(2026, 12, 2, 15, 30, 45, DateTimeKind.Utc);
     }
 
@@ -838,7 +833,7 @@ public class TableFullFieldRoundtripTests {
 
         if (tbl.IsFreezed) { problems.Add(phase + ": Tabelle eingefroren: " + tbl.FreezedReason); }
 
-        if (tbl.Saveable?.FrozenReason is { Length: > 0 } frozen) { problems.Add(phase + ": Datei-Verwaltung eingefroren: " + frozen); }
+        if (tbl.ReadOnly) { problems.Add(phase + ": Datei-Verwaltung schreibgeschützt"); }
 
         snapshot = Snapshot(tbl, problems);
         tbl.Dispose();
@@ -875,11 +870,6 @@ public class TableFullFieldRoundtripTests {
         result["Kopf|AssetFolder"] = tbl.AssetFolder;
         result["Kopf|SymbolFolder"] = tbl.SymbolFolder;
         result["Kopf|GlobalShowPass"] = tbl.GlobalShowPass;
-        result["Kopf|TemporaryTableMasterUser"] = tbl.TemporaryTableMasterUser;
-        result["Kopf|TemporaryTableMasterTimeUtc"] = tbl.TemporaryTableMasterTimeUtc;
-        result["Kopf|TemporaryTableMasterApp"] = tbl.TemporaryTableMasterApp;
-        result["Kopf|TemporaryTableMasterMachine"] = tbl.TemporaryTableMasterMachine;
-        result["Kopf|TemporaryTableMasterId"] = tbl.TemporaryTableMasterId;
         result["Kopf|Tags"] = Join(tbl.Tags);
         result["Kopf|TableAdmin"] = Join(tbl.TableAdmin);
         result["Kopf|CliRights"] = Join(tbl.CliRights);
@@ -1100,7 +1090,7 @@ public class TableFullFieldRoundtripTests {
     /// Nimmt die Systemdaten (Chunk-Verteilung) auf.
     /// </summary>
     private static void SystemSnapshot(Table tbl, Dictionary<string, string> result, List<string> problems) {
-        var chunkIds = tbl.Saveable?.KnownChunkIds() ?? [];
+        var chunkIds = tbl.KnownChunkIds();
         result["System|ChunkIds"] = Join(chunkIds.OrderBy(x => x, StringComparer.Ordinal));
 
         foreach (var erwartet in new[] { "cb0", "cb1", "cb2" }) {

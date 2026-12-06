@@ -471,14 +471,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public bool InitialSavePending { get; set; }
 
     /// <summary>
-    /// Freeze-Grund; nicht leer, wenn die Daten nur noch lesbar sind.
+    /// True, wenn die Daten nur noch gelesen werden dürfen; einmal gesetzt nicht zurücknehmbar.
     /// </summary>
-    public string FrozenReason { get; private set; } = string.Empty;
-
-    /// <summary>
-    /// True, wenn die Daten eingefroren sind und nur noch gelesen werden dürfen.
-    /// </summary>
-    public bool IsFreezed => FrozenReason is { Length: > 0 };
+    public bool ReadOnly { get; private set; }
 
     /// <summary>
     /// True, wenn der initiale Ladevorgang abgeschlossen ist (auch im Fehlerfall).
@@ -501,11 +496,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Geändert-während-Speicherung-Prüfung.
     /// </summary>
     public DateTime LastChangeUtc { get; private set; } = DateTime.MinValue;
-
-    /// <summary>
-    /// True, wenn anstehende Änderungen aktuell gespeichert werden dürfen.
-    /// </summary>
-    public bool MaySaveNow => !IsFreezed && !Ending;
 
     /// <summary>
     /// UTC-Zeitpunkt des neuesten Kopf-Snapshots. Aus dem Dateinamen ermittelt,
@@ -552,6 +542,51 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// UTC-Zeitpunkt, seit dem diese Instanz Master ist.
     /// </summary>
     public DateTime MasterSinceUtc { get; private set; } = DateTime.MinValue;
+
+    /// <summary>
+    /// Benutzer des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
+    /// </summary>
+    public string MasterUser {
+        get {
+            lock (_masterClaimLock) {
+                return IsMaster ? UserName : _foreignMasterUser;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Rechner des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
+    /// </summary>
+    public string MasterMachine {
+        get {
+            lock (_masterClaimLock) {
+                return IsMaster ? Environment.MachineName : _foreignMasterMachine;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Instanz-Kennung des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
+    /// </summary>
+    public string MasterId {
+        get {
+            lock (_masterClaimLock) {
+                return IsMaster ? MyId : _foreignMasterId;
+            }
+        }
+    }
+
+    /// <summary>
+    /// UTC-Zeitpunkt des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
+    /// MinValue, wenn kein Anspruch gesehen wurde.
+    /// </summary>
+    public DateTime MasterTimeUtc {
+        get {
+            lock (_masterClaimLock) {
+                return IsMaster ? MasterSinceUtc : _foreignMasterSinceUtc;
+            }
+        }
+    }
 
     /// <summary>
     /// Die Items mit Chunk-Wert (IHasKeyName + IHasChunkValue); Quelle ist das
@@ -648,7 +683,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (Password == value) { return; }
 
         Password = value;
-        MarkChanged();
         LogUndoEntry([new FragmentChangedEventArgs(Owner, FragmentTagType.Password, value, comment).CreateUndoRecord()]);
     }
 
@@ -656,35 +690,43 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Übernimmt einen standardisierten Kopf-Wert (Password, VersionTag) beim Laden
     /// und beim Journal-Nachspiel: ereignis- und journallos, denn Übernahme-Vorgänge
     /// laufen stumm. Ein Kennwort lässt den Inhalt gesperrt starten; die Abfrage
-    /// erfolgt erst bei der Anzeige.
+    /// erfolgt erst bei der Anzeige. Liefert true bei Übernahme, false
+    /// bei einem nicht unterstützten Satz-Typ.
     /// </summary>
-    internal void DeserializeHeadLeaf(FragmentRecord record) {
+    public bool DeserializeHeadLeaf(FragmentRecord record) {
         switch (record.TagType) {
             case FragmentTagType.Password:
                 Password = record.StringContent;
                 Unlocked = Password is not { Length: > 0 };
-                break;
+                return true;
 
             case FragmentTagType.VersionTag:
                 LoadedVersion = record.StringContent.Trim();
-                break;
+                return true;
+
+            default:
+                return false;
         }
     }
 
     /// <summary>
-    /// Setzt den Freeze-Grund und schließt den Journal-Writer.
+    /// Setzt den Schreibschutz endgültig und schließt den Journal-Writer; der Grund wird protokolliert.
     /// </summary>
-    public void Freeze(string reason) {
-        if (IsFreezed) { return; }
+    public void SetReadOnly() {
+        if (ReadOnly) { return; }
 
-        FrozenReason = reason;
+        ReadOnly = true;
 
         CloseWriter();
     }
 
     /// <summary>
-    /// Markiert den Stand als geändert; der nächste Speichervorgang schreibt.
-    /// Der Zähler macht MarkChanged-Rufe während eines laufenden Speichervorgangs
+    /// Erzwingt den Speicher-Bedarf ohne eigenen Journal-Eintrag; der nächste
+    /// Speichervorgang schreibt den aktuellen Stand. LogUndoEntry ruft die Routine
+    /// nach jedem geschriebenen Journal-Eintrag selbst — öffentliche Rufe sind nur
+    /// für Änderungen ohne Journal-Satz gedacht (z. B. Ansichts-Stände, erzwungene
+    /// Zweit-Speicherung).
+    /// Der Zähler macht die Rufe während eines laufenden Speichervorgangs
     /// erkennbar: SaveInternal darf den Speicher-Bedarf am Ende nur zurücksetzen,
     /// wenn sich der Zähler seit seinem Start nicht verändert hat — sonst würde
     /// eine während des Schreibens gemachte Änderung ihren Speicher-Bedarf
@@ -891,7 +933,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// True, wenn diese Instanz temporärer Master werden darf: Datenstand frisch,
     /// nicht eingefroren und kein fremder Meister-Anspruch aktiv.
     /// </summary>
-    public bool AmITemporaryMaster() => DataFreshEnough && !IsFreezed && ForeignMasterAllowsUs();
+    public bool AmITemporaryMaster() => DataFreshEnough && !ReadOnly && ForeignMasterAllowsUs();
 
     /// <summary>
     /// Setzt den Master-Stempel dieser Instanz und trägt den Anspruch als
@@ -1174,6 +1216,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Chunk-Ordner werden entfernt.
     /// </summary>
     private string RenewBaseSnapshotCore() {
+        // Vor dem Räumen der Chunk-Ordner: Ein schreibgeschütztes Objekt darf
+        // keinen Bestand löschen, der danach nicht neu geschrieben werden kann.
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+
         var chunkFolder = BaseChunkFolder();
         var hasChunkPath = ChunkPath is { Count: > 0 };
 
@@ -1293,12 +1339,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Liefert die dateirelevanten Gründe, warum das Objekt aktuell nicht
-    /// editierbar ist: Freeze und Lade-Zustand, danach muss das
-    /// Chunk-Arbeitsverzeichnis beschreibbar sein und kein kritischer Prozess
-    /// laufen.
+    /// editierbar ist: Lade-Zustand, laufende Speicherung und kritische
+    /// Prozesse; das Chunk-Arbeitsverzeichnis muss beschreibbar sein. Der
+    /// Schreibschutz (ReadOnly) wird separat geprüft.
     /// </summary>
     public string EditableError(bool isloading) {
-        if (IsFreezed) { return FrozenReason; }
 
         // Während des Hintergrund-Speicherns: keine Skripte, Zell-Änderungen und
         // Editoren; nur der speichernde Thread selbst läuft durch diese Prüfung.
@@ -1366,7 +1411,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Version-Kennung und Kennwort als standardisierte Kopf-Werte; ohne
         // Kennwort bleibt der Satz weg, dann gilt beim Laden: entsperrt.
-        if (Owner.VersionTag is { Length: > 0 } versionTag) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.VersionTag, versionTag); }
+        if (Owner.CurrentVersion is { Length: > 0 } versionTag) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.VersionTag, versionTag); }
 
         if (Password is { Length: > 0 }) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.Password, Password); }
 
@@ -1644,6 +1689,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Fragmente, nie als Überschreiben einer Datei.
     /// </summary>
     private string SaveHeadInternal() {
+        // Vor jedem Schreibzugriff prüfen: Ein schreibgeschütztes Objekt schreibt
+        // weder einen Snapshot noch einen Journal-Flush.
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+
         if (InitialSavePending) {
             var opr = PrepareNewSnapshot();
 
@@ -1665,7 +1714,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         if (_writer is null) {
-            if (IsFreezed) { return FrozenReason; } // keinen Erfolg vortäuschen
             // Ohne offenen Writer existieren keine eigenen Journal-Einträge —
             // ein frisch geladener, unveränderter Stand hat nichts zu speichern.
             // SaveRequired räumt das Ende von SaveInternal weg, nachdem die
@@ -1799,7 +1847,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 if (!FragmentRecord.HasValidEofMarker(content)) { return; }
 
                 if (content is not { Length: > 0 } || content[0] != FragmentRecord.StandardStorageType) {
-                    Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                    SetReadOnly();
                     return;
                 }
 
@@ -1814,7 +1862,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 }
 
                 if (!parsed) {
-                    Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                    SetReadOnly();
                     return;
                 }
 
@@ -1870,7 +1918,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Nimmt einen kompletten Undo-Eintrag als Kopf-Fragment entgegen und schreibt
     /// ihn als Journal-Eintrag: In einem Stück in die Journal-Datei, als verarbeitet
-    /// verbucht und samt Fingerabdruck in die Änderungs-Historie gebucht.
+    /// verbucht und samt Fingerabdruck in die Änderungs-Historie gebucht; danach
+    /// markiert die Routine den Speicher-Bedarf selbst, damit die Chunks nachziehen.
     /// Beim Laden, beim Einspielen fremder Fragmente und im Nur-Lese-Modus still.
     /// </summary>
     public void LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
@@ -1891,7 +1940,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                 var failedRecord = entry.FirstOrDefault(record => !record.Append(ms, record.Depth));
                 if (failedRecord is not null) {
-                    Freeze("Undo-Satz ungültig oder zu groß: Typ " + failedRecord.ValueId);
+                    SetReadOnly();
                     return;
                 }
 
@@ -1908,17 +1957,25 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 lock (UndoLock) {
                     AddUndoEntry(entry);
                 }
+
+                // Der Journal-Eintrag zieht den Datenstand nach: Den Speicher-Bedarf
+                // an dieser einzigen Stelle markieren, nicht beim Aufrufer koppeln.
+                MarkChanged();
             }
         } catch {
-            Freeze("Netzwerkfehler!");
+            SetReadOnly();
         }
     }
 
     /// <summary>
-    /// Nimmt eine Journal-Daten-Einspielung entgegen; Editierbarkeits-Prüfung
-    /// vorab. Liefert Fehlermeldung oder leer.
+    /// Nimmt eine Journal-Daten-Einspielung entgegen; Schreibschutz- und
+    /// Editierbarkeits-Prüfung vorab. Liefert Fehlermeldung oder leer.
     /// </summary>
-    private string CheckInjectAllowed(bool initialload) => EditableError(initialload);
+    private string CheckInjectAllowed(bool initialload) {
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+
+        return EditableError(initialload);
+    }
 
     /// <summary>
     /// Markiert einen Eintrags-Hash atomar als verbucht. Liefert false bei Duplikat.
@@ -1972,7 +2029,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <param name="fragmentFiles">Die im selben Lesezyklus ermittelten Fragment-Dateien.</param>
     /// <param name="startTimeUtc">UTC-Zeitpunkt des Lese-Starts des Nachlade-Durchlaufs</param>
     private void DoWorkAfterLastChanges(List<string> fragmentFiles, DateTime startTimeUtc) {
-        if (Ending) { return; }
+        if (Ending || ReadOnly) { return; }
         if (!string.IsNullOrEmpty(EditableError(false))) { return; }
 
         // Auch fremde Komplettierungen erkennen: Neuesten Snapshot-Stand übernehmen.
@@ -2132,6 +2189,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     /// <param name="fragmentFiles">Die zuvor ermittelten Journal-Dateien.</param>
     private OperationResult GetLastChanges(List<string> fragmentFiles) {
+        if (ReadOnly) { return OperationResult.Failed("Die Datei ist schreibgeschützt."); }
+
         if (EditableError(true) is { Length: > 0 } f) { return OperationResult.Failed(f); }
 
         try {
@@ -2297,7 +2356,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Bei initialload die MainLoadDone-Sperre umgehen - das Objekt
         // befindet sich gerade im ersten Ladevorgang (EditableError prüft
-        // mit isloading=true). Freeze- und Prozess-Prüfungen bleiben aktiv.
+        // mit isloading=true). Schreibschutz- und Prozess-Prüfungen bleiben aktiv.
         if (CheckInjectAllowed(initialload) is { Length: > 0 } f) { return OperationResult.Failed(f); }
 
         var dataSorted = data.OrderBy(obj => obj.EntryDateTimeUtc);
@@ -2344,10 +2403,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                     try {
                         parsed = ParseMainContent(ms);
-                    } catch (Exception ex) {
+                    } catch {
                         // Ein kaputter Eintrag darf den Prozess nicht beenden:
-                        // als Freeze mit Ursache quittieren und den Rest verwerfen.
-                        Freeze($"Fehler beim Übernehmen: {thisWork.EntryDateTimeUtc.ToString9()} aus {thisWork.Container.FileNameWithSuffix()} — {ex.Message} | {ex.StackTrace}");
+                        // als Schreibschutz mit Ursache quittieren und den Rest verwerfen.
+                        SetReadOnly();
                         return OperationResult.Failed("Journal-Eintrag konnte nicht angewendet werden");
                     }
 
@@ -2367,7 +2426,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                             detail += " [Typ " + failRecord.LeafType + ", T" + failRecord.Depth + ", '" + failRecord.ReadableContent().Left(20) + "']";
                         }
 
-                        Freeze($"Fehler beim Übernehmen: {thisWork.EntryDateTimeUtc.ToString9()} aus {thisWork.Container.FileNameWithSuffix()}{detail}");
+                        SetReadOnly();
                         return OperationResult.Failed("Journal-Eintrag konnte nicht angewendet werden");
                     }
 
@@ -2418,13 +2477,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private void StartWriter() {
         if (string.IsNullOrEmpty(Filename)) {
-            Freeze("Fragmentpfad nicht gesetzt. Stand: " + _isInCache.ToString5());
+            SetReadOnly();
             return;
         }
 
+        if (ReadOnly) { return; }
+
         lock (_writerLock) {
             // Begrenzte Wiederholungen statt Rekursion: Kollisionen werden mit neuem
-            // Sekunden-Stempel erneut versucht; ein bleibender Fehler Freezt das Objekt,
+            // Sekunden-Stempel erneut versucht; ein bleibender Fehler setzt das Objekt schreibgeschützt,
             // statt den Stack aufzubrauchen.
             for (var versuch = 1; versuch <= 5; versuch++) {
                 if (!string.IsNullOrEmpty(EditableError(false))) { return; }
@@ -2483,7 +2544,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             }
         }
 
-        Freeze("Journaldatei konnte nicht geöffnet werden: " + _myJournalFile);
+        SetReadOnly();
     }
 
     /// <summary>
@@ -2608,6 +2669,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Mindestgröße. Bei Erfolg liegt der Inhalt in Value.
     /// </summary>
     private OperationResult PrepareNewSnapshot() {
+        if (ReadOnly) { return OperationResult.Failed("Die Datei ist schreibgeschützt."); }
+
         var f = EditableError(false);
         if (f is { Length: > 0 }) { return OperationResult.Failed(f); }
 
@@ -2621,7 +2684,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Die Mindestgrößen-Prüfung schützt vor korrupten Snapshots. Beim initialen
         // Snapshot ist der Inhalt legitim klein und darf
-        // nicht zum Freeze führen — sonst wäre das neue Objekt sofort blockiert.
+        // nicht zum Schreibschutz führen — sonst wäre das neue Objekt sofort blockiert.
         // Datenbestand im Arbeitsordner (Snapshots, Journale, Chunk-Ordner)
         // widerspricht dem: Der Kopf-Stand ist dann verloren, und ein leerer
         // Erstanlage-Snapshot würde ihn als neue Wahrheit überschreiben.
@@ -2637,7 +2700,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             }
 
             if (!InitialSavePending || hatBestand) {
-                Freeze("Datei zu klein für Speicherung");
+                SetReadOnly();
                 return OperationResult.Failed("Datei zu klein für Speicherung.");
             }
         }
@@ -2660,13 +2723,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Snapshots werden gezippt gespeichert.
         var zipped = content.ToArray().ZipIt();
         if (zipped is null || zipped.Length == 0) {
-            Freeze("Komprimierung fehlgeschlagen");
+            SetReadOnly();
             return "Komprimierung fehlgeschlagen";
         }
 
         var wr = IO.WriteAllBytes(path, zipped);
         if (wr.IsFailed) {
-            Freeze(wr.FailedReason);
+            SetReadOnly();
             return wr.FailedReason;
         }
 
@@ -2979,6 +3042,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private string SaveChunks() {
         if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
         if (Develop.AllReadOnly) { return string.Empty; }
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
         // Ohne Chunk-Pfad gibt es keine Chunk-Verteilung: ALLES wird im
         // Kopf-Fragment geführt (Snapshot und Journal).
@@ -3099,7 +3163,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Der betroffene Chunk wird wie im Vorab-Check übersprungen und nicht
         // geschrieben — sein Write-once-Bestand bleibt fremd aktuell, die eigenen
         // Änderungen bleiben im Kopf-Journal und der nächste Versuch holt nach.
-        // Ein Freeze wäre hier falsch: Die Sperre ist zeitlich begrenzt.
+        // Ein Schreibschutz wäre hier falsch: Die Sperre ist zeitlich begrenzt.
         foreach (var chunkId in changedChunkIds.Keys) {
             if (CheckEditLock(chunkId) is { Length: > 0 }) {
                 chunksSkipped++;
@@ -3121,7 +3185,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             // Chunk-Dateien werden gezippt gespeichert
             var zipped = kvp.Value.ToArray().ZipIt();
             if (zipped is null || zipped.Length == 0) {
-                Freeze($"Komprimierung fehlgeschlagen für '{path}'");
+                SetReadOnly();
                 _ = Interlocked.CompareExchange(ref writeError, $"Komprimierung fehlgeschlagen für '{path}'", null);
                 return;
             }
@@ -3130,7 +3194,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             // Anlegen friert über den Write-Fehler ohnehin.
             var writeResult = IO.WriteAllBytes(path, zipped);
             if (writeResult.IsFailed) {
-                Freeze(writeResult.FailedReason);
+                SetReadOnly();
                 _ = Interlocked.CompareExchange(ref writeError, writeResult.FailedReason, null);
                 return;
             }
@@ -3535,8 +3599,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// des Arbeitsverzeichnisses.
     /// </summary>
     /// <param name="info">Datei-Info, z. B. Dateiname oder Bereichsname.</param>
-    /// <param name="freeze">Optionaler Freeze-Grund nach dem Laden.</param>
-    public void LoadFromFile(string info, string freeze) {
+    /// <param name="setreadonly">Setzt die Datei auf Readonly</param>
+    public void LoadFromFile(string info, bool setreadonly) {
         if (!PrepareLoad(info, out var fileNameToLoad)) { return; }
 
         Filename = fileNameToLoad;
@@ -3546,13 +3610,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Einheitliche Regel: Eine Kopf-Datei mit Inhalt, aber ohne gültigen
         // Layout-Kopf (Bestand vor dem Kopf-Datei-Muster), wird nicht geraten.
         if (!HasValidHead(kopfBytes)) {
-            Freeze("Kopf-Datei ohne gültigen Layout-Kopf (alter Bestand oder beschädigt): " + Filename.FileNameWithSuffix());
+            SetReadOnly();
             MainLoadDone = true;
             _ = FilesInLoad.TryRemove(fileNameToLoad.ToUpperInvariant(), out _);
             return;
         }
 
-        LoadCore(fileNameToLoad, freeze);
+        LoadCore(fileNameToLoad, setreadonly);
     }
 
     /// <summary>
@@ -3578,7 +3642,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (MainLoadDone && !string.IsNullOrEmpty(Filename)) { throw Develop.DebugError("Geladene Dateien können nicht als neue Dateien geladen werden."); }
 
         if (!AllowLoad(fileNameToLoad)) {
-            Freeze("Datei wird bereits von einer anderen Instanz geladen");
+            SetReadOnly();
             MainLoadDone = true;
             return false;
         }
@@ -3590,7 +3654,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Standard-Ablauf nach dem Setzen des Dateinamens: lädt die Kopf-Daten über
     /// LoadMainDataCore, vollzieht die Lebenszyklus-Schritte und meldet das Ergebnis.
     /// </summary>
-    private void LoadCore(string fileNameToLoad, string freeze) {
+    private void LoadCore(string fileNameToLoad, bool setreadonly) {
         PauseTimer();
 
         var changeAtLoadStart = LastChangeUtc;
@@ -3608,7 +3672,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             // schreibt der erste Speichervorgang einen leeren Komplettstand
             // und wirft Kopf-Daten und Zeilen des Bestandes weg.
             if (!refreshOk && InitialSavePending) {
-                Freeze("Laden fehlgeschlagen: Journale von '" + Filename.FileNameWithSuffix() + "' nicht lesbar.");
+                SetReadOnly();
                 MainLoadDone = true;
                 return;
             }
@@ -3617,19 +3681,21 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             CheckWritePermissionAfterLoad();
 
-            if (!string.IsNullOrEmpty(freeze)) { Freeze(freeze); }
+            if (setreadonly) { SetReadOnly(); }
             OnLoaded(true);
 
             // Ein geladener Stand ist nicht speicherbedürftig: Der Konstruktor-Impuls
-            // gilt mit dem geladenen Snapshot als erledigt. Änderungen aus dem Lade-
-            // durchlauf (z. B. Initialisierungen in Loaded-Handlern) behalten den
-            // Impuls — erkennbar an einer verschobenen LastChangeUtc.
-            if (LastChangeUtc == changeAtLoadStart) { SaveRequired = false; }
+            // gilt mit dem geladenen Snapshot als erledigt. Ohne Snapshot (Erstanlage)
+            // bleibt der Impuls bestehen — der erste Speichervorgang schreibt den
+            // Basis-Snapshot. Änderungen aus dem Lade-Durchlauf (z. B. Reparaturen in
+            // Loaded-Handlern) behalten den Impuls — erkennbar an einer verschobenen
+            // LastChangeUtc.
+            if (LastChangeUtc == changeAtLoadStart && !InitialSavePending) { SaveRequired = false; }
 
             if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Laden abgeschlossen: {fileNameToLoad.FileNameWithSuffix()}"); }
         } catch (Exception ex) {
             Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Laden von '{Filename}' fehlgeschlagen: {ex.Message}");
-            Freeze("Laden fehlgeschlagen: " + ex.Message);
+            SetReadOnly();
             MainLoadDone = true;
         } finally {
             FilesInLoad.TryRemove(fileNameToLoad.ToUpperInvariant(), out _);
@@ -3644,7 +3710,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private bool LoadMainDataCore() {
         if (IO.CreateDirectory(BaseChunkFolder()).IsFailed) {
-            Freeze("Arbeitsverzeichnis konnte nicht erstellt werden");
+            SetReadOnly();
             return false;
         }
 
@@ -3667,14 +3733,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             // Binärer Snapshot (Fragment-Sätze): Blockweise über den Inhalts-Seam einlesen
             if (content is not { Length: > 0 } || content[0] != FragmentRecord.StandardStorageType) {
-                Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                SetReadOnly();
                 return false;
             }
 
             using var ms = new MemoryStream(content);
 
             if (!ParseMainContent(ms)) {
-                Freeze("Snapshot '" + candidate.FileNameWithSuffix() + "' konnte nicht geparsest werden");
+                SetReadOnly();
                 return false;
             }
 
@@ -3688,7 +3754,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         if (snapshots.Count > 0) {
-            Freeze("Kein lesbarer Snapshot vorhanden");
+            SetReadOnly();
             return false;
         }
 
@@ -3705,7 +3771,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private void CheckWritePermissionAfterLoad() {
         var opr = IO.CanWriteInDirectory(BaseChunkFolder());
 
-        if (opr.IsFailed) { Freeze(opr.FailedReason); }
+        if (opr.IsFailed) { SetReadOnly(); }
     }
 
     #endregion
@@ -3721,12 +3787,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // kommen so an fremde Änderungen und bleiben komplettierungsfähig.
         _refreshTickCount = Math.Min(_refreshTickCount + 1, RefreshOnTickTicks);
 
-        if (MaySaveNow && _refreshTickCount >= RefreshOnTickTicks) {
+        if (!ReadOnly && _refreshTickCount >= RefreshOnTickTicks) {
             _refreshTickCount = 0;
             _ = Refresh(false);
         }
 
-        if (!SaveRequired || !MaySaveNow) {
+        if (!SaveRequired || ReadOnly) {
             _checkerTickCount = 0;
             return;
         }

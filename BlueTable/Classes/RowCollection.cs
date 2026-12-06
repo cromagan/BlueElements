@@ -45,6 +45,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     private string _removingSortIndex = string.Empty;
 
+    /// <summary>
+    /// Chunk-Wert einer nicht durchgerechneten Zeile, die nur an fehlenden
+    /// Chunk-Schreibrechten scheitert; leer, wenn keine vorliegt.
+    /// </summary>
+    private string _chunkNeedingWriteRights = string.Empty;
+
     #endregion
 
     #region Constructors
@@ -97,6 +103,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     public static double NewRowTolerance { get; set; } = 1;
 
     public static int WaitDelay { get; set; }
+
+    /// <summary>
+    /// Chunk-Wert einer nicht durchgerechneten Zeile, die nur an fehlenden
+    /// Chunk-Schreibrechten scheitert; leer, wenn keine vorliegt.
+    /// </summary>
+    internal string ChunkNeedingWriteRights => _chunkNeedingWriteRights;
 
     /// <summary>
     /// Die zugehörige Tabelle.
@@ -763,7 +775,11 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         RemoveExpiredFailedRows();
 
         var rowToCheck = FindQuickUpdate() ?? FindNewRow() ?? FindPendingUpdate();
-        if (rowToCheck is not null) { return rowToCheck; }
+        if (rowToCheck is not null) { _chunkNeedingWriteRights = string.Empty; return rowToCheck; }
+
+        // Nichts Checkbares: Scheitert es an fehlenden Chunk-Schreibrechten, merkt
+        // die Tabelle den Chunk vor; der Tabellen-Tick fordert die Rechte an.
+        _chunkNeedingWriteRights = tb.IsChunked ? FindChunkNeedingWriteRights() : string.Empty;
 
         if (!oldestTo) { return null; }
 
@@ -830,6 +846,36 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         }
 
         return foundRow;
+    }
+
+    /// <summary>
+    /// Liefert den Chunk-Wert der ältesten nicht durchgerechneten Zeile, die der
+    /// Master nach den üblichen Kriterien übernehmen dürfte; leer, wenn es keine
+    /// gibt. Extended-Skripte werden wie in Stufe 4 ausgenommen.
+    /// </summary>
+    private string FindChunkNeedingWriteRights() {
+        if (Table is not { IsDisposed: false } tb) { return string.Empty; }
+
+        if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return string.Empty; }
+
+        RowItem? foundRow = null;
+        var oldest = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        foreach (var thisRow in this) {
+            if (thisRow is not { IsDisposed: false }) { continue; }
+
+            // Kriterien wie in Stufe 4; die Zeile scheitert nur an den Chunk-Rechten
+            if (FailedRows.ContainsKey(thisRow) || WouldRunExtendedScript(thisRow)) { continue; }
+            if (!thisRow.NeedsRowUpdate() && !thisRow.NeedsRowInitialization()) { continue; }
+
+            var dateOfState = thisRow.CellGetDateTime(srs);
+            if (dateOfState < oldest && DateTime.UtcNow.Subtract(dateOfState).TotalMinutes > Table.MyRowLost) {
+                oldest = dateOfState;
+                foundRow = thisRow;
+            }
+        }
+
+        return foundRow?.ChunkValue ?? string.Empty;
     }
 
     /// <summary>

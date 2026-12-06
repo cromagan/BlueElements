@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.EventArgs;
 using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
@@ -95,7 +94,7 @@ public abstract class FixedRectanglePadItem : PadItem {
         set {
             if (Math.Abs(_canvassize.Width - value.Width) < DefaultTolerance && Math.Abs(_canvassize.Height - value.Height) < DefaultTolerance) { return; }
             _canvassize = value;
-            PointMoved(_pLo, new MoveEventArgs(false));
+            OnPointChanged(_pLo);
             OnFragmentChanged(new FragmentChangedEventArgs(this, FixedRectanglePadItemFragmentType.CanvasSize, _canvassize, "Leinwandgröße angepasst"));
         }
     }
@@ -200,9 +199,11 @@ public abstract class FixedRectanglePadItem : PadItem {
 
     #endregion
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
-        if (sender is not PointM point) { return; }
-
+    /// <summary>
+    /// Koppelt die Eck- und Kantenpunkte an den bewegten Punkt, damit das Rechteck
+    /// seine feste Größe behält, und rechnet die Kantenpunkte sowie die Mitte neu.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
         var x = point.X;
         var y = point.Y;
 
@@ -253,7 +254,6 @@ public abstract class FixedRectanglePadItem : PadItem {
         }
 
         SizeChanged();
-        base.PointMoved(sender, e);
     }
 
     public void SetLeftTopPoint(float x, float y) => _pLo.SetTo(x, y, false);

@@ -190,13 +190,11 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
         foreach (var thisColumnItem in this) {
             if (thisColumnItem is not null) {
-                if (thisColumnItem.Value_for_Chunk != ChunkType.None && Table is { Saveable: not null }) { ChunkValueColumn = thisColumnItem; }
+                if (thisColumnItem.Value_for_Chunk != ChunkType.None) { ChunkValueColumn = thisColumnItem; }
                 if (thisColumnItem.IsFirst) { First = thisColumnItem; }
 
                 if (thisColumnItem.IsSystemColumn()) {
                     switch (thisColumnItem.KeyName.ToUpperInvariant()) {
-                        case SystemColumnKeys.RowColor_Obsolete: // TODO: Entfernen, 12.01.2026
-                            break;
 
                         case SystemColumnKeys.Locked:
                             SysLocked = thisColumnItem;

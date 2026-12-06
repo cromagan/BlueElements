@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using BlueControls.EventArgs;
 using System.IO;
 
 namespace BlueControls.PadItems.Abstract;
@@ -182,9 +181,11 @@ public abstract class SizeableRectanglePadItem : PadItem {
 
     #endregion
 
-    public override void PointMoved(object? sender, MoveEventArgs e) {
-        if (sender is not PointM point) { return; }
-
+    /// <summary>
+    /// Koppelt die Eck- und Kantenpunkte an den bewegten Punkt und rechnet die
+    /// Kantenpunkte sowie die Mitte neu.
+    /// </summary>
+    protected override void OnPointChanged(PointM point) {
         var x = point.X;
         var y = point.Y;
 
@@ -229,7 +230,6 @@ public abstract class SizeableRectanglePadItem : PadItem {
         }
 
         CalculateSlavePoints();
-        base.PointMoved(sender, e);
     }
 
     public void SetCoordinates(RectangleF r) {

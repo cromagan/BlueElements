@@ -31,8 +31,6 @@ public static class SystemColumnKeys {
     /// </summary>
     public const string RowSortIndex = "SYS_ROWSORTINDEX";
 
-    // Veraltete Spalten (TODO: Entfernen)
-    public const string RowColor_Obsolete = "SYS_ROWCOLOR";
     public const string Chapter_Obsolete = "SYS_CHAPTER";
 
     // Alte Alternativnamen
