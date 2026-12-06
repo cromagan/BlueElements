@@ -349,7 +349,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         EnsureCreateStamps();
 
-        RunRepairs();
+        Repair();
 
         return s.Save();
     }
@@ -450,7 +450,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     }
 
     public CollectionPadItem AddPage(string headname) {
-        // Ein Gitterkästchen in mm - konsistent zu RunRepairs.
+        // Ein Gitterkästchen in mm - konsistent zum Repair der Seiten.
         var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
 
         var p = new CollectionPadItem {
@@ -699,7 +699,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         if (!this.Parse(c)) {
             // Leer oder nicht parsebar: die Reparaturen erzeugen einen brauchbaren Stand.
-            RunRepairs();
+            Repair();
         }
 
         IsParsed = true;
@@ -768,48 +768,17 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     }
 
     /// <summary>
-    /// Führt die Standard-Sicherungen aus (Default-Head, RowEntryItem,
-    /// GridShow/GridSnap) und repariert die Receiver.
+    /// Stellt die Konsistenz des Formulars her: Default-Head sicherstellen, die
+    /// Seiten samt Elemente per Kette reparieren und die Receiver neu verdrahten.
     /// </summary>
-    private void RunRepairs() {
+    public void Repair() {
         IsParsed = true;
-
-        #region Default-Head sicherstellen
 
         if (_pages.Count == 0) {
             AddPage("Head");
         }
 
-        #endregion
-
-        #region Pro Page: GridShow/GridSnap sicherstellen, Head-Seite mit RowEntryItem sichern
-
-        var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
-
-        foreach (var icpi in _pages) {
-            if (icpi is not { IsDisposed: false }) { continue; }
-
-            // Nur ungültige Werte ersetzen: eingestellte Raster bleiben unangetastet,
-            // damit Laden und Speichern denselben Inhalt erzeugen.
-            if (icpi.GridShow <= 0) { icpi.GridShow = gridMm; }
-            if (icpi.GridSnap <= 0) { icpi.GridSnap = gridMm; }
-
-            // Der RowEntry-Empfänger gehört auf die Head-Seite; Layout-Seiten werden
-            // nicht verändert, sonst würde der Roundtrip Inhalte ergänzen.
-            if (!icpi.IsHead() || !icpi.Any()) { continue; }
-
-            var found = icpi.GetRowEntryItem();
-
-            if (found is null) {
-                found = new RowEntryPadItem();
-                icpi.Add(found);
-            }
-
-            found.SetCoordinates(new RectangleF(icpi.CanvasUsedArea.Width / 2 - 150, -30, 300, 30));
-            found.Bei_Export_sichtbar = false;
-        }
-
-        #endregion
+        _pages.Repair();
 
         RepairRecivers();
     }
@@ -825,7 +794,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     private void Saveable_Loaded(object? sender, SaveableFileLoadedEventArgs e) {
         if (IsDisposed) { return; }
 
-        RunRepairs();
+        Repair();
         EnsureCreateStamps();
     }
 

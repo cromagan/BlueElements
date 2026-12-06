@@ -795,7 +795,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         try {
             using var ms = new MemoryStream();
 
-            if (!item.SerializeCore(ms, 0)) { return []; }
+            if (!item.SerializeCore(ms, 0)) {
+                Develop.Diagnose("ContentBlock", $"SerializeCore von {item.GetType().Name} ('{item.KeyName}') meldet Fehler — Aufnahme ohne Rekonstruktions-Block.");
+                return [];
+            }
 
             var bytes = ms.ToArray();
             var block = new List<FragmentRecord>();
@@ -804,8 +807,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             while (FragmentRecord.TryParse(bytes, pos, out var record, out pos) && record is not null) { block.Add(record); }
 
             return block;
-        } catch {
+        } catch (Exception ex) {
             Develop.AbortAppIfStackOverflow();
+            Develop.Diagnose("ContentBlock", $"SerializeCore von {item.GetType().Name} ('{item.KeyName}') wirft {ex.GetType().Name}: {ex.Message} — Aufnahme ohne Rekonstruktions-Block.");
             return [];
         }
     }
@@ -1079,6 +1083,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // Block an das Eintrag-Objekt weiterreichen. Fehlt der Eintrag (kein
         // Auto-Create — nur Add-Blätter erzeugen), muss der Block dennoch konsumiert
         // werden, damit der Stream nicht versetzt weiterliest.
+        Develop.Diagnose("AddNav", $"Nav '{record.StringContent}' (T{record.Depth}) → Block wird angewendet. Stack: {Develop.DiagStack()}");
         if (GetOrCreateAndAdd(record.StringContent, string.Empty, ChangeFlags.None, string.Empty) is not { } item) {
             Develop.Diagnose("Add", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
             // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum

@@ -186,7 +186,15 @@ public class RowCalcRightsTests {
 
             if (problems.Count > 0) { Assert.Fail(JoinProblems(problems) + "\r\nOrdner behalten: " + dir); }
         } finally {
-            tbl?.Dispose();
+            if (tbl is { IsDisposed: false } restTabelle) {
+                // Hintergrund-Arbeit der Zeilen-Verarbeitung auslaufen lassen, damit der
+                // Teardown die Tabelle nicht mitten in einem Skript-/Speicherlauf freigibt.
+                RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
+                restTabelle.WaitDiskOperationFinished();
+                Thread.Sleep(1000);
+                restTabelle.Dispose();
+            }
+
             Generic.UserName = originalUser;
             SaveableFile.EditLockSeconds = originalLock;
             if (!TestDirs.KeepRequested()) { TestDirs.TryDeleteFolder(dir); }

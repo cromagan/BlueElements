@@ -96,14 +96,14 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
     } = string.Empty;
 
     /// <summary>
-    /// Variablen zum Zeitpunkt des letzten Fehlers.
+    /// Variablen zum Zeitpunkt des letzten Fehlers. Nie null: Ein leerer Bestand
+    /// wird als leerer Block gespeichert und setzt beim Einlesen bewusst zurück.
     /// </summary>
-    public VariableCollection? LastSavedVariables {
-        get;
+    public VariableCollection LastSavedVariables {
+        get => field ??= new VariableCollection();
         set {
             if (IsDisposed) { return; }
-            if (value == field) { return; }
-            field = value;
+            field = value ?? new VariableCollection();
         }
     }
 
@@ -274,7 +274,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
         result.ParseableAdd("AdditionalInfoColumnName", AdditionalInfoColumnKey);
         result.ParseableAdd("ScriptMenu", Script);
         result.ParseableAdd("LastFailedReason", LastFailedReason);
-        result.ParseableAdd("LastSavedVariables", LastSavedVariables?.SortByKeyName().ToString(true) ?? string.Empty);
+        result.ParseableAdd("LastSavedVariables", LastSavedVariables.SortByKeyName().ToString(true));
         return result;
     }
 
@@ -377,7 +377,6 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.Script, Script);
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.LastFailedReason, LastFailedReason);
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.LastSavedVariables, LastSavedVariables);
-        
 
         return allok;
     }

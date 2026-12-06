@@ -957,6 +957,41 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     #region IFragmentStoreable
 
     /// <summary>
+    /// Stellt die Konsistenz der Seite her: gültige Raster-Werte sicherstellen, die
+    /// Head-Seite mit einem RowEntry-Empfänger sichern und die enthaltenen Elemente
+    /// per Kette reparieren.
+    /// </summary>
+    public override void Repair() {
+        if (IsDisposed) { return; }
+
+        var gridMm = PixelToMm(AutosizableExtension.GridSize, CollectionPadItem.Dpi);
+
+        // Nur ungültige Werte ersetzen: eingestellte Raster bleiben unangetastet,
+        // damit Laden und Speichern denselben Inhalt erzeugen.
+        if (GridShow <= 0) { GridShow = gridMm; }
+        if (GridSnap <= 0) { GridSnap = gridMm; }
+
+        // Der RowEntry-Empfänger gehört auf die Head-Seite; Layout-Seiten werden
+        // nicht verändert, sonst würde der Roundtrip Inhalte ergänzen.
+        if (IsHead() && _internal.Count > 0) {
+            var found = GetRowEntryItem();
+
+            if (found is null) {
+                found = new RowEntryPadItem();
+                Add(found);
+
+                // Nur bei Neuanlage platzieren und einstellen: Ein geladener
+                // RowEntry trägt seine gespeicherte Position, sonst verschiebt
+                // der Reload den Inhalt und der Roundtrip bricht.
+                found.SetCoordinates(new RectangleF(CanvasUsedArea.Width / 2 - 150, -30, 300, 30));
+                found.Bei_Export_sichtbar = false;
+            }
+        }
+
+        _internal.Repair();
+    }
+
+    /// <summary>
     /// Reicht eine Kind-Änderung weiter: ItemAdd/ItemRemove der Element-Sammlung
     /// bedienen die Seiten-Ereignisse; die Änderungen bekommen den Items-Segmenteintrag
     /// vorangestellt, den ItemPath-Satz mit dem Element-Schlüssel stellt die Sammlung
@@ -991,7 +1026,10 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             return;
         }
 
-        if (sender is not PointM) {
+        // Punkt-Änderungen kommen über die verdrahtete Punkt-Sammlung (oder direkt
+        // vom Punkt); die Basis koppelt die Geometrie und schreibt den Points-Nav-Satz,
+        // den die Leser-Seite der Punkt-Sammlung zuordnet.
+        if (sender is not PointM && sender is not PointMCollection) {
             OnFragmentChanged(e.WithNavigation(FragmentTagType.ItemPath, FragmentChangedEventArgs.SenderKey(sender)));
             return;
         }

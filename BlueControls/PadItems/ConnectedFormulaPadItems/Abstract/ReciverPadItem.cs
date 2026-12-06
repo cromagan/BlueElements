@@ -34,6 +34,10 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             ParentFormula = parentFormula;
             SetCoordinates(new RectangleF(0, 0, 50, 30));
         } finally { EndInit(); }
+
+        // Die Eckpunkte wurden unterdrückt gesetzt: die abgeleiteten Punkte
+        // jetzt nachziehen, damit Frisch-Anlage und Nachladen denselben Stand ergeben.
+        CalculateSlavePoints();
     }
 
     #endregion

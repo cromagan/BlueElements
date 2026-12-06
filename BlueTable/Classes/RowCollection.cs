@@ -775,11 +775,14 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         RemoveExpiredFailedRows();
 
         var rowToCheck = FindQuickUpdate() ?? FindNewRow() ?? FindPendingUpdate();
-        if (rowToCheck is not null) { _chunkNeedingWriteRights = string.Empty; return rowToCheck; }
 
-        // Nichts Checkbares: Scheitert es an fehlenden Chunk-Schreibrechten, merkt
-        // die Tabelle den Chunk vor; der Tabellen-Tick fordert die Rechte an.
+        // Den Chunk der ältesten offenen Zeile immer vor merken — auch wenn gerade eine
+        // andere Zeile checkbar ist, sonst hungert die Rechte-Anforderung hinter der
+        // Abarbeitung bereits freigeschalteter Chunks her (genau ein Antrag je Tick).
+        // Bei gültigen Rechten ist die Anforderung im Tick ein reiner Cache-Treffer.
         _chunkNeedingWriteRights = tb.IsChunked ? FindChunkNeedingWriteRights() : string.Empty;
+
+        if (rowToCheck is not null) { return rowToCheck; }
 
         if (!oldestTo) { return null; }
 

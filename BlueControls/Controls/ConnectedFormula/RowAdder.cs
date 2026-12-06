@@ -530,7 +530,7 @@ public partial class RowAdder : GenericControlReciverSender // System.Windows.Fo
         if (!string.IsNullOrEmpty(rapi.LastFailedReason)) { return; }
 
         rapi.LastFailedReason = scf.ProtocolText;
-        rapi.LastSavedVariables = scf.Variables is null ? null : new VariableCollection(scf.Variables.ToList());
+        rapi.LastSavedVariables = scf.Variables is { } vars ? new VariableCollection(vars.ToList()) : new VariableCollection();
     }
 
     #endregion

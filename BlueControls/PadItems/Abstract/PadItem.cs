@@ -243,6 +243,12 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     protected virtual void OnPointChanged(PointM point) { }
 
     /// <summary>
+    /// Stellt die Datenkonsistenz des Elements wieder her; die Basis macht nichts.
+    /// Systempfad ohne Journal-Einträge und ohne Ansichts-Events.
+    /// </summary>
+    public virtual void Repair() { }
+
+    /// <summary>
     /// Schreibt die Grunddaten des Elements; Unterklassen rufen diese Methode auf
     /// und ergänzen ihre eigenen Daten. Je Feld ein Blatt-Satz, die Punkte als
     /// Sub*-Sätze mit dem Punkt-Schlüssel.
@@ -316,6 +322,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
                 // Journal-Nav ohne Punkt-Schlüssel: die Folge-Sätze gehören der
                 // Punkt-Sammlung (ItemPath/ItemAdd/ItemRemove der Punkte).
+                Develop.Diagnose("PadItemNav", $"Points-leer empfangen, Item '{KeyName}', T{record.Depth}. Stack: {Develop.DiagStack()}");
                 return MovablePoint.Deserialize(stream, record.Depth + 1);
 
             default:

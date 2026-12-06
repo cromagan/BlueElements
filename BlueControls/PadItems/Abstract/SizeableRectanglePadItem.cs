@@ -242,7 +242,7 @@ public abstract class SizeableRectanglePadItem : PadItem {
                                                                Math.Abs(Pru.X - Plo.X),
                                                                Math.Abs(Pru.Y - Plo.Y));
 
-    private void CalculateSlavePoints() {
+    protected void CalculateSlavePoints() {
         // Punkte immer komplett setzen. Um eventuelle Parsing-Fehler auszugleichen
         Pl.SetTo(Plo.X, Plo.Y + (Plu.Y - Plo.Y) / 2, false);
         Pr.SetTo(Pro.X, Plo.Y + (Plu.Y - Plo.Y) / 2, false);
