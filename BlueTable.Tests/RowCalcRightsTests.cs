@@ -173,6 +173,13 @@ public class RowCalcRightsTests {
             // Die Durchrechnung kann nur noch über Chunk-Rechte bzw. Tabellen-Master laufen.
             Generic.UserName = PrüfBenutzer;
 
+            if (!withChunk) {
+                // Ohne Chunk-Spalte läuft die Übernahme der fremden Zeilen über den
+                // Tabellen-Master: Der Prüf-Benutzer beansprucht den Master neu — der
+                // Aufbau-Anspruch endet mit dem Verwerfen der Aufbau-Instanz.
+                tbl.MasterMe();
+            }
+
             // Ladebedingte Schreibvorgänge (Master-Anspruch, Komplettierung) abschließen,
             // damit die Negativ-Prüfungen eine stabile Basislinie messen.
             tbl.WaitDiskOperationFinished();

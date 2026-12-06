@@ -143,8 +143,9 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
                 f.CheckBehavior = backcolumn.MultiLine ? CheckBehavior.MultiSelection : CheckBehavior.SingleSelection;
 
                 // Undo-Historie existiert nur, wenn der Zellinhalt gespeichert wird.
+                // CanBeChangedByRules regelt nur Skripte/Regeln und ist hier kein Kriterium.
                 List<ListItem> contextMenu = [];
-                if (backcolumn.SaveContent && backcolumn.CanBeChangedByRules() && IsAdministrator()) {
+                if (backcolumn.SaveContent && IsAdministrator()) {
                     contextMenu.Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), Contextmenu_RestorePreviousContent, true, string.Empty));
                 }
 
@@ -342,7 +343,8 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
             return;
         }
 
-        f.DisabledReason = TableView.IsCellEditable(column, row, row.ChunkValue); // Rechteverwaltung einfliesen lassen.
+        // PowerEdit umgeht Zell- und Zeilensperren.
+        f.DisabledReason = column.Table is { PowerEdit: true } ? string.Empty : TableView.IsCellEditable(column, row, row.ChunkValue); // Rechteverwaltung einfliesen lassen.
     }
 
     private void Contextmenu_RestorePreviousContent(object? sender, ContextMenuEventArgs e) {

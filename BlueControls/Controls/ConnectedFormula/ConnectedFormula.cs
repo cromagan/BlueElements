@@ -62,7 +62,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         Filename = filename.NormalizeFile();
         LiveInstances[Filename] = this;
 
-        _pages = new();
+        _pages = new(this);
         this.Register(_pages);
     }
 

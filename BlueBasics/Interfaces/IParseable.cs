@@ -26,7 +26,7 @@ public static class ParseableExtension {
                 var i = parsable.ParseThis(pair.Key.ToLowerInvariant(), pair.Value);
 
                 if (!i) {
-                    Develop.DebugPrint("Kann nicht geparsed werden: " + pair.Key + " = " + pair.Value + Develop.ContextInfo(parsable));
+                    //Develop.DebugPrint("Kann nicht geparsed werden: " + pair.Key + " = " + pair.Value + Develop.ContextInfo(parsable));
                 }
             }
            return parsable.ParseFinished();

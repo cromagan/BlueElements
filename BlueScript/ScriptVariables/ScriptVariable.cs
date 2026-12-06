@@ -93,6 +93,8 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
             value = value.ToUpperInvariant();
             if (field == value) { return; }
             field = value;
+
+            if (DiagProbeAktiv && field is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("VarInstanz", $"'{field}' Instanz erzeugt/geändert. Stack: {Develop.DiagStack()}"); }
         }
     }
 
@@ -105,10 +107,18 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         get;
         set {
             if (field == value) { return; }
+
+            if (DiagProbeAktiv && KeyName is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("ReadOnlySet", $"'{KeyName}' {field}→{value}, Instanz={GetHashCode()}. Stack: {Develop.DiagStack()}"); }
+
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value, "Property intern geändert"));
         }
     }
+
+    /// <summary>
+    /// Schaltet die Diagnose-Ausgabe der ReadOnly-Rücksetzung (nur für Fehlersuchen).
+    /// </summary>
+    public static bool DiagProbeAktiv { get; set; }
 
     /// <summary>
     /// Wichtig für Boolsche Vergleiche
@@ -342,6 +352,8 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         var allok = true;
 
         if (ToStringPossible) {
+            if (DiagProbeAktiv && KeyName is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("VarSerialize", $"'{KeyName}' wird geschrieben, ReadOnly={ReadOnly}, Instanz={GetHashCode()}. Stack: {Develop.DiagStack()}"); }
+
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Type, MyClassId);
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.KeyName, KeyName);
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Value, ValueForReplace);
@@ -403,14 +415,14 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         if (source is not ScriptVariable sourceVariable) { return "Quelltyp ungültig"; }
         if (sourceVariable.MyClassId != MyClassId) { return VerschiedeneTypen(sourceVariable); }
 
-        // Der Schreibschutz wird für die Übernahme gelöst; der Endstand meldet
-        // sich über den ReadOnly-Setter selbst.
+        // Der Schreibschutz wird für die Übernahme gelöst; der Endstand übernimmt
+        // ihn aus der Quelle — der alte Stand des Ziels wäre bei einer neu
+        // erzeugten Instanz stets false und würde den Schutz verschlucken.
         var oldValue = ValueForReplace;
-        var wasReadOnly = ReadOnly;
         ReadOnly = false;
         var error = GetValueFrom(sourceVariable);
         Comment = sourceVariable.Comment;
-        ReadOnly = wasReadOnly;
+        ReadOnly = sourceVariable.ReadOnly;
 
         // Nur tatsächliche Änderungen melden: Automatische Rückläufe (Skript-Writeback)
         // laufen häufig mit unverändertem Stand — ein Feuer bei jedem Lauf würde das

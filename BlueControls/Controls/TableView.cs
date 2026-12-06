@@ -1299,15 +1299,19 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             #region Zelle
 
             if (column is not null && row is not null) {
-                var editable = string.IsNullOrEmpty(IsCellEditable(column, row, row.ChunkValue));
+                // Editierbar im Sinne des Benutzers: IsCellEditable deckt Rechte,
+                // Zeilensperren und verknüpfte Zellen ab — auch Chunk-Spalten sind
+                // damit erfasst. CanBeChangedByRules regelt nur Skripte/Regeln und
+                // ist hier bewusst nicht das Kriterium. Mit PowerEdit geht alles.
+                var editable = tb.PowerEdit || string.IsNullOrEmpty(IsCellEditable(column, row, row.ChunkValue));
 
                 contextMenu.Add(ItemOf("Zelle", true));
 
                 contextMenu.Add(ItemOf("Inhalt kopieren", ImageCode.Kopieren, ContextMenu_ContentCopy, column.CanBeChangedByRules()));
-                contextMenu.Add(ItemOf("Mit Textfeld bearbeiten", ImageCode.Stift, ContextMenu_ContentEditWithTextfield, editable && column.CanBeChangedByRules()));
-                contextMenu.Add(ItemOf("Inhalt einfügen", ImageCode.Clipboard, ContextMenu_ContentPaste, editable && column.CanBeChangedByRules()));
-                contextMenu.Add(ItemOf("Inhalt löschen", ImageCode.Radiergummi, ContextMenu_ContentDelete, editable && column.CanBeChangedByRules()));
-                contextMenu.Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), ContextMenu_RestorePreviousContent, editable && column.CanBeChangedByRules() && column.SaveContent, string.Empty));
+                contextMenu.Add(ItemOf("Mit Textfeld bearbeiten", ImageCode.Stift, ContextMenu_ContentEditWithTextfield, editable));
+                contextMenu.Add(ItemOf("Inhalt einfügen", ImageCode.Clipboard, ContextMenu_ContentPaste, editable));
+                contextMenu.Add(ItemOf("Inhalt löschen", ImageCode.Radiergummi, ContextMenu_ContentDelete, editable));
+                contextMenu.Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), ContextMenu_RestorePreviousContent, editable && column.SaveContent, string.Empty));
                 contextMenu.Add(ItemOf("Suchen und ersetzen", QuickImage.Get(ImageCode.Lupe, IContextMenu.IconSize), ContextMenu_SearchAndReplace, tb.IsAdministrator(), string.Empty));
                 contextMenu.Add(ItemOf("Zeilenschlüssel kopieren", ImageCode.Schlüssel, ContextMenu_KeyCopy, tb.IsAdministrator()));
             }

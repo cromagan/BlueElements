@@ -25,7 +25,9 @@ public interface ICreateByKey<T> where T : class {
     /// </summary>
     /// <param name="key">Schlüssel (z. B. Dateipfad oder Tabellenname), für den
     /// eine Instanz erzeugt werden soll.</param>
-    static abstract T Create(string key);
+    /// <returns>Die neue Instanz oder <c>null</c>, wenn für den Key keine
+    /// erzeugt werden kann (z. B. Datei nicht gefunden).</returns>
+    static abstract T? Create(string key);
 
     #endregion
 }

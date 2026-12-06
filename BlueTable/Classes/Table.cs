@@ -760,19 +760,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     /// <summary>
-    /// Factory für LiveInstanceCache{T}.GetOrCreate{TDerived}.
-    /// Sucht in den konfigurierten Suchpfaden (vom Aufrufer über Get(string),
-    /// plus die Pfade bereits geladener Tabellen) nach einer passenden Datei,
-    /// erzeugt eine Table-Instanz
-    /// und lädt den Inhalt ohne Passwort-Abfrage. Der Konstruktor trägt die
-    /// Instanz selbst in LiveInstanceCache{T}.LiveInstances ein;
-    /// das LiveInstanceCache{T}.Added-Event wird von
-    /// LiveInstanceCache{T}.GetOrCreate nach erfolgreicher
-    /// Konstruktion gefeuert. Wirft FileNotFoundException, wenn
-    /// kein passendes File existiert — Get(string) fängt das
-    /// und gibt null zurück.
+    /// Factory für LiveInstanceCache{T}.GetOrCreate{TDerived}:
+    /// sucht in den Suchpfaden nach einer passenden Datei, erzeugt eine
+    /// Table-Instanz und lädt den Inhalt ohne Passwort-Abfrage.
+    /// Gibt null zurück, wenn keine Datei mit gültigem Layout-Kopf gefunden wird.
     /// </summary>
-    public static Table Create(string key) => CreateInstance(key);
+    public static Table? Create(string key) => CreateInstance(key);
 
     /// <summary>
     /// Legt eine neue Tabellendatei an: ausschließlich .btb im Fragment-Layout
@@ -843,50 +836,45 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     public static Table? Get(string fileOrTableName) {
-        try {
-            var file = fileOrTableName;
+        var file = fileOrTableName;
 
-            if (file.Contains('|')) {
-                var t = file.SplitBy("|");
-                var tn = string.Empty;
-                var fn = string.Empty;
+        if (file.Contains('|')) {
+            var t = file.SplitBy("|");
+            var tn = string.Empty;
+            var fn = string.Empty;
 
-                foreach (var thist in t) {
-                    if (string.IsNullOrEmpty(fn) && thist.IsValidFilepathAndName()) {
-                        fn = thist;
-                    }
-                    if (string.IsNullOrEmpty(tn) && IsValidTableName(thist)) {
-                        tn = thist;
-                    }
+            foreach (var thist in t) {
+                if (string.IsNullOrEmpty(fn) && thist.IsValidFilepathAndName()) {
+                    fn = thist;
                 }
-
-                if (!string.IsNullOrEmpty(fn)) {
-                    file = fn;
-                } else if (!string.IsNullOrEmpty(tn)) {
-                    file = tn;
+                if (string.IsNullOrEmpty(tn) && IsValidTableName(thist)) {
+                    tn = thist;
                 }
             }
 
-            // Suchpfade für CreateInstance übermitteln (thread-static).
-            // Reset + befüllen, damit nur die Pfade des aktuellen Aufrufs gelten.
-            AdditionalSearchPathsOnThisThread.Clear();
-
-            if (file.IsValidFilepathAndName()) {
-                AdditionalSearchPathsOnThisThread.AddIfNotExists(file.FilePath());
-                file = file.FileNameWithoutSuffix();
+            if (!string.IsNullOrEmpty(fn)) {
+                file = fn;
+            } else if (!string.IsNullOrEmpty(tn)) {
+                file = tn;
             }
-
-            file = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(file);
-
-            // Race-Safe über den Helper: Caching und Locking
-            // werden dort behandelt. Create (bzw. CreateInstance) macht die
-            // Datei-Suche + Laden.
-            return GetOrCreate<Table>(file);
-        } catch (Exception ex) {
-            // Rekursion im catch entfernt, um StackOverflow bei permanenten Fehlern zu vermeiden
-            Develop.DebugPrint(ErrorType.Warning, "Table.Get fehlgeschlagen: " + fileOrTableName, ex);
-            return null;
         }
+
+        // Suchpfade für CreateInstance übermitteln (thread-static).
+        // Reset + befüllen, damit nur die Pfade des aktuellen Aufrufs gelten.
+        AdditionalSearchPathsOnThisThread.Clear();
+
+        if (file.IsValidFilepathAndName()) {
+            AdditionalSearchPathsOnThisThread.AddIfNotExists(file.FilePath());
+            file = file.FileNameWithoutSuffix();
+        }
+
+        file = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(file);
+
+        // Race-Safe über den Helper: Caching und Locking
+        // werden dort behandelt. Create (bzw. CreateInstance) macht die
+        // Datei-Suche + Laden und gibt null zurück, wenn nichts Passendes
+        // gefunden wird.
+        return GetOrCreate<Table>(file);
     }
 
     /// <summary>
@@ -1324,6 +1312,17 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (scriptFehler is { Length: > 0 }) { return scriptFehler; }
 
+        // Die Ablage erzeugt je Skript eigene Instanzen und übernimmt deren SavedVariables
+        // nicht schutztreu; der Schreibschutz gehört zum Feldstand und wird deshalb hier
+        // aus den Kopien zugewiesen.
+        foreach (var thisScript in scriptCopies) {
+            if (EventScript.GetByKey(thisScript.KeyName) is not { IsDisposed: false } gespeichertScript) { continue; }
+
+            foreach (var thisvar in thisScript.SavedVariables) {
+                if (gespeichertScript.SavedVariables.GetByKey(thisvar.KeyName) is { IsDisposed: false } gespeichertVar) { gespeichertVar.ReadOnly = thisvar.ReadOnly; }
+            }
+        }
+
         // Die Skripte können sich geändert haben: Kopf-Caches und Zeilen-Prüfungen
         // neu bewerten (die stille Übernahme feuert keine Ereignisse).
         InvalidateHeadCaches();
@@ -1345,11 +1344,18 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             kopie.KeyName = thisvar.KeyName;
             _ = kopie.Update(thisvar, comment);
-            kopie.ReadOnly = thisvar.ReadOnly;
             variableCopies.Add(kopie);
         }
 
         _ = Variables.Update(variableCopies, ChangeFlags.None, comment);
+
+        // Die Ablage erzeugt eigene Instanzen und übernimmt Wert und Kommentar; der
+        // Schreibschutz gehört zum Feldstand und wird deshalb hier aus der Quelle zugewiesen.
+        foreach (var thisvar in variableCopies) {
+            if (Variables.GetByKey(thisvar.KeyName) is { IsDisposed: false } gespeichert) { gespeichert.ReadOnly = thisvar.ReadOnly; }
+        }
+
+        Develop.Diagnose("KopieUpdate", $"Variables.Update fertig. Copies={variableCopies.Count}, Ablage={Variables.Count}, GetByKey(FF_VAR2)={Variables.GetByKey("FF_VAR2") is not null}, dessen ReadOnly={Variables.GetByKey("FF_VAR2")?.ReadOnly}");
 
         // Metadaten direkt per Feldzuweisung übernehmen - die öffentlichen Setter
         // würden Fragment-Änderungen auslösen.
@@ -2391,6 +2397,16 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (scf.NeedsScriptFix && !ignoreError && produktivphase) {
                 if (string.IsNullOrEmpty(failed)) {
                     failed = scf.ProtocolText + DebugPrintSuffix(debugOutput);
+
+                    // Der Laufzeit-Stand trägt nur Werte und Kommentare; der gespeicherte
+                    // Schreibschutz der Variablen bleibt erhalten, sonst verliert jede
+                    // fehlgeschlagene Zeile den ReadOnly-Stand der Skript-Variablen.
+                    if (scf.Variables is { Count: > 0 } laufVariablen) {
+                        foreach (var gespeichert in script.SavedVariables) {
+                            if (laufVariablen.GetByKey(gespeichert.KeyName) is { IsDisposed: false } lauf) { lauf.ReadOnly = gespeichert.ReadOnly; }
+                        }
+                    }
+
                     savedVariables = scf.Variables?.ToList();
                 }
             }
@@ -2715,7 +2731,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         WriteAccessChanged?.Invoke(this, new WriteAccessChangedEventArgs(string.IsNullOrEmpty(reason), reason));
     }
 
-    private static Table CreateInstance(string key) {
+    private static Table? CreateInstance(string key) {
         // Suchpfade sammeln: explizit vom Aufrufer (thread-static) plus
         // die Pfade bereits geladener Tabellen.
         var folder = new List<string>(AdditionalSearchPathsOnThisThread);
@@ -2736,7 +2752,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             if (FileExists(fsFragment)) {
                 if (!SaveableFile.HasValidHead(fsFragment)) {
-                    throw new InvalidDataException("Die Kopf-Datei '" + fsFragment + "' trägt keinen gültigen Layout-Kopf (alter Bestand oder beschädigt) und kann nicht geladen werden.");
+                    Develop.DebugPrint(ErrorType.Warning, "Die Kopf-Datei '" + fsFragment + "' trägt keinen gültigen Layout-Kopf (alter Bestand oder beschädigt) und kann nicht geladen werden.");
+                    return null;
                 }
 
                 var tfn = new Table(key, new SaveableFile(fsFragment));
@@ -2750,7 +2767,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
         }
 
-        throw new FileNotFoundException($"Tabelle '{key}' konnte in keinem Suchpfad gefunden werden.");
+        //Develop.DebugPrint(ErrorType.Warning, "Tabelle '" + key + "' konnte in keinem Suchpfad gefunden werden.");
+        return null;
     }
 
     /// <summary>

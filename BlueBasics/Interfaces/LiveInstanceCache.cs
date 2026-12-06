@@ -129,14 +129,16 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// angegebenen Key. Race-Safe: konstruieren zwei Threads gleichzeitig eine
     /// Instanz für denselben Key, serialisiert ein Per-Key-Lock die Konstruktion.
     /// Der Key wird nur einmal erzeugt, beide Aufrufer erhalten dieselbe Instanz.
-    /// Gibt <c>null</c> zurück, wenn <paramref name="key" /> leer ist.
+    /// Gibt <c>null</c> zurück, wenn <paramref name="key" /> leer ist oder die
+    /// Factory keine Instanz erzeugen kann (z. B. Datei nicht gefunden).
     /// </summary>
     /// <param name="key">KeyName bzw. Dateiname der zu holenden Instanz.</param>
     /// <param name="factory">Erzeugt aus dem Key eine neue Instanz. Der
     /// Konstruktor muss sich selbst in LiveInstances eintragen.
     /// Wird nur bei Cache-Miss aufgerufen. Nach erfolgreicher Konstruktion wird
-    /// OnAdded ausgelöst.</param>
-    protected static T? GetOrCreate(string key, Func<string, T> factory) {
+    /// OnAdded ausgelöst. Liefert sie <c>null</c>, wird nichts gecacht und
+    /// null durchgereicht.</param>
+    protected static T? GetOrCreate(string key, Func<string, T?> factory) {
         if (string.IsNullOrEmpty(key)) { return null; }
 
         // Fast Path: bestehende lebende Instanz ohne Lock zurückgeben.
@@ -199,10 +201,9 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
                 // registriert sich selbst in LiveInstances.
                 var created = factory(key);
 
-                // Factory-Vertragsbruch abfangen: null würde in GetOrAdd eine
-                // kryptische ArgumentNullException auslösen und danach success
-                // auf false lassen — das Per-Key-Lock bliebe dauerhaft stehen.
-                // Stattdessen null durchreichen und Lock freigeben.
+                // Kein passender Key (Factory liefert null, z. B. Datei nicht
+                // gefunden): nichts cachen, null durchreichen und Lock freigeben —
+                // ein Folgetheruf versucht die Factory erneut.
                 if (created is null) {
                     success = true;
                     return null;
@@ -272,8 +273,9 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// Factory statisch aufgerufen werden kann.</typeparam>
     /// <param name="key">KeyName bzw. Dateiname der zu holenden Instanz.</param>
     /// <returns>Die bestehende oder neu erzeugte Instanz vom Typ
-    /// <typeparamref name="TDerived" /> oder <c>null</c>, wenn der Key leer ist
-    /// oder im Cache eine Instanz eines anderen Typs liegt.</returns>
+    /// <typeparamref name="TDerived" /> oder <c>null</c>, wenn der Key leer ist,
+    /// im Cache eine Instanz eines anderen Typs liegt oder
+    /// <c>TDerived.Create</c> keine Instanz erzeugen konnte.</returns>
     protected static TDerived? GetOrCreate<TDerived>(string key) where TDerived : T, ICreateByKey<TDerived>
         => GetOrCreate(key, TDerived.Create) as TDerived;
 
