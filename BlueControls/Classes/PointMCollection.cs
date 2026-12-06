@@ -39,12 +39,13 @@ public sealed class PointMCollection : KeyedItemCollection<PointM> {
     #region Methods
 
     /// <summary>
-    /// Erzeugt den Punkt zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ unbekannt ist.
+    /// Erzeugt den Punkt zum Typ-Anteil des ItemAdd-Kopfs; null, wenn der Typ unbekannt ist.
     /// </summary>
-    protected override PointM? CreateItem(string keyName, string typeName) {
+    protected override PointM? Create(string keyName, string typeName) {
         if (ParseableItem.NewByTypeName<PointM>(typeName) is not { } item) { return null; }
 
         item.KeyName = keyName;
+
         return item;
     }
 

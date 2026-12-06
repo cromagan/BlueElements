@@ -162,7 +162,7 @@ public partial class VariableEditor : EditorEasy {
         if (e.Column != c) { return; }
 
         if (string.IsNullOrEmpty(e.Row.CellGetString(c))) {
-            RowCollection.Remove(e.Row, "Variable gelöscht");
+            e.Row.Table?.Row.Remove(e.Row, "Variable gelöscht");
             return;
         }
 

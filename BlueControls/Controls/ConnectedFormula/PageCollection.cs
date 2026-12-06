@@ -29,12 +29,13 @@ public sealed class PageCollection : KeyedItemCollection<CollectionPadItem> {
     #region Methods
 
     /// <summary>
-    /// Erzeugt die Seite zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ keine Seite ist.
+    /// Erzeugt die Seite zum Typ-Anteil des ItemAdd-Kopfs; null, wenn der Typ keine Seite ist.
     /// </summary>
-    protected override CollectionPadItem? CreateItem(string keyName, string typeName) {
+    protected override CollectionPadItem? Create(string keyName, string typeName) {
         if (ParseableItem.NewByTypeName<CollectionPadItem>(typeName) is not { } page) { return null; }
 
         page.KeyName = keyName;
+
         return page;
     }
 

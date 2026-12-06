@@ -42,6 +42,56 @@ public interface IFragmentStoreable : ISuppressable {
     /// </summary>
     EventSuppressCounter EventSuppressor { get; }
 
+    /// <summary>
+    /// Die zugeordnete Datei-Verwaltung, deren Änderungs-Historie Undo-History-Blöcke
+    /// füllen; null ohne Datei-Verwaltung. Der Lese-Loop reicht Undo-History-Blöcke
+    /// hierher, statt sie über DeserializeThis zu routen.
+    /// </summary>
+    SaveableFile? Saveable => null;
+
+    /// <summary>
+    /// Versionskennung des Objekt-Typs im Fragment-Format (z. B. „5.00“ bei der
+    /// Tabelle); sie geht als standardisierter Kopf-Wert VersionTag in die Datei
+    /// und kommt beim Laden als LoadedVersionTag zurück. Typen ohne eigene
+    /// Versionierung liefern eine leere Zeichenfolge — dann wird kein Satz
+    /// geschrieben.
+    /// </summary>
+    string VersionTag => string.Empty;
+
+    /// <summary>
+    /// Die beim letzten Laden gelesene VersionTag-Kennung; ohne geladenen Satz
+    /// gilt die aktuelle Version des eigenen Typs als angenommen.
+    /// </summary>
+    string LoadedVersion => Saveable is { LoadedVersion: { Length: > 0 } v } ? v : VersionTag;
+
+    /// <summary>
+    /// Zentrale Versions-Abfrage: Liefert eine Fehlermeldung, wenn die geladene
+    /// VersionTag-Kennung neuer ist als die aktuelle Version des eigenen Typs —
+    /// ein älterer Programmstand darf solche Dateien nicht bearbeiten. Ältere und
+    /// gleich aktuelle Stände liefern eine leere Zeichenfolge.
+    /// </summary>
+    string VersionError() {
+        if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(VersionTag.Replace(".", string.Empty))) {
+            return $"Dieses Programm kann {TypeName} nur bis Version {VersionTag} bearbeiten.";
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Globales Kennwort des Inhalts; es lebt in der Datei-Verwaltung und geht als
+    /// standardisierter Kopf-Wert Password in die Datei. Ohne Datei-Verwaltung ist
+    /// der Member ein No-Op, denn das Kennwort ist ein Datei-Merkmal.
+    /// </summary>
+    string Password { get => Saveable?.Password ?? string.Empty; set => Saveable?.SetPassword(value, "Property intern geändert"); }
+
+    /// <summary>
+    /// True, solange ein gesetztes Kennwort noch nicht abgefragt wurde; das Laden
+    /// stellt sie bei verschlüsselten Inhalten auf false. Ohne Datei-Verwaltung
+    /// bleibt das Objekt entsperrt.
+    /// </summary>
+    bool Unlocked { get => Saveable?.Unlocked ?? true; set { if (Saveable is { } s) { s.Unlocked = value; } } }
+
     #endregion
 
     #region Events
@@ -273,9 +323,11 @@ public static class FragmentStoreableExtension {
     /// Liest den eigenen Block bis zu seinem Ende: Sätze genau der Tiefe depth gehen an
     /// DeserializeThis, ein Satz anderer Tiefe beendet den Block (der Stream bleibt an
     /// dessen Satzanfang stehen). Steuer-Sätze der Datei-Ebene werden übersprungen;
-    /// standardisierte Sammlungs-Tags (FragmentTagType ab 200) gehen an DeserializeThis.
-    /// Nach dem erfolgreichen Block-Ende wird ParseFinished aufgerufen. Liefert false
-    /// bei echten Lesefehlern.
+    /// Undo-History-Blöcke gehen an das Saveable des Empfängers, ItemAdd und ItemRemove
+    /// nur an eine KeyedItemCollection — bei allen anderen Empfängern werden Kopf samt
+    /// Block still konsumiert. Ist der Empfänger verworfen (Verwerfen-Race), wird der
+    /// Rest des Blocks still übergangen und true geliefert. Nach dem erfolgreichen
+    /// Block-Ende wird ParseFinished aufgerufen. Liefert false bei echten Lesefehlern.
     /// </summary>
     public static bool Deserialize(this IFragmentStoreable sender, Stream stream, int depth) {
         // Ereignisgeschützt laden (Pendant zum Text-Parsen): Property-Setter dürfen
@@ -284,10 +336,48 @@ public static class FragmentStoreableExtension {
         // über die Register-Verdrahtung auf die Kinder.
         sender.SuppressEvents();
 
+        var itemSammlung = IsKeyedItemCollection(sender.GetType());
+
         try {
             while (FragmentRecord.TryReadNext(stream, depth) is { } record) {
+                // Verwerfen-Race (Dispose mitten im Nachspielen): Der Empfänger nimmt
+                // nichts mehr an; still aussteigen, ohne einen Lesefehler vorzutäuschen.
+                if (sender is IDisposableExtended { IsDisposed: true }) { return true; }
+
                 if (record.IsFileTag) {
                     // Steuer-Sätze der Datei-Ebene tragen keine Klassen-Daten.
+                    continue;
+                }
+
+                // Undo-History-Blöcke wandern in die Änderungs-Historie der
+                // Datei-Verwaltung des Empfängers; ohne eine wird der Block
+                // still konsumiert, damit der Stream nicht versetzt weiterliest.
+                if (record.TagType == FragmentTagType.UndoHistory) {
+                    if (sender.Saveable is { } saveable) {
+                        saveable.DeserializeUndo(stream, record.Depth);
+                    } else {
+                        stream.SkipBlock(record.Depth);
+                    }
+
+                    continue;
+                }
+
+                // Passwort und Versions-Tag sind standardisierte Blatt-Werte der
+                // Datei-Verwaltung; ohne eine werden sie still konsumiert, damit
+                // der Stream nicht versetzt weiterliest.
+                if (record.TagType is FragmentTagType.Password or FragmentTagType.VersionTag) {
+                    sender.Saveable?.DeserializeHeadLeaf(record);
+                    continue;
+                }
+
+                // ItemAdd trägt seinen Item-Block eine Ebene darunter und ist nur
+                // für eine KeyedItemCollection lesbar; ItemRemove ist rein dem
+                // Undo-Journal vorbehalten. Fremde Empfänger bekommen diese Sätze
+                // nicht — Kopf samt Block konsumieren, damit der Stream nicht
+                // versetzt weiterliest.
+                if (record.TagType is FragmentTagType.ItemAdd or FragmentTagType.ItemRemove && !itemSammlung) {
+                    stream.SkipBlock(record.Depth);
+                    Develop.DebugError("Falscher Code");
                     continue;
                 }
 
@@ -403,6 +493,33 @@ public static class FragmentStoreableExtension {
         var target = existing ?? create();
 
         return target.Deserialize(stream, depth + 1) ? target : null;
+    }
+
+    /// <summary>
+    /// Konsumiert alle Sätze tiefer als die angegebene Ebene; der Stream bleibt
+    /// vor dem nächsten Satz dieser Ebene stehen.
+    /// </summary>
+    public static void SkipBlock(this Stream stream, int depth) {
+        while (true) {
+            var pos = stream.Position;
+
+            if (FragmentRecord.TryReadNext(stream) is not { } skip || skip.Depth <= depth) {
+                stream.Position = pos;
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Prüft über die Basis-Typen, ob der Empfänger eine KeyedItemCollection ist:
+    /// Nur deren DeserializeThis versteht die Sammlungs-Sätze ItemAdd und ItemRemove.
+    /// </summary>
+    private static bool IsKeyedItemCollection(Type type) {
+        for (var t = type; t is not null; t = t.BaseType) {
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(KeyedItemCollection<>)) { return true; }
+        }
+
+        return false;
     }
 
     #endregion

@@ -23,7 +23,7 @@ public class ImportLinkedScriptCommand : TableGenericScriptCommand {
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
         var t = "Befehl: ImportLinked";
 
-        varCol.RemoveWithComment(t);
+        varCol.RemoveByCommentText(t);
 
         #region  Meine Zeile ermitteln (r)
 
@@ -58,7 +58,7 @@ public class ImportLinkedScriptCommand : TableGenericScriptCommand {
                 // (RowCleanUp) leere Zellen füllen und die Gruppe auf eine Zeile
                 // reduzieren — ohne Rückfragen. Danach das Ergebnis neu prüfen.
                 _ = linkedTable.Row.Combine(rows, ChangeFlags.UserCommand);
-                _ = linkedTable.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand);
+                _ = linkedTable.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand, "Zeilen-Duplikate beim LinkedCell-Import reduziert");
 
                 fc.Invalidate_FilteredRows();
                 rows = fc.Rows;

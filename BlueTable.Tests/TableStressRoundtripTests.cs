@@ -191,7 +191,7 @@ public class TableStressRoundtripTests {
 
         // Skript-Variable (Subbaum des Skripts): erst die leere Variable aufnehmen,
         // dann den Wert über die beobachtete Instanz setzen.
-        if (!skript.SavedVariables.Add(new StringScriptVariable("stress_sv"))) { return "Skript-Variable stress_sv konnte nicht aufgenommen werden."; }
+        if (skript.SavedVariables.Add(new StringScriptVariable("stress_sv")).IsFailed) { return "Skript-Variable stress_sv konnte nicht aufgenommen werden."; }
 
         if (skript.SavedVariables.GetByKey("stress_sv") is not { IsDisposed: false } sv) {
             return "Skript-Variable stress_sv nach der Aufnahme nicht gefunden.";
@@ -213,13 +213,13 @@ public class TableStressRoundtripTests {
 
         var view = new ColumnViewCollection(tbl, "stress_ansicht");
 
-        if (!tbl.ColumnArrangements.Add(view)) { return "Ansicht konnte nicht aufgenommen werden."; }
+        if (tbl.ColumnArrangements.Add(view).IsFailed) { return "Ansicht konnte nicht aufgenommen werden."; }
 
         if (tbl.ColumnArrangements.GetByKey("stress_ansicht") is not { IsDisposed: false } ansicht) {
             return "Ansicht nach der Aufnahme nicht gefunden.";
         }
 
-        _ = ansicht.Add(new ColumnViewItem(name), null);
+        _ = ansicht.Add(new ColumnViewItem(name));
         ansicht.ShowHead = true;
         ansicht.FilterRows = 3;
         zustand.AnsichtShowHead = true;
@@ -227,7 +227,7 @@ public class TableStressRoundtripTests {
 
         // Persistente Pin-Spalte: erst aufnehmen, dann die Eigenschaften über die
         // beobachtete Instanz setzen (Werte vor der Aufnahme landen nicht im Journal).
-        if (!ansicht.Add(new PinColumnItem(), null)) { return "Pin-Eintrag konnte nicht aufgenommen werden."; }
+        if (ansicht.Add(new PinColumnItem()).IsFailed) { return "Pin-Eintrag konnte nicht aufgenommen werden."; }
 
         if (ansicht.GetByKey(PinColumnItem.ClassId) is not { IsDisposed: false } pin) {
             return "Pin-Eintrag nach der Aufnahme nicht gefunden.";
@@ -238,7 +238,7 @@ public class TableStressRoundtripTests {
         zustand.PinPermanent = true;
         zustand.PinHorizontal = false;
 
-        _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, [name], false));
+        _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, [name], false), "Sortierung für Testlauf gesetzt");
         zustand.SortierungSpalten = "NAME";
         zustand.SortierungReverse = false;
 
@@ -357,7 +357,7 @@ public class TableStressRoundtripTests {
             case 8:
                 if (tbl.Column["name"] is { IsDisposed: false } name && tbl.Column["menge"] is { IsDisposed: false } menge) {
                     var reverse = runde % 2 == 0;
-                    _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, reverse ? [menge, name] : [name], reverse));
+                    _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, reverse ? [menge, name] : [name], reverse), "Sortierung für Testrunde gesetzt");
                     zustand.SortierungSpalten = reverse ? "MENGE|NAME" : "NAME";
                     zustand.SortierungReverse = reverse;
                 }
@@ -452,7 +452,7 @@ public class TableStressRoundtripTests {
 
         if (row is not { IsDisposed: false } r) { problems.Add("Zeile '" + zielKey + "' zum Löschen nicht gefunden."); return; }
 
-        var opr = RowCollection.Remove(r, "Stresstest Zeile löschen");
+        var opr = tbl.Row.Remove(r, "Stresstest Zeile löschen");
 
         if (opr.IsFailed) { problems.Add("Zeile löschen '" + zielKey + "': " + opr.FailedReason); return; }
 
@@ -473,7 +473,7 @@ public class TableStressRoundtripTests {
                 return;
             }
 
-            if (!tbl.Column.Remove(spalte)) {
+            if (tbl.Column.Remove(spalte).IsFailed) {
                 problems.Add("Stress-Spalte '" + aelteste + "' konnte nicht entfernt werden.");
                 return;
             }
@@ -549,7 +549,7 @@ public class TableStressRoundtripTests {
         if (random.Next(3) == 0 && zustand.Skripte.Count > 1) {
             var wegName = zustand.Skripte.Keys.First();
 
-            if (!tbl.EventScript.Remove(wegName)) {
+            if (tbl.EventScript.Remove(wegName).IsFailed) {
                 problems.Add("Skript '" + wegName + "' konnte nicht entfernt werden.");
                 return;
             }
@@ -794,22 +794,34 @@ public class TableStressRoundtripTests {
 
         public int ZeilenZähler { get; set; }
 
-        /// <summary>Zeilen-Schlüssel → Spalten-Schlüssel → erwarteter Rohwert.</summary>
+        /// <summary>
+        /// Zeilen-Schlüssel → Spalten-Schlüssel → erwarteter Rohwert.
+        /// </summary>
         public Dictionary<string, Dictionary<string, string>> Zeilen { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Stress-Spalten-Schlüssel → erwartete Spalten-Eigenschaften.</summary>
+        /// <summary>
+        /// Stress-Spalten-Schlüssel → erwartete Spalten-Eigenschaften.
+        /// </summary>
         public Dictionary<string, StressSpaltenErwartung> StressSpalten { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Skript-Schlüssel → erwarteter Text.</summary>
+        /// <summary>
+        /// Skript-Schlüssel → erwarteter Text.
+        /// </summary>
         public Dictionary<string, string> Skripte { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Skript-Schlüssel → erwartete GUI-Kennung (leitet sich aus dem Text ab, Blatt wird separat persistiert).</summary>
+        /// <summary>
+        /// Skript-Schlüssel → erwartete GUI-Kennung (leitet sich aus dem Text ab, Blatt wird separat persistiert).
+        /// </summary>
         public Dictionary<string, bool> SkriptGui { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Chunk-Wert → erwarteter Restbestand (nur für Abgleich beim Löschen).</summary>
+        /// <summary>
+        /// Chunk-Wert → erwarteter Restbestand (nur für Abgleich beim Löschen).
+        /// </summary>
         public Dictionary<string, int> ChunkAderlaenge { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Zufalls-Seed des Laufs; steckt in den Basis-Werten und macht Läufe reproduzierbar.</summary>
+        /// <summary>
+        /// Zufalls-Seed des Laufs; steckt in den Basis-Werten und macht Läufe reproduzierbar.
+        /// </summary>
         public int Seed { get; set; }
 
         #endregion

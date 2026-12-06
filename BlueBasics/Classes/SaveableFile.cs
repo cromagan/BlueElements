@@ -431,6 +431,26 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public IFragmentStoreable Owner { get; private set; } = null!;
 
     /// <summary>
+    /// Globales Kennwort des Inhalts; ist es gesetzt, wird das Objekt erst nach
+    /// Passwort-Eingabe freigegeben (Unlocked). Als standardisierter Kopf-Wert
+    /// Password gespeichert; eine leere Zeichenfolge bedeutet: kein Kennwort.
+    /// </summary>
+    public string Password { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// True, solange ein gesetztes Kennwort noch nicht abgefragt wurde; das Laden
+    /// stellt sie bei verschlüsselten Inhalten auf false, die Abfrage erfolgt bei
+    /// der Anzeige.
+    /// </summary>
+    public bool Unlocked { get; set; } = true;
+
+    /// <summary>
+    /// Die beim letzten Laden gelesene VersionTag-Kennung; leer, wenn die Datei
+    /// keinen Satz trug (dann gilt die aktuelle Version des Typs als angenommen).
+    /// </summary>
+    public string LoadedVersion { get; private set; } = string.Empty;
+
+    /// <summary>
     /// Dateiname der Hauptdatei (mit Pfad).
     /// </summary>
     public string Filename { get; private set; } = string.Empty;
@@ -619,6 +639,39 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public void Bind(IFragmentStoreable owner) => Owner = owner;
 
     /// <summary>
+    /// Setzt das globale Kennwort und schreibt es als Journal-Eintrag (standardisierter
+    /// Satz Password); ein unveränderter Wert wird verworfen. Die Freigabe (Unlocked)
+    /// bleibt unberührt — sie reagiert erst auf Laden bzw. Passwort-Abfrage.
+    /// </summary>
+    public void SetPassword(string value, string comment) {
+        if (IsDisposed) { return; }
+        if (Password == value) { return; }
+
+        Password = value;
+        MarkChanged();
+        LogUndoEntry([new FragmentChangedEventArgs(Owner, FragmentTagType.Password, value, comment).CreateUndoRecord()]);
+    }
+
+    /// <summary>
+    /// Übernimmt einen standardisierten Kopf-Wert (Password, VersionTag) beim Laden
+    /// und beim Journal-Nachspiel: ereignis- und journallos, denn Übernahme-Vorgänge
+    /// laufen stumm. Ein Kennwort lässt den Inhalt gesperrt starten; die Abfrage
+    /// erfolgt erst bei der Anzeige.
+    /// </summary>
+    internal void DeserializeHeadLeaf(FragmentRecord record) {
+        switch (record.TagType) {
+            case FragmentTagType.Password:
+                Password = record.StringContent;
+                Unlocked = Password is not { Length: > 0 };
+                break;
+
+            case FragmentTagType.VersionTag:
+                LoadedVersion = record.StringContent.Trim();
+                break;
+        }
+    }
+
+    /// <summary>
     /// Setzt den Freeze-Grund und schließt den Journal-Writer.
     /// </summary>
     public void Freeze(string reason) {
@@ -740,6 +793,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
+    /// Injiziert den Journal-Eigentümer in einen Undo-Satz — ausschließlich in
+    /// Meta-Sätze: Die Anzeige liest Benutzer und Zeit vom Blatt; Navigationssätze
+    /// bleiben unverändert, damit die Dubletten-Erkennung (UndoEntryHash) für
+    /// denselben Eintrag in Historie und Journal übereinstimmt.
+    /// </summary>
+    private static FragmentRecord WithJournalUser(FragmentRecord record, string user) => record.HasMeta ? record.WithUser(user) : record;
+
+    /// <summary>
     /// Verbucht einen kompletten Undo-Eintrag samt Fingerabdruck; einen bereits
     /// bekannten Fingerabdruck verwirft sie. Läuft im UndoLock.
     /// </summary>
@@ -751,7 +812,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Fingerabdruck eines Undo-Eintrags über alle seine Sätze; Basis der
-    /// Dubletten-Erkennung beim Nachladen.
+    /// Dubletten-Erkennung beim Nachladen. Ohne den Benutzer: Journal-Dateien
+    /// können den Benutzer anders repräsentieren (Kopf-Satz statt Meta) — der
+    /// Fingerabdruck muss für denselben Eintrag in Datei und Historie gleich sein.
     /// </summary>
     private static string UndoEntryHash(IReadOnlyList<FragmentRecord> entry) {
         var sb = new System.Text.StringBuilder();
@@ -761,7 +824,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                   .Append(record.ValueId).Append(':')
                   .Append((int)record.DataType).Append(':')
                   .Append(Convert.ToBase64String(record.ByteContent)).Append(':')
-                  .Append(record.User).Append(':')
                   .Append(record.DateTimeUtc.Ticks).Append(':')
                   .Append(record.Comment).Append('#');
         }
@@ -1250,6 +1312,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) { return "Tabelle wird gerade gespeichert."; }
         }
 
+        // Zentrale Versions-Abfrage: Neuere Dateien werden weder bearbeitet noch
+        // gespeichert und auch nicht mit Journal-Einträgen angereichert.
+        if (Owner.VersionError() is { Length: > 0 } versionFehler) { return versionFehler; }
+
         // Eine frische Erstanlage ist vollständig im Speicher; der erste Save()
         // erzeugt die Datei und setzt MainLoadDone.
         if (!isloading && !MainLoadDone && !InitialSavePending) { return "Laden noch nicht abgeschlossen"; }
@@ -1297,6 +1363,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateUser, _createUser is { Length: > 0 } u ? u : UserName);
         _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateTimeUtc, _createTimeUtc > DateTime.MinValue ? _createTimeUtc : DateTime.UtcNow);
+
+        // Version-Kennung und Kennwort als standardisierte Kopf-Werte; ohne
+        // Kennwort bleibt der Satz weg, dann gilt beim Laden: entsperrt.
+        if (Owner.VersionTag is { Length: > 0 } versionTag) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.VersionTag, versionTag); }
+
+        if (Password is { Length: > 0 }) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.Password, Password); }
 
         return Owner.Serialize(ms, 0, Owner.TypeName, undos) ? [.. ms.ToArray()] : [];
     }
@@ -2123,8 +2195,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                     continue;
                 }
 
-                // Die Eintrags-Sätze tragen den Journal-Eigentümer und werden als Undo-Sätze übernommen.
-                List<FragmentRecord> entryRecords = [first.WithUser(headUser)];
+                // Die Eintrags-Sätze tragen den Journal-Eigentümer und werden als Undo-Sätze übernommen;
+                // der Benutzer wandert nur in Meta-Sätze — Meta-lose Sätze (Navigation) bleiben unverändert,
+                // damit ihr Fingerabdruck dem der Historie entspricht.
+                List<FragmentRecord> entryRecords = [WithJournalUser(first, headUser)];
 
                 var entryStart = pos;
                 var entryEnd = afterFirst;
@@ -2148,7 +2222,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                         dateTimeUtc = inner.DateTimeUtc;
                     }
 
-                    if (!inner.IsFileTag) { entryRecords.Add(inner.WithUser(headUser)); }
+                    if (!inner.IsFileTag) { entryRecords.Add(WithJournalUser(inner, headUser)); }
                 }
 
                 pos = entryEnd;
@@ -2286,8 +2360,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                         var detail = string.Empty;
                         var scanPos = 0;
 
+                        // ReadableContent statt StringContent: Journal-Sätze können
+                        // KeyNameType (ItemAdd-Köpfe) und ListSet tragen; StringContent
+                        // würde auf fremden Content-Typen mit einem Abbruch antworten.
                         while (FragmentRecord.TryParse(thisWork.Entry, scanPos, out var failRecord, out scanPos) && failRecord is not null && detail.Length < 160) {
-                            detail += " [Typ " + failRecord.LeafType + ", T" + failRecord.Depth + ", '" + failRecord.StringContent.Left(20) + "']";
+                            detail += " [Typ " + failRecord.LeafType + ", T" + failRecord.Depth + ", '" + failRecord.ReadableContent().Left(20) + "']";
                         }
 
                         Freeze($"Fehler beim Übernehmen: {thisWork.EntryDateTimeUtc.ToString9()} aus {thisWork.Container.FileNameWithSuffix()}{detail}");

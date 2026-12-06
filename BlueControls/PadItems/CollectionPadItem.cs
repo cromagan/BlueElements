@@ -684,7 +684,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         if (string.IsNullOrEmpty(item.KeyName)) { throw Develop.DebugError("Item ohne Namen!"); }
 
         var zOrder = NextZOrder();
-        if (!_internal.Add(item)) { return; }
+        if (_internal.Add(item).IsFailed) { return; }
 
         // Die Z-Order ist ein abgeleiteter Wert der Aufnahme, keine Änderung: ereignisgeschützt setzen,
         // damit Parse-Vorgänge (und damit verbundene Versions-Zähler) nicht beeinflusst werden.

@@ -40,6 +40,7 @@ public class FragmentChangedEventArgs : System.EventArgs {
         Content = basis.Content;
         Comment = comment;
         _navigations = [navigation, .. basis._navigations];
+        _contentRecords = basis._contentRecords;
     }
 
     /// <summary>
@@ -58,6 +59,14 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// beim Einlesen sofort den richtigen Typ erzeugen kann.
     /// </summary>
     public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.KeyNameType, Encoding.UTF8.GetBytes(((content as IHasKeyName)?.KeyName ?? string.Empty) + "|" + content.TypeName), comment) { }
+
+    /// <summary>
+    /// Schlüssel-Objekt mit mitgeliefertem Item-Block (Aufnahme in eine Sammlung);
+    /// UndoRecords hängt den Block eine Ebene unter das ItemAdd-Blatt.
+    /// </summary>
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content, string comment, IReadOnlyList<FragmentRecord> contentBlock) : this(sender, typeSelector, content, comment) {
+        if (contentBlock is { Count: > 0 }) { _contentRecords = [.. contentBlock]; }
+    }
 
     /// <summary>
     /// Int-Wert; Content als 4 Little-Endian-Bytes.
@@ -140,6 +149,15 @@ public class FragmentChangedEventArgs : System.EventArgs {
     private readonly List<FragmentRecord> _navigations = [];
 
     /// <summary>
+    /// Inhalt-Block einer Aufnahme (ItemAdd): die serialisierten Sätze des neuen
+    /// Items; UndoRecords hängt sie eine Ebene unter das Blatt. Der Save flusht
+    /// nach der Erstanlage nur Journale — ohne Block wäre ein konstruiertes Item
+    /// (z. B. eine Unique-Definition mit ihren Spalten) beim Nachspielen nicht
+    /// rekonstruierbar.
+    /// </summary>
+    private readonly List<FragmentRecord> _contentRecords = [];
+
+    /// <summary>
     /// Wert-Selektor: das Empfänger-Enum-Byte der Änderung — klasseneigen
     /// (unter 200) oder eine standardisierte Sammlungs-Rolle aus FragmentTagType.
     /// </summary>
@@ -179,14 +197,19 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// <summary>
     /// Liefert die Undo-Sätze der Änderung in Journal-Reihenfolge und mit fertigen
     /// Tiefen: die Navigationssätze der Stufen (Basis-Tiefe 0), zuletzt der
-    /// Blatt-Satz mit Meta-Stempel.
+    /// Blatt-Satz mit Meta-Stempel — bei einer Aufnahme gefolgt vom Item-Block
+    /// eine Ebene darunter.
     /// </summary>
     public IReadOnlyList<FragmentRecord> UndoRecords() {
         List<FragmentRecord> records = [];
 
         for (var i = 0; i < _navigations.Count; i++) { records.Add(_navigations[i].WithDepth(i)); }
 
-        records.Add(CreateUndoRecord().WithDepth(_navigations.Count));
+        var leafDepth = _navigations.Count;
+        records.Add(CreateUndoRecord().WithDepth(leafDepth));
+
+        foreach (var content in _contentRecords) { records.Add(content.WithDepth(leafDepth + 1 + content.Depth)); }
+
         return records;
     }
 

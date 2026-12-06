@@ -2,24 +2,24 @@
 
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Threading;
 
 namespace BlueTable.Classes;
 
-public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable, IHasTable, IEquatable<UniqueValueDefinition>, IComparable, IReadableTextWithKey, IErrorCheckable, IFragmentStoreable {
+public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<UniqueValueDefinition>, IComparable, IReadableTextWithKey, IErrorCheckable, IFragmentStoreable, IDisposableExtended {
 
     #region Fields
 
     private readonly List<ColumnItem> _columns = [];
 
+    /// <summary>
+    /// 1 = Objekt verworfen; Interlocked-gesichert, damit Dispose nur einmal läuft.
+    /// </summary>
+    private int _isDisposedFlag;
+
     #endregion
 
     #region Constructors
-
-    public UniqueValueDefinition(Table table, string toParse) {
-        Table = table;
-        this.Parse(toParse);
-        KeyName = RebuildKeyName();
-    }
 
     public UniqueValueDefinition(Table table, List<ColumnItem> columns) {
         Table = table;
@@ -33,8 +33,6 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
     #endregion
 
     #region Properties
-
-    public static string ClassId => "UniqueValueDefinition";
 
     public string CaptionForEditor => "Unique-Wert-Definition";
 
@@ -89,41 +87,6 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
         return tb.IsValueEditable(string.Empty);
     }
 
-    public override List<string> ParseableItems() {
-        List<string> result = [];
-        result.ParseableAdd("Columns", _columns, true);
-        return result;
-    }
-
-    public override bool ParseFinished() {
-        var t = base.ParseFinished();
-        SortColumnsBySaveOrder();
-        ApplyKeyName(RebuildKeyName());
-        return t;
-    }
-
-    public override bool ParseThis(string key, string value) {
-        switch (key) {
-            case "identifier":
-                if (value != "UniqueValueDefinition") { Develop.DebugError("Identifier fehlerhaft: " + value); }
-                return true;
-
-            case "column":
-            case "columnkey":
-            case "columnname":
-                if (Table.Column[value] is { } c) { _columns.Add(c); }
-                return true;
-
-            case "columns":
-                var cols = value.FromNonCritical().SplitBy("|");
-                foreach (var thisc in cols) {
-                    if (Table.Column[thisc] is { } c2) { _columns.Add(c2); }
-                }
-                return true;
-        }
-        return false;
-    }
-
     public string ReadableText() => _columns.Count == 0 ? "(leer)" : string.Join(";", _columns.Select(x => x.Caption));
 
     public void Repair() {
@@ -142,12 +105,12 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
         _columns.RemoveAll(c => c is not { IsDisposed: false } || c.RelationType != RelationType.None);
 
         SortColumnsBySaveOrder();
-        ApplyKeyName(RebuildKeyName());
+        var oldKeyName = KeyName;
+        KeyName = RebuildKeyName();
+        _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName);
     }
 
     public QuickImage? SymbolForReadableText() => QuickImage.Get(ImageCode.Schloss, 16);
-
-    public override string ToString() => ParseableItems().FinishParseable();
 
     /// <summary>
     /// Übernimmt Spalten und Schlüssel der Quelle; die Aufnahme-/Entfernungs-Meldung
@@ -158,23 +121,13 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
 
         _columns.Clear();
         _columns.AddRange(sourceDefinition._columns);
-        ApplyKeyName(sourceDefinition.KeyName);
-        return string.Empty;
-    }
 
-    /// <summary>
-    /// Setzt den Schlüssel neu und bucht die Definition in der Sammlung um, wenn sie
-    /// dort noch unter dem alten Schlüssel hing — Repair und das Block-Einlesen ändern
-    /// den Schlüssel außerhalb der Ablage (z. B. ergänzt Repair die Chunk-Spalte).
-    /// </summary>
-    private void ApplyKeyName(string newKeyName) {
         var oldKeyName = KeyName;
-        KeyName = newKeyName;
+        KeyName = sourceDefinition.KeyName;
 
-        if (string.Equals(oldKeyName, newKeyName, StringComparison.OrdinalIgnoreCase)) { return; }
-        if (Table is not { IsDisposed: false } tb) { return; }
+        if (Table is { IsDisposed: false } tb) { _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName); }
 
-        tb.UniqueValues.RefreshKey(oldKeyName, this);
+        return string.Empty;
     }
 
     private string RebuildKeyName() => _columns.Count == 0
@@ -253,7 +206,11 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
                 }
 
                 SortColumnsBySaveOrder();
-                ApplyKeyName(RebuildKeyName());
+
+                var oldKeyName = KeyName;
+                KeyName = RebuildKeyName();
+
+                if (Table is { IsDisposed: false } tb) { _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName); }
                 break;
 
             default:
@@ -272,6 +229,29 @@ public sealed class UniqueValueDefinition : ParseableItem, IParseable, IEditable
 
         FragmentChanged?.Invoke(this, e);
     }
+
+    #endregion
+
+    #region IDisposableExtended
+
+    /// <summary>
+    /// Wird beim Verwerfen ausgelöst; IsDisposed ist zu diesem Zeitpunkt bereits true.
+    /// </summary>
+    public event EventHandler? Disposed;
+
+    /// <summary>
+    /// True, wenn das Objekt verworfen wurde.
+    /// </summary>
+    public bool IsDisposed => _isDisposedFlag == 1;
+
+    public void Dispose() {
+        if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
+
+        OnDisposed();
+        Disposed = null;
+    }
+
+    private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 
     #endregion
 

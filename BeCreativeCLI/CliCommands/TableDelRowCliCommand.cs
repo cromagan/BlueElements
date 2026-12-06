@@ -92,7 +92,7 @@ public class TableDelRowCliCommand : CliCommand {
                 continue;
             }
 
-            var opr = RowCollection.Remove(r);
+            var opr = tbl.Row.Remove(r, "Zeile per CLI gelöscht");
 
             if (opr.IsFailed) {
                 Console.Error.WriteLine("Key: " + r.KeyName + " löschen fehlgeschlagen: " + opr.FailedReason);

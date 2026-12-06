@@ -474,7 +474,7 @@ public abstract class RoundtripTestBase {
             return;
         }
 
-        var opr = RowCollection.Remove(ziel, "bluetable.tests Zeile löschen");
+        var opr = tbl.Row.Remove(ziel, "bluetable.tests Zeile löschen");
 
         if (opr.IsFailed) {
             problems.Add("Zeile löschen: " + opr.FailedReason);
@@ -516,7 +516,7 @@ public abstract class RoundtripTestBase {
             return;
         }
 
-        if (!tbl.Column.Remove(ziel)) {
+        if (tbl.Column.Remove(ziel).IsFailed) {
             problems.Add("Spalte löschen: Remove verweigert.");
             tbl.Dispose();
             return;

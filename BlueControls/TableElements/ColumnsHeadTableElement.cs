@@ -400,10 +400,13 @@ public sealed class ColumnsHeadTableElement : TableElement {
                 var vorhanden = column is { IsDisposed: false } belegt ? arr[belegt] is not null : arr.GetByKey(virtualKey) is not null;
                 if (vorhanden) { continue; }
 
-                var eintrag = column is { IsDisposed: false } aufnehmen ? new ColumnViewItem(aufnehmen) : ParseableItem.NewByTypeName<ColumnViewItem>(virtualKey);
+                var eintrag = arr.GetOrCreateAndAdd(column is { IsDisposed: false } aufnehmen ? aufnehmen.KeyName : virtualKey, string.Empty, ChangeFlags.None, string.Empty);
                 if (eintrag is null) { continue; }
 
-                arr.Add(eintrag, insertAfterColumn, ChangeFlags.None);
+                // Hinter der gewählten Spalte einreihen; ohne Treffer bleibt die Aufnahme am Ende.
+                if (insertAfterColumn is not null && arr[insertAfterColumn] is { } nachViewItem) {
+                    arr.InsertAt(eintrag, arr.IndexOf(nachViewItem) + 1);
+                }
             }
         } finally {
             _ = tb.ColumnArrangements.EventSuppressor.Resume();

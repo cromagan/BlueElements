@@ -636,6 +636,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         var colFirst = tb.Column.Add("ID", "ID", TextOneLineColumnFormat.Instance);
         var colDate = tb.Column.Add("Aenderdatum", "Änder-\rdatum", DateTimeColumnFormat.Instance);
         var colAnderer = tb.Column.Add("Aenderer", "Änderer", TextOneLineColumnFormat.Instance);
+        var colComment = tb.Column.Add("Kommentar", "Kommentar", TextOneLineColumnFormat.Instance);
         var colText = tb.Column.Add("VorherigerText", "Geändert zu", column);
 
         if (colText is { IsDisposed: false }) {
@@ -658,6 +659,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (r is not { IsDisposed: false }) { continue; }
             if (colDate is { IsDisposed: false }) { r.CellSet(colDate, eintrag.ZeitUtc, string.Empty); }
             if (colAnderer is { IsDisposed: false }) { r.CellSet(colAnderer, eintrag.Benutzer, string.Empty); }
+            if (colComment is { IsDisposed: false }) { r.CellSet(colComment, eintrag.Kommentar, string.Empty); }
             if (colText is { IsDisposed: false }) { r.CellSet(colText, eintrag.Wert, string.Empty); }
         }
 
@@ -666,7 +668,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         tb.ColumnArrangements.EventSuppressor.Suppress();
         try {
             if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
-                ansicht1.ShowColumns("Aenderdatum", "Aenderer", "VorherigerText");
+                ansicht1.ShowColumns("Aenderdatum", "Aenderer", "Kommentar", "VorherigerText");
                 ansicht1.ScaleToFit = ScaleToFitMode.Aggressiv;
             }
         } finally {
@@ -683,7 +685,11 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         var chosenValue = selected.CellGetString(colText);
-        row.CellSet(column, chosenValue, "Undo-Befehl");
+
+        // Der Kommentar des gewählten Eintrags wandert in den Undo-Journal-Satz —
+        // die Historie bleibt damit nachvollziehbar (WO/WARUM die Rückholung geschah).
+        var chosenComment = colComment is { IsDisposed: false } cc ? selected.CellGetString(cc) : string.Empty;
+        row.CellSet(column, chosenValue, "Undo-Befehl: " + chosenComment);
         tb.Dispose();
     }
 
@@ -1298,6 +1304,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 contextMenu.Add(ItemOf("Zelle", true));
 
                 contextMenu.Add(ItemOf("Inhalt kopieren", ImageCode.Kopieren, ContextMenu_ContentCopy, column.CanBeChangedByRules()));
+                contextMenu.Add(ItemOf("Mit Textfeld bearbeiten", ImageCode.Stift, ContextMenu_ContentEditWithTextfield, editable && column.CanBeChangedByRules()));
                 contextMenu.Add(ItemOf("Inhalt einfügen", ImageCode.Clipboard, ContextMenu_ContentPaste, editable && column.CanBeChangedByRules()));
                 contextMenu.Add(ItemOf("Inhalt löschen", ImageCode.Radiergummi, ContextMenu_ContentDelete, editable && column.CanBeChangedByRules()));
                 contextMenu.Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), ContextMenu_RestorePreviousContent, editable && column.CanBeChangedByRules() && column.SaveContent, string.Empty));
@@ -3672,6 +3679,21 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         if (TableViewForm.EditableErrorMessage(row?.Table, row)) { return; }
         row?.CellSet(column, string.Empty, "Inhalt Löschen Kontextmenü");
+    }
+
+    private void ContextMenu_ContentEditWithTextfield(object? sender, ContextMenuEventArgs e) {
+        var (column, row, _, _, viewItem) = GetContextData(e.HotItem);
+
+        if (column is null || row is null || viewItem is null) { return; }
+        if (TableViewForm.EditableErrorMessage(row.Table, row)) { return; }
+        if (GetRow(row, null) is not { } rli) { return; }
+
+        var oldval = row.CellGetString(column);
+        var ntxt = Forms.InputBox.Show("Inhalt der Spalte <b>" + column.ReadableText() + "</b> bearbeiten:", oldval, column, column.MultiLine);
+
+        // InputBox liefert bei Abbruch leer; eine Zelle wird über "Inhalt löschen" geleert.
+        if (ntxt is not { Length: > 0 } neuerText || neuerText == oldval) { return; }
+        NotEditableInfo(UserEdited(this, neuerText, viewItem, rli, true));
     }
 
     private void ContextMenu_HideOrDeleteColumn(object? sender, ContextMenuEventArgs e) {

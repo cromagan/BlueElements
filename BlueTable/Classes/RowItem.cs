@@ -1180,7 +1180,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         InvalidateRowState(column, comment, datetimeutc, user, ChangeFlags.None);
     }
 
-    /// <summary> Sekunden, die eine neue Zeile ohne Zeitsperre sofort initialisiert werden darf. </summary>
+    /// <summary>
+    /// Sekunden, die eine neue Zeile ohne Zeitsperre sofort initialisiert werden darf.
+    /// </summary>
     private const double NewRowGraceSeconds = 20;
 
     /// <summary>
@@ -1630,7 +1632,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((RowNavigationType)record.LeafType) {
             case RowNavigationType.RowKey:
-                // Der RowKey hat den Empfänger bereits benannt (CreateItem über den ItemAdd-Kopf)
+                // Der RowKey hat den Empfänger bereits benannt (Create über den ItemAdd-Kopf)
                 return true;
 
             case RowNavigationType.ColumnKey:

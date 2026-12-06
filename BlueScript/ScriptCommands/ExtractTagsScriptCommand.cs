@@ -22,7 +22,7 @@ internal class ExtractTagsScriptCommand : ScriptCommand {
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
         const string comment = "Mit dem Befehl 'ExtractTags' erstellt";
-        varCol.RemoveWithComment(comment);
+        varCol.RemoveByCommentText(comment);
 
         var tags = new List<string>();
         if (attvar.Attributes[0] is StringScriptVariable vs) {

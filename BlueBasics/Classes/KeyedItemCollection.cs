@@ -21,11 +21,13 @@ namespace BlueBasics.Classes;
 /// (FragmentTagType, Werte ab 200); die Bytes sind je Rolle fest vergeben.
 /// Journal-Nav-Sätze (ItemPath mit Schlüssel-Content) wendet die Klasse granular
 /// auf den benannten Eintrag an (Add); unbekannte Sätze werden übersprungen.
-/// Ableitungen liefern nur Domänen-Wissen: die Fabrik CreateItem(keyName, typeName),
+/// Der Kommentar jedes Journal-Satzes geht in den Meta-Stempel (Benutzer, Zeitpunkt,
+/// Kommentar) ein und wird beim Nachspielen aus dem Satz zurückgelesen und
+/// durchgereicht — er übersteht so Journal-Datei, Snapshot und Undo-Historie.
+/// Ableitungen liefern nur Domänen-Wissen: die Fabrik Create(keyName, typeName),
 /// die Item-Verdrahtung RegisterItem/UnregisterItem, den Besitzer-Guard IsUsable,
 /// die Speicher-Reihenfolge SaveOrder und die Hooks OnItemRemoving (cancelbar),
-/// OnItemRemoved, OnDisposing, OnUpdateCompleted, CreateOwnItem, NormalizeKey und
-/// DisposeOnRemove.
+/// OnItemRemoved, OnDisposing, OnUpdateCompleted, NormalizeKey und DisposeOnRemove.
 /// Alle Calls sind threadsicher: Die Ablage ist ein ConcurrentDictionary, zusammengesetzte
 /// Schreiboperationen und Dispose sind über einen Lock bzw. ein Interlocked-Flag abgesichert.
 /// </summary>
@@ -64,10 +66,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     #region Abstract
 
     /// <summary>
-    /// Erzeugt ein Item zum Schlüssel und Typ („KeyName|TypeName“); null lässt den Satz fallen.
-    /// Die Basis leitet daraus die Listen-Fabrik, das Journal-Add-Blatt und GetOrCreateItem ab.
+    /// Erzeugt ein neues Item zum Schlüssel und Typ („KeyName|TypeName“); null, wenn
+    /// die Ableitung den Typ nicht kennt. Die Aufnahme macht die Basis (GetOrCreate).
     /// </summary>
-    protected abstract TItem? CreateItem(string keyName, string typeName);
+    protected abstract TItem? Create(string keyName, string typeName);
 
     #endregion
 
@@ -299,6 +301,21 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
+    /// Liefert das Item zum Schlüssel und Typ („KeyName|TypeName“); fehlt es, erzeugt
+    /// die Ableitung es per Create und nimmt die Basis es auf (Get-or-Create); null,
+    /// wenn die Ableitung den Typ nicht kennt oder die Aufnahme scheitert
+    /// (verworfen oder Doppel-Key) — der Satz fällt dann.
+    /// Die Basis leitet daraus die Listen-Fabrik und das Journal-Add-Blatt ab.
+    /// </summary>
+    public TItem? GetOrCreateAndAdd(string keyName, string typeName, ChangeFlags reason, string comment) {
+        if (GetByKey(keyName) is { } existing) { return existing; }
+
+        if (Create(keyName, typeName) is not { } item) { return null; }
+
+        return Add(item, reason, comment).IsSuccessful ? item : null;
+    }
+
+    /// <summary>
     /// Liefert eine flache Kopie der Items, sortiert nach KeyName gemäß CaseSensitive —
     /// die einzige stabile Reihenfolge, die die Standard-Ablage anbieten kann.
     /// </summary>
@@ -326,48 +343,56 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// und erzeugt den Journal-Satz (Benutzer-Befehl). Lade- und Replay-Pfade nutzen
     /// die Variante mit ChangeFlags.None.
     /// </summary>
-    public virtual bool Add(TItem? item) => Add(item, ChangeFlags.UserCommand, "Element aufgenommen");
+    public OperationResult Add(TItem? item) => Add(item, ChangeFlags.UserCommand, "Element aufgenommen");
 
     /// <summary>
     /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded.
     /// Mit ChangeFlags.UserCommand erzeugt die Aufnahme den Journal-Satz und feuert FragmentChanged,
     /// mit ChangeFlags.None läuft sie still (Laden, Zusammenführen, Bulk).
     /// </summary>
-    public virtual bool Add(TItem? item, ChangeFlags reason) => Add(item, reason, "Element aufgenommen");
+    public OperationResult Add(TItem? item, ChangeFlags reason) => Add(item, reason, "Element aufgenommen");
 
     /// <summary>
     /// Nimmt ein Item unter seinem KeyName auf; der Kommentar geht in den
     /// Meta-Stempel des Journal-Satzes ein (WO/WARUM die Aufnahme geschah).
     /// </summary>
-    public virtual bool Add(TItem? item, ChangeFlags reason, string comment) {
-        if (IsDisposed || !IsUsable || item is null) { return false; }
+    public virtual OperationResult Add(TItem? item, ChangeFlags reason, string comment) {
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
+        if (!IsUsable) { return OperationResult.Failed("Sammlung ist ungültig"); }
+        if (item is null) { return OperationResult.Failed("Kein Item angegeben"); }
+        if (string.IsNullOrEmpty(item.KeyName)) { return OperationResult.Failed("Item ohne Schlüssel"); }
 
         lock (_mutationLock) {
-            if (IsDisposed || !Internal.TryAdd(item.KeyName, item)) { return false; }
+            if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
+            if (!Internal.TryAdd(item.KeyName, item)) { return OperationResult.Failed($"Schlüssel '{item.KeyName}' ist bereits belegt"); }
         }
 
         OnItemAdded(item, reason, comment);
-        return true;
+        return OperationResult.Success;
     }
 
     /// <summary>
-    /// Nimmt mehrere Items auf; true, wenn alle erfolgreich aufgenommen wurden.
+    /// Nimmt mehrere Items auf; Dubletten und Fehlerhafte werden übersprungen.
     /// </summary>
-    public bool AddRange(IEnumerable<TItem> items) => AddRange(items, ChangeFlags.UserCommand);
+    public OperationResult AddRange(IEnumerable<TItem> items) => AddRange(items, ChangeFlags.UserCommand, "Element aufgenommen");
 
     /// <summary>
-    /// Nimmt mehrere Items auf; true, wenn alle erfolgreich aufgenommen wurden.
-    /// Mit ChangeFlags.None läuft die Aufnahme still (Laden, Bulk).
+    /// Nimmt mehrere Items auf; der Kommentar geht in den Meta-Stempel der
+    /// Journal-Sätze ein. Fehlerhafte Aufnahmen werden übersprungen; die Meldung
+    /// des ersten Fehlers geht in das Ergebnis ein.
     /// </summary>
-    public bool AddRange(IEnumerable<TItem> items, ChangeFlags reason) {
-        if (IsDisposed) { return false; }
+    public OperationResult AddRange(IEnumerable<TItem> items, ChangeFlags reason, string comment) {
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
 
-        var ok = true;
+        var failedReason = string.Empty;
+
         foreach (var item in items) {
-            if (!Add(item, reason)) { ok = false; }
+            var result = Add(item, reason, comment);
+
+            if (result.IsFailed && failedReason is { Length: 0 }) { failedReason = result.FailedReason; }
         }
 
-        return ok;
+        return failedReason is { Length: > 0 } ? OperationResult.Failed(failedReason) : OperationResult.Success;
     }
 
     /// <summary>
@@ -375,105 +400,117 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// und erzeugt den Journal-Satz (Benutzer-Befehl). Lade- und Replay-Pfade
     /// nutzen die Variante mit ChangeFlags.None.
     /// </summary>
-    public virtual bool Remove(string keyName) => Remove(keyName, ChangeFlags.UserCommand, "Element entfernt");
+    public OperationResult Remove(string keyName) => Remove(keyName, ChangeFlags.UserCommand, "Element entfernt");
 
     /// <summary>
-    /// Entfernt das Item zum KeyName; die Entfernung meldet OnItemRemoving vorab
-    /// (das Item liegt noch in der Ablage) und OnItemRemoved nach der Entfernung.
-    /// Mit ChangeFlags.UserCommand erzeugt die Entfernung den Journal-Satz und feuert FragmentChanged,
-    /// mit ChangeFlags.None läuft sie still (Laden, Zusammenführen, Bulk).
+    /// Entfernt das Item zum KeyName; OnItemRemoving läuft vorab (das Item liegt noch
+    /// in der Ablage), OnItemRemoved nach der Entfernung; der Kommentar geht in den
+    /// Meta-Stempel des Journal-Satzes ein (WO/WARUM die Entfernung geschah).
     /// </summary>
-    public virtual bool Remove(string keyName, ChangeFlags reason) => Remove(keyName, reason, "Element entfernt");
+    public virtual OperationResult Remove(string keyName, ChangeFlags reason, string comment) {
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
+        if (!IsUsable) { return OperationResult.Failed("Sammlung ist ungültig"); }
+        if (string.IsNullOrEmpty(keyName)) { return OperationResult.Failed("Kein Schlüssel angegeben"); }
+        if (!Internal.TryGetValue(keyName, out var item)) { return OperationResult.Failed($"Schlüssel '{keyName}' nicht gefunden"); }
 
-    /// <summary>
-    /// Entfernt das Item zum KeyName; der Kommentar geht in den Meta-Stempel
-    /// des Journal-Satzes ein (WO/WARUM die Entfernung geschah).
-    /// </summary>
-    public virtual bool Remove(string keyName, ChangeFlags reason, string comment) {
-        if (IsDisposed || !IsUsable) { return false; }
-
-        if (!Internal.TryGetValue(keyName, out var item)) { return false; }
-
-        if (OnItemRemoving(item, reason) is { Length: > 0 }) { return false; }
+        if (OnItemRemoving(item, reason) is { Length: > 0 } veto) { return OperationResult.Failed(veto); }
 
         lock (_mutationLock) {
-            if (IsDisposed || !Internal.TryRemove(keyName, out item)) { return false; }
+            if (IsDisposed || !Internal.TryRemove(keyName, out item)) { return OperationResult.Failed($"Entfernen von '{keyName}' fehlgeschlagen"); }
         }
 
         OnItemRemoved(item, reason, comment);
-        return true;
+        return OperationResult.Success;
     }
 
     /// <summary>
     /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved
     /// und erzeugt den Journal-Satz (Benutzer-Befehl).
     /// </summary>
-    public virtual bool Remove(TItem? item) => item is not null && Remove(item.KeyName);
+    public OperationResult Remove(TItem? item) => item is not null ? Remove(item.KeyName) : OperationResult.Failed("Kein Item angegeben");
 
     /// <summary>
     /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved.
     /// Mit ChangeFlags.None läuft sie still (Laden, Bulk).
     /// </summary>
-    public virtual bool Remove(TItem? item, ChangeFlags reason) => item is not null && Remove(item.KeyName, reason);
+    public OperationResult Remove(TItem? item, ChangeFlags reason) => Remove(item, reason, "Element entfernt");
 
     /// <summary>
-    /// Entfernt mehrere Items (Schlüssel); true, wenn alle erfolgreich entfernt wurden.
+    /// Entfernt das Item unter seinem KeyName; der Kommentar geht in den Meta-Stempel
+    /// des Journal-Satzes ein (WO/WARUM die Entfernung geschah).
     /// </summary>
-    public bool RemoveRange(IEnumerable<string> keyNames) => RemoveRange(keyNames, ChangeFlags.UserCommand);
+    public OperationResult Remove(TItem? item, ChangeFlags reason, string comment) => item is not null ? Remove(item.KeyName, reason, comment) : OperationResult.Failed("Kein Item angegeben");
 
     /// <summary>
-    /// Entfernt mehrere Items (Schlüssel); true, wenn alle erfolgreich entfernt wurden.
-    /// Mit ChangeFlags.None läuft die Entfernung still (Laden, Bulk).
+    /// Entfernt das Item als Benutzer-Befehl; der Kommentar geht in den Meta-Stempel
+    /// des Journal-Satzes ein. Fehlende oder verworfene Items liefern 'false'.
     /// </summary>
-    public bool RemoveRange(IEnumerable<string> keyNames, ChangeFlags reason) {
-        if (IsDisposed || keyNames is null) { return false; }
-
-        var ok = true;
-        foreach (var keyName in keyNames) {
-            if (!Remove(keyName, reason)) { ok = false; }
-        }
-
-        return ok;
+    public OperationResult Remove(TItem? item, string comment) {
+        if (item is not { IsDisposed: false } i) { return OperationResult.SuccessFalse; }
+        return Remove(i.KeyName, ChangeFlags.UserCommand, comment);
     }
 
     /// <summary>
-    /// Entfernt mehrere Items; true, wenn alle erfolgreich entfernt wurden.
+    /// Entfernt mehrere Items (Schlüssel); der Kommentar geht in den Meta-Stempel
+    /// der Journal-Sätze ein. Fehlende Schlüssel und Fehlschläge werden übersprungen;
+    /// die Meldung des ersten Fehlers geht in das Ergebnis ein.
     /// </summary>
-    public bool RemoveRange(IEnumerable<TItem?> items) => RemoveRange(items, ChangeFlags.UserCommand);
+    public OperationResult RemoveRange(IEnumerable<string> keyNames, ChangeFlags reason, string comment) {
+        if (keyNames is null) { return OperationResult.Failed("Keine Schlüssel angegeben"); }
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
 
-    /// <summary>
-    /// Entfernt mehrere Items; true, wenn alle erfolgreich entfernt wurden.
-    /// Mit ChangeFlags.None läuft die Entfernung still (Laden, Bulk).
-    /// </summary>
-    public bool RemoveRange(IEnumerable<TItem?> items, ChangeFlags reason) {
-        if (IsDisposed || items is null) { return false; }
+        var failedReason = string.Empty;
 
-        var ok = true;
-        foreach (var item in items) {
-            if (!Remove(item, reason)) { ok = false; }
+        foreach (var keyName in keyNames) {
+            var result = Remove(keyName, reason, comment);
+
+            if (result.IsFailed && failedReason is { Length: 0 }) { failedReason = result.FailedReason; }
         }
 
-        return ok;
+        return failedReason is { Length: > 0 } ? OperationResult.Failed(failedReason) : OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Entfernt mehrere Items; der Kommentar geht in den Meta-Stempel
+    /// der Journal-Sätze ein. Fehlschläge werden übersprungen; die Meldung
+    /// des ersten Fehlers geht in das Ergebnis ein.
+    /// </summary>
+    public OperationResult RemoveRange(IEnumerable<TItem?> items, ChangeFlags reason, string comment) {
+        if (items is null) { return OperationResult.Failed("Keine Items angegeben"); }
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
+
+        var failedReason = string.Empty;
+
+        foreach (var item in items) {
+            var result = Remove(item, reason, comment);
+
+            if (result.IsFailed && failedReason is { Length: 0 }) { failedReason = result.FailedReason; }
+        }
+
+        return failedReason is { Length: > 0 } ? OperationResult.Failed(failedReason) : OperationResult.Success;
     }
 
     /// <summary>
     /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved mit Journal-Satz.
     /// </summary>
-    public virtual bool Clear() => Clear(ChangeFlags.UserCommand);
+    public OperationResult Clear() => Clear(ChangeFlags.UserCommand, "Element entfernt");
 
     /// <summary>
-    /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved.
-    /// Mit ChangeFlags.None läuft sie still (Laden, Bulk).
+    /// Entfernt alle Items; der Kommentar geht in den Meta-Stempel der Journal-Sätze ein.
+    /// Fehlschläge werden übersprungen; die Meldung des ersten Fehlers geht in das Ergebnis ein.
     /// </summary>
-    public virtual bool Clear(ChangeFlags reason) {
-        if (IsDisposed) { return false; }
+    public virtual OperationResult Clear(ChangeFlags reason, string comment) {
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
 
-        var ok = true;
+        var failedReason = string.Empty;
+
         foreach (var item in ToList()) {
-            if (!Remove(item.KeyName, reason)) { ok = false; }
+            var result = Remove(item.KeyName, reason, comment);
+
+            if (result.IsFailed && failedReason is { Length: 0 }) { failedReason = result.FailedReason; }
         }
 
-        return ok;
+        return failedReason is { Length: > 0 } ? OperationResult.Failed(failedReason) : OperationResult.Success;
     }
 
     /// <summary>
@@ -509,7 +546,33 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Interface-Implementierung: gleicht die Sammlung ereignisstumm (ChangeFlags.None) an die Quell-Sammlung an;
+    /// Stellt ein abgelegtes Item an die Position in der Eigenreihenfolge (OrderedList):
+    /// ein noch nicht gelistetes Item wird eingefügt, ein gelistetes verschoben. Items
+    /// außerhalb der Ablage bleiben unberührt; ohne eigene Reihenfolge eine No-Op.
+    /// </summary>
+    public virtual void InsertAt(TItem? item, int index) {
+        if (item is null) { return; }
+        if (OrderedList() is not { } order) { return; }
+        if (!ReferenceEquals(GetByKey(item.KeyName), item)) { return; } // nur abgelegte Items
+
+        index = Math.Max(0, Math.Min(index, order.Count));
+
+        var aktuell = order.IndexOf(item);
+
+        if (aktuell == index) { return; }
+
+        if (aktuell >= 0) {
+            order.RemoveAt(aktuell);
+            if (index > aktuell) { index--; }
+        }
+
+        order.Insert(index, item);
+
+        OnItemsChanged();
+    }
+
+    /// <summary>
+    /// Gleicht die Sammlung ereignisstumm (ChangeFlags.None) an die Quell-Sammlung an;
     /// der Kommentar beschreibt, woher die Übernahme kommt.
     /// </summary>
     public virtual string Update(IFragmentStoreable source, string comment) {
@@ -533,7 +596,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         if (string.IsNullOrEmpty(sourceItem.KeyName)) { return "Item ohne Schlüssel"; }
 
         if (GetByKey(sourceItem.KeyName) is not { IsDisposed: false } existing) {
-            return Add(sourceItem, reason, comment) ? string.Empty : "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen";
+            return Add(sourceItem, reason, comment).FailedReason;
         }
 
         if (ReferenceEquals(existing, sourceItem)) { return string.Empty; }
@@ -544,9 +607,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Gleicht die Sammlung an die Quelle an: Items, die in der Quelle fehlen, werden
     /// entfernt und verworfen, neue aufgenommen — beides meldet OnItemRemoved/OnItemAdded — und
-    /// gemeinsame Items übernehmen die Werte per Item-Update. Fehlende Items erzeugt die Basis
-    /// über CreateOwnItem als eigene Instanz (und übernimmt die Quell-Werte), sonst nimmt sie
-    /// die Instanz der Quelle auf. Verworfene Quell-Items gelten als fehlend; bereits verworfene
+    /// gemeinsame Items übernehmen die Werte per Item-Update. Fehlende Items beschafft die Basis
+    /// über GetOrCreateAndAdd als eigene Instanz und übernimmt die Quell-Werte. Verworfene
+    /// Quell-Items gelten als fehlend; bereits verworfene
     /// Items der Ablage werden still entfernt. Bei ParseableItem-Items mit abweichendem Typ wird
     /// der bestehende Eintrag entfernt und die Quelle aufgenommen (Typ-Tausch). Mit
     /// ChangeFlags.None läuft die Übernahme ereignisstumm: Die Unterdrückung wird einmal für die
@@ -572,18 +635,21 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
                 if (sourceKeys.Contains(keyName)) { continue; }
 
                 // Direkt in der Ablage nachsehen, nicht über den Indexer: Verworfene Rest-Items
-                // (z. B. Skripte, die sich beim Disposed-Event der Tabelle selbst verwerfen)
-                // werden beim Aufräumen still entfernt statt als interner Fehler zu gelten.
-                if (!Internal.TryGetValue(keyName, out var item) || !Remove(keyName, reason, comment)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
+                // (z. B. Skripte, die sich beim Disposed-Event der Tabelle selbst verwerfen) und
+                // zwischenzeitlich von einem anderen Thread entfernte Items (Replay-Race) gelten
+                // als bereits entfernt — das Nachspielen ist idempotent. Nur eine echte Verweigerung
+                // (OnItemRemoving-Veto, das Item liegt dann noch in der Ablage) zählt als Fehler.
+                if (!Internal.TryGetValue(keyName, out var item)) { continue; }
+
+                var removeResult = Remove(keyName, reason, comment);
+                if (removeResult.IsFailed && Internal.ContainsKey(keyName)) { return removeResult.FailedReason; }
 
                 obsolete.Add(item);
             }
 
             foreach (var sourceItem in source) {
                 if (GetByKey(sourceItem.KeyName) is not { } existing) {
-                    var neu = CreateOwnItem(sourceItem) ?? sourceItem;
-
-                    if (!Add(neu, reason, comment)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
+                    if (GetOrCreateAndAdd(sourceItem.KeyName, sourceItem.TypeName, reason, comment) is null) { return $"Aufnahme von '{sourceItem.KeyName}' fehlgeschlagen"; }
 
                     if (UpdateChild(sourceItem, reason, comment) is { Length: > 0 } addFehler) { return addFehler; }
                     continue;
@@ -597,10 +663,12 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
                 // eine statische ClassId (sonst wirft MyClassId bewusst laut).
                 if (existing is ParseableItem bestehend && sourceItem is ParseableItem quelle
                     && !string.Equals(bestehend.MyClassId, quelle.MyClassId, StringComparison.Ordinal)) {
-                    if (!Remove(existing.KeyName, reason, comment)) { return "Entfernen von '" + existing.KeyName + "' fehlgeschlagen"; }
+                    var wechsel = Remove(existing.KeyName, reason, comment);
+                    if (wechsel.IsFailed) { return wechsel.FailedReason; }
                     if (bestehend is { IsDisposed: false }) { bestehend.Dispose(); }
 
-                    if (!Add(sourceItem, reason, comment)) { return "Hinzufügen von '" + sourceItem.KeyName + "' fehlgeschlagen"; }
+                    var neuAufnahme = Add(sourceItem, reason, comment);
+                    if (neuAufnahme.IsFailed) { return neuAufnahme.FailedReason; }
                     continue;
                 }
 
@@ -621,12 +689,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             OnUpdateCompleted(reason);
         }
     }
-
-    /// <summary>
-    /// Erzeugt bei der Übernahme (Update) eine eigene Instanz für die Quelle; null übernimmt
-    /// die Quell-Instanz. Ableitungen mit besitzergebundenen Items fabrizieren hier ihr eigenes Objekt.
-    /// </summary>
-    protected virtual TItem? CreateOwnItem(TItem sourceItem) => null;
 
     /// <summary>
     /// Nach einem abgeschlossenen Update — auch bei Teilfehlern: einmalige Nacharbeit,
@@ -650,69 +712,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Gleicht die Sammlung granular an: Items, die in der Quelle fehlen, werden
-    /// entfernt, neue aufgenommen; geänderte werden als Entfernung + Aufnahme gemeldet,
-    /// sodass Add/Remove die Journal-Sätze erzeugen. Inhaltlich unveränderte Items
-    /// (erkennbar bei IStringable) erzeugen keinen Journal-Eintrag. Ableitungen mit
-    /// granular journallenden Items überschreiben die Routine.
-    /// Mit ChangeFlags.UserCommand erzeugen Entfernung und Aufnahme die Journal-Sätze.
-    /// Liefert true, wenn mindestens ein Item aufgenommen, entfernt oder geändert wurde.
-    /// </summary>
-    public virtual bool UpdateChild(IEnumerable<TItem> sourceItems, ChangeFlags reason) {
-        if (IsDisposed) { return false; }
-
-        var changed = false;
-        var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), Internal.Comparer);
-
-        foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName, reason); }
-        }
-
-        foreach (var sourceItem in sourceItems) {
-            var existing = ExistingOrThis(sourceItem);
-
-            // Neu: als Aufnahme melden
-            if (existing is null) { _ = Add(sourceItem, reason); changed = true; continue; }
-            // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
-            if (!ReferenceEquals(existing, sourceItem)
-                && existing is IStringable existingStringable
-                && sourceItem is IStringable sourceStringable
-                && existingStringable.ParseableItems().FinishParseable() == sourceStringable.ParseableItems().FinishParseable()) { continue; }
-
-            // Entfernung und Aufnahme melden die Journal-Sätze selbst
-            _ = Remove(existing.KeyName, reason);
-            _ = Add(sourceItem, reason);
-            changed = true;
-        }
-
-        return changed;
-    }
-
-    /// <summary>
-    /// Bucht ein Item unter einem neuen Schlüssel um: Die Ablage wechselt, Instanz und
-    /// Verdrahtung bleiben. Belegt ein neuerer Eintrag inzwischen den Zielkey, bleibt der
-    /// alte bestehen (false). Die Umbenennung selbst wird über das Key-Fragment des Items
-    /// gemeldet — die Routine ist deren Anwendepfad und erzeugt keinen eigenen Journal-Satz.
-    /// </summary>
-    protected bool RenameKey(string oldKey, string newKey) {
-        if (IsDisposed) { return false; }
-
-        lock (_mutationLock) {
-            if (IsDisposed || !Internal.TryRemove(oldKey, out var item)) { return false; }
-
-            if (Internal.TryAdd(newKey, item)) { return true; }
-
-            // Zielkey inzwischen belegt: Item unter dem alten Key zurücklegen, damit es nicht verloren geht.
-            _ = Internal.TryAdd(oldKey, item);
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Benennt das Item zum alten Schlüssel unter dem neuen Schlüssel um (via RenameKey);
-    /// beide Schlüssel werden vorab per NormalizeKey normiert, der Vergleich folgt KeyComparer.
-    /// Liefert einen Fehlergrund oder string.Empty; identischer oder fehlender Quell-Schlüssel
-    /// ist kein Fehler.
+    /// Benennt das Item zum alten Schlüssel unter dem neuen Schlüssel um: Die Ablage wechselt,
+    /// Instanz und Verdrahtung bleiben; belegt ein neuerer Eintrag inzwischen den Zielkey, bleibt
+    /// der alte bestehen. Beide Schlüssel werden vorab per NormalizeKey normiert. Liefert einen
+    /// Fehlergrund oder string.Empty; identischer oder fehlender Quell-Schlüssel ist kein Fehler.
+    /// Die Umbenennung wird über das Key-Fragment des Items gemeldet, kein eigener Journal-Satz.
     /// </summary>
     public virtual string ChangeKey(string oldKey, string newKey) {
         oldKey = NormalizeKey(oldKey);
@@ -721,9 +725,15 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         if (Internal.Comparer.Equals(oldKey, newKey)) { return string.Empty; }
         if (IsDisposed || !IsUsable) { return "Sammlung ist verworfen"; }
 
-        if (GetByKey(oldKey) is null) { return string.Empty; }
+        lock (_mutationLock) {
+            if (IsDisposed || !Internal.TryRemove(oldKey, out var item)) { return string.Empty; }
 
-        return RenameKey(oldKey, newKey) ? string.Empty : "Umbenennen fehlgeschlagen";
+            if (Internal.TryAdd(newKey, item)) { return string.Empty; }
+
+            // Zielkey inzwischen belegt: Item unter dem alten Key zurücklegen, damit es nicht verloren geht.
+            _ = Internal.TryAdd(oldKey, item);
+            return "Umbenennen fehlgeschlagen";
+        }
     }
 
     /// <summary>
@@ -731,40 +741,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// festen Schreibregeln normieren hier (z. B. Großschreibung).
     /// </summary>
     protected virtual string NormalizeKey(string key) => key;
-
-    /// <summary>
-    /// Entfernt Items, die null sind oder sich als leer melden; true, wenn mindestens eines entfernt wurde.
-    /// Verlangt, dass der Item-Typ ICanBeEmpty erfüllt; sonst Fehlermeldung und Abbruch.
-    /// </summary>
-    public bool RemoveNullOrEmpty() {
-        if (!typeof(ICanBeEmpty).IsAssignableFrom(typeof(TItem))) {
-            Develop.DebugError("RemoveNullOrEmpty verlangt ICanBeEmpty am Item-Typ: " + typeof(TItem).Name);
-            return false;
-        }
-
-        if (Internal is not { Count: not 0 }) { return false; }
-
-        var remo = Internal.ToArray()
-            .Where(pair => pair.Value is null || ((ICanBeEmpty)pair.Value).IsNullOrEmpty())
-            .Select(pair => pair.Key)
-            .ToList();
-
-        if (remo.Count == 0) { return false; }
-
-        var removedAny = false;
-
-        foreach (var key in remo) {
-            while (Internal.ContainsKey(key)) {
-                if (Internal.TryRemove(key, out _)) {
-                    removedAny = true;
-                    break;
-                }
-                Thread.Sleep(1);
-            }
-        }
-
-        return removedAny;
-    }
 
     /// <summary>
     /// Repariert alle Items der Sammlung; die Items tragen die eigentliche Reparatur.
@@ -780,17 +756,18 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Nach einer erfolgreichen Aufnahme: verdrahtet das Kind neu (RegisterItem) und registriert
     /// seine Verwerfungs-Verdrahtung, pflegt den Bestand (OnItemsChanged), löst
     /// ItemAdded aus und meldet die Aufnahme als Journal-Blatt ItemAdd mit
-    /// „KeyName|TypeName“ ans Root — direkt unter dem eigenen Segment, ohne
-    /// Nav-Satz und ohne Item-Block; die Eigenschaften tragen die Property-Blätter.
-    /// Der Journal-Satz und FragmentChanged entstehen nur bei ChangeFlags.UserCommand;
-    /// der Kommentar geht in den Meta-Stempel des Undo-Eintrags ein.
+    /// „KeyName|TypeName“ samt serialisiertem Item-Block ans Root — direkt unter dem
+    /// eigenen Segment, ohne Nav-Satz. Der Journal-Satz und FragmentChanged entstehen
+    /// nur bei ChangeFlags.UserCommand; der Kommentar geht in den Meta-Stempel des
+    /// Undo-Eintrags ein.
     /// </summary>
     protected virtual void OnItemAdded(TItem item, ChangeFlags reason, string comment) {
         RegisterItem(item, reason);
 
         item.Disposed += Item_Disposed;
 
-        Develop.Diagnose("ItemAdd", $"'{item.KeyName}' reason={reason} feuert={reason.HasFlag(ChangeFlags.UserCommand)}");
+       Develop.Diagnose("ItemAdd", $"'{item.KeyName}' reason={reason} feuert={reason.HasFlag(ChangeFlags.UserCommand)}"); 
+
         this.Reregister(item);
         OnItemsChanged();
 
@@ -798,7 +775,39 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         if (!reason.HasFlag(ChangeFlags.UserCommand)) { return; }
 
-        OnFragmentChanged(new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, item, comment));
+        // Der Aufnahme folgt der serialisierte Item-Block: Der Save flusht nach
+        // der Erstanlage nur Journale, daher muss die Aufnahme den Inhalt mitbringen,
+        // damit das Nachspielen das Item komplett rekonstruieren kann.
+        var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, item, comment, ContentBlockOf(item));
+
+        OnFragmentChanged(e);
+    }
+
+    /// <summary>
+    /// Serialisiert den Block eines neuen Items (die Sätze von SerializeCore);
+    /// das Journal-Nachspielen wendet ihn auf das beschaffte Item an. Fehler oder
+    /// ein leerer Block liefern eine leere Liste — der Block ist die Rekonstruktions-
+    /// Basis des Nachspiels, sein Fehlen entspricht dem alten Journal-Format.
+    /// </summary>
+    private List<FragmentRecord> ContentBlockOf(TItem item) {
+        if (item is not { IsDisposed: false }) { return []; }
+
+        try {
+            using var ms = new MemoryStream();
+
+            if (!item.SerializeCore(ms, 0)) { return []; }
+
+            var bytes = ms.ToArray();
+            var block = new List<FragmentRecord>();
+            var pos = 0;
+
+            while (FragmentRecord.TryParse(bytes, pos, out var record, out pos) && record is not null) { block.Add(record); }
+
+            return block;
+        } catch {
+            Develop.AbortAppIfStackOverflow();
+            return [];
+        }
     }
 
     /// <summary>
@@ -921,13 +930,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// trägt „KeyName|TypeName“); alles andere wird übersprungen.
     /// </summary>
     public virtual bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (IsDisposed) {
-            // Verwerfen-Race (Dispose mitten im Nachspielen): Der Empfänger nimmt
-            // keine Daten mehr an; den Block still enden lassen, statt einen
-            // Lesefehler vorzutäuschen, der den Stand einfrieren würde.
-            return true;
-        }
-
         // Journal-Nav-Satz (Content = Schlüssel statt Liste): den Block eine Ebene
         // tiefer auf den benannten Eintrag anwenden. Leerer Key = Segmenteintritt
         // des Übergeordneten: die Folge-Sätze gehören dieser Ebene und werden
@@ -939,7 +941,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // Die ganze Liste lesen und per Update angleichen: bestehende Instanzen
         // behalten ihre Identität, Überbleibsel werden entfernt.
         if (record.TagType == FragmentTagType.ItemList) {
-            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => CreateItem(first)) is not { } items) { return false; }
+            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => GetOrCreateAndAdd(first.KeyNameContent, first.TypeContent, ChangeFlags.None, string.Empty)) is not { } items) { return false; }
 
             var upFehler = Update(items, ChangeFlags.None, "Update aus Journal");
 
@@ -954,7 +956,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // Teil-Bestand eines Daten-Chunks: nur den Bestand des eigenen Chunks
         // angleichen; Items anderer Chunks bleiben unberührt.
         if (record.TagType == FragmentTagType.ItemListChunk) {
-            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => CreateItem(first)) is not { } items) { return false; }
+            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => GetOrCreateAndAdd(first.KeyNameContent, first.TypeContent, ChangeFlags.None, string.Empty)) is not { } items) { return false; }
 
             var chunkFehler = UpdateChunk(items, record.StringContent);
 
@@ -967,21 +969,25 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         }
 
         if (record.TagType == FragmentTagType.ItemAdd) {
-            return Add(CreateItem(record.KeyNameContent, record.TypeContent));
+            // Nachspiel einer Aufnahme: das Item idempotent über die Fabrik beschaffen
+            // und den angehängten Item-Block anwenden. Der Save flusht nach der
+            // Erstanlage nur Journale — ohne Block wäre ein konstruiertes Item
+            // (z. B. eine Definition mit ihren Spalten) nicht rekonstruierbar.
+            // Einträge ohne Block bleiben gültig (leer); den Typ bekommt die Fabrik
+            // aus dem Kopf.
+            if (GetOrCreateAndAdd(record.KeyNameContent, record.TypeContent, ChangeFlags.UserCommand, record.Comment) is not { } item) { return false; }
+
+            return item.Deserialize(stream, record.Depth + 1);
         }
 
         if (record.TagType == FragmentTagType.ItemRemove) {
-            return Remove(record.StringContent);
+            // Idempotent: Fehlt das Item, ist die Entfernung bereits vollzogen.
+            return GetByKey(record.StringContent) is null || Remove(record.StringContent, ChangeFlags.UserCommand, record.Comment).IsSuccessful;
         }
 
         // Übrige (unbekannte) Satz-Typen überspringen.
         return true;
     }
-
-    /// <summary>
-    /// Erzeugt das Item zum ItemAdd-Kopf („KeyName|TypeName“) eines Listen-Segments.
-    /// </summary>
-    protected virtual TItem? CreateItem(FragmentRecord first) => CreateItem(first.KeyNameContent, first.TypeContent);
 
     /// <summary>
     /// Gleicht den Teil-Bestand eines Daten-Chunks an (ItemListChunk): Items des
@@ -1010,7 +1016,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             if (!Internal.TryGetValue(keyName, out var item) || item is not IHasChunkValue hasChunkValue ||
                 !string.Equals(hasChunkValue.ChunkId(), chunkId, StringComparison.OrdinalIgnoreCase)) { continue; }
 
-            if (!Remove(keyName)) { return "Entfernen von '" + keyName + "' fehlgeschlagen"; }
+            // Ein zwischenzeitlich von einem anderen Thread entferntes Item (Race) ist
+            // kein Fehler — das Aufräumen ist idempotent; nur ein Veto (Item bleibt)
+            // zählt als Fehler.
+            var removeResult = Remove(keyName);
+            if (removeResult.IsFailed && Internal.ContainsKey(keyName)) { return removeResult.FailedReason; }
 
             obsolete.Add(item);
         }
@@ -1024,23 +1034,12 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
 
     /// <summary>
-    /// Liefert das Item zum Schlüssel eines Journal-Blocks; fehlt es, wird es über die Fabrik
-    /// erzeugt und still aufgenommen (ChangeFlags.None). Liefert die Fabrik null, liefert die
-    /// Routine null.
-    /// </summary>
-    protected virtual TItem? GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { } item) { return item; }
-
-        return CreateItem(keyName, string.Empty) is not { } neu || !Add(neu, ChangeFlags.None) ? null : neu;
-    }
-
-    /// <summary>
     /// Wendet einen Journal-Block an (Nav-Satz mit Schlüssel + tiefere Sätze): Der
     /// erste Blocksatz entscheidet — ItemRemove entfernt den benannten Eintrag,
     /// ein ItemAdd des eigenen Schlüssels übernimmt den benannten Eintrag, ein
     /// ItemAdd eines anderen Schlüssels gehört einem Eintrag des Kindes und wird
     /// eine Ebene tiefer gereicht, übrige Sätze gehen als Property-Block direkt
-    /// auf den Eintrag; fehlt er, wird er über GetOrCreateItem beschafft. Ein
+    /// auf den Eintrag; fehlt er, wird er über Create beschafft. Ein
     /// leerer Block wird übersprungen.
     /// </summary>
     private bool Add(Stream stream, FragmentRecord record) {
@@ -1051,30 +1050,41 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         if (firstLeaf is null) { return true; }
 
-        if (firstLeaf is { TagType: FragmentTagType.ItemRemove }) {
-            return Remove(record.StringContent);
+        if (firstLeaf is { TagType: FragmentTagType.ItemRemove } removeLeaf) {
+            // Idempotent: Fehlt das Item, ist die Entfernung bereits vollzogen.
+            return GetByKey(record.StringContent) is null || Remove(record.StringContent, ChangeFlags.UserCommand, removeLeaf.Comment).IsSuccessful;
         }
 
         if (firstLeaf is { TagType: FragmentTagType.ItemAdd } addLeaf && string.Equals(addLeaf.KeyNameContent, record.StringContent, StringComparison.OrdinalIgnoreCase)) {
-            return Add(CreateItem(record.StringContent, addLeaf.TypeContent));
+            // Nachspiel einer Aufnahme samt Inhalt-Block: das Item idempotent
+            // beschaffen (typ-bewusst über den Kopf) und Blatt + Block auf das Item
+            // anwenden — der Stream wird auf den Blocksatz zurückgesetzt, das Item
+            // liest selbst.
+            if (GetOrCreateAndAdd(record.StringContent, addLeaf.TypeContent, ChangeFlags.UserCommand, addLeaf.Comment) is not { } aufnahme) {
+                Develop.Diagnose("Add", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
+                // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum
+                // fehlenden Eintrag; der Stream bleibt vor dem nächsten Satz der
+                // eigenen Ebene stehen, damit die Folgeblöcke korrekt lesen.
+                stream.SkipBlock(record.Depth);
+
+                return true;
+            }
+
+            stream.Position = blockStart;
+
+            return aufnahme.Deserialize(stream, record.Depth + 1);
         }
 
         // Property-Journal oder Enkel-ItemAdd: Eintrag beschaffen, notfalls erzeugen,
         // Block an das Eintrag-Objekt weiterreichen. Fehlt der Eintrag (kein
         // Auto-Create — nur Add-Blätter erzeugen), muss der Block dennoch konsumiert
         // werden, damit der Stream nicht versetzt weiterliest.
-        if (GetOrCreateItem(record.StringContent) is not { } item) {
+        if (GetOrCreateAndAdd(record.StringContent, string.Empty, ChangeFlags.None, string.Empty) is not { } item) {
             Develop.Diagnose("Add", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
             // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum
             // fehlenden Eintrag; der Stream bleibt vor dem nächsten Satz der
             // eigenen Ebene stehen, damit die Folgeblöcke korrekt lesen.
-            while (true) {
-                var pos = stream.Position;
-
-                if (FragmentRecord.TryReadNext(stream) is not { } skip) { stream.Position = pos; break; }
-
-                if (skip.Depth <= record.Depth) { stream.Position = pos; break; }
-            }
+            stream.SkipBlock(record.Depth);
 
             return true;
         }
@@ -1082,9 +1092,39 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         return item.Deserialize(stream, record.Depth + 1);
     }
 
+    /// <summary>
+    /// Wendet einen Block an, dessen konkreter Item-Typ als Type-Satz im Block
+    /// steht statt im Kopf: das Item idempotent über die Fabrik beschaffen und
+    /// den Rest-Block anwenden.
+    /// </summary>
+    protected bool Deserialize(Stream stream, FragmentRecord record, string typeName) {
+        if (GetOrCreateAndAdd(record.StringContent, typeName, ChangeFlags.None, string.Empty) is not { } item) { return false; }
+
+        return item.Deserialize(stream, record.Depth + 1);
+    }
+
     #endregion
 
     #region Fragment-Pfad-Namen
+
+    /// <summary>
+    /// Benennt die Rest-Kette eines Items im Zahlraum der Ableitung.
+    /// </summary>
+    protected delegate string ItemPathNameOf(ReadOnlySpan<FragmentRecord> path);
+
+    /// <summary>
+    /// Stufiger Name einer Sammlungs-Pfad-Kette: Der Listen-, Nav- oder Chunk-Satz
+    /// (ItemPath, ItemList, ItemListChunk) leitet den Zahlraum des Items ein und
+    /// reicht die Rest-Kette an die Ableitung; ein einzelner Satz wird über die
+    /// Sammlungs-Stufe benannt, übrige Sätze mit ihrem Tag bzw. ihrer Zahl.
+    /// </summary>
+    protected static string CollectionNameOf(ReadOnlySpan<FragmentRecord> path, ItemPathNameOf itemNameOf) {
+        if (path.Length == 1) { return StageNameOf(path[0]); }
+
+        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
+            ? itemNameOf(path[1..])
+            : ((FragmentTagType)path[^1].ValueId).ToString();
+    }
 
     /// <summary>
     /// Verständlicher Name einer Einzel-Stufe des Sammlungs-Zahlraums: Der ItemPath-Satz

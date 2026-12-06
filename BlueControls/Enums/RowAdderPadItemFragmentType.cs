@@ -11,5 +11,6 @@ internal enum RowAdderPadItemFragmentType : byte {
     OriginColumn = 16,
     AdditionalColumn = 17,
     Script = 18,
-    LastFailedReason = 19
+    LastFailedReason = 19,
+    LastSavedVariables = 20
 }

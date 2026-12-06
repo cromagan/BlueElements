@@ -310,7 +310,7 @@ public class TableControlStrategy : ControlStrategy {
                 if (_control is { IsDisposed: false } tv) {
                     sortCol.FixedColumnWidth = TableView.RendererOf(sortCol, tv.SheetStyle).ContentSize("888", sortCol.DoOpticalTranslation).Width;
                 }
-                view.Add(new ColumnViewItem(sortCol), null, ChangeFlags.None);
+                _ = view.Add(new ColumnViewItem(sortCol), ChangeFlags.None);
             }
 
             // Die Kapitel-Spalte erscheint nur als Überschriften-Zeile, niemals als Datenspalte.

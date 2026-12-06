@@ -22,10 +22,14 @@ public class AutoScriptRowCheckTests {
 
     private const string ScriptName = "RowCheck";
 
-    /// <summary> Test-Skript mit nur Standard-Befehlen: setzt die Notiz-Spalte der Zeile. </summary>
+    /// <summary>
+    /// Test-Skript mit nur Standard-Befehlen: setzt die Notiz-Spalte der Zeile.
+    /// </summary>
     private const string KurzesSkript = "notiz = \"geprüft\";";
 
-    /// <summary> Skripttext für den zu langen Lauf; die Laufzeit-Statistik wird künstlich hochgesetzt. </summary>
+    /// <summary>
+    /// Skripttext für den zu langen Lauf; die Laufzeit-Statistik wird künstlich hochgesetzt.
+    /// </summary>
     private const string LangsamesSkript = "DebugPrint(\"Feldtest langsam\");";
 
     #endregion

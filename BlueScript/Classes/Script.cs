@@ -73,7 +73,7 @@ public class Script {
         if (args is not null) {
             // Attribute nur löschen, wenn neue vorhanden sind.
             // Ansonsten werden bei Try / If / For diese gelöscht
-            vars.RemoveWithComment("Attribut");
+            vars.RemoveByCommentText("Attribut");
             for (var z = 0; z < args.Count; z++) {
                 vars.Add(new StringScriptVariable("Attribut" + z, args[z], true, "Attribut"));
             }

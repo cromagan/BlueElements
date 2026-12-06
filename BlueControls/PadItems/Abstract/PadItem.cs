@@ -299,7 +299,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
                     if (MovablePoint.GetByKey(pointKey) is not { } point) {
                         // Punkt unbekannt: den Block dennoch konsumieren, damit der
                         // Stream vor dem nächsten Satz der eigenen Ebene steht.
-                        SkipBlock(stream, record.Depth);
+                        stream.SkipBlock(record.Depth);
                         return true;
                     }
 
@@ -340,20 +340,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         }
 
         return string.Empty;
-    }
-
-    /// <summary>
-    /// Konsumiert alle Sätze tiefer als die angegebene Ebene; der Stream bleibt
-    /// vor dem nächsten Satz der eigenen Ebene stehen.
-    /// </summary>
-    protected static void SkipBlock(Stream stream, int depth) {
-        while (true) {
-            var pos = stream.Position;
-
-            if (FragmentRecord.TryReadNext(stream) is not { } skip) { stream.Position = pos; break; }
-
-            if (skip.Depth <= depth) { stream.Position = pos; break; }
-        }
     }
 
     #endregion

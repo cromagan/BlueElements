@@ -59,12 +59,13 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem> {
     }
 
     /// <summary>
-    /// Erzeugt das Element zum ItemAdd-Kopf („KeyName|TypeName“); null, wenn der Typ unbekannt ist.
+    /// Erzeugt das Element zum Typ-Anteil des ItemAdd-Kopfs; null, wenn der Typ unbekannt ist.
     /// </summary>
-    protected override PadItem? CreateItem(string keyName, string typeName) {
+    protected override PadItem? Create(string keyName, string typeName) {
         if (ParseableItem.NewByTypeName<PadItem>(typeName) is not { } item) { return null; }
 
         item.KeyName = keyName;
+
         return item;
     }
 

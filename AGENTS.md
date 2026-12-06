@@ -28,7 +28,26 @@ dotnet build BeCreative.sln               # Alles bauen
 dotnet build BeCreative\BeCreative.csproj # Nur die Haupt-App bauen
 ```
 
-Es gibt keine Testsuite und keine CI/CD-Pipeline. Alle Prüfungen erfolgen manuell.
+Es gibt keine CI/CD-Pipeline. Alle Prüfungen erfolgen manuell.
+
+Tests (`dotnet test BlueTable.Tests`) nur nach ausdrücklicher Aufforderung ausführen — niemals eigenständig.
+
+## Komplett-Test der Tabelle (Trigger: „Teste die Tabelle komplett durch")
+
+Sagt der User „Teste die Tabelle komplett durch" (oder sinngemäß), gilt dieser feste Ablauf. Das zählt als ausdrückliche Test-Aufforderung — Tests dürfen dann laufen. Grundlage: `Table.cs` wurde geändert und muss komplett durchgeprüft werden.
+
+1. **Alle Unit-Tests ausführen** (`dotnet test BlueTable.Tests` und weitere betroffene Test-Projekte).
+2. Fehlgeschlagene Unit-Tests und die dadurch aufgedeckten Fehler im Hauptcode reparieren. Das gilt ausdrücklich auch für das Unit Tests.
+3. **Stresstest** gemäß der Anleitung `TableStress\Anleitung.md` ausführen und erneut alles Reparieren. Das gilt ausdrücklich auch für das Stresstest-Programm selbst — es darf laufend verbessert werden (fehlende/flutende Protokollzeilen, fehlender Kontext, neue Szenarien, bessere Auswertbarkeit).
+4. Bei **jeder** Reparatur sofort mitprüfen und optimieren:
+   - Datensicherheit
+   - Wenige Laufwerkzugriffe
+   - Geschwindigkeit
+   - Parallelisierung
+   - Einheitlicher, nicht redundanter, einfach verständlicher Code
+5. Alles wiederholen, bis fehlerfrei — Schwerpunkt Datensicherheit und Geschwindigkeit. Bei Bedarf neue Unit-Tests erstellen, so viele wie nötig; Dauer ist egal.
+6. **Pflicht-Doppeltest:** Erst wenn absolut sicher, dass alles wie gewünscht und fehlerfrei funktioniert, alles ein zweites Mal komplett durchtesten. Bei jeder Unsicherheit: neue Unit-Tests schreiben und alles von vorn wiederholen.
+7. **Keine Rückfragen** — freie Hand, bei Bedarf Web-Recherche. Subagenten nutzen, um das Token-Limit zu schonen. Alles ist gespeichert mit Sicherheitskopien.
 
 ## Projektstruktur
 

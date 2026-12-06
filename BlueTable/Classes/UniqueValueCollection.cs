@@ -18,13 +18,7 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// Zahlraum der Definition ein, sonst eigener Raum; unbekannte Werte
     /// liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
-            ? UniqueValueDefinition.GetNameOf(path[1..])
-            : ((FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, UniqueValueDefinition.GetNameOf);
 
     #region Constructors
 
@@ -51,17 +45,12 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
+    /// <summary>
+    /// Die zugehörige Tabelle.
+    /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     #endregion
@@ -69,37 +58,9 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     #region Methods
 
     /// <summary>
-    /// Liefert die Definition unter dem Schlüssel; fehlt sie, wird sie erzeugt
-    /// und aufgenommen (Journal kann vor der Aufnahme eintreffen). Die leere
-    /// Definition trägt zunächst „LEER“ und wird sofort unter dem Ziel-Schlüssel
-    /// gebucht, damit nachfolgende Blätter sie unter diesem finden.
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
     /// </summary>
-    protected override UniqueValueDefinition? GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { } unique) { return unique; }
-
-        if (CreateItem(keyName, string.Empty) is not { } neu) { return null; }
-
-        if (Add(neu, ChangeFlags.None)) {
-            _ = RenameKey(neu.KeyName, keyName);
-        }
-
-        return neu;
-    }
-
-    /// <summary>
-    /// Bucht eine Definition, deren Schlüssel sich außerhalb der Ablage geändert
-    /// hat (Repair ergänzt z. B. die Chunk-Spalte), unter dem neuen Schlüssel neu
-    /// ein — ohne Journal-Satz.
-    /// </summary>
-    internal void RefreshKey(string oldKey, UniqueValueDefinition item) {
-        if (IsDisposed || oldKey is not { Length: > 0 }) { return; }
-
-        if (GetByKey(item.KeyName) == item) { return; }
-
-        _ = RenameKey(oldKey, item.KeyName);
-    }
-
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     /// <summary>
     /// Löst die Tabelle; die Definitionen und Events übernimmt die Basis.
@@ -115,15 +76,12 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Definition zum Schlüssel des Namens-Satzes; den Inhalt
-    /// (Spalten) liefert der Block der Definition, die Übernahme in die Sammlung
-    /// macht die Basis (bestehende Instanzen behalten ihre Identität).
+    /// Erzeugt die Definition zum Schlüssel des Namens-Satzes. Die frische Definition
+    /// trägt zunächst „LEER“ und bucht sich beim Einlesen der Spalten selbst unter
+    /// dem Zielschlüssel um.
     /// </summary>
-    protected override UniqueValueDefinition? CreateItem(string keyName, string typeName) {
-        if (Table is not { IsDisposed: false } tb) { return null; }
-
-        return new(tb, []);
-    }
+    protected override UniqueValueDefinition? Create(string keyName, string typeName) =>
+        Table is { IsDisposed: false } tb ? new UniqueValueDefinition(tb, []) : null;
 
 
 

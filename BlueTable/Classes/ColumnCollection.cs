@@ -9,13 +9,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
     /// Zahlraum der Spalte ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
-            ? ColumnItem.GetNameOf(path[1..])
-            : ((FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, ColumnItem.GetNameOf);
 
     #region Constructors
 
@@ -71,17 +65,12 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     public ColumnItem? SysRowState { get; private set; }
 
+    /// <summary>
+    /// Die zugehörige Tabelle.
+    /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     #endregion
@@ -97,24 +86,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Liefert die Spalte zum ColumnKey des ItemAdd-Kopfs; fehlende Spalten
-    /// werden erzeugt und sofort angehängt (Journal kann vor der Aufnahme eintreffen).
+    /// Erzeugt die Spalte zum ColumnKey des ItemAdd-Kopfs.
     /// </summary>
-    protected override ColumnItem? CreateItem(string keyName, string typeName) {
+    protected override ColumnItem? Create(string keyName, string typeName) {
         if (!ColumnItem.IsValidColumnKey(keyName)) { return null; }
 
-        if (this[keyName] is { IsDisposed: false } column) { return column; }
-
-        _ = Add(keyName, ChangeFlags.IgnoreFreeze);
-        return this[keyName];
+        return Table is { IsDisposed: false } tb ? new ColumnItem(tb, keyName) : null;
     }
-
-    /// <summary>
-    /// Spalten sind tabellengebunden: die Übernahme (Update) fabriziert je fehlender
-    /// Quellspalte eine eigene Instanz; die Werte übernimmt die Basis per Item-Update.
-    /// </summary>
-    protected override ColumnItem? CreateOwnItem(ColumnItem sourceItem) =>
-        Table is { IsDisposed: false } tb ? new ColumnItem(tb, sourceItem.KeyName) : null;
 
     /// <summary>
     /// Bildet nach jeder Aufnahme oder Entfernung die System-Spaltenzeiger neu.
@@ -141,7 +119,8 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
 
     /// <summary>
     /// Nimmt eine Spalte auf. Mit ChangeFlags.None bleibt die Aufnahme ohne Journal
-    /// (Bulk-Import, Laden).
+    /// (Bulk-Import, Laden). Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung;
+    /// die Aufnahme übernimmt die KeyedItemCollection (OnItemAdded).
     /// </summary>
     public ColumnItem? Add(string keyName, string caption, IColumnInputFormat? format, string quickinfo, ChangeFlags reason) {
         if (!ColumnItem.IsValidColumnKey(keyName)) {
@@ -149,14 +128,17 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
             return null;
         }
 
-        if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return null; }
 
-        if (Add(keyName, reason) is { Length: > 0 }) { return null; }
+        if (!reason.HasFlag(ChangeFlags.IgnoreFreeze) && tb.IsValueEditable(string.Empty) is { Length: > 0 }) { return null; }
 
-        var item = this[keyName];
-        if (item is null) {
-            Develop.DebugError($"Erstellung fehlgeschlagen: '{keyName}'");
-            return null;
+        if (this[keyName] is not { IsDisposed: false } item) {
+            item = new ColumnItem(tb, keyName);
+
+            if (Add(item, reason).IsFailed) {
+                Develop.DebugError($"Erstellung fehlgeschlagen: '{keyName}'");
+                return null;
+            }
         }
 
         item.KeyName = keyName;
@@ -339,24 +321,9 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Fügt eine Spalte mit dem Namen hinzu: Erzeugung und Systemzeiger neu bilden.
-    /// Ohne IgnoreFreeze läuft vorab die Schreib-Prüfung; die Aufnahme übernimmt
-    /// die KeyedItemCollection (OnItemAdded).
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
     /// </summary>
-    internal string Add(string name, ChangeFlags reason) {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen!"; }
-
-        if (!reason.HasFlag(ChangeFlags.IgnoreFreeze)) {
-            if (tb.IsValueEditable(string.Empty) is { Length: > 0 } f) { return f; }
-        }
-
-        if (this[name] is { IsDisposed: false }) { return string.Empty; }
-
-        var column = new ColumnItem(Table, name);
-        return Add(column, reason) ? string.Empty : "Hinzufügen fehlgeschlagen.";
-    }
-
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     /// <summary>
     /// Löst die Tabelle; die Items und Events übernimmt die Basis.

@@ -161,7 +161,7 @@ public sealed partial class RowCleanUp : FormWithStatusBar, IHasTable {
                 if (optFülle.Checked) {
                     error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
                 } else {
-                    error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None).FailedReason;
+                    error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None, "Duplikat im Zeilenbereinigungs-Dialog entfernt").FailedReason;
                 }
 
                 if (!string.IsNullOrEmpty(error)) {

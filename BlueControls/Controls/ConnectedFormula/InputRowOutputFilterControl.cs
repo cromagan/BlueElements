@@ -173,7 +173,7 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
         if (rows.Count is < 2 or > MaxRepairRows) { return; }
 
         var error = tb.Row.Combine(rows, ChangeFlags.UserCommand).FailedReason;
-        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand).FailedReason; }
+        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand, "Duplikate der Ausgabe-Spalte reduziert").FailedReason; }
         if (!string.IsNullOrEmpty(error)) { return; }
 
         if (FilterOutput.Rows.Count >= rows.Count) { return; }

@@ -28,7 +28,7 @@ public class RowDeleteScriptCommand : TableGenericScriptCommand {
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
         if (attvar.ValueRowGet(0) is not { IsDisposed: false } row) { return new DoItFeedback("Zeile nicht gefunden", true); }
-        if (row.Table is not { IsDisposed: false }) { return new DoItFeedback("Fehler in der Zeile", true); }
+        if (row.Table is not { IsDisposed: false } tb) { return new DoItFeedback("Fehler in der Zeile", true); }
 
         if (!scp.ProduktivPhase) { return DoItFeedback.TestModusInaktiv(); }
 
@@ -36,7 +36,7 @@ public class RowDeleteScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback("Eigene Zeile kann nur bei ReadOnly Skripten gelöscht werden", true);
         }
 
-        var r = RowCollection.Remove(row, "Script Command: RowDelete");
+        var r = tb.Row.Remove(row, "Script Command: RowDelete");
 
         return new DoItFeedback(r.FailedReason);
     }

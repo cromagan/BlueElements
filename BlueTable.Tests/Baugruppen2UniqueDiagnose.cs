@@ -15,6 +15,77 @@ public class Baugruppen2UniqueDiagnose {
     #region Simulation
 
     /// <summary>
+    /// Minimale Reproduktion: frische Tabelle, Unique-Definition anlegen, speichern,
+    /// nachladen — mit und ohne Chunk-Spalte. Der Kopf-Snapshot wird mitgedumpet.
+    /// </summary>
+    [TestMethod]
+    public void UniqueAddMinimalNachladen() {
+        foreach (var mitChunk in new[] { false, true }) {
+            var problems = new List<string>();
+            var prot = new List<string>();
+            var dir = Path.Combine(Path.GetTempPath(), "BlueTableTests", "UniqueMinimal_" + DateTime.UtcNow.Ticks);
+            _ = Directory.CreateDirectory(dir);
+            var mainFile = Path.Combine(dir, "uminimal.btb");
+
+            try {
+                var opr = Table.Create(mainFile, null);
+
+                if (opr.IsFailed) { Assert.Fail("Anlegen fehlgeschlagen: " + opr.FailedReason); return; }
+
+                var tbl = TableAccess.LoadExisting(mainFile, problems);
+
+                if (tbl is null) { Assert.Fail("Nach dem Anlegen nicht benutzbar: " + string.Join(" | ", problems)); return; }
+
+                var name = tbl.Column.Add("name", "Name", null, string.Empty);
+                var menge = tbl.Column.Add("menge", "Menge", null, string.Empty);
+
+                if (mitChunk) {
+                    var chunk = tbl.Column.Add("chunk", "Chunk", null, string.Empty);
+
+                    if (chunk is { IsDisposed: false } cs) { cs.Value_for_Chunk = ChunkType.ByName; }
+                }
+
+                var neu = new UniqueValueDefinition(tbl, [name!, menge!]);
+                prot.Add("Neue Definition: '" + neu.KeyName + "'");
+                var addOk = tbl.UniqueValues.Add(neu);
+                prot.Add("Add erfolgreich: " + addOk);
+
+                BestandProtokollieren("nach Anlage", tbl, prot);
+
+                var saveFehler = TableAccess.SaveAndWait(tbl);
+
+                if (saveFehler is { Length: > 0 }) { problems.Add("Speichern: " + saveFehler); }
+
+                // Der datailreiche Stand liegt im neuesten Snapshot (.snp) der Daten-Ordner;
+                // die Hauptdatei trägt nur den Layout-Kopf.
+                var snapshot = Directory.GetFiles(dir, "*.snp", SearchOption.AllDirectories).Order().LastOrDefault();
+                SätzeDumpen(snapshot ?? mainFile, "Snapshot nach Save", prot);
+                JournalDumpen(dir, prot);
+                tbl.Dispose();
+
+                var tblNeu = TableAccess.LoadExisting(mainFile, problems);
+
+                if (tblNeu is null) {
+                    problems.Add("Nachladen fehlgeschlagen");
+                } else {
+                    BestandProtokollieren("nach Nachladen", tblNeu, prot);
+
+                    if (tblNeu.UniqueValues.Count != 1) { problems.Add("Definitionsanzahl nach Nachladen falsch: " + tblNeu.UniqueValues.Count + " (erwartet 1)"); }
+
+                    tblNeu.Dispose();
+                }
+
+                foreach (var zeile in prot) { Console.WriteLine(zeile); }
+
+                if (problems is { Count: > 0 }) { Assert.Fail((mitChunk ? "MIT" : "OHNE") + " Chunk-Spalte: " + string.Join(" | ", problems) + "\r\nOrdner: " + dir); }
+            } finally {
+                // Ordner bei Fehlschlag behalten (Fehleranalyse), sonst räumen.
+                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { try { Directory.Delete(dir, true); } catch { } }
+            }
+        }
+    }
+
+    /// <summary>
     /// Lädt eine Kopie von test_baugruppen2.btb, prüft den Unique-Bestand, legt eine
     /// Definition neu an, speichert und prüft nach dem Nachladen den ganzen Bestand.
     /// </summary>
@@ -345,12 +416,13 @@ public class Baugruppen2UniqueDiagnose {
     }
 
     /// <summary>
-    /// Dumpet alle Journal-Dateien (*.frg) des Arbeitsordners.
+    /// Dumpet alle Journal-Dateien (*.frg) des Arbeitsordners — inklusive der
+    /// Daten-Ordner, denn je Benutzer wird eine eigene Journal-Datei geführt.
     /// </summary>
     private static void JournalDumpen(string arbeitsOrdner, List<string> prot) {
         if (!Directory.Exists(arbeitsOrdner)) { return; }
 
-        foreach (var datei in Directory.GetFiles(arbeitsOrdner, "*.frg", SearchOption.TopDirectoryOnly).Order()) {
+        foreach (var datei in Directory.GetFiles(arbeitsOrdner, "*.frg", SearchOption.AllDirectories).Order()) {
             SätzeDumpen(datei, "Journal", prot);
         }
     }

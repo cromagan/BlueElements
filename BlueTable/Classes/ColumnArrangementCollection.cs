@@ -19,13 +19,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
     /// Zahlraum der Ansicht ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
-            ? ColumnViewCollection.GetNameOf(path[1..])
-            : ((FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, ColumnViewCollection.GetNameOf);
 
     #region Fields
 
@@ -54,17 +48,12 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
+    /// <summary>
+    /// Die zugehörige Tabelle.
+    /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     #endregion
@@ -97,7 +86,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         if (GetByKey(item.KeyName) is { } bekannt) {
             // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
             if (!ReferenceEquals(bekannt, item)) { return false; }
-        } else if (!Add(item, reason)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
+        } else if (Add(item, reason).IsFailed) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
 
         // Position einhalten
         _ = _internal.Remove(item);
@@ -133,7 +122,10 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         base.Repair();
     }
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    /// <summary>
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
+    /// </summary>
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     /// <summary>
     /// Löst die Tabelle; die Ansichten und Events übernimmt die Basis.
@@ -149,20 +141,11 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Ansicht zum Schlüssel des ItemAdd-Kopfs; liegt der
-    /// Schlüssel bereits in der Ablage, wird die Instanz nur ans Ende der
-    /// Eigenreihenfolge neu positioniert — die Datei-Reihenfolge ist maßgeblich.
+    /// Erzeugt eine neue Ansicht zum Schlüssel des ItemAdd-Kopfs; die Reihenfolge
+    /// richtet das Update per ReorderTo aus (die Datei-Reihenfolge ist maßgeblich).
     /// </summary>
-    protected override ColumnViewCollection? CreateItem(string keyName, string typeName) {
-        if (Table is not { IsDisposed: false } table) { return null; }
-
-        if (GetByKey(keyName) is { } existing) {
-            _ = Add(existing, int.MaxValue, ChangeFlags.None); // Bekannte Instanz: nur neu positionieren
-            return existing;
-        }
-
-        return new ColumnViewCollection(table, keyName);
-    }
+    protected override ColumnViewCollection? Create(string keyName, string typeName) =>
+        Table is { IsDisposed: false } table ? new ColumnViewCollection(table, keyName) : null;
 
     /// <summary>
     /// Schreibt die Ansichten in der eigenen Reihenfolge

@@ -7,7 +7,9 @@ namespace BlueBasics.Enums;
 /// Bereich ab 200 ist geschützt: Klasseneigene Enums dürfen dort keine Werte
 /// definieren und teilen sich die Bytes mit diesem Enum.
 /// 200–229: standardisierte Empfänger-Tags der Sammlungen — werden an die
-/// Empfänger-Klasse gereicht und dort über TagType geroutet.
+/// Empfänger-Klasse gereicht und dort über TagType geroutet (Ausnahmen:
+/// UndoHistory, Password und VersionTag — der Reader reicht sie an das
+/// Saveable des Empfängers).
 /// 231–255: Steuer-Sätze auf Datei-Ebene ohne Empfänger-Typ: genau 1 Tab, nie Meta,
 /// werden vom Reader abgefangen, bevor der Satz an eine Klasse gereicht wird.
 /// </summary>
@@ -27,11 +29,13 @@ public enum FragmentTagType : byte {
 
     /// <summary>
     /// Blatt-Satz: übernimmt einen neuen Eintrag (Content = „KeyName|TypeName“).
+    /// Geht nur an Item-Sammlungen; der Item-Block folgt eine Ebene darunter.
     /// </summary>
     ItemAdd = 202,
 
     /// <summary>
     /// Blatt-Satz: entfernt den Eintrag des Journal-Blocks (Nav-Schlüssel).
+    /// Rein dem Undo-Journal vorbehalten — die Voll-Speicherung schreibt ihn nie.
     /// </summary>
     ItemRemove = 203,
 
@@ -44,11 +48,27 @@ public enum FragmentTagType : byte {
 
     /// <summary>
     /// Nav-Satz je Undo-Eintrag (Content leer); der Block des Eintrags —
-    /// klassischer Satz oder Sub*-Block — folgt eine Ebene tiefer.
+    /// klassischer Satz oder Sub*-Block — folgt eine Ebene tiefer. Der Reader
+    /// reicht ihn an das Saveable des Empfängers, nicht in den Klassen-Switch.
     /// </summary>
     UndoHistory = 205,
 
-    // 206 - 230 frei für künftige standardisierte Empfänger-Tags
+    /// <summary>
+    /// Globales Kennwort des Inhalts; ist es gesetzt, wird das Objekt erst nach
+    /// Passwort-Eingabe freigegeben. Empfänger ist die Datei-Verwaltung des
+    /// Wurzel-Objekts (SaveableFile.Password).
+    /// </summary>
+    Password = 206,
+
+    /// <summary>
+    /// Versionskennung des erzeugenden Objekt-Typs (Pendant zur SerializerVersion
+    /// der Datei-Ebene); fehlt der Satz, gilt die aktuelle Version des eigenen
+    /// Typs als angenommen. Empfänger ist die Datei-Verwaltung des Wurzel-Objekts
+    /// (SaveableFile.LoadedVersionTag).
+    /// </summary>
+    VersionTag = 207,
+
+    // 208 - 230 frei für künftige standardisierte Empfänger-Tags
 
     /// <summary>
     /// Kommentar, der in die Datei geschrieben wurde.

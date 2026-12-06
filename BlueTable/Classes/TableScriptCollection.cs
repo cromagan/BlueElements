@@ -38,13 +38,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
     /// Zahlraum des Skripts ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
-            ? ScriptDescription.GetNameOf(path[1..])
-            : ((FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, ScriptDescription.GetNameOf);
 
     #region Constructors
 
@@ -73,15 +67,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     /// <summary>
@@ -137,78 +123,15 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     /// </summary>
     internal void InvalidateScriptCache() => _hasPrepareFormulaScript = null;
 
-    /// <summary>
-    /// Ersetzt ein Skript granular (Binärformat): Ein geändertes Skript übernimmt die
-    /// Werte auf die beobachtete Instanz — die Setter melden nur geänderte Blätter
-    /// unter dem Pfad Scripts/Skriptname. Fehlt das Skript, wird es als Aufnahme
-    /// gemeldet; bei Namenswechsel als Entfernung unter dem alten und Aufnahme unter
-    /// dem neuen Namen. Inhaltlich unveränderte Skripte erzeugen keinen Journal-Eintrag.
-    /// Mit ChangeFlags.UserCommand tragen Aufnahme und Entfernung die Journal-Sätze.
-    /// </summary>
-    public bool Update(TableScriptDescription? script, ChangeFlags reason) {
-        if (script is null) { return false; }
-
-        // Bestehende Instanz suchen: gleicher Name oder gleiche Instanz (umbenannt)
-        var existing = ExistingOrThis(script);
-
-        // Neu: als Aufnahme melden
-        if (existing is null) { return Add(script, reason); }
-
-        // Unverändert und nicht die beobachtete Instanz selbst: kein Journal-Eintrag
-        if (!ReferenceEquals(existing, script) && existing.ParseableItems().FinishParseable() == script.ParseableItems().FinishParseable()) { return true; }
-
-        // Gleicher Name: die Setter melden nur die tatsächlich geänderten Blätter
-        if (string.Equals(existing.KeyName, script.KeyName, StringComparison.OrdinalIgnoreCase)) {
-            return existing.Update(script, "Änderung am Tabellen-Skript") is { Length: 0 };
-        }
-
-        // Umbenennung: Entfernung unter dem alten und Aufnahme unter dem neuen Namen
-        _ = Remove(existing.KeyName, reason, "Skript umbenannt");
-        return Add(script, reason);
-    }
-
-
-
-    /// <summary>
-    /// Gleicht die Sammlung granular an: Fehlende Skripte werden entfernt, neue als
-    /// Aufnahme gemeldet; geänderte übernehmen die Werte auf die beobachtete Instanz,
-    /// sodass nur geänderte Blätter journalt werden. Mit ChangeFlags.UserCommand
-    /// tragen Entfernung und Aufnahme die Journal-Sätze. Liefert true, wenn sich der
-    /// Bestand oder ein Skript-Inhalt geändert hat.
-    /// </summary>
-    public override bool Update(IEnumerable<TableScriptDescription> sourceItems, ChangeFlags reason) {
-        if (IsDisposed) { return false; }
-
-        var changed = false;
-        var sourceKeys = new HashSet<string>(sourceItems.Select(s => s.KeyName), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var keyName in Keys()) {
-            if (!sourceKeys.Contains(keyName)) { changed |= Remove(keyName, reason); }
-        }
-
-        foreach (var sourceItem in sourceItems) {
-            var existing = ExistingOrThis(sourceItem);
-
-            // Inhaltlich unverändert: Update würde aussteigen, kein Änderungs-Merker
-            if (existing is not null && !ReferenceEquals(existing, sourceItem)
-                && existing.ParseableItems().FinishParseable() == sourceItem.ParseableItems().FinishParseable()) { continue; }
-
-            changed = true;
-            _ = Update(sourceItem, reason);
-        }
-
-        return changed;
-    }
 
     #endregion
 
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt das Skript zum ItemAdd-Kopf („KeyName|TypeName“); die Übernahme in die
-    /// Sammlung macht die Basis (bestehende Instanzen behalten ihre Identität).
+    /// Erzeugt ein leeres Skript zum ItemAdd-Kopf („KeyName|TypeName“).
     /// </summary>
-    protected override TableScriptDescription? CreateItem(string keyName, string typeName) => new(Table, keyName, string.Empty);
+    protected override TableScriptDescription? Create(string keyName, string typeName) => new(Table, keyName, string.Empty);
 
     /// <summary>
     /// Fängt den ItemPath-Nav-Satz des Journals ab: Vor dem Anwenden wird der
@@ -251,7 +174,10 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         return true;
     }
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    /// <summary>
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
+    /// </summary>
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     /// <summary>
     /// Löst die Tabelle; die Skripte und Events übernimmt die Basis.

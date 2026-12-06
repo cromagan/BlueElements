@@ -175,7 +175,7 @@ public sealed partial class TableScriptEditorForm : Form, IUniqueWindow {
         // bevor diese ans Backend geht.
         lstEventScripts.DemandEditorOutput();
 
-        _ = tb.EventScript.Update([.. lstEventScripts.OutputItem.Cast<TableScriptDescription>()], ChangeFlags.UserCommand);
+        _ = tb.EventScript.Update([.. lstEventScripts.OutputItem.Cast<TableScriptDescription>()], ChangeFlags.UserCommand, "Skript im Editor geändert");
 
         // Quelle neu setzen löst den Neuaufbau aus (mit Selektionserhalt)
         // und aktualisiert _item im Editor auf die frische Backend-Instanz.

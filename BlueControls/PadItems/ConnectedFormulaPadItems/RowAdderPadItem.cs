@@ -98,7 +98,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
     /// <summary>
     /// Variablen zum Zeitpunkt des letzten Fehlers.
     /// </summary>
-    public List<ScriptVariable>? LastSavedVariables {
+    public VariableCollection? LastSavedVariables {
         get;
         set {
             if (IsDisposed) { return; }
@@ -312,7 +312,7 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
                 return true;
 
             case "lastsavedvariables":
-                LastSavedVariables = VariableCollection.ParseVariable(value.FromNonCritical(), true);
+                LastSavedVariables = new(VariableCollection.ParseVariable(value.FromNonCritical(), true));
                 return true;
         }
         return base.ParseThis(key, value);
@@ -376,39 +376,17 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.AdditionalColumn, AdditionalInfoColumnKey);
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.Script, Script);
         allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.LastFailedReason, LastFailedReason);
-
-        if (LastSavedVariables is { Count: > 0 } savedVariables) {
-            allok &= FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, savedVariables);
-        }
+        allok &= FragmentRecord.Append(stream, depth, RowAdderPadItemFragmentType.LastSavedVariables, LastSavedVariables);
+        
 
         return allok;
     }
 
     /// <summary>
-    /// Verarbeitet den eigenen Block; der ItemList-Satz übernimmt die Variablen-Liste,
+    /// Verarbeitet den eigenen Block; der LastSavedVariables-Satz liest die Variablen-Sammlung,
     /// übrige Sätze gehen an die Basis.
     /// </summary>
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (record.IsTag) {
-            switch (record.TagType) {
-                case FragmentTagType.ItemList:
-                    // Konstruktoren erzeugen Variablen schreibgeschützt — zum Einlesen freigeben
-                    if (FragmentStoreableExtension.DeserializeList<ScriptVariable>(stream, record.Depth, first => {
-                        if (ParseableItem.NewByTypeName<ScriptVariable>(first.TypeContent) is not { } newVar) { return null; }
-
-                        newVar.ReadOnly = false;
-                        newVar.KeyName = first.KeyNameContent;
-                        return newVar;
-                    }) is not { } items) { return false; }
-
-                    LastSavedVariables = items.ToList();
-                    return true;
-
-                default:
-                    // Unbekannte (künftige) Tags überspringen.
-                    return true;
-            }
-        }
 
         switch ((RowAdderPadItemFragmentType)record.LeafType) {
             case RowAdderPadItemFragmentType.EntityId:
@@ -430,6 +408,16 @@ public class RowAdderPadItem : ReciverSenderPadItem, IItemToControl, IAutosizabl
             case RowAdderPadItemFragmentType.LastFailedReason:
                 LastFailedReason = record.StringContent;
                 return true;
+
+            case RowAdderPadItemFragmentType.LastSavedVariables: {
+                // Die Sammlung liest ihre ItemAdd-Köpfe samt Item-Blöcken selbst.
+                var variablen = new VariableCollection();
+
+                if (!variablen.Deserialize(stream, record.Depth + 1)) { return false; }
+
+                LastSavedVariables = variablen;
+                return true;
+            }
 
             default:
                 return base.DeserializeThis(stream, record);

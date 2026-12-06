@@ -284,7 +284,7 @@ public class TableScriptCliCommand : CliCommand {
 
         scripts.Add(script);
 
-        _ = tbl.EventScript.Update(scripts, ChangeFlags.UserCommand);
+        _ = tbl.EventScript.Update(scripts, ChangeFlags.UserCommand, "Skript per CLI gespeichert");
 
         Console.Out.WriteLine("Skript gespeichert: " + script.KeyName);
         return SaveTable(tbl);

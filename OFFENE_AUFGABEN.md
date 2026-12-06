@@ -221,19 +221,6 @@ Combobox darf nicht für Multiline verwendet werden
 ## Aufgabe
 TableViewForm, Kontextmenu Eintrag: Mit Textfeld bearbeiten (natürlich wo es möglich ist)
 
-## Aufgabe
-IFragmentStoreable 
- internal string LoadedVersion { get; private set; }
- und Version einbauen aus Table entfrnen
- 
- und in den Head die Version als feste Variable speichern.
- 
-## Aufgabe
-        Unlocked = _globalShowPass is not { Length: > 0 };
-		und pass IFragmentStoreable einbauen und  aus Table entfrnen
- 
- und in den Head die Version als feste Variable speichern.
-
 ## Aufgabe  
 KeyedColletin: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
 
@@ -257,11 +244,3 @@ KeyedColletin: Add, Remove, Clear, etc immer einen Comment anfordern und diesen 
 	
 	Nach SaveableFile
 	
-
-## Aufgabe
-SaveableFile in Table und BeCreative / Connected Formula private machen.
-
-
-
-   
-

@@ -326,17 +326,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         }
     }
 
+    /// <summary>
+    /// Die zugehörige Tabelle.
+    /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     #endregion
@@ -381,40 +376,6 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     protected override void RegisterItem(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
         _internal.Add(columnViewItem);
-    }
-
-    /// <summary>
-    /// Nimmt einen Ansichts-Eintrag auf und hängt ihn hinter
-    /// <paramref name="insertAfterColumn"/> ein; liegt die Instanz bereits in der
-    /// Ablage, wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
-    /// </summary>
-    public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn) => Add(columnViewItem, insertAfterColumn, ChangeFlags.UserCommand);
-
-    /// <summary>
-    /// Nimmt einen Ansichts-Eintrag auf und hängt ihn hinter
-    /// <paramref name="insertAfterColumn"/> ein; liegt die Instanz bereits in der
-    /// Ablage, wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
-    /// Mit ChangeFlags.None bleibt die Aufnahme ohne Journal (Journal kann vor der
-    /// Aufnahme eintreffen).
-    /// </summary>
-    public bool Add(ColumnViewItem? columnViewItem, ColumnItem? insertAfterColumn, ChangeFlags reason) {
-        if (columnViewItem is null || IsDisposed) { return false; }
-
-        if (GetByKey(columnViewItem.KeyName) is { } bekannt) {
-            // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
-            if (!ReferenceEquals(bekannt, columnViewItem)) { return false; }
-        } else if (!Add(columnViewItem, reason)) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
-
-        // Position einhalten
-        _ = _internal.Remove(columnViewItem);
-        var insertIndex = insertAfterColumn is not null && this[insertAfterColumn] is { } nachViewItem
-            ? _internal.IndexOf(nachViewItem) + 1
-            : _internal.Count;
-        insertIndex = Math.Min(insertIndex, _internal.Count);
-        _internal.Insert(insertIndex, columnViewItem);
-        OnItemsChanged();
-
-        return true;
     }
 
     public object Clone() => new ColumnViewCollection(Table, this);
@@ -642,13 +603,13 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
         foreach (var thisColumn in tb.Column) {
             if (this[thisColumn] is null && !thisColumn.IsDisposed && !thisColumn.IsSystemColumn()) {
-                _ = Add(new ColumnViewItem(thisColumn), null);
+                _ = Add(new ColumnViewItem(thisColumn));
             }
         }
 
         foreach (var thisColumn in tb.Column) {
             if (this[thisColumn] is null && !thisColumn.IsDisposed && thisColumn.IsSystemColumn()) {
-                _ = Add(new ColumnViewItem(thisColumn), null);
+                _ = Add(new ColumnViewItem(thisColumn));
             }
         }
     }
@@ -660,59 +621,28 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             var thisColumn = Table?.Column[thisColumnKey];
 
             if (thisColumn is not null && this[thisColumn] is null && !thisColumn.IsDisposed) {
-                _ = Add(new ColumnViewItem(thisColumn), null);
+                _ = Add(new ColumnViewItem(thisColumn));
             }
         }
     }
 
     public QuickImage? SymbolForReadableText() => null;
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    /// <summary>
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
+    /// </summary>
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     private void ColumnViewItem_PropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidated = true;
 
     /// <summary>
-    /// Liefert den Ansichts-Eintrag zum Schlüssel (ColumnName bzw. StorageKey),
-    /// inklusive der on-demand Spalten; fehlt er, wird er erzeugt und still
-    /// angehängt (Journal kann vor der Aufnahme eintreffen).
+    /// Erzeugt den Ansichts-Eintrag zum Schlüssel des ItemAdd-Kopfs: on-demand
+    /// Spalte oder virtueller Subtyp; null, wenn der Schlüssel zu keiner Spalte gehört.
     /// </summary>
-    protected override ColumnViewItem? GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { } existing) { return existing; }
+    protected override ColumnViewItem? Create(string keyName, string typeName) {
+        if (keyName.StartsWith("VIR_", StringComparison.OrdinalIgnoreCase)) { return ParseableItem.NewByTypeName<ColumnViewItem>(keyName); }
 
-        ColumnViewItem? newItem = null;
-
-        if (keyName.StartsWith("VIR_", StringComparison.OrdinalIgnoreCase)) {
-            newItem = ParseableItem.NewByTypeName<ColumnViewItem>(keyName);
-        } else if (Table?.Column[keyName] is { IsDisposed: false } column) {
-            newItem = new ColumnViewItem(column);
-        }
-
-        if (newItem is null) {
-            return null;
-        }
-
-        // Standard-Aufnahme stumm (ChangeFlags.None) — das still angehängte
-        // On-demand-Item erzeugt keinen Journal-Eintrag. Schlägt die Aufnahme
-        // fehl (verworfen oder Doppel-Key), liefert die Methode null, statt ein
-        // Objekt zurückzugeben, das nicht in der Collection hängt.
-        if (IsDisposed || !Add(newItem, null, ChangeFlags.None)) { return null; }
-
-        return newItem;
-    }
-
-    /// <summary>
-    /// Liefert den Ansichts-Eintrag zum Schlüssel des ItemAdd-Kopfs; ein
-    /// bereits vorhandener Eintrag wandert an seine Position gemäß Block — die
-    /// Datei-Reihenfolge ist maßgeblich; fehlt er, wird er über GetOrCreateItem
-    /// erzeugt und still angehängt.
-    /// </summary>
-    protected override ColumnViewItem? CreateItem(string keyName, string typeName) {
-        if (GetByKey(keyName) is { } existing) {
-            _ = Add(existing, null); // Bekannte Instanz: nur neu positionieren
-            return existing;
-        }
-
-        return GetOrCreateItem(keyName);
+        return Table?.Column[keyName] is { IsDisposed: false } column ? new ColumnViewItem(column) : null;
     }
 
     /// <summary>
@@ -899,7 +829,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
             // Fehlende Einträge in dieser Tabelle rekonstruieren (Spalte auflösen
             // bzw. virtueller Subtyp); gemeinsame behalten ihre Instanz.
-            var target = this[sourceItem.KeyName] ?? GetOrCreateItem(sourceItem.KeyName);
+            var target = this[sourceItem.KeyName] ?? GetOrCreateAndAdd(sourceItem.KeyName, string.Empty, ChangeFlags.None, string.Empty);
             if (target is null) { continue; }
 
             var error = target.Update(sourceItem, comment);

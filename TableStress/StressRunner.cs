@@ -655,7 +655,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (stressSpalten.Count >= 25) {
             var aelteste = stressSpalten[0];
 
-            if (tbl.Column.Remove(aelteste)) {
+            if (tbl.Column.Remove(aelteste).IsSuccessful) {
                 prot.Write("SPALTE-WEG", $"Key={aelteste.KeyName} ok (Begrenzung)");
                 stressSpalten.RemoveAt(0);
             }
@@ -681,9 +681,9 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (spalten.Count == 0) { prot.Write("SPALTE-WEG", "Keine Stress-Spalte vorhanden"); return; }
 
         var column = spalten[0];
-        var ok = tbl.Column.Remove(column);
+        var removeResult = tbl.Column.Remove(column);
 
-        prot.Write("SPALTE-WEG", ok ? $"Key={column.KeyName} ok" : $"Key={column.KeyName} FEHLER: Remove verweigert");
+        prot.Write("SPALTE-WEG", removeResult.IsSuccessful ? $"Key={column.KeyName} ok" : $"Key={column.KeyName} FEHLER: {removeResult.FailedReason}");
     }
 
     private void ActionSpalteMetadaten() {
@@ -904,7 +904,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (rows.Length == 0) { prot.Write("LÖSCHEN", "Keine Zeile vorhanden"); return; }
 
         var row = rows[random.Next(rows.Length)];
-        var opr = RowCollection.Remove(row, $"StressTest {user} Zeile löschen");
+        var opr = tbl.Row.Remove(row, $"StressTest {user} Zeile löschen");
 
         if (opr.IsSuccessful) {
             prot.Write("LÖSCHEN", $"Key={row.KeyName} ok");
@@ -939,7 +939,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var gelöscht = 0;
 
         foreach (var row in angelegt) {
-            var opr = RowCollection.Remove(row, $"StressTest {user} Zeilen-Schub löschen");
+            var opr = tbl.Row.Remove(row, $"StressTest {user} Zeilen-Schub löschen");
 
             if (opr.IsFailed) {
                 if (!IstFremdeSperre(opr.FailedReason)) { prot.Write("FEHLER", $"ZEILEN-SCHUB Löschen fehlgeschlagen: Key={row.KeyName} {opr.FailedReason}"); }
@@ -1034,11 +1034,12 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var action = ActionOf(value);
 
         // Schwere Aktionen (Neuladen, alle Daten laden, Schreib-Stichprobe mit
-        // Reload-Rundtrip) im letzten Lauf-Drittel auslassen: Sie können Minuten
-        // dauern; bricht der Watchdog mitten hinein, fehlt das ENDE.
+        // Reload-Rundtrip) im letzten Lauf-Drittel auslassen: Sie können unter
+        // 10-Instanzen-Last mehrere Minuten dauern (bis ~190s beobachtet); bricht
+        // der Watchdog mitten hinein, fehlt das ENDE.
         var restlauf = runTime - DateTime.UtcNow.Subtract(startUtc);
 
-        if (restlauf < TimeSpan.FromSeconds(90) && action is StressAction.TabelleNeuLaden or StressAction.AlleDatenLaden or StressAction.SchreibPruefung) {
+        if (restlauf < TimeSpan.FromSeconds(240) && action is StressAction.TabelleNeuLaden or StressAction.AlleDatenLaden or StressAction.SchreibPruefung) {
             // Nur zählen statt je Tick melden: Die Sammelzeile am Lauf-Ende hält das Protokoll lesbar.
             lock (schlussdrittelÜbersprungen) {
                 _ = schlussdrittelÜbersprungen.TryGetValue(action.ToString(), out var bislang);

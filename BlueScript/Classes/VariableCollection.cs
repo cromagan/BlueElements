@@ -174,11 +174,12 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Löst die Verdrahtung der Variable; eine Entfernung erzeugt bewusst keinen Journal-Eintrag.
+    /// Entfernt alle Variablen, deren Kommentar den Suchtext enthält.
     /// </summary>
-    public void RemoveWithComment(string comment) {
+    /// <param name="commentText">Der Suchtext im Kommentar der zu entfernenden Variablen.</param>
+    public void RemoveByCommentText(string commentText) {
         foreach (var thisvar in Items()) {
-            if (!thisvar.Comment.Contains(comment)) { continue; }
+            if (!thisvar.Comment.Contains(commentText)) { continue; }
 
             _ = Remove(thisvar.KeyName);
         }
@@ -201,7 +202,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         var v = GetByKey(name);
         if (v is null) {
             v = new StringScriptVariable(n, string.Empty, false, string.Empty);
-            if (!Add(v)) { return false; }
+            if (Add(v).IsFailed) { return false; }
         }
 
         if (v is not StringScriptVariable vf) {
@@ -225,7 +226,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         var v = GetByKey(name);
         if (v is null) {
             v = new DoubleScriptVariable(n);
-            if (!Add(v)) { return false; }
+            if (Add(v).IsFailed) { return false; }
         }
 
         if (v is not DoubleScriptVariable vf) {
@@ -249,7 +250,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         var v = GetByKey(name);
         if (v is null) {
             v = new ListOfStringsScriptVariable(n);
-            if (!Add(v)) { return false; }
+            if (Add(v).IsFailed) { return false; }
         }
 
         if (v is not ListOfStringsScriptVariable vf) {
@@ -273,7 +274,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         var v = GetByKey(name);
         if (v is null) {
             v = new BoolScriptVariable(n);
-            if (!Add(v)) { return false; }
+            if (Add(v).IsFailed) { return false; }
         }
 
         if (v is not BoolScriptVariable vf) {
@@ -312,17 +313,18 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     protected override List<ScriptVariable> SaveOrder() => ToStringableListVariable();
 
     /// <summary>
-    /// Erzeugt die Variable zum ItemAdd-Kopf („KeyName|TypeName“); der konkrete Typ
-    /// liegt im Typ-Anteil. Konstruktoren erzeugen schreibgeschützt — zum Einlesen
-    /// wird freigegeben (wie im Classic-Pfad).
+    /// Erzeugt die Variable zum Typ-Anteil des ItemAdd-Kopfs. Konstruktoren erzeugen
+    /// schreibgeschützt — zum Einlesen wird freigegeben (wie im Classic-Pfad).
     /// </summary>
-    protected override ScriptVariable? CreateItem(string keyName, string typeName) {
+    protected override ScriptVariable? Create(string keyName, string typeName) {
         if (ParseableItem.NewByTypeName<ScriptVariable>(typeName) is not { } newVar) { return null; }
 
         newVar.ReadOnly = false;
         newVar.KeyName = keyName;
+
         return newVar;
-    }
+
+    } 
 
 
     /// <summary>
@@ -330,13 +332,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
     /// Zahlraum der Variable ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is BlueBasics.Enums.FragmentTagType.ItemPath or BlueBasics.Enums.FragmentTagType.ItemList or BlueBasics.Enums.FragmentTagType.ItemListChunk
-            ? ScriptVariable.GetNameOf(path[1..])
-            : ((BlueBasics.Enums.FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, ScriptVariable.GetNameOf);
 
     /// <summary>
     /// Wendet ItemPath-Journal-Blöcke auf die benannte Variable an: Add- und
@@ -344,17 +340,8 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     /// Variablen-Format (Type-Satz festlegt den konkreten Typ).
     /// </summary>
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (IsDisposed) { return true; } // Verwerfen-Race: still aussteigen statt Lesefehler
+        if (record.TagType != BlueBasics.Enums.FragmentTagType.ItemPath || record.DataType != BlueBasics.Enums.FragmentDataType.String) { return base.DeserializeThis(stream, record); }
 
-        if (record.TagType == BlueBasics.Enums.FragmentTagType.ItemPath && record.DataType == BlueBasics.Enums.FragmentDataType.String) { return DeserializeVariable(stream, record); }
-
-        return base.DeserializeThis(stream, record);
-    }
-
-    /// <summary>
-    /// Verarbeitet den Block einer einzelnen Variable.
-    /// </summary>
-    private bool DeserializeVariable(Stream stream, FragmentRecord record) {
         // Führende Steuer-Sätze überspringen
         FragmentRecord? first;
 
@@ -364,9 +351,19 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
         if (first is null) { return false; }
 
-        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemRemove) { return Remove(record.StringContent); }
+        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemRemove) {
+            // Idempotent: Fehlt die Variable, ist die Entfernung bereits vollzogen.
+            return GetByKey(record.StringContent) is null || Remove(record.StringContent).IsSuccessful;
+        }
 
-        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemAdd) { return Add(CreateItem(record.StringContent, first.TypeContent)); }
+        if (first.TagType == BlueBasics.Enums.FragmentTagType.ItemAdd) {
+            // Nachspiel einer Aufnahme samt Inhalt-Block: die Variable typ-bewusst
+            // beschaffen (idempotent) und den Block anwenden — der Stream steht nach
+            // dem Blatt, der Block folgt eine Ebene darunter.
+            if (GetOrCreateAndAdd(record.StringContent, first.TypeContent, BlueBasics.Enums.ChangeFlags.None, string.Empty) is not { } variabel) { return false; }
+
+            return variabel.Deserialize(stream, record.Depth + 2);
+        }
 
         if (first.LeafType != (byte)ScriptVariable.VariableFragmentType.Type) {
             // Bestehende Variable: Wert-/Kommentar-Sätze direkt auf die Instanz anwenden.
@@ -377,14 +374,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         }
 
         // Der Type-Satz (erster Satz des Variablen-Blocks) legt den konkreten Typ fest.
-        if (ParseableItem.NewByTypeName<ScriptVariable>(first.StringContent) is not { } newVar) { return false; }
-
-        newVar.KeyName = record.StringContent;
-
-        if (!newVar.Deserialize(stream, record.Depth + 1)) { return false; }
-
-        // Der Schreibschutz kommt aus dem gespeicherten ReadOnly-Blatt des Blocks.
-        return UpdateChild(newVar, BlueBasics.Enums.ChangeFlags.None, "Update aus Journal") is { Length: 0 };
+        return Deserialize(stream, record, first.StringContent);
     }
 
     #endregion

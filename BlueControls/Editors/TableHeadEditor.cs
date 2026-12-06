@@ -105,7 +105,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         lbxTableAdmin.ItemClear();
 
-        // GlobalShowPass wird im Main-Chunk persistiert.
+        // GlobalShowPass lebt in der Datei-Verwaltung (standardisierter Kopf-Wert Password).
         txbKennwort.Set(tb.GlobalShowPass, () => tb.GlobalShowPass);
 
         FillChunkSpalten(tb);

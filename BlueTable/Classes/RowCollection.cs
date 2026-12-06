@@ -22,17 +22,13 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Nav- oder Chunk-Satz (ItemPath, ItemList, ItemListChunk) leitet den
     /// Zahlraum der Zeile ein, sonst eigener Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
-        if (path.Length == 1) { return StageNameOf(path[0]); }
-
-        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
-            ? RowItem.GetNameOf(path[1..])
-            : ((FragmentTagType)path[^1].ValueId).ToString();
-    }
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, RowItem.GetNameOf);
 
     #region Fields
 
-    /// <summary> Minuten-Fenster der Stufe 1: frisch geänderte eigene Zeilen werden vorrangig nachgeführt. </summary>
+    /// <summary>
+    /// Minuten-Fenster der Stufe 1: frisch geänderte eigene Zeilen werden vorrangig nachgeführt.
+    /// </summary>
     private const double QuickUpdateMinutes = 0.5;
 
     public static readonly ConcurrentDictionary<RowItem, FailedRowEntry> FailedRows = [];
@@ -102,17 +98,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     public static int WaitDelay { get; set; }
 
+    /// <summary>
+    /// Die zugehörige Tabelle.
+    /// </summary>
     public Table? Table {
         get;
-        private set {
-            if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = this.BindTable(field, value);
     }
 
     #endregion
@@ -378,25 +369,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         }
 
         foreach (var thisRow in rows) {
-            var f = Remove(thisRow, comment);
+            var f = tb?.Row.Remove(thisRow, comment) ?? OperationResult.SuccessFalse;
             if (f.IsFailed) { return f; }
 
             did = did || f.ValueTrue;
         }
         return new OperationResult(did);
-    }
-
-    public static OperationResult Remove(RowItem? row) => Remove(row, string.Empty);
-
-    public static OperationResult Remove(RowItem? row, string comment) {
-        if (row is not { IsDisposed: false } r) {
-            return OperationResult.SuccessFalse;
-        }
-
-        if (r.Table is not { } tb) { return OperationResult.SuccessFalse; }
-
-        // Leitet über die Key-Variante (Remove) zur KeyedItemCollection.
-        return tb.Row.Remove(r.KeyName, ChangeFlags.UserCommand);
     }
 
     /// <summary>
@@ -450,7 +428,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                     // Journal und ohne Events; die Ansichten frischt ReloadViews einmalig auf.
                     repariert = true;
                     var error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
-                    if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None).FailedReason; }
+                    if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None, "Duplikate bereinigt").FailedReason; }
 
                     if (!string.IsNullOrEmpty(error)) { return false; }
                 }
@@ -520,7 +498,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             if (!tb.IsThisScriptOk(ScriptEventTypes.row_deleting, true)) { return OperationResult.Failed($"In der Tabelle '{tb.Caption}' sind die Skripte defekt"); }
 
             tb.Row.Combine(r, ChangeFlags.UserCommand);
-            tb.Row.RemoveYoungest(r, true, ChangeFlags.UserCommand);
+            tb.Row.RemoveYoungest(r, true, ChangeFlags.UserCommand, coment);
 
             r = filter.Rows;
             if (r.Count != 1) {
@@ -715,7 +693,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         // Bei kritischen Initialwert-Fehlern Zeile wieder löschen
         if (initErrors.Count > 0) {
-            _ = Remove(nRow.KeyName, reason);
+            _ = Remove(nRow.KeyName, reason, "Initialwert-Fehler, Zeile zurückgenommen");
             return OperationResult.FailedRetryable($"Initialwert-Fehler: {string.Join("; ", initErrors)}");
         }
 
@@ -886,11 +864,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
 
         var rowsToRemove = posssibleObsoelte.Where(r => !r.IsDisposed && !stillused.Contains(r.KeyName)).ToList();
-        if (rowsToRemove.Count > 0) {
-            foreach (var row in rowsToRemove) {
-                Remove(row.KeyName, ChangeFlags.IgnoreFreeze);
-            }
 
+        if (rowsToRemove.Count > 0) {
+            // Sammel-Entfernung mit einem Journal-Satz-Kommentar je Zeile
+            _ = RemoveRange(rowsToRemove.Select(r => r.KeyName).ToList(), ChangeFlags.IgnoreFreeze, "Veraltete Zeilen entfernt");
             tb.Cell.RemoveOrphans();
         }
 
@@ -917,7 +894,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     /// <param name="rows"></param>
     /// <param name="reduceToOne"></param>
-    public OperationResult RemoveYoungest(ICollection<RowItem> rows, bool reduceToOne, ChangeFlags reason) {
+    /// <param name="reason"></param>
+    /// <param name="comment">Kommentar für den Journal-Satz der Entfernung.</param>
+    public OperationResult RemoveYoungest(ICollection<RowItem> rows, bool reduceToOne, ChangeFlags reason, string comment) {
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
 
         var l = rows.Distinct().ToList();
@@ -938,12 +917,12 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             }
         }
 
-        var f = tb.Row.Remove(toDel.KeyName, reason);
-        if (f.IsFailed) { return f; }
+        var removeResult = tb.Row.Remove(toDel.KeyName, reason, comment);
+        if (removeResult.IsFailed) { return removeResult; }
 
         if (reduceToOne) {
             l.Remove(toDel);
-            if (l.Count > 1) { RemoveYoungest(l, true, reason); }
+            if (l.Count > 1) { RemoveYoungest(l, true, reason, comment); }
         }
 
         return OperationResult.SuccessTrue;
@@ -980,15 +959,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Zeilen sind tabellengebunden: die Übernahme (Update) fabriziert je fehlender Quellzeile
-    /// eine eigene Instanz mit dem Original-Schlüssel — neue Timestamp-Keys würden die
-    /// Row-Reihenfolge und die RowKey-Bezüge der Undo-History verfälschen; die Werte
-    /// übernimmt die Basis per Item-Update.
-    /// </summary>
-    protected override RowItem? CreateOwnItem(RowItem sourceRow) =>
-        Table is { IsDisposed: false } tb ? new RowItem(tb, sourceRow.KeyName) : null;
-
-    /// <summary>
     /// Fügt eine neue Zeile mit dem Schlüssel hinzu: Fragment-Journal der Zeile und
     /// Systemspalten-Pflege; die Aufnahme-Meldung löst die KeyedItemCollection (ItemAdded).
     /// </summary>
@@ -1001,7 +971,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         row = new RowItem(tb, rowkey);
 
-        if (!Add(row, reason)) { return OperationResult.Failed("Hinzufügen fehlgeschlagen."); }
+        // Der Kommentar geht in den Meta-Stempel des Aufnahme-Journal-Satzes ein.
+        var addResult = Add(row, reason, comment);
+        if (addResult.IsFailed) { return addResult; }
 
         if (user is not null && datetimeutc is { } dt && reason.HasFlag(ChangeFlags.UserCommand)) {
             if (tb.Column.SysRowCreator is { IsDisposed: false } src) { row.CellSetInMemory(src, user, string.Empty, reason); }
@@ -1013,19 +985,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         }
 
         return OperationResult.SuccessTrue;
-    }
-
-    /// <summary>
-    /// Entfernt die Zeile mit dem Schlüssel: Zellen leeren, row_deleting-Skript und
-    /// Sortier-Lücke schließen — die Arbeit übernehmen die Hooks der KeyedItemCollection
-    /// (OnItemRemoving/OnItemRemoved, DisposeOnRemove).
-    /// </summary>
-    internal OperationResult Remove(string rowkey, ChangeFlags reason) {
-        if (Table is not { IsDisposed: false }) { return OperationResult.Failed("Tabelle verworfen"); }
-
-        if (GetByKey(rowkey) is null) { return OperationResult.Failed("Zeile nicht gefunden!"); }
-
-        return base.Remove(rowkey, reason) ? OperationResult.SuccessTrue : OperationResult.Failed("Löschen nicht erfolgreich");
     }
 
     /// <summary>
@@ -1054,7 +1013,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (sender is BackgroundWorker bw) { Pendingworker.Remove(bw); }
     }
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
+    /// <summary>
+    /// Verwirft die Collection, wenn die gebundene Tabelle verworfen wird.
+    /// </summary>
+    public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
     /// <summary>
     /// Löst die Tabelle und die RowChecked-Verdrahtung; die Items und Events übernimmt die Basis.
@@ -1170,24 +1132,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Liefert die Zeile des benannten RowKeys; fehlende Zeilen werden still angelegt.
+    /// Erzeugt eine leere Zeile zum RowKey des ItemAdd-Kopfs einer Zeilen-Liste.
     /// </summary>
-    protected override RowItem? GetOrCreateItem(string keyName) {
-        if (GetByKey(keyName) is { IsDisposed: false } row) { return row; }
-
-        if (Table is not { IsDisposed: false }) { return null; }
-
-        return Add(keyName, ChangeFlags.IgnoreFreeze, null, null, string.Empty).IsFailed
-            ? null
-            : GetByKey(keyName);
-    }
-
-
-    /// <summary>
-    /// Liefert die Zeile zum RowKey des ItemAdd-Kopfs einer Zeilen-Liste;
-    /// fehlende Zeilen werden angelegt.
-    /// </summary>
-    protected override RowItem? CreateItem(string keyName, string typeName) => GetOrCreateItem(keyName);
+    protected override RowItem? Create(string keyName, string typeName) =>
+        Table is { IsDisposed: false } tb ? new RowItem(tb, keyName) : null;
 
     #endregion
 }

@@ -926,9 +926,9 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
             tb.ColumnArrangements.EventSuppressor.Suppress();
             try {
                 if (tb.ColumnArrangements.Count > 1 && tb.ColumnArrangements[1] is { } ansicht1) {
-                    ansicht1.Add(new ColumnViewItem(sp), null, ChangeFlags.None);
-                    ansicht1.Add(new ColumnViewItem(b), null, ChangeFlags.None);
-                    ansicht1.Add(new ColumnViewItem(info), null, ChangeFlags.None);
+                    _ = ansicht1.Add(new ColumnViewItem(sp), ChangeFlags.None);
+                    _ = ansicht1.Add(new ColumnViewItem(b), ChangeFlags.None);
+                    _ = ansicht1.Add(new ColumnViewItem(info), ChangeFlags.None);
                 }
             } finally {
                 _ = tb.ColumnArrangements.EventSuppressor.Resume();

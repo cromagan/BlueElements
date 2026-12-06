@@ -39,6 +39,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public const string TableVersion = "5.00";
 
     /// <summary>
+    /// Die Versionskennung der Tabelle im Fragment-Format; sie geht als
+    /// standardisierter Kopf-Wert VersionTag in die Datei.
+    /// </summary>
+    public string VersionTag => TableVersion;
+
+    /// <summary>
     /// Datei-Suffix der Kopf-Datei im Fragment-Format.
     /// </summary>
     public const string SuffixMainFile = "btb";
@@ -98,7 +104,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private string _createDate;
     private string _creator;
 
-    private string _globalShowPass = string.Empty;
     private bool? _hasValueChangedScript;
     private volatile int _isDisposedFlag;
 
@@ -166,7 +171,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             _creator = UserName;
             _createDate = DateTime.UtcNow.ToString9();
-            LoadedVersion = TableVersion;
             _assetFolder = "Assets";
             _symbolFolder = "Symbole";
 
@@ -413,14 +417,11 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     /// <summary>
     /// Globales Kennwort der Tabelle; ist es gesetzt, wird die Tabelle erst nach Passwort-Eingabe freigegeben.
+    /// Der Wert lebt in der Datei-Verwaltung als standardisierter Kopf-Wert Password.
     /// </summary>
     public string GlobalShowPass {
-        get => _globalShowPass;
-        set {
-            if (_globalShowPass == value) { return; }
-            _globalShowPass = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.GlobalShowPass, value, "Property intern geändert"));
-        }
+        get => Saveable?.Password ?? string.Empty;
+        set { if (Saveable is { } s) { s.SetPassword(value, "Property intern geändert"); } }
     }
 
     /// <summary>
@@ -649,8 +650,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Passwortabfrage angezeigt werden. Default: <c>true</c>. Wird beim Laden
     /// auf <c>false</c> gesetzt, wenn die Tabelle verschlüsselt ist und kein
     /// Passwort eingegeben wurde. Die Abfrage erfolgt erst bei der Anzeige.
+    /// Der Zustand lebt in der Datei-Verwaltung.
     /// </summary>
-    public bool Unlocked { get; set; } = true;
+    public bool Unlocked {
+        get => Saveable?.Unlocked ?? true;
+        set { if (Saveable is { } s) { s.Unlocked = value; } }
+    }
 
     /// <summary>
     /// Die Kopf-Variablen als registrierte Fragment-Sammlung; Änderungen an den
@@ -659,7 +664,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public VariableCollection Variables { get; } = [];
 
 
-    internal string LoadedVersion { get; private set; }
 
     /// <summary>
     /// Thread-static: zusätzliche Suchpfade, die von Get(string) befüllt
@@ -1232,7 +1236,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         Caption = sourceTable.Caption;
         GlobalShowPass = sourceTable.GlobalShowPass;
         // Gleiche Semantik wie das Fragment-Laden: Mit Passwort startet die Kopie gesperrt.
-        Unlocked = _globalShowPass is not { Length: > 0 };
+        Unlocked = GlobalShowPass is not { Length: > 0 };
         RowQuickInfo = sourceTable.RowQuickInfo;
         StandardFormulaFile = sourceTable.StandardFormulaFile;
         AssetFolder = sourceTable.AssetFolder;
@@ -1250,7 +1254,14 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (sourceTable.UniqueValues is { Count: > 0 }) {
             foreach (var unique in sourceTable.UniqueValues) {
-                uniqueCopies.Add(new UniqueValueDefinition(this, unique.ParseableItems().FinishParseable()));
+                // Die Spalten-Keys werden gegen die eigene Tabelle aufgelöst; der Konstruktor sortiert und baut den Schlüssel.
+                List<ColumnItem> uniqueColumns = [];
+
+                foreach (var c in unique.KeyColumns) {
+                    if (Column[c.KeyName] is { } cc) { uniqueColumns.Add(cc); }
+                }
+
+                uniqueCopies.Add(new UniqueValueDefinition(this, uniqueColumns));
             }
         }
 
@@ -1280,12 +1291,17 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
         }
 
-        // Granularer Schreibweg: je Skript granular in die Fragmente. Die Übernahme
+        // Granularer Schreibweg über die Basis: Unveränderte Skripte erzeugen keine
+        // Journal-Sätze, geänderte übernehmen nur die geänderten Blätter. Die Übernahme
         // ist kein Benutzer-Befehl und läuft daher ohne Journal-Sätze (ChangeFlags.None).
-        if (EventScript.Update(scriptCopies, ChangeFlags.None)) {
-            InvalidateHeadCaches();
-            Row.InvalidateAllCheckData();
-        }
+        var scriptFehler = EventScript.Update(scriptCopies, ChangeFlags.None, comment);
+
+        if (scriptFehler is { Length: > 0 }) { return scriptFehler; }
+
+        // Die Skripte können sich geändert haben: Kopf-Caches und Zeilen-Prüfungen
+        // neu bewerten (die stille Übernahme feuert keine Ereignisse).
+        InvalidateHeadCaches();
+        Row.InvalidateAllCheckData();
 
         // Variablen tief kopieren: Live-Instanzen der Quelle würden doppelt
         // verkabelt (Journale in beide Dateien) und die Quelle durch die
@@ -1399,8 +1415,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 // Andere Row Felder siehe oben
             }
         }
-
-        //  vars.Add(new String("additionalfilespath", AssetFolderWhole(), true, "OBSOLETE: AssetFolder benutzen!")); // TODO: entfernen
 
         vars.Add(new StringScriptVariable("AssetFolder", AssetFolderWhole(), true, "Der Dateipfad, in dem zusätzliche Daten gespeichert werden."));
         vars.Add(new BoolScriptVariable(KeyExtendend, extendedVariable, true, "Marker, ob das Skript erweiterte Befehle und Laufzeiten akzeptiert."));
@@ -1833,12 +1847,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (IsDisposed) { return "Tabelle verworfen."; }
         if (IsFreezed) { return $"Tabelle eingefroren: {FreezedReason}"; }
 
-        if (!isloading && Saveable is not { InitialSavePending: true } && Saveable is not { MainLoadDone: true }) { return "Laden noch nicht abgeschlossen"; }
-
-        if (IntParse(LoadedVersion.Replace(".", string.Empty)) > IntParse(TableVersion.Replace(".", string.Empty))) {
-            return $"Dieses Programm kann Tabellen nur bis Version {TableVersion} bearbeiten.";
-        }
-
+        // Die Zustands- und Versions-Abfragen laufen zentral über die Datei-Verwaltung (EditableError).
         return Saveable?.EditableError(isloading) ?? string.Empty;
     }
 
@@ -1948,10 +1957,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public void UnMasterMe() {
         Develop.EndLog($"UnMasterMe '{KeyName}': START");
         if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) {
-            if (AmITemporaryMaster(MasterBlockedMin, MasterBlockedMax)) {
-                TemporaryTableMasterUser = "Unset: " + UserName;
-                TemporaryTableMasterTimeUtc = DateTime.UtcNow.AddHours(-0.25).ToString5();
-            }
+            TemporaryTableMasterUser = "Unset: " + UserName;
+            TemporaryTableMasterTimeUtc = DateTime.UtcNow.AddHours(-0.25).ToString5();
         }
         Develop.EndLog($"UnMasterMe '{KeyName}': ENDE");
     }
@@ -2883,8 +2890,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         /// </summary>
         Rows = 8,
 
-        TableVersion = 9,
-
         TemporaryTableMasterTimeUTC = 10,
 
         TemporaryTableMasterUser = 11,
@@ -2894,8 +2899,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         TemporaryTableMasterApp = 13,
 
         TemporaryTableMasterId = 14,
-
-        GlobalShowPass = 15,
 
         ContentCreator = 16,
 
@@ -2961,11 +2964,15 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (IsInitializing) { return; }
 
-        Develop.Diagnose("TableFC", $"sel={e.TypeSelector} src={e.SourceKey} navs={e.UndoRecords().Count}");
+        // Undo-Sätze nur einmal je Änderung erzeugen: Diagnose liest die Zahl mit,
+        // der Journal-Schrieb übernimmt die Sätze direkt.
+        var undoRecords = e.UndoRecords();
+
+        Develop.Diagnose("TableFC", $"sel={e.TypeSelector} src={e.SourceKey} navs={undoRecords.Count}");
 
         if (Saveable is { } s && !s.IsDataReloading && !s.IsFreezed) {
             s.MarkChanged();
-            s.LogUndoEntry(e.UndoRecords());
+            s.LogUndoEntry(undoRecords);
         }
 
         FragmentChanged?.Invoke(this, e);
@@ -3054,13 +3061,11 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (IsDisposed) { return false; }
 
         // Kopf-Werte
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TableVersion, TableVersion);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterUser, TemporaryTableMasterUser);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterTimeUTC, TemporaryTableMasterTimeUtc);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterApp, TemporaryTableMasterApp);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterMachine, TemporaryTableMasterMachine);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.TemporaryTableMasterId, TemporaryTableMasterId);
-        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.GlobalShowPass, GlobalShowPass);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreator, Creator);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.ContentCreateDateUTC, CreateDate);
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Caption, Caption);
@@ -3101,23 +3106,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     /// <summary>
     /// Verarbeitet den Tabellen-Block: Kopf-Werte im Switch, Segmenteintritte
-    /// reichen an die Unter-Objekte weiter, deren Block eine Ebene tiefer gelesen
-    /// wird. Undo-History-Blöcke landen direkt in der Änderungs-Historie der Datei-Verwaltung.
+    /// reichen an die Unter-Objekte weiter, deren Block eine Ebene tiefer gelesen wird.
     /// </summary>
     public  bool DeserializeThis(Stream stream, FragmentRecord record) {
-        if (record.TagType == FragmentTagType.UndoHistory) {
-            // Verwerfen-Race (Dispose mitten im Nachspielen): Die Historie
-            // interessiert nicht mehr; der Block wird vom Lese-Prinzip
-            // sauber übergangen, ohne einen Lesefehler vorzutäuschen.
-            if (IsDisposed) { return true; }
-
-            Saveable?.DeserializeUndo(stream, record.Depth);
-
-            return true;
-        }
-
-        if (IsDisposed) { return true; } // Verwerfen-Race: still aussteigen
-
         switch ((TableFragmentType)record.LeafType) {
             // Segmenteintritte: der Block des Kindes folgt eine Ebene tiefer und
             // beginnt dort mit dessen klasseneigenem Zahlraum
@@ -3147,10 +3138,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             case TableFragmentType.ColumnArrangements:
                 return ColumnArrangements.Deserialize(stream, record.Depth + 1);
 
-            case TableFragmentType.TableVersion:
-                LoadedVersion = record.StringContent.Trim();
-                break;
-
             // Blatt-Werte: Direkte Feld-Zuordnung, denn die Nummernkreise der beiden
             // Enums (Fragment/Classic) laufen künftig auseinander.
             case TableFragmentType.TemporaryTableMasterUser:
@@ -3171,13 +3158,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             case TableFragmentType.TemporaryTableMasterId:
                 _temporaryTableMasterId = record.StringContent;
-                break;
-
-            case TableFragmentType.GlobalShowPass:
-                _globalShowPass = record.StringContent;
-                // Verschlüsselte Tabellen laden immer ohne Passwort; die Abfrage
-                // erfolgt erst bei der Anzeige im TableView.
-                Unlocked = _globalShowPass is not { Length: > 0 };
                 break;
 
             case TableFragmentType.ContentCreator:

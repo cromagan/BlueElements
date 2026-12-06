@@ -192,7 +192,7 @@ public class TableFullFieldRoundtripTests {
             return;
         }
 
-        var updateFehler = kopie.Update(quelle);
+        var updateFehler = kopie.Update(quelle, "Übernahme im Testlauf");
 
         if (updateFehler is { Length: > 0 }) { problems.Add("Übernehmen: " + updateFehler); }
 
@@ -590,7 +590,7 @@ public class TableFullFieldRoundtripTests {
         script1.FailedReason = "FF-Grund " + K;
 
         // Skript-Variablen: der komplette Subbaum je Skript
-        if (!script1.SavedVariables.Add(new StringScriptVariable("ff_sv1"))) { problems.Add("Skript-Variable ff_sv1 konnte nicht aufgenommen werden."); }
+        if (script1.SavedVariables.Add(new StringScriptVariable("ff_sv1")).IsFailed) { problems.Add("Skript-Variable ff_sv1 konnte nicht aufgenommen werden."); }
 
         if (script1.SavedVariables.GetByKey("ff_sv1") is not { IsDisposed: false } sv1) {
             problems.Add("Skript-Variable ff_sv1 nach der Aufnahme nicht gefunden.");
@@ -600,7 +600,7 @@ public class TableFullFieldRoundtripTests {
             sv1.Comment = "FF-SV-Kommentar 1 " + K;
         }
 
-        if (!script1.SavedVariables.Add(new StringScriptVariable("ff_sv2"))) { problems.Add("Skript-Variable ff_sv2 konnte nicht aufgenommen werden."); }
+        if (script1.SavedVariables.Add(new StringScriptVariable("ff_sv2")).IsFailed) { problems.Add("Skript-Variable ff_sv2 konnte nicht aufgenommen werden."); }
 
         if (script1.SavedVariables.GetByKey("ff_sv2") is not { IsDisposed: false } sv2) {
             problems.Add("Skript-Variable ff_sv2 nach der Aufnahme nicht gefunden.");
@@ -623,7 +623,7 @@ public class TableFullFieldRoundtripTests {
     /// werden die Property-Blätter als Journal erfasst.
     /// </summary>
     private static void VariablenAnlegen(Table tbl, List<string> problems) {
-        if (!tbl.Variables.Add(new StringScriptVariable("ff_var1"))) { problems.Add("Variable ff_var1 konnte nicht aufgenommen werden."); }
+        if (tbl.Variables.Add(new StringScriptVariable("ff_var1")).IsFailed) { problems.Add("Variable ff_var1 konnte nicht aufgenommen werden."); }
 
         if (tbl.Variables.GetByKey("ff_var1") is not { IsDisposed: false } v1) {
             problems.Add("Variable ff_var1 nach der Aufnahme nicht gefunden.");
@@ -633,7 +633,7 @@ public class TableFullFieldRoundtripTests {
             v1.Comment = "FF-Kommentar 1 " + K;
         }
 
-        if (!tbl.Variables.Add(new StringScriptVariable("ff_var2"))) { problems.Add("Variable ff_var2 konnte nicht aufgenommen werden."); }
+        if (tbl.Variables.Add(new StringScriptVariable("ff_var2")).IsFailed) { problems.Add("Variable ff_var2 konnte nicht aufgenommen werden."); }
 
         if (tbl.Variables.GetByKey("ff_var2") is not { IsDisposed: false } v2) {
             problems.Add("Variable ff_var2 nach der Aufnahme nicht gefunden.");
@@ -669,7 +669,7 @@ public class TableFullFieldRoundtripTests {
 
         var view1 = new ColumnViewCollection(tbl, "ff_ansicht1");
 
-        if (!tbl.ColumnArrangements.Add(view1)) { problems.Add("Ansicht 1 konnte nicht aufgenommen werden."); }
+        if (tbl.ColumnArrangements.Add(view1).IsFailed) { problems.Add("Ansicht 1 konnte nicht aufgenommen werden."); }
 
         if (tbl.ColumnArrangements.GetByKey("ff_ansicht1") is not { IsDisposed: false } ansicht1) {
             problems.Add("Ansicht 1 nach der Aufnahme nicht gefunden.");
@@ -697,7 +697,7 @@ public class TableFullFieldRoundtripTests {
 
         var view2 = new ColumnViewCollection(tbl, "ff_ansicht2");
 
-        if (!tbl.ColumnArrangements.Add(view2)) { problems.Add("Ansicht 2 konnte nicht aufgenommen werden."); }
+        if (tbl.ColumnArrangements.Add(view2).IsFailed) { problems.Add("Ansicht 2 konnte nicht aufgenommen werden."); }
 
         if (tbl.ColumnArrangements.GetByKey("ff_ansicht2") is not { IsDisposed: false } ansicht2) {
             problems.Add("Ansicht 2 nach der Aufnahme nicht gefunden.");
@@ -712,7 +712,7 @@ public class TableFullFieldRoundtripTests {
         // Aufnahme gesetzt werden, landen nicht im Journal.
         var pinNeu = new PinColumnItem();
 
-        if (!ansicht2.Add(pinNeu, null)) { problems.Add("Ansicht 2: Pin-Eintrag konnte nicht aufgenommen werden."); }
+        if (ansicht2.Add(pinNeu).IsFailed) { problems.Add("Ansicht 2: Pin-Eintrag konnte nicht aufgenommen werden."); }
 
         if (ansicht2.GetByKey(PinColumnItem.ClassId) is not { IsDisposed: false } pinOk) {
             problems.Add("Ansicht 2: Pin-Eintrag nach der Aufnahme nicht gefunden.");
@@ -724,7 +724,7 @@ public class TableFullFieldRoundtripTests {
         // Persistente Ähnlichkeits-Spalte: gleicher Mechanismus wie der Pin-Eintrag.
         var simNeu = new SimilarityColumnItem();
 
-        if (!ansicht2.Add(simNeu, null)) { problems.Add("Ansicht 2: Ähnlichkeits-Eintrag konnte nicht aufgenommen werden."); }
+        if (ansicht2.Add(simNeu).IsFailed) { problems.Add("Ansicht 2: Ähnlichkeits-Eintrag konnte nicht aufgenommen werden."); }
 
         if (ansicht2.GetByKey(SimilarityColumnItem.ClassId) is not { IsDisposed: false } simOk) {
             problems.Add("Ansicht 2: Ähnlichkeits-Eintrag nach der Aufnahme nicht gefunden.");
@@ -741,7 +741,7 @@ public class TableFullFieldRoundtripTests {
     private static void EintragAnlegen(ColumnViewCollection view, ColumnItem column, List<string> problems) {
         var neu = new ColumnViewItem(column);
 
-        if (!view.Add(neu, null)) {
+        if (view.Add(neu).IsFailed) {
             problems.Add("Ansicht '" + view.KeyName + "': Eintrag '" + column.KeyName + "' konnte nicht aufgenommen werden.");
             return;
         }
@@ -762,7 +762,7 @@ public class TableFullFieldRoundtripTests {
         if (tbl.Column["menge"] is not { IsDisposed: false } menge ||
             tbl.Column["name"] is not { IsDisposed: false } name) { return; }
 
-        _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, [menge, name], true));
+        _ = tbl.SortDefinition.Update(new RowSortDefinition(tbl, [menge, name], true), "Sortierung für Testlauf gesetzt");
     }
 
     /// <summary>
