@@ -239,6 +239,10 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         foreach (var row in this) {
             if (row is not { IsDisposed: false } || !row.NeedsRowUpdate()) { continue; }
 
+            // Zu lang laufende Skripte werden nie automatisch verarbeitet —
+            // für ihre Chunks dürfen keine Rechte angefordert werden.
+            if (WouldRunExtendedScript(row)) { continue; }
+
             var chunkWert = row.CellGetString(chunkSpalte);
 
             if (!tb.HasChunkWriteRights(chunkWert)) { return chunkWert; }
@@ -1079,6 +1083,25 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         List<RowItem> saveRows = ToList();
         saveRows.RemoveAll(row => row is not { IsDisposed: false });
         return saveRows;
+    }
+
+    /// <summary>
+    /// Altstand-Schutz: Trägt die Zeile im Bestand ein Änderungsdatum, das jünger ist
+    /// als der Stand der ladenden Chunk-Datei, ist ihr Block sicher veraltet und darf
+    /// die Zeile nicht zurückholen. Ohne Tabelle, ohne ladende Datei oder ohne
+    /// Änderungsdatum wird nicht übersprungen.
+    /// </summary>
+    protected override bool IstBlockZuÜberspringen(string keyName) {
+        if (Table is not { IsDisposed: false } tb) { return false; }
+
+        var ladeStand = tb.DateOfCurrentChunkLoadUtc;
+
+        if (ladeStand == DateTime.MinValue) { return false; }
+
+        if (GetByKey(keyName) is not { IsDisposed: false } existing) { return false; }
+        if (tb.Column.SysRowChangeDate is not { IsDisposed: false } scd) { return false; }
+
+        return existing.CellGetDateTime(scd) > ladeStand;
     }
 
     /// <summary>

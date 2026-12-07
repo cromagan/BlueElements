@@ -492,6 +492,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public bool IsDataReloading => _dataReloadPaused > 0;
 
     /// <summary>
+    /// UTC-Stand der Chunk-Datei, die gerade eingespielt wird (Zeitstempel aus dem
+    /// Dateinamen); MinValue außerhalb eines Chunk-Ladens. Basis des Altstand-Schutzes:
+    /// Bestände, die jünger sind als dieser Stand, dürfen nicht überholt werden.
+    /// </summary>
+    public DateTime DateOfCurrentChunkLoadUtc { get; private set; } = DateTime.MinValue;
+
+    /// <summary>
     /// UTC-Zeitpunkt der letzten gemeldeten Datenänderung; Basis für die
     /// Geändert-während-Speicherung-Prüfung.
     /// </summary>
@@ -3523,6 +3530,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             chunkContent = rawBytes;
         }
 
+        // Stand der ladenden Datei als Altstand-Referenz bereitstellen: Der
+        // Eigentümer schützt beim Einspielen Bestände, die jünger sind als dieser Stand.
+        DateOfCurrentChunkLoadUtc = ExtractDateFromFileName(newestFile) ?? DateTime.MinValue;
+
         // Während des Einspielens fremder Inhalte keine Undo-Einträge verbuchen
         PauseDataReload();
 
@@ -3543,6 +3554,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 return OperationResult.Failed($"Chunk '{chunkId}' trägt keinen gültigen Format-Stempel");
             }
         } finally {
+            DateOfCurrentChunkLoadUtc = DateTime.MinValue;
             ResumeDataReload();
         }
 

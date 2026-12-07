@@ -451,6 +451,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// </summary>
     public bool IsDataReloading => Saveable?.IsDataReloading ?? false;
 
+    /// <summary>
+    /// UTC-Stand der Chunk-Datei, die gerade eingespielt wird; MinValue außerhalb
+    /// eines Chunk-Ladens. Basis des Altstand-Schutzes beim Zeilen-Einspielen.
+    /// </summary>
+    public DateTime DateOfCurrentChunkLoadUtc => Saveable?.DateOfCurrentChunkLoadUtc ?? DateTime.MinValue;
+
     public bool IsDisposed => _isDisposedFlag == 1;
 
     public bool IsFreezed => !string.IsNullOrEmpty(FreezedReason);

@@ -513,9 +513,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Verschiebt ein Element von <paramref name="oldIndex"/> nach <paramref name="newIndex"/>;
-    /// dazwischenliegende Elemente rücken entsprechend. Ohne eigene Reihenfolge
-    /// (OrderedList) eine No-Op.
+    /// Verschiebt ein Element in den Einfüge-Slot <paramref name="newIndex"/> — vor den dort
+    /// stehenden Eintrag, wie beim Spalten-Drag; ein Slot direkt hinter der eigenen Position
+    /// ist ein No-Op. Ohne eigene Reihenfolge (OrderedList) eine No-Op.
     /// </summary>
     public virtual void Move(int oldIndex, int newIndex) {
         if (OrderedList() is not { } order) { return; }
