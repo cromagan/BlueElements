@@ -77,11 +77,12 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Invalidiert den Namens-Cache; Verdrahtung und Journal-Meldung macht die Basis.
+    /// Invalidiert den Namens-Cache vor der Journal-Meldung, damit die Pflege auch
+    /// im Suppress-Modus läuft; Verdrahtung und Journal-Meldung macht die Basis.
     /// </summary>
-    protected override void OnItemsChanged() {
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         _cachedStringableNames = null;
-        base.OnItemsChanged();
+        base.OnFragmentChanged(e);
     }
     //    foreach (var thisvar in vaa) {
     //        var v = newVars.Get(newVarsPrefix + thisvar.KeyName);
@@ -307,10 +308,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
     #region IFragmentStoreable
 
-    /// <summary>
-    /// Schreibt alle Variablen mit Textdarstellung als Liste; das Envelope übernimmt die Basis.
-    /// </summary>
-    protected override List<ScriptVariable> SaveOrder() => ToStringableListVariable();
 
     /// <summary>
     /// Erzeugt die Variable zum Typ-Anteil des ItemAdd-Kopfs. Konstruktoren erzeugen

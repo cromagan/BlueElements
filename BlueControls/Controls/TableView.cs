@@ -529,7 +529,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             if (Forms.MessageBox.Show($"{r.Count} Zeilen wirklich löschen?", ImageCode.Frage, "Löschen", "Abbruch") != 0) { return; }
         }
 
-        var m = RowCollection.Remove(r, "Benutzer: löschen Befehl");
+        var m = tb.Row.RemoveRange(r, "Benutzer: löschen Befehl");
 
         if (m.IsFailed) {
             NotEditableInfo(m.FailedReason);
@@ -1018,7 +1018,20 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             foreach (var thisArrangement in tb.ColumnArrangements) {
                 if (tb.PermissionCheck(thisArrangement.PermissionGroups_Show, null, true)) {
                     var item = ItemOf(thisArrangement as IReadableTextWithKey);
-                    if (tb.ColumnArrangements.IndexOf(thisArrangement) < 2) { item.MoveLocked = true; item.RemoveLocked = true; }
+
+                    // Ansicht 0 bleibt an ihrer Position; ab Ansicht 1 darf umgeordnet
+                    // werden. Entfernen bleibt für die Ansichten 0 und 1 gesperrt.
+                    switch (tb.ColumnArrangements.IndexOf(thisArrangement)) {
+                        case 0:
+                            item.MoveLocked = true;
+                            item.RemoveLocked = true;
+                            break;
+
+                        case 1:
+                            item.RemoveLocked = true;
+                            break;
+                    }
+
                     columnArrangementSelector.ItemAdd(item);
                 }
             }

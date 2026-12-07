@@ -290,6 +290,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private DateTime _loadedSnapshotUtcDate = new(0);
 
     /// <summary>
+    /// UTC-Zeitpunkt der letzten erfolglosen Vollständigkeits-Prüfung des neuesten
+    /// Snapshots; steuert die Nachlauf-Frist für eine erneute Prüfung.
+    /// </summary>
+    private DateTime _newestSnapshotCheckUtc = new(0);
+
+    /// <summary>
     /// Zuletzt gesehener Meister-Anspruchs-Benutzer aus den Journalen.
     /// </summary>
     private string _foreignMasterUser = string.Empty;
@@ -1831,11 +1837,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Ersetzt den Speicherstand durch einen neueren fremden Komplettstand.
-    /// Der Kopf-Snapshot trägt nur Items ohne Chunk-Wert: Das Einlesen entfernt
-    /// daher alle geladenen Chunk-Zeilen, EnsureDataLoaded lädt sie danach
-    /// komplett nach. Journale spielen im selben Zyklus die Nachfolger-Einträge
-    /// ein; der Ersatz ist gegen Save, Reorganize und Komplettierung über die
-    /// Reserve-Semaphore serialisiert.
+    /// Der Kopf-Snapshot trägt nur Items ohne Chunk-Wert: Geladene Chunk-Zeilen
+    /// bleiben unangetastet — Items mit Chunk-Wert gehören zu ihren Chunks und
+    /// werden hier weder angerührt noch nachgeladen. Journale spielen im selben
+    /// Zyklus die Nachfolger-Einträge ein; der Ersatz ist gegen Save, Reorganize
+    /// und Komplettierung über die Reserve-Semaphore serialisiert.
     /// </summary>
     private void ReplaceByNewerSnapshot() {
         if (InitialSavePending || IsDisposed) { return; }
@@ -1891,14 +1897,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 InitialSavePending = false;
                 _filesNotIncluded.Clear(); // Der Komplettstand enthält alle Einträge bis zu seinem Zeitstempel.
 
-                // Das Einlesen des Kopf-Snapshots entfernt alle geladenen
-                // Chunk-Zeilen: Buchhaltung leeren und alle Chunks nachladen.
-                foreach (var chunkId in _processedFile.Keys.ToList()) { _ = _processedFile.TryRemove(chunkId, out _); }
+                // Dedup-Merker verwerfen: Der neue Basis-Stand kann zuvor angewendete
+                // Journal-Einträge vermissen — deren erneutes Einspielen darf die
+                // Dubletten-Sperre nicht blockieren; das Wieder-Einspielen ist idempotent.
+                _processedHashes.Clear();
 
-                if (!EnsureDataLoaded(true, -1)) {
-                    Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Nicht alle Chunks von '" + Filename + "' konnten nach dem Komplettstand nachgeladen werden.");
-                }
-
+                // Geladene Chunks bleiben geladen: Items mit Chunk-Wert räumt der
+                // Kopf-Snapshot nicht weg (Schutz in KeyedItemCollection.Update) —
+                // hier wird nichts nachgeladen.
                 Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Übernehme Komplettstand: " + candidate.FileNameWithSuffix());
                 return;
             }
@@ -2126,8 +2132,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 var da = f[^19..];
 
                 if (DateTimeTryParse(da, out var d2)) {
+                    // Löschen nur gegen den eigenen Basis-Stand: Nur der geladene
+                    // Stand bürgt dafür, dass die Einträge der Datei in einem
+                    // Snapshot enthalten sind.
                     if (DateTime.UtcNow.Subtract(d2).TotalMinutes > DeleteFragmentsAfter &&
-                         LastSaveMainFileUtcDate.Subtract(d2).TotalMinutes > DeleteFragmentsAfter) {
+                         _loadedSnapshotUtcDate.Subtract(d2).TotalMinutes > DeleteFragmentsAfter) {
                         Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Räume Fragmente auf: " + thisf.FileNameWithoutSuffix());
                         IO.DeleteFile(thisf, 0, false);
                         if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { break; }
@@ -2307,17 +2316,20 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                 if (!hasMeta) { continue; }
 
-                // Einträge, die sicher vor der letzten Snapshot-Speicherung lagen,
-                // sind im Komplett-Stand enthalten und werden übersprungen. Die
-                // Toleranz überbrückt das Zeitfenster zwischen dem Lesen der
-                // Journale und dem Speichern der Komplettierung.
+                // Einträge, die sicher vor dem eigenen Basis-Stand lagen, sind im
+                // geladenen Snapshot enthalten und werden übersprungen; die Toleranz
+                // überbrückt das Zeitfenster zwischen dem Lesen der Journale und dem
+                // Speichern der Komplettierung. Maßgeblich ist ausschließlich der
+                // geladene Stand: Das Datum des neuesten Snapshots kann seinem Inhalt
+                // vorauseilen (abgebrochene Komplettierung, zurückkopierter Stand) —
+                // ein Skip dagegen würde Einträge dauerhaft verwerfen.
                 // Einträge in den Chunk-Bereich sind nie im Komplett-Stand: Der
                 // Kopf-Snapshot trägt nur Items ohne Chunk-Wert, die übrigen
                 // liegen in den Chunk-Dateien — deren Schreiben hinkt hinterher
                 // (träge Hintergrund-Speicherung, Edit-Sperren, Beenden vor dem
                 // ersten Schreiben). Ein Skip hier verwirft solche Zeilen
                 // dauerhaft; das Wieder-Einspielen ist idempotent.
-                if (!IsChunkArea(first.LeafType) && dateTimeUtc.AddSeconds(JournalToleranceSeconds) < LastSaveMainFileUtcDate) { continue; }
+                if (!IsChunkArea(first.LeafType) && dateTimeUtc.AddSeconds(JournalToleranceSeconds) < _loadedSnapshotUtcDate) { continue; }
 
                 var entry = data[entryStart..entryEnd];
 
@@ -2658,12 +2670,40 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Übernimmt den Zeitstempel des neuesten Snapshots vom Dateisystem.
-    /// Erkennt damit auch Komplettierungen anderer Master.
+    /// Übernimmt den Zeitstempel des neuesten vollständigen Snapshots vom
+    /// Dateisystem. Erkennt damit auch Komplettierungen anderer Master.
+    /// Unvollständige Snapshots (Schreibvorgang läuft, abgebrochene
+    /// Komplettierung) bleiben unberücksichtigt — ihr Datum darf dem
+    /// Toleranz-Stempel nicht vorauseilen. Fehlgeschlagene Prüfungen laufen
+    /// mit einer Toleranz-Frist nach, damit eine Datei im Aufbau nicht im
+    /// Sekundentakt gelesen wird.
     /// </summary>
     private void RefreshNewestSnapshotUtc(List<string> snapshots) {
         if (snapshots.FirstOrDefault() is not { } newest) { return; }
-        if (ExtractDateFromFileName(newest) is { } d) { LastSaveMainFileUtcDate = d; }
+        if (ExtractDateFromFileName(newest) is not { } d) { return; }
+
+        // Stand bereits bekannt: nichts zu tun.
+        if (d <= LastSaveMainFileUtcDate) { return; }
+
+        // Die letzte Prüfung liegt noch nicht lange genug zurück: Stand bleibt offen.
+        if (DateTime.UtcNow.Subtract(_newestSnapshotCheckUtc).TotalSeconds < JournalToleranceSeconds) { return; }
+
+        var isComplete = false;
+
+        if (IO.ReadAllBytes(newest, 5).Value is byte[] rawBytes && rawBytes.Length > 0) {
+            byte[] content;
+            if (rawBytes.IsZipped()) {
+                content = rawBytes.UnzipIt() ?? [];
+            } else {
+                content = rawBytes;
+            }
+
+            isComplete = FragmentRecord.HasValidEofMarker(content);
+        }
+
+        _newestSnapshotCheckUtc = DateTime.UtcNow;
+
+        if (isComplete) { LastSaveMainFileUtcDate = d; }
     }
 
     /// <summary>

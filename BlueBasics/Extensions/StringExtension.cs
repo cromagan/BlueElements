@@ -1096,6 +1096,26 @@ public static partial class Extensions {
             .ToList();
     }
 
+    /// <summary>
+    /// Ordnet die Items nach der Schlüssel-Reihenfolge: Treffer zuerst,
+    /// alle übrigen Items hängen in bisheriger Reihenfolge hinten an.
+    /// </summary>
+    public static IReadOnlyList<T> Reorder<T>(this IEnumerable<T?>? items, List<string> order) where T : IHasKeyName {
+        List<T> geordnet = [];
+        if (items is null) { return geordnet; }
+
+        List<T> verbleibend = [.. items];
+
+        foreach (var thisKey in order) {
+            if (thisKey is not { Length: > 0 } || verbleibend.Find(thisItem => string.Equals(thisItem.KeyName, thisKey, StringComparison.OrdinalIgnoreCase)) is not { } item) { continue; }
+            _ = verbleibend.Remove(item);
+            geordnet.Add(item);
+        }
+
+        geordnet.AddRange(verbleibend);
+        return geordnet;
+    }
+
     public static string ToNonCritical(this string txt) {
         if (string.IsNullOrEmpty(txt)) {
             return string.Empty;

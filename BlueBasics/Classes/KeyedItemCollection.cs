@@ -26,7 +26,7 @@ namespace BlueBasics.Classes;
 /// durchgereicht — er übersteht so Journal-Datei, Snapshot und Undo-Historie.
 /// Ableitungen liefern nur Domänen-Wissen: die Fabrik Create(keyName, typeName),
 /// die Item-Verdrahtung RegisterItem/UnregisterItem, den Besitzer-Guard IsUsable,
-/// die Speicher-Reihenfolge SaveOrder und die Hooks OnItemRemoving (cancelbar),
+/// die Eigenreihenfolge Order und die Hooks OnItemRemoving (cancelbar),
 /// OnItemRemoved, OnDisposing, OnUpdateCompleted, NormalizeKey und DisposeOnRemove.
 /// Alle Calls sind threadsicher: Die Ablage ist ein ConcurrentDictionary, zusammengesetzte
 /// Schreiboperationen und Dispose sind über einen Lock bzw. ein Interlocked-Flag abgesichert.
@@ -103,6 +103,18 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected virtual bool IsUsable => true;
 
     /// <summary>
+    /// Eigenreihenfolge der Ableitung oder null, wenn keine eigene Reihenfolge
+    /// geführt wird; Enumeration, IndexOf und das Speichern lesen sie, Move, Swap
+    /// und InsertAt schreiben jede Neuordnung hierüber — die Journal-Meldung der
+    /// Reihenfolge macht der Setter der Ableitung. Ableitungen führen sie als
+    /// List&lt;TItem&gt;, damit die Basis sie lesen kann.
+    /// </summary>
+    public virtual IReadOnlyList<TItem>? Order {
+        get => null;
+        set { }
+    }
+
+    /// <summary>
     /// Schlüssel-Ablage der Items unter ihrem KeyName; Roh-Ablage für Ableitungen,
     /// die ihre Aufnahme/Entfernung selbst journaled.
     /// </summary>
@@ -118,10 +130,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     public TItem? this[string keyName] => GetByKey(keyName);
 
     /// <summary>
-    /// Liefert das Item an der Position der eigenen Reihenfolge (OrderedList) oder null;
+    /// Liefert das Item an der Position der eigenen Reihenfolge (Order) oder null;
     /// ohne eigene Reihenfolge liefert der Indexer null.
     /// </summary>
-    public virtual TItem? this[int index] => OrderedList() is { } order && index >= 0 && index < order.Count ? order[index] : null;
+    public virtual TItem? this[int index] => Order is { } order && index >= 0 && index < order.Count ? order[index] : null;
 
     #endregion
 
@@ -144,13 +156,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Liefert eine flache Kopie der Items in Enumerationsreihenfolge.
     /// </summary>
     protected List<TItem> Items() => [.. Internal.Values];
-
-    /// <summary>
-    /// Liefert den Reihenfolge-Träger der Ableitung oder null, wenn keine eigene
-    /// Reihenfolge geführt wird; Enumeration, IndexOf, Move und Swap pflegt die
-    /// Basis darüber.
-    /// </summary>
-    protected virtual List<TItem>? OrderedList() => null;
 
     /// <summary>
     /// Liefert eine flache Kopie der Schlüssel.
@@ -326,7 +331,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
     /// <summary>
     /// Enumeriert die Items in der Reihenfolge des Reihenfolge-Trägers
-    /// (OrderedList) bzw. in Dictionary-Reihenfolge.
+    /// (Order) bzw. in Dictionary-Reihenfolge.
     /// </summary>
     public virtual IEnumerator<TItem> GetEnumerator() => Snapshot().GetEnumerator();
 
@@ -335,7 +340,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Liefert eine flache Kopie der Items in Enumerationsreihenfolge.
     /// </summary>
-    private List<TItem> Snapshot() => OrderedList() is { } order ? [.. order] : [.. Internal.Values];
+    private List<TItem> Snapshot() => Order is { } order ? [.. order] : [.. Internal.Values];
 
     /// <summary>
     /// Nimmt ein Item unter seinem KeyName auf; die Aufnahme meldet OnItemAdded
@@ -450,6 +455,26 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
+    /// Entfernt mehrere Items als Benutzer-Befehl; der Kommentar geht in die
+    /// Meta-Stempel der Journal-Sätze ein. Doppelte Items werden nur einmal entfernt;
+    /// true bedeutet, dass mindestens ein Item entfernt wurde.
+    /// </summary>
+    public OperationResult RemoveRange(ICollection<TItem>? items, string comment) {
+        if (items is null || items.Count == 0) { return OperationResult.SuccessFalse; }
+
+        var did = false;
+
+        foreach (var item in items.Distinct()) {
+            var result = Remove(item, comment);
+            if (result.IsFailed) { return result; }
+
+            did = did || result.ValueTrue;
+        }
+
+        return new OperationResult(did);
+    }
+
+    /// <summary>
     /// Entfernt mehrere Items (Schlüssel); der Kommentar geht in den Meta-Stempel
     /// der Journal-Sätze ein. Fehlende Schlüssel und Fehlschläge werden übersprungen;
     /// die Meldung des ersten Fehlers geht in das Ergebnis ein.
@@ -490,9 +515,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Entfernt alle Items; jede Entfernung meldet OnItemRemoved mit Journal-Satz.
+    /// Entfernt alle Items als Benutzer-Befehl; der Kommentar geht in die
+    /// Meta-Stempel der Journal-Sätze ein.
     /// </summary>
-    public OperationResult Clear() => Clear(ChangeFlags.UserCommand, "Element entfernt");
+    public OperationResult Clear(string comment) => Clear(ChangeFlags.UserCommand, comment);
 
     /// <summary>
     /// Entfernt alle Items; der Kommentar geht in den Meta-Stempel der Journal-Sätze ein.
@@ -515,43 +541,45 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Verschiebt ein Element in den Einfüge-Slot <paramref name="newIndex"/> — vor den dort
     /// stehenden Eintrag, wie beim Spalten-Drag; ein Slot direkt hinter der eigenen Position
-    /// ist ein No-Op. Ohne eigene Reihenfolge (OrderedList) eine No-Op.
+    /// ist ein No-Op. Ohne eigene Reihenfolge (Order) eine No-Op.
     /// </summary>
     public virtual void Move(int oldIndex, int newIndex) {
-        if (OrderedList() is not { } order) { return; }
+        if (Order is not List<TItem> order) { return; }
         if (oldIndex < 0 || newIndex < 0 || oldIndex >= order.Count) { return; }
         if (newIndex > order.Count) { newIndex = order.Count; }
         if (oldIndex == newIndex) { return; }
 
-        var item = order[oldIndex];
-        order.RemoveAt(oldIndex);
+        List<TItem> neu = [.. order];
+        var item = neu[oldIndex];
+        neu.RemoveAt(oldIndex);
         if (newIndex > oldIndex) { newIndex--; }
-        order.Insert(newIndex, item);
+        neu.Insert(newIndex, item);
 
-        OnItemsChanged();
+        Order = neu;
     }
 
     /// <summary>
     /// Tauscht die Positionen zweier Elemente. Ohne eigene Reihenfolge
-    /// (OrderedList) eine No-Op.
+    /// (Order) eine No-Op.
     /// </summary>
     public virtual void Swap(int index1, int index2) {
-        if (OrderedList() is not { } order) { return; }
+        if (Order is not List<TItem> order) { return; }
         if (index1 < 0 || index2 < 0 || index1 >= order.Count || index2 >= order.Count) { return; }
         if (index1 == index2) { return; }
-        (order[index1], order[index2]) = (order[index2], order[index1]);
+        List<TItem> neu = [.. order];
+        (neu[index1], neu[index2]) = (neu[index2], neu[index1]);
 
-        OnItemsChanged();
+        Order = neu;
     }
 
     /// <summary>
-    /// Stellt ein abgelegtes Item an die Position in der Eigenreihenfolge (OrderedList):
+    /// Stellt ein abgelegtes Item an die Position in der Eigenreihenfolge (Order):
     /// ein noch nicht gelistetes Item wird eingefügt, ein gelistetes verschoben. Items
     /// außerhalb der Ablage bleiben unberührt; ohne eigene Reihenfolge eine No-Op.
     /// </summary>
     public virtual void InsertAt(TItem? item, int index) {
         if (item is null) { return; }
-        if (OrderedList() is not { } order) { return; }
+        if (Order is not List<TItem> order) { return; }
         if (!ReferenceEquals(GetByKey(item.KeyName), item)) { return; } // nur abgelegte Items
 
         index = Math.Max(0, Math.Min(index, order.Count));
@@ -560,14 +588,15 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         if (aktuell == index) { return; }
 
+        List<TItem> neu = [.. order];
         if (aktuell >= 0) {
-            order.RemoveAt(aktuell);
+            neu.RemoveAt(aktuell);
             if (index > aktuell) { index--; }
         }
 
-        order.Insert(index, item);
+        neu.Insert(index, item);
 
-        OnItemsChanged();
+        Order = neu;
     }
 
     /// <summary>
@@ -603,6 +632,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         return existing.Update(sourceItem, comment);
     }
 
+
+
     /// <summary>
     /// Gleicht die Sammlung an die Quelle an: Items, die in der Quelle fehlen, werden
     /// entfernt und verworfen, neue aufgenommen — beides meldet OnItemRemoved/OnItemAdded — und
@@ -613,10 +644,13 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// der bestehende Eintrag entfernt und die Quelle aufgenommen (Typ-Tausch). Mit
     /// ChangeFlags.None läuft die Übernahme ereignisstumm: Die Unterdrückung wird einmal für die
     /// ganze Operation gesetzt und kaskadiert über die Register-Verdrahtung auf die Items.
-    /// Liefert einen Fehlergrund oder string.Empty. Die eigene Reihenfolge (OrderedList)
+    /// Mit chunkBestandBehalten bleiben Items mit Chunk-Wert von der Entfernung
+    /// ausgenommen — Listen ohne Chunk-Bestand (Kopf-Snapshot) räumen geladene
+    /// Chunk-Zeilen nicht weg; deren Stand liegt in den Chunk-Dateien.
+    /// Liefert einen Fehlergrund oder string.Empty. Die eigene Reihenfolge (Order)
     /// gleicht die Basis am Ende an die Quell-Reihenfolge an.
     /// </summary>
-    public virtual string Update(IEnumerable<TItem> sourceItems, ChangeFlags reason, string comment) {
+    public string Update(IEnumerable<TItem> sourceItems, ChangeFlags reason, string comment) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
         if (!IsUsable) { return "Sammlung ist ungültig"; }
 
@@ -639,6 +673,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
                 // als bereits entfernt — das Nachspielen ist idempotent. Nur eine echte Verweigerung
                 // (OnItemRemoving-Veto, das Item liegt dann noch in der Ablage) zählt als Fehler.
                 if (!Internal.TryGetValue(keyName, out var item)) { continue; }
+
+                // Items mit Chunk-Wert gehören zu ihrem Daten-Chunk: Listen ohne
+                // Chunk-Bestand (Kopf-Snapshot) räumen sie nicht weg — ihr Stand
+                // wird allein über die Chunk-Dateien (ItemListChunk) verwaltet.
+                if (item is IHasChunkValue hasChunkValue && hasChunkValue.ChunkId() is { Length: > 0 }) { continue; }
 
                 var removeResult = Remove(keyName, reason, comment);
                 if (removeResult.IsFailed && Internal.ContainsKey(keyName)) { return removeResult.FailedReason; }
@@ -696,11 +735,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected virtual void OnUpdateCompleted(ChangeFlags reason) { }
 
     /// <summary>
-    /// Bringt die eigene Reihenfolge (OrderedList) in die Reihenfolge der Quelle; ohne eigene
+    /// Bringt die eigene Reihenfolge (Order) in die Reihenfolge der Quelle; ohne eigene
     /// Reihenfolge eine No-Op.
     /// </summary>
     private void ReorderTo(List<TItem> source) {
-        if (OrderedList() is not { } order) { return; }
+        if (Order is not List<TItem> order) { return; }
 
         for (var ziel = 0; ziel < source.Count; ziel++) {
             if (GetByKey(source[ziel].KeyName) is not { } item || !order.Contains(item)) { continue; }
@@ -753,12 +792,12 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
     /// <summary>
     /// Nach einer erfolgreichen Aufnahme: verdrahtet das Kind neu (RegisterItem) und registriert
-    /// seine Verwerfungs-Verdrahtung, pflegt den Bestand (OnItemsChanged), löst
-    /// ItemAdded aus und meldet die Aufnahme als Journal-Blatt ItemAdd mit
-    /// „KeyName|TypeName“ samt serialisiertem Item-Block ans Root — direkt unter dem
+    /// seine Verwerfungs-Verdrahtung, löst ItemAdded aus und meldet die Aufnahme als Journal-Blatt
+    /// ItemAdd mit „KeyName|TypeName“ samt serialisiertem Item-Block ans Root — direkt unter dem
     /// eigenen Segment, ohne Nav-Satz. Der Journal-Satz und FragmentChanged entstehen
     /// nur bei ChangeFlags.UserCommand; der Kommentar geht in den Meta-Stempel des
-    /// Undo-Eintrags ein.
+    /// Undo-Eintrags ein. Die Cache-Pflege der Ableitungen läuft über den
+    /// OnFragmentChanged-Override (vor dem base-Aufruf) bzw. OnUpdateCompleted.
     /// </summary>
     protected virtual void OnItemAdded(TItem item, ChangeFlags reason, string comment) {
         RegisterItem(item, reason);
@@ -766,7 +805,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         item.Disposed += Item_Disposed;
 
         this.Reregister(item);
-        OnItemsChanged();
 
         ItemAdded?.Invoke(this, item);
 
@@ -836,8 +874,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Nach einer erfolgreichen Entfernung: löst die Verdrahtung (UnregisterItem), hebt die
-    /// Verdrahtung (Unregister), pflegt den Bestand (OnItemsChanged), löst ItemRemoved aus und meldet die Entfernung
+    /// Nach einer erfolgreichen Entfernung: löst die Verdrahtung (UnregisterItem und Unregister),
+    /// löst ItemRemoved aus und meldet die Entfernung
     /// mit Navigationssatz (Nav-Schlüssel = KeyName des Items) und ItemRemove-Blatt
     /// ans Root. Journal-Satz und FragmentChanged entstehen nur bei ChangeFlags.UserCommand.
     /// Mit DisposeOnRemove verwirft die Basis das Item abschließend.
@@ -847,7 +885,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         item.Disposed -= Item_Disposed;
         this.Unregister(item);
-        OnItemsChanged();
 
         ItemRemoved?.Invoke(this, item);
 
@@ -871,13 +908,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         item.Disposed -= Item_Disposed;
         _ = Remove(item.KeyName);
     }
-
-    /// <summary>
-    /// Nach jeder Aufnahme, Entfernung oder Positionsänderung: der Bestand bzw.
-    /// seine Reihenfolge hat sich geändert; Ableitungen pflegen hier z. B.
-    /// abgeleitete Zeiger oder Caches.
-    /// </summary>
-    protected virtual void OnItemsChanged() { }
 
     /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); nach dem Verwerfen oder während einer Unterdrückung wird nicht mehr versendet.
@@ -905,19 +935,13 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Schreibt die Items als Liste: ein ItemList-Satz (ListKeyObject), darunter je Item
     /// ein ItemAdd-Kopf („KeyName|TypeName“) und darunter der Item-Block. Reihenfolge =
-    /// SaveOrder().
+    /// Eigenreihenfolge (Order), sonst alphabetisch.
     /// </summary>
     public virtual bool SerializeCore(Stream stream, int depth) {
         if (IsDisposed) { return true; }
 
-        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, SaveOrder());
+        return FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, Order is { } order ? [.. order] : ToList());
     }
-
-    /// <summary>
-    /// Die Schreib-Reihenfolge der ItemList beim Serialisieren; Basis-Standard: ToList().
-    /// Ableitungen mit Speicher-Reihenfolge (z. B. ZOrder) oder Teilmengen überschreiben die Routine.
-    /// </summary>
-    protected virtual List<TItem> SaveOrder() => ToList();
 
     /// <summary>
     /// Verarbeitet die Listen- und Journal-Sätze der Sammlung: Nav-Sätze (Content =
@@ -936,7 +960,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         }
 
         // Die ganze Liste lesen und per Update angleichen: bestehende Instanzen
-        // behalten ihre Identität, Überbleibsel werden entfernt.
+        // behalten ihre Identität, Überbleibsel werden entfernt. Die Liste stammt
+        // aus einem Kopf-Stand und trägt nur Items ohne Chunk-Wert: Geladene
+        // Chunk-Zeilen werden nicht weggeräumt (chunkBestandBehalten) — ihr Stand
+        // liegt in den Chunk-Dateien, erst ItemListChunk räumt dort ab.
         if (record.TagType == FragmentTagType.ItemList) {
             if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => GetOrCreateAndAdd(first.KeyNameContent, first.TypeContent, ChangeFlags.None, string.Empty)) is not { } items) { return false; }
 

@@ -111,12 +111,18 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     internal void SetEventScriptVersion(DateTime value) => EventScriptVersion = value;
 
     /// <summary>
-    /// Nach jeder Bestands-Änderung: den abgeleiteten Skript-Merker zurücksetzen.
+    /// Setzt bei Benutzer-Änderungen den abgeleiteten Skript-Merker zurück — vor dem
+    /// base-Aufruf, damit die Pflege auch im Suppress-Modus läuft.
     /// </summary>
-    protected override void OnItemsChanged() {
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         InvalidateScriptCache();
-        base.OnItemsChanged();
+        base.OnFragmentChanged(e);
     }
+
+    /// <summary>
+    /// Setzt nach einer stummen Übernahme (Laden, Abgleich) den Skript-Merker zurück.
+    /// </summary>
+    protected override void OnUpdateCompleted(ChangeFlags reason) => InvalidateScriptCache();
 
     /// <summary>
     /// Setzt den abgeleiteten Skript-Merker zurück; nach Skript-Änderungen neu bewerten.

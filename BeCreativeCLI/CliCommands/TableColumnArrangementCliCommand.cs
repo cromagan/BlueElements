@@ -196,7 +196,7 @@ public class TableColumnArrangementCliCommand : CliCommand {
         // Ansichten bereits repariert, der Journal-Satz gehört zum CLI-Befehl.
         if (tbl.ColumnArrangements[viewIndex] is not { } target) { return UsageError($"Ansicht {viewIndex} existiert nicht."); }
 
-        target.Clear();
+        target.Clear("Spaltenanordnung per CLI gesetzt");
         foreach (var column in columns) {
             target.Add(new ColumnViewItem(column));
         }

@@ -60,7 +60,7 @@ public class CallByFilenameScriptCommand : ScriptCommand {
 
         if (scx.Failed) {
             // Beim Abbruch sollen die aktuellen Variablen angezeigt werden
-            varCol.Clear();
+            varCol.Clear("Variablen nach Skript-Abbruch wiederhergestellt");
             varCol.AddRange(tmpv);
         } else {
 

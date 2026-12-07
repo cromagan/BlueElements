@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -383,33 +384,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return null;
     }
 
-    public static OperationResult Remove(ICollection<RowItem>? rows, string comment) {
-        if (rows is null || rows.Count == 0) { return OperationResult.SuccessFalse; }
-
-        var did = false;
-
-        Table? tb = null;
-
-        rows = [.. rows.Distinct()];
-
-        foreach (var thisr in rows) {
-            tb ??= thisr.Table;
-
-            if (tb != thisr.Table) {
-                Develop.DebugError("Tabellen inkonsitent");
-                return OperationResult.Failed("Tabellen inkonsitent");
-            }
-        }
-
-        foreach (var thisRow in rows) {
-            var f = tb?.Row.Remove(thisRow, comment) ?? OperationResult.SuccessFalse;
-            if (f.IsFailed) { return f; }
-
-            did = did || f.ValueTrue;
-        }
-        return new OperationResult(did);
-    }
-
     /// <summary>
     /// Entfernt FailedRows-Einträge, deren Sperrzeit abgelaufen ist.
     /// </summary>
@@ -555,11 +529,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         }
 
         return new OperationResult(myRow);
-    }
-
-    public OperationResult Clear(string comment) {
-        using var fc = new FilterCollection(Table, "rowcol clear");
-        return Remove(fc.Rows, comment);
     }
 
     /// <summary>
@@ -893,7 +862,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return row.NeedsRowInitialization() || !sc.MayAffectUser;
     }
 
-    public OperationResult Remove(FilterItem fi, string comment) => Remove(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
+    public OperationResult Remove(FilterItem fi, string comment) => RemoveRange(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
 
     public OperationResult RemoveObsoleteRows(IEnumerable<RowItem> posssibleObsoelte, HashSet<string> stillused) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
@@ -1076,14 +1045,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
     #region FragmentChanged
 
-    /// <summary>
-    /// Schreibt alle Zeilen nach RowKey sortiert; das Envelope übernimmt die Basis.
-    /// </summary>
-    protected override List<RowItem> SaveOrder() {
-        List<RowItem> saveRows = ToList();
-        saveRows.RemoveAll(row => row is not { IsDisposed: false });
-        return saveRows;
-    }
 
     /// <summary>
     /// Altstand-Schutz: Trägt die Zeile im Bestand ein Änderungsdatum, das jünger ist

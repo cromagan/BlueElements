@@ -197,7 +197,7 @@ public class TableImportCliCommand : CliCommand {
         List<ColumnItem> mapping = [];
 
         if (noheader) {
-            mapping.AddRange(tbl.ColumnsInSaveOrder().Where(c => c.SaveContent && !c.IsSystemColumn()));
+            mapping.AddRange(tbl.Order.Where(c => c.SaveContent && !c.IsSystemColumn()));
 
             if (mapping.Count == 0) { return ([], "Die Tabelle hat keine importierbaren Spalten (Speicherreihenfolge ohne Systemspalten)."); }
 

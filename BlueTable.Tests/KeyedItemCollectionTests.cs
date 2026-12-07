@@ -271,7 +271,7 @@ public class KeyedItemCollectionTests {
         _ = sammlung.Add(a, ChangeFlags.None, string.Empty);
         _ = sammlung.Add(b, ChangeFlags.None, string.Empty);
 
-        Assert.IsTrue(sammlung.Clear().IsSuccessful);
+        Assert.IsTrue(sammlung.Clear("Leeren im Test").IsSuccessful);
         Assert.AreEqual(0, sammlung.Count);
         Assert.IsFalse(a.IsDisposed);
         Assert.IsFalse(b.IsDisposed);
@@ -289,7 +289,7 @@ public class KeyedItemCollectionTests {
         Assert.AreEqual(0, sammlung.Count);
         Assert.IsTrue(sammlung.Add(new TestEintrag("c")).IsFailed);
         Assert.IsTrue(sammlung.Remove("a").IsFailed);
-        Assert.IsTrue(sammlung.Clear().IsFailed);
+        Assert.IsTrue(sammlung.Clear("Leeren im Test").IsFailed);
 
         sammlung.Dispose(); // Mehrfachaufruf ist wirkungslos
 
@@ -504,8 +504,16 @@ public class KeyedItemCollectionTests {
             return new TestEintrag(keyName);
         }
 
-        /// <summary>Liefert die eigene Reihenfolge.</summary>
-        protected override List<TestEintrag>? OrderedList() => _reihenfolge;
+        /// <summary>Liefert die eigene Reihenfolge; das Schreiben übernimmt sie.</summary>
+        public override IReadOnlyList<TestEintrag>? Order {
+            get => _reihenfolge;
+            set {
+                if (value is not List<TestEintrag> neu) { return; }
+
+                _reihenfolge.Clear();
+                _reihenfolge.AddRange(neu);
+            }
+        }
 
         /// <summary>Hängt neue Items an die Reihenfolge an.</summary>
         protected override void OnItemAdded(TestEintrag item, ChangeFlags reason, string comment) {

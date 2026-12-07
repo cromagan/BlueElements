@@ -1,5 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.IO;
+
 namespace BlueTable.Classes;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace BlueTable.Classes;
 /// Fragment-Format reichen Add, Remove und granulare Ersetzungen
 /// FragmentChanged mit dem fertigen ColumnArrangements-Navigationspfad bis zur
 /// Tabelle durch, die sie als gezielte Änderung in die Fragmentdatei schreibt.
-/// Die Reihenfolge der Ansichten führt sie selbst (_internal) — Index 0 ist die
+/// Die Reihenfolge der Ansichten führt sie selbst (Order) — Index 0 ist die
 /// Standard-Ansicht.
 /// </summary>
 public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnViewCollection>, IHasTable {
@@ -21,13 +23,19 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// </summary>
     public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, ColumnViewCollection.GetNameOf);
 
-    #region Fields
+    #region Enums
 
     /// <summary>
-    /// Reihenfolge-Träger der Ansichten; parallel dazu liegt die
-    /// Schlüssel-Ablage der Basis (Internal).
+    /// Empfänger-Typen der Sammlung im binären Fragment-Format; die Ansichten
+    /// selbst laufen als ItemList-/ItemAdd-Sätze des Basis-Gerüsts.
     /// </summary>
-    private readonly List<ColumnViewCollection> _internal = [];
+    private enum ArrangementFragmentType : byte {
+
+        /// <summary>
+        /// Reihenfolge der Ansichten; Content = Schlüssel-Liste in Zielreihenfolge.
+        /// </summary>
+        ViewOrder = 21
+    }
 
     #endregion
 
@@ -48,33 +56,45 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
-    /// <summary>
-    /// Die zugehörige Tabelle.
-    /// </summary>
     public Table? Table {
         get;
         private set => field = this.BindTable(field, value);
     }
 
+    private List<ColumnViewCollection> _order = [];
+
+    /// <summary>
+    /// Reihenfolge der Ansichten; Index 0 ist die Standard-Ansicht. Die
+    /// Mitgliedschaft führt die Ablage — die Eigenliste liefert nur die
+    /// Abfolge: Fehlende Ansichten rücken hinten nach, entfernte fallen
+    /// heraus. Jede Neuordnung — direkte Zuweisung wie Move, Swap und
+    /// InsertAt der Basis — läuft über den Setter und wird als Journal-Satz
+    /// (ViewOrder) gemeldet.
+    /// </summary>
+    public override IReadOnlyList<ColumnViewCollection> Order {
+        get {
+            return  _order;
+        }
+        set {
+            if (value is not { } reihenfolge) { return; }
+
+            // "Alle Spalten" immer an Position 0
+            List<ColumnViewCollection> neu = [.. reihenfolge];
+            if (neu.FirstOrDefault(v => string.Equals(v.KeyName, "Alle Spalten", StringComparison.OrdinalIgnoreCase)) is { } alleSpalten) {
+                _ = neu.Remove(alleSpalten);
+                neu.Insert(0, alleSpalten);
+            }
+
+            if (neu.IsDifferentTo(Order)) {
+                _order = neu;
+                OnFragmentChanged(new FragmentChangedEventArgs(this, ArrangementFragmentType.ViewOrder, _order.ToListOfString(), "Reihenfolge der Ansichten geändert"));
+            }
+        }
+    }
+
     #endregion
 
     #region Methods
-
-    /// <summary>
-    /// Reihenfolge-Träger der Ansichten; Ordered, IndexOf, Move und Swap pflegt
-    /// die Basis darüber.
-    /// </summary>
-    protected override List<ColumnViewCollection>? OrderedList() => _internal;
-
-    /// <summary>
-    /// Nimmt die Ansicht in die Eigenreihenfolge auf; die Journal-Meldung macht die Basis.
-    /// </summary>
-    protected override void RegisterItem(ColumnViewCollection item, ChangeFlags reason) => _internal.Add(item);
-
-    /// <summary>
-    /// Nimmt die Ansicht aus der Eigenreihenfolge.
-    /// </summary>
-    protected override void UnregisterItem(ColumnViewCollection item) => _ = _internal.Remove(item);
 
     /// <summary>
     /// Nimmt die Ansicht an der Position auf; liegt sie bereits in der Ablage,
@@ -89,9 +109,8 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         } else if (Add(item, reason).IsFailed) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
 
         // Position einhalten
-        _ = _internal.Remove(item);
-        _internal.Insert(Math.Min(index, _internal.Count), item);
-        OnItemsChanged();
+        _ = _order.Remove(item);
+        _order.Insert(Math.Min(index, _order.Count), item);
 
         return true;
     }
@@ -148,10 +167,18 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
         Table is { IsDisposed: false } table ? new ColumnViewCollection(table, keyName) : null;
 
     /// <summary>
-    /// Schreibt die Ansichten in der eigenen Reihenfolge
-    /// (Index 0 = Standard-Ansicht); das Envelope übernimmt die Basis.
+    /// Verarbeitet die eigenen Blätter: ViewOrder übernimmt die Reihenfolge der
+    /// Ansichten (fehlerhafte Schlüssel werden übersprungen); Nav-, Listen- und
+    /// Journal-Sätze übernimmt das Gerüst der Basis.
     /// </summary>
-    protected override List<ColumnViewCollection> SaveOrder() => [.. _internal];
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
+        if ((ArrangementFragmentType)record.LeafType == ArrangementFragmentType.ViewOrder) {
+            Order = Order.Reorder(record.ListContent.ToList());
+            return true;
+        }
+
+        return base.DeserializeThis(stream, record);
+    }
 
     #endregion
 }

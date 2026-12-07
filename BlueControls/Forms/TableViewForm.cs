@@ -654,7 +654,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     }
 
     private void cbxColumnArr_UpDownClicked(object? sender, System.EventArgs e) {
-        if (IsDisposed || TableView.Table is not { IsDisposed: false } tb) { return; }
+        if (IsDisposed || TableView.Table is not { IsDisposed: false } tb || !tb.IsAdministrator()) { return; }
 
         // Reihenfolge des Auswahlfelds übernehmen; Ansichten, die das Feld
         // nicht führt (z. B. ohne Zeigen-Recht), behalten ihre bisherige Position.
@@ -673,11 +673,8 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
             ziel.Add(sichtbarSet.Contains(v) ? warteschlange.Dequeue() : v);
         }
 
-        for (var z = 0; z < ziel.Count; z++) {
-            if (tb.ColumnArrangements.IndexOf(ziel[z]) != z) { _ = tb.ColumnArrangements.Add(ziel[z], z, ChangeFlags.None); }
-        }
-    }
-
+        tb.ColumnArrangements.Order = ziel;
+    }    
     private void CheckButtons(bool affectingHead) {
         if (IsDisposed || IsClosed) { return; }
 

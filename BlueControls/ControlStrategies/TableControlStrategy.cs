@@ -136,7 +136,7 @@ public class TableControlStrategy : ControlStrategy {
             SuppressEvents();
             try {
                 var existing = tb.Row.ToList();
-                if (existing.Count > 0) { _ = RowCollection.Remove(existing, "Reset"); }
+                if (existing.Count > 0) { _ = tb.Row.RemoveRange(existing, "Reset"); }
             } finally {
                 ResumeEvents();
             }
@@ -241,7 +241,7 @@ public class TableControlStrategy : ControlStrategy {
     /// muss Groß/Klein-ignorierend sein, KeyName liefert Großbuchstaben.
     /// </summary>
     private static List<ColumnItem> CsvColumns(Table tb) =>
-        tb.ColumnsInSaveOrder().Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).ToList();
+        tb.Order.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).ToList();
 
     /// <summary>
     /// Serialisiert die Tabelle als CSV. Ändert sich die Kapitel-Spalte gegenüber
@@ -286,7 +286,7 @@ public class TableControlStrategy : ControlStrategy {
             while (tb.ColumnArrangements.Count < 2) { _ = tb.ColumnArrangements.Add(new ColumnViewCollection(tb), ChangeFlags.None); }
 
             if (tb.ColumnArrangements[1] is not { } view) { return; }
-            view.Clear();
+            view.Clear("CSV-Ansicht neu aufgebaut");
 
             if (!string.Equals(view.KeyName, "CSV-Ansicht", StringComparison.OrdinalIgnoreCase)) {
                 _ = tb.ColumnArrangements.ChangeKey(view.KeyName, "CSV-Ansicht");
@@ -475,7 +475,7 @@ public class TableControlStrategy : ControlStrategy {
         try {
             var existing = tb.Row.ToList();
             if (existing.Count > 0) {
-                _ = RowCollection.Remove(existing, "CSV neu geladen");
+                _ = tb.Row.RemoveRange(existing, "CSV neu geladen");
             }
 
             var no = 0;

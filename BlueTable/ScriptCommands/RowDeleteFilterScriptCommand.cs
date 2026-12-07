@@ -39,7 +39,9 @@ public class RowDeleteFilterScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback($"Der Löschen-Befehl würde die eigene Zeile löschen. Evtl. RowDelete benutzen", needsScriptFix);
         }
 
-        return new DoItFeedback(RowCollection.Remove(rows, "Script Command: RowDelete").FailedReason);
+        if (MyTable(scp) is not { IsDisposed: false } tb) { return new DoItFeedback("Tabelle nicht gefunden", needsScriptFix); }
+
+        return new DoItFeedback(tb.Row.RemoveRange(rows, "Script Command: RowDelete").FailedReason);
     }
 
     #endregion

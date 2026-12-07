@@ -60,7 +60,14 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         /// Name der Ansicht; erster Satz des Blocks, die Empfänger-Fabrik baut das
         /// Objekt daraus.
         /// </summary>
-        ViewName = 37
+        ViewName = 37,
+
+        /// <summary>
+        /// Reihenfolge der persistenten Ansichts-Einträge; Content = Schlüssel-Liste
+        /// in Zielreihenfolge. Nur Journal-Satz — die Voll-Speicherung trägt die
+        /// Reihenfolge über die Schreib-Reihenfolge des ItemList-Satzes.
+        /// </summary>
+        ColumnOrder = 38
     }
 
     #endregion
@@ -383,10 +390,34 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public ColumnViewItem? First() => _internal.Find(thisViewItem => thisViewItem?.Column is not null);
 
     /// <summary>
-    /// Reihenfolge-Träger der persistenten Einträge; Ordered, IndexOf, Move und
-    /// Swap pflegt die Basis darüber.
+    /// Reihenfolge-Träger der persistenten Einträge; Enumeration, IndexOf, Move
+    /// und Swap pflegt die Basis darüber. Das Schreiben übernimmt die übergebene
+    /// Reihenfolge (bekannte Einträge vorab, Rest hinten) und meldet die neue
+    /// Spaltenreihenfolge als Journal-Satz (ColumnOrder); Laden, Journal-Nachspiel
+    /// und Reparatur sind über die Ereignis-Guards stumm.
     /// </summary>
-    protected override List<ColumnViewItem>? OrderedList() => _internal;
+    public override IReadOnlyList<ColumnViewItem>? Order {
+        get => _internal;
+        set {
+            if (value is not { } reihenfolge) { return; }
+
+            List<ColumnViewItem> geordnet = [];
+
+            foreach (var thisViewItem in reihenfolge) {
+                if (ReferenceEquals(GetByKey(thisViewItem.KeyName), thisViewItem) && !geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
+            }
+
+            foreach (var thisViewItem in _internal) {
+                if (!geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
+            }
+
+            if (geordnet.IsDifferentTo(_internal)) {
+                _internal.Clear();
+                _internal.AddRange(geordnet);
+                OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnOrder, _internal.ToListOfString(), "Spaltenreihenfolge geändert"));
+            }
+        }
+    }
 
     public void HideSystemColumns() {
         foreach (var thisViewItem in this) {
@@ -533,9 +564,18 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     }
 
     /// <summary>
-    /// Jede Bestands- oder Reihenfolge-Änderung macht die Darstellung veraltet.
+    /// Jede Bestands- oder Reihenfolge-Änderung macht die Darstellung veraltet — vor dem
+    /// base-Aufruf, damit die Pflege auch im Suppress-Modus läuft.
     /// </summary>
-    protected override void OnItemsChanged() => Invalidated = true;
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
+        Invalidated = true;
+        base.OnFragmentChanged(e);
+    }
+
+    /// <summary>
+    /// Meldet nach einer stummen Übernahme (Laden, Abgleich) die Darstellung als veraltet.
+    /// </summary>
+    protected override void OnUpdateCompleted(ChangeFlags reason) => Invalidated = true;
 
 
 
@@ -777,6 +817,10 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
             case ViewFragmentType.PermissionGroups:
                 PermissionGroups_Show = [.. record.ListContent];
+                break;
+
+            case ViewFragmentType.ColumnOrder:
+                Order = _internal.Reorder([.. record.ListContent]);
                 break;
 
             default:

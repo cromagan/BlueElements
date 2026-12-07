@@ -202,7 +202,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
 
         // Die Anzeige-Zeilen laufen stumm (ChangeFlags.None), ReloadViews frischt
         // die Ansichten einmalig auf; die Reparaturen halten sich selbst stumm.
-        tb.Row.Clear();
+        tb.Row.Clear("Anzeige-Zeilen neu aufgebaut");
 
         var nr = 0;
         foreach (var eintrag in einträge) {

@@ -581,12 +581,14 @@ public sealed class FragmentRecord {
     /// Schreibt einen ListKeyObject-Satz (die Liste beginnt) und darunter je Item
     /// einen ItemAdd-Kopf („KeyName|TypeName“) eine Ebene tiefer, gefolgt vom
     /// Item-Block eine weitere Ebene tiefer; das Listen-Ende erkennt der Reader
-    /// am Zurückfallen auf die Listen-Ebene.
+    /// am Zurückfallen auf die Listen-Ebene. Verworfene Items werden übersprungen.
     /// </summary>
     public static bool Append(Stream stream, int depth, Enum leafType, IReadOnlyList<IFragmentStoreable> content) {
         var allok = AppendData(stream, depth, EnumByte(leafType), FragmentDataType.ListKeyObject, [], null);
 
         foreach (var item in content) {
+            if (item is IDisposableExtended { IsDisposed: true }) { continue; }
+
             allok &= Append(stream, depth + 1, FragmentTagType.ItemAdd, (item as IHasKeyName)?.KeyName ?? string.Empty, item.TypeName);
             allok &= item.SerializeCore(stream, depth + 2);
         }

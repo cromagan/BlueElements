@@ -716,27 +716,25 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         if (Math.Abs(newValue - neighborValue) >= 2) { return; }
 
         var z = 0L;
-        foreach (var item in _internal.Sorted()) {
+        foreach (var item in _internal) {
             item.ZOrder = z;
             z += ZOrderGap;
         }
     }
 
     public void BringToFront(PadItem thisItem) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         if (sorted.Count == 0 || ReferenceEquals(sorted[^1], thisItem)) { return; }
 
         thisItem.ZOrder = sorted[^1].ZOrder + ZOrderGap;
     }
 
-    public void Clear() {
-        _ = _internal.Clear();
-    }
+    public void Clear() => _ = _internal.Clear("Element entfernt");
 
     public bool Contains(PadItem item) => _internal.Contains(item);
 
     public void EineEbeneNachHinten(PadItem bpi) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         var i = sorted.IndexOf(bpi);
         if (i <= 0) { return; }
 
@@ -747,7 +745,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void EineEbeneNachVorne(PadItem bpi) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         var i = sorted.IndexOf(bpi);
         if (i < 0 || i >= sorted.Count - 1) { return; }
 
@@ -883,7 +881,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         PadItem? smallestHotItem = null;
         var smallestArea = float.MaxValue;
 
-        foreach (var item in _internal.Sorted()) {
+        foreach (var item in _internal) {
             if (item is not { IsDisposed: false }) { continue; }
             if (mustEnabled && !item.Enabled) { continue; }
             if (!item.CanvasContains(canvasPoint, zoom)) { continue; }
@@ -1336,7 +1334,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void SendToBack(PadItem thisItem) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         if (sorted.Count == 0 || ReferenceEquals(sorted[0], thisItem)) { return; }
 
         thisItem.ZOrder = sorted[0].ZOrder - ZOrderGap;
@@ -1346,7 +1344,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         if (IsDisposed) { return; }
         if (index1 == index2) { return; }
 
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         (sorted[index1].ZOrder, sorted[index2].ZOrder) = (sorted[index2].ZOrder, sorted[index1].ZOrder);
     }
 
@@ -1398,7 +1396,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     /// </remarks>
     internal override void GetNewIdsForEverything() {
         base.GetNewIdsForEverything();
-        foreach (var child in _internal.Sorted()) {
+        foreach (var child in _internal) {
             var oldKey = child.KeyName;
             child.GetNewIdsForEverything();
 
@@ -1429,7 +1427,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     internal bool IsHead() => string.Equals(Caption, "Head", StringComparison.OrdinalIgnoreCase);
 
     internal PadItem? Next(PadItem bpi) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
 
@@ -1437,7 +1435,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     internal PadItem? Previous(PadItem bpi) {
-        var sorted = _internal.Sorted();
+        List<PadItem> sorted = [.. _internal.Order];
         var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
 
@@ -1472,7 +1470,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         var x2 = float.MinValue;
         var y2 = float.MinValue;
         var done = false;
-        foreach (var thisItem in _internal.Sorted()) {
+        foreach (var thisItem in _internal) {
             if (thisItem is not { IsDisposed: false }) { continue; }
             var ua = thisItem.CanvasUsedArea;
             if (ua.Width <= 0 || ua.Height <= 0) { continue; }
@@ -1513,7 +1511,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             ItemRemoved = null;
             StyleChanged = null;
         } else {
-            _internal.Clear();
+            _internal.Clear("Pad verworfen");
         }
     }
 
@@ -1621,9 +1619,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         var (childScale, childOffsetX, childOffsetY) = AlterView(positionControl, zoom, offsetX, offsetY, autoZoomFit, UsedAreaOfItems());
 
-        var snapshot = _internal.Sorted();
-
-        foreach (var thisItem in snapshot) {
+        foreach (var thisItem in _internal) {
             gr.PixelOffsetMode = PixelOffsetMode.None;
             thisItem.Draw(gr, positionControl.ToRect(), childScale, childOffsetX, childOffsetY, forPrinting);
         }

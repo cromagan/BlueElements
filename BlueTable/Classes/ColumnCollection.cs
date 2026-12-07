@@ -1,5 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.IO;
+
 namespace BlueTable.Classes;
 
 public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTable {
@@ -95,12 +97,18 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
-    /// Bildet nach jeder Aufnahme oder Entfernung die System-Spaltenzeiger neu.
+    /// Bildet bei Benutzer-Änderungen die System-Spaltenzeiger neu — vor dem base-Aufruf,
+    /// damit die Pflege auch im Suppress-Modus läuft.
     /// </summary>
-    protected override void OnItemsChanged() {
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         GetSystems();
-        base.OnItemsChanged();
+        base.OnFragmentChanged(e);
     }
+
+    /// <summary>
+    /// Bildet nach einer stummen Übernahme (Laden, Abgleich) die System-Spaltenzeiger neu.
+    /// </summary>
+    protected override void OnUpdateCompleted(ChangeFlags reason) => GetSystems();
 
     public void DisableAllEditing() {
         if (Table is not { IsDisposed: false } tb) { return; }
@@ -264,18 +272,6 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         GetSystems();
 
         base.Repair();
-    }
-
-    /// <summary>
-    /// Schreibt alle Spalten in der Speicherreihenfolge (Classic-Reihenfolge: Ansicht 1,
-    /// danach alphabetisch) — das Envelope übernimmt die Basis.
-    /// </summary>
-    protected override List<ColumnItem> SaveOrder() {
-        // SaveOrder statt Collection-Enumeration: Die Enumerationsordnung des
-        // ConcurrentDictionary ist hash-basiert und instabil.
-        var saveColumns = Table is { IsDisposed: false } st ? st.ColumnsInSaveOrder() : [.. this];
-        saveColumns.RemoveAll(column => column is not { IsDisposed: false });
-        return saveColumns;
     }
 
     /// <summary>

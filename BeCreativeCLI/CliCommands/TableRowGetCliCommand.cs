@@ -52,7 +52,7 @@ public class TableRowGetCliCommand : CliCommand {
 
             columns = selected;
         } else {
-            columns = tbl.ColumnsInSaveOrder().Where(c => c.SaveContent && !c.IsSystemColumn()).ToList();
+            columns = tbl.Order.Where(c => c.SaveContent && !c.IsSystemColumn()).ToList();
         }
 
         var (rows, error) = ResolveRows(tbl, args);
