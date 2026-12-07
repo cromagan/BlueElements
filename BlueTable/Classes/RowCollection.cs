@@ -45,12 +45,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     private string _removingSortIndex = string.Empty;
 
-    /// <summary>
-    /// Chunk-Wert einer nicht durchgerechneten Zeile, die nur an fehlenden
-    /// Chunk-Schreibrechten scheitert; leer, wenn keine vorliegt.
-    /// </summary>
-    private string _chunkNeedingWriteRights = string.Empty;
-
     #endregion
 
     #region Constructors
@@ -103,12 +97,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     public static double NewRowTolerance { get; set; } = 1;
 
     public static int WaitDelay { get; set; }
-
-    /// <summary>
-    /// Chunk-Wert einer nicht durchgerechneten Zeile, die nur an fehlenden
-    /// Chunk-Schreibrechten scheitert; leer, wenn keine vorliegt.
-    /// </summary>
-    internal string ChunkNeedingWriteRights => _chunkNeedingWriteRights;
 
     /// <summary>
     /// Die zugehörige Tabelle.
@@ -221,25 +209,60 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
+    /// Chunk-Wert einer nicht durchgerechneten Zeile, die nur an fehlenden
+    /// Chunk-Schreibrechten scheitert; leer, wenn keine vorliegt. Der gemerkte
+    /// Wert verfällt, sobald die Rechte gehalten werden, und wird neu gesucht.
+    /// </summary>
+    public string ChunkNeedingWriteRights {
+        get {
+            if (field is { Length: > 0 } gemerkt && Table is { IsDisposed: false } t && t.HasChunkWriteRights(gemerkt)) {
+                field = string.Empty;
+            }
+
+            if (field is { Length: > 0 }) { return field; }
+
+            field = FindChunkNeedingWriteRights();
+            return field;
+        }
+    } = string.Empty;
+
+    /// <summary>
+    /// Sucht den Chunk-Wert der ersten nicht durchgerechneten Zeile, deren Chunk
+    /// keine Schreibrechte hält. Liefert leer, wenn keine vorliegt oder die Tabelle
+    /// nicht gechunkt ist.
+    /// </summary>
+    private string FindChunkNeedingWriteRights() {
+        if (IsDisposed || Table is not { IsDisposed: false } tb || !tb.IsChunked) { return string.Empty; }
+
+        if (tb.Column.ChunkValueColumn is not { IsDisposed: false } chunkSpalte) { return string.Empty; }
+
+        foreach (var row in this) {
+            if (row is not { IsDisposed: false } || !row.NeedsRowUpdate()) { continue; }
+
+            var chunkWert = row.CellGetString(chunkSpalte);
+
+            if (!tb.HasChunkWriteRights(chunkWert)) { return chunkWert; }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
     /// Arbeitet zentral alle veralteten Zeilen aller Tabellen ab (SYS_ROWSTATE älter als die Skript-Version):
     /// Pro Zeile läuft die komplette Datenüberprüfung inkl. Fehlerprüfung (UpdateRow).
     /// Bricht bei Benutzeraktivität oder nach Zeitlimit ab, solange AllowProcessingAborts true ist.
     /// </summary>
     public static void ExecuteValueChangedEvent() {
-        Develop.Diagnose("ExecuteValueChangedEvent", "Aufgerufen");
         // Lock-freie Implementierung mit Interlocked für bessere Performance und Deadlock-Vermeidung
         if (Interlocked.CompareExchange(ref _executingchangedrows, 1, 0) != 0) {
-            Develop.Diagnose("ExecuteValueChangedEvent", "Bereits in Ausführung - Abbruch.");
             return; // Bereits in Ausführung
         }
 
         try {
             var l = GetTablesByLastUse();
 
-            if (l.Count == 0) { Develop.Diagnose("ExecuteValueChangedEvent", "Keine Tabellen in GetTablesByLastUse."); return; }
+            if (l.Count == 0) { return; }
             var tim = Stopwatch.StartNew();
-
-            var abgearbeitet = 0;
 
             while (NextCheckableRowOfAllTables() is { IsDisposed: false } row) {
                 if (row.IsDisposed || row.Table is not { IsDisposed: false } tbl) { break; }
@@ -255,24 +278,20 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                 WaitDelay = Pendingworker.Count * 5;
                 if (Pendingworker.Count > 2) { break; }
 
-                if (!tbl.CanDoValueChangedScript(true)) { Develop.Diagnose("ExecuteValueChangedEvent", "CanDoValueChangedScript false."); break; }
+                if (!tbl.CanDoValueChangedScript(true)) { break; }
 
                 var f = tbl.ExternalAbortScriptReasonExtended();
 
-                if (!string.IsNullOrEmpty(f)) { Develop.Diagnose("ExecuteValueChangedEvent", "ExternalAbort: " + f); break; }
+                if (!string.IsNullOrEmpty(f)) { break; }
 
-                if (Table.ExecutingScriptThreadsAnyTable.Count > 0) { Develop.Diagnose("ExecuteValueChangedEvent", "ExecutingScriptThreadsAnyTable=" + Table.ExecutingScriptThreadsAnyTable.Count); break; }
+                if (Table.ExecutingScriptThreadsAnyTable.Count > 0) { break; }
 
                 // Andere Threads (z. B. InvalidatedRowsManager) können die Zeile inzwischen bereits abgearbeitet haben
                 if (!row.NeedsRowUpdate()) { continue; }
 
                 var feedback = row.UpdateRow(true, "Allgemeines Update (User Idle)");
 
-                abgearbeitet++;
-
                 if (feedback.Failed) {
-                    Develop.Diagnose("ExecuteValueChangedEvent", $"UpdateRow fehlgeschlagen: {feedback.FailedReason} GiveItAnotherTry={feedback.GiveItAnotherTry}");
-
                     // Fehlschlag ohne Wiedervorlage-Merkmal: Zeile sperren, damit der Row-Manager
                     // nicht im Kreis dreht; nach der Sperrzeit wird sie automatisch erneut versucht.
                     if (!feedback.GiveItAnotherTry && !row.IsDisposed) {
@@ -287,8 +306,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                     if (tim.ElapsedMilliseconds > 30 * 1000) { break; }
                 }
             }
-
-            Develop.Diagnose("ExecuteValueChangedEvent", "Ende. Abgearbeitet=" + abgearbeitet.ToString1());
 
             WaitDelay = Math.Min(WaitDelay + 5, 100);
         } finally {
@@ -347,7 +364,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             foreach (var thisTb in allfiles) {
                 if (thisTb is { IsDisposed: false } tb) {
                     try {
-                        if (!tb.CanDoValueChangedScript(false)) { Develop.Diagnose("NextCheckableRow", "Tabelle " + tb.KeyName + ": CanDoValueChangedScript(false) false."); continue; }
+                        if (!tb.CanDoValueChangedScript(false)) { continue; }
 
                         var rowToCheck = tb.Row?.NextRowToCheck(false);
                         if (rowToCheck is not null) { return rowToCheck; }
@@ -776,12 +793,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         var rowToCheck = FindQuickUpdate() ?? FindNewRow() ?? FindPendingUpdate();
 
-        // Den Chunk der ältesten offenen Zeile immer vor merken — auch wenn gerade eine
-        // andere Zeile checkbar ist, sonst hungert die Rechte-Anforderung hinter der
-        // Abarbeitung bereits freigeschalteter Chunks her (genau ein Antrag je Tick).
-        // Bei gültigen Rechten ist die Anforderung im Tick ein reiner Cache-Treffer.
-        _chunkNeedingWriteRights = tb.IsChunked ? FindChunkNeedingWriteRights() : string.Empty;
-
         if (rowToCheck is not null) { return rowToCheck; }
 
         if (!oldestTo) { return null; }
@@ -851,35 +862,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return foundRow;
     }
 
-    /// <summary>
-    /// Liefert den Chunk-Wert der ältesten nicht durchgerechneten Zeile, die der
-    /// Master nach den üblichen Kriterien übernehmen dürfte; leer, wenn es keine
-    /// gibt. Extended-Skripte werden wie in Stufe 4 ausgenommen.
-    /// </summary>
-    private string FindChunkNeedingWriteRights() {
-        if (Table is not { IsDisposed: false } tb) { return string.Empty; }
-
-        if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return string.Empty; }
-
-        RowItem? foundRow = null;
-        var oldest = new DateTime(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
-        foreach (var thisRow in this) {
-            if (thisRow is not { IsDisposed: false }) { continue; }
-
-            // Kriterien wie in Stufe 4; die Zeile scheitert nur an den Chunk-Rechten
-            if (FailedRows.ContainsKey(thisRow) || WouldRunExtendedScript(thisRow)) { continue; }
-            if (!thisRow.NeedsRowUpdate() && !thisRow.NeedsRowInitialization()) { continue; }
-
-            var dateOfState = thisRow.CellGetDateTime(srs);
-            if (dateOfState < oldest && DateTime.UtcNow.Subtract(dateOfState).TotalMinutes > Table.MyRowLost) {
-                oldest = dateOfState;
-                foundRow = thisRow;
-            }
-        }
-
-        return foundRow?.ChunkValue ?? string.Empty;
-    }
 
     /// <summary>
     /// Gemeinsame Kriterien aller Stufen: keine Fehlersperre, Besitz und Zeitfenster passen, Skript wäre nicht zu lang.

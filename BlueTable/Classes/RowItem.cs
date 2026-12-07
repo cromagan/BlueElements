@@ -453,26 +453,18 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Zeile/Tabelle ungültig"; }
         if (source is not RowItem sourceRow) { return "Quelltyp ungültig"; }
         if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false } qt) { return "Quellzeile ungültig"; }
-
         foreach (var sourceColumn in qt.Column) {
             if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
 
             var quellWert = sourceRow.CellGetString(sourceColumn);
 
-            if (quellWert is not { Length: > 0 } && CellGetStringCore(targetColumn) is { Length: > 0 }) {
-                Develop.Diagnose("Update", $"Zeile {KeyName}, Spalte {targetColumn.KeyName}: Quellwert leer, Eigenwert behalten.");
-                continue;
-            }
+            if (quellWert is not { Length: > 0 } && CellGetStringCore(targetColumn) is { Length: > 0 }) { continue; }
 
-            var error = CellSet(targetColumn, quellWert, "Update aus Quellzeile", ChangeFlags.None);
-
-            if (error is { Length: > 0 }) {
-                // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
-                // gelöschte Spalte): Eigenwert behalten und den Align fortsetzen — ein
-                // Abbruch würde den kompletten Align verwerfen; der nächste
-                // Snapshot gleicht den Stand erneut ab.
-                Develop.Diagnose("Update", $"Zeile {KeyName}, Spalte {targetColumn.KeyName}: Quellwert nicht übernehmbar ({error}).");
-            }
+            // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
+            // gelöschte Spalte): Eigenwert behalten und den Align fortsetzen — ein
+            // Abbruch würde den kompletten Align verwerfen; der nächste
+            // Snapshot gleicht den Stand erneut ab.
+            _ = CellSet(targetColumn, quellWert, "Update aus Quellzeile", ChangeFlags.None);
         }
 
         return string.Empty;
@@ -734,15 +726,10 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         // Leer oder ohne gültigen Zeitstempel: noch nie berechnet, sofort aktualisieren
         if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) {
-            Develop.Diagnose("NeedsRowUpdate", $"Zeile {KeyName}: RowState leer/unparsbar: '{CellGetStringCore(srs)}'");
             return true;
         }
 
-        var update = dt < tb.EventScript.EventScriptVersion;
-
-        if (update) { Develop.Diagnose("NeedsRowUpdate", $"Zeile {KeyName}: RowState={dts} < Version={tb.EventScript.EventScriptVersion.ToString1()}"); }
-
-        return update;
+        return dt < tb.EventScript.EventScriptVersion;
     }
 
     /// <summary>
@@ -889,7 +876,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
             var ok = tb.ExecuteScript(ScriptEventTypes.value_changed, string.Empty, true, this, null, true, mustBeExtended, 2);
 
-            if (ok.Failed) { Develop.Diagnose("UpdateRow", $"Zeile {KeyName}: Skriptlauf fehlgeschlagen: {ok.FailedReason} Stack: {Develop.DiagStack()}"); return ok; }
+            if (ok.Failed) { return ok; }
 
             var reas = RepairAllLinks(false);
 
@@ -899,9 +886,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             // Wie InvalidateRowState: Der Status-Refresh ist kein Inhaltswechsel und darf
             // Änderer/Änder-Datum nicht überschreiben; geloggt wird er trotzdem.
-            var stempelFehler = CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
-
-            if (stempelFehler is { Length: > 0 }) { Develop.Diagnose("UpdateRow", $"RowState-Stempel abgelehnt: {stempelFehler} Zeile={KeyName}"); }
+            _ = CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
 
             InvalidateCheckData();
 

@@ -1355,8 +1355,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (Variables.GetByKey(thisvar.KeyName) is { IsDisposed: false } gespeichert) { gespeichert.ReadOnly = thisvar.ReadOnly; }
         }
 
-        Develop.Diagnose("KopieUpdate", $"Variables.Update fertig. Copies={variableCopies.Count}, Ablage={Variables.Count}, GetByKey(FF_VAR2)={Variables.GetByKey("FF_VAR2") is not null}, dessen ReadOnly={Variables.GetByKey("FF_VAR2")?.ReadOnly}");
-
         // Metadaten direkt per Feldzuweisung übernehmen - die öffentlichen Setter
         // würden Fragment-Änderungen auslösen.
         _creator = sourceTable._creator;
@@ -1620,7 +1618,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             UpdateScript(script, scf, scp.DebugOutput, timew, row, extended, produktivphase, ignoreError, scp.InvalidierteZeilen);
 
             if (scf.Failed) {
-                Develop.Diagnose("ExecuteScript", $"Skript {script.KeyName}: failed={scf.Failed}, Grund={scf.FailedReason}, Methoden={meth.Count}, Variablen={varCount}, extended={extended}, produktiv={produktivphase}");
                 return scf;
             }
 
@@ -1894,14 +1891,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     public bool IsRowScriptPossible() {
-        if (Column.SysRowChangeDate is null) { Develop.Diagnose("IsRowScriptPossible", "SysRowChangeDate fehlt."); return false; }
-        if (Column.SysRowState is null) { Develop.Diagnose("IsRowScriptPossible", "SysRowState fehlt."); return false; }
+        if (Column.SysRowChangeDate is null) { return false; }
+        if (Column.SysRowState is null) { return false; }
 
-        var edit = IsGenericEditable(false);
-
-        if (!string.IsNullOrEmpty(edit)) { Develop.Diagnose("IsRowScriptPossible", "Nicht editierbar: " + edit); return false; }
-
-        return true;
+        return string.IsNullOrEmpty(IsGenericEditable(false));
     }
 
     /// <summary>
@@ -3012,8 +3005,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         // Undo-Sätze nur einmal je Änderung erzeugen: Diagnose liest die Zahl mit,
         // der Journal-Schrieb übernimmt die Sätze direkt.
         var undoRecords = e.UndoRecords();
-
-        Develop.Diagnose("TableFC", $"sel={e.TypeSelector} src={e.SourceKey} navs={undoRecords.Count}");
 
         if (Saveable is { } s && !s.IsDataReloading && !IsFreezed) {
             s.LogUndoEntry(undoRecords);

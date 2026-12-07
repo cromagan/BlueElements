@@ -322,7 +322,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
                 // Journal-Nav ohne Punkt-Schlüssel: die Folge-Sätze gehören der
                 // Punkt-Sammlung (ItemPath/ItemAdd/ItemRemove der Punkte).
-                Develop.Diagnose("PadItemNav", $"Points-leer empfangen, Item '{KeyName}', T{record.Depth}. Stack: {Develop.DiagStack()}");
                 return MovablePoint.Deserialize(stream, record.Depth + 1);
 
             default:

@@ -286,7 +286,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             if (Internal.TryGetValue(keyName, out var value)) {
                 if (value is { IsDisposed: true }) {
                     _ = Internal.TryRemove(keyName, out _);
-                    Develop.Diagnose("GetByKey", $"Verworfenenes Item '{keyName}' aus der Ablage geräumt (Verwerfen-Race). Stack: {Develop.DiagStack()}");
                     return null;
                 }
 
@@ -766,8 +765,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
         item.Disposed += Item_Disposed;
 
-       //Develop.Diagnose("ItemAdd", $"'{item.KeyName}' reason={reason} feuert={reason.HasFlag(ChangeFlags.UserCommand)}"); 
-
         this.Reregister(item);
         OnItemsChanged();
 
@@ -795,10 +792,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         try {
             using var ms = new MemoryStream();
 
-            if (!item.SerializeCore(ms, 0)) {
-                Develop.Diagnose("ContentBlock", $"SerializeCore von {item.GetType().Name} ('{item.KeyName}') meldet Fehler — Aufnahme ohne Rekonstruktions-Block.");
-                return [];
-            }
+            if (!item.SerializeCore(ms, 0)) { return []; }
 
             var bytes = ms.ToArray();
             var block = new List<FragmentRecord>();
@@ -807,9 +801,8 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             while (FragmentRecord.TryParse(bytes, pos, out var record, out pos) && record is not null) { block.Add(record); }
 
             return block;
-        } catch (Exception ex) {
+        } catch {
             Develop.AbortAppIfStackOverflow();
-            Develop.Diagnose("ContentBlock", $"SerializeCore von {item.GetType().Name} ('{item.KeyName}') wirft {ex.GetType().Name}: {ex.Message} — Aufnahme ohne Rekonstruktions-Block.");
             return [];
         }
     }
@@ -958,11 +951,22 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         }
 
         // Teil-Bestand eines Daten-Chunks: nur den Bestand des eigenen Chunks
-        // angleichen; Items anderer Chunks bleiben unberührt.
+        // angleichen; Items anderer Chunks bleiben unberührt. Die Fabrik überspringt
+        // Blöcke, deren Bestand die Sammlung als Altstand verurteilt (IstBlockZuÜberspringen);
+        // die übersprungenen Keys gelten als vorhanden und werden nicht weggeräumt.
         if (record.TagType == FragmentTagType.ItemListChunk) {
-            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => GetOrCreateAndAdd(first.KeyNameContent, first.TypeContent, ChangeFlags.None, string.Empty)) is not { } items) { return false; }
+            List<string> übersprungeneKeys = [];
 
-            var chunkFehler = UpdateChunk(items, record.StringContent);
+            if (FragmentStoreableExtension.DeserializeList<TItem>(stream, record.Depth, first => {
+                    if (IstBlockZuÜberspringen(first.KeyNameContent)) {
+                        übersprungeneKeys.Add(first.KeyNameContent);
+                        return null;
+                    }
+
+                    return GetOrCreateAndAdd(first.KeyNameContent, first.TypeContent, ChangeFlags.None, string.Empty);
+                }) is not { } items) { return false; }
+
+            var chunkFehler = UpdateChunk(items, record.StringContent, übersprungeneKeys);
 
             if (chunkFehler is { Length: > 0 }) {
                 Develop.Message(ErrorType.Error, this, ImageCode.Warnung, $"Chunk '{record.StringContent}' nicht vollständig übernommen von {GetType().Name} ({record.ValueId}): {chunkFehler}");
@@ -994,19 +998,27 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
+    /// Altstand-Schutz für Chunk-Blöcke: Liefert true, wenn der bestehende Eintrag
+    /// frischer ist als der Stand der gerade ladenden Chunk-Datei — ihr Block ist
+    /// dann sicher veraltet und darf die Zeile nicht überschreiben. Basis: nie.
+    /// </summary>
+    protected virtual bool IstBlockZuÜberspringen(string keyName) => false;
+
+    /// <summary>
     /// Gleicht den Teil-Bestand eines Daten-Chunks an (ItemListChunk): Items des
     /// Chunks werden aufgenommen bzw. übernommen; Bestand mit gleichem Chunk-Wert,
     /// der im Chunk fehlt, wird entfernt. Items ohne Chunk-Wert und Bestand
     /// anderer Chunks bleiben unberührt. Die Übernahme läuft ereignisstumm über Update.
+    /// Übersprungene Keys (Altstand-Schutz) gelten als vorhanden.
     /// </summary>
-    private string UpdateChunk(ReadOnlyCollection<TItem> items, string chunkId) {
+    private string UpdateChunk(ReadOnlyCollection<TItem> items, string chunkId, List<string> übersprungeneKeys) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
 
         var chunkKeys = new HashSet<string>(items.Select(s => s.KeyName), Internal.Comparer);
 
-        foreach (var item in items) {
-            if (GetByKey(item.KeyName) is { IsDisposed: false }) { Develop.Diagnose("UpdateChunk", $"Zeile {item.KeyName} wird per Update überschrieben (Chunk {chunkId})."); }
+        foreach (var übersprungen in übersprungeneKeys) { chunkKeys.Add(übersprungen); }
 
+        foreach (var item in items) {
             var fehler = UpdateChild(item, ChangeFlags.None, "Update aus Chunk-Datei");
 
             if (fehler is { Length: > 0 }) { return fehler; }
@@ -1065,7 +1077,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             // anwenden — der Stream wird auf den Blocksatz zurückgesetzt, das Item
             // liest selbst.
             if (GetOrCreateAndAdd(record.StringContent, addLeaf.TypeContent, ChangeFlags.UserCommand, addLeaf.Comment) is not { } aufnahme) {
-                Develop.Diagnose("Add", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
                 // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum
                 // fehlenden Eintrag; der Stream bleibt vor dem nächsten Satz der
                 // eigenen Ebene stehen, damit die Folgeblöcke korrekt lesen.
@@ -1083,9 +1094,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // Block an das Eintrag-Objekt weiterreichen. Fehlt der Eintrag (kein
         // Auto-Create — nur Add-Blätter erzeugen), muss der Block dennoch konsumiert
         // werden, damit der Stream nicht versetzt weiterliest.
-        Develop.Diagnose("AddNav", $"Nav '{record.StringContent}' (T{record.Depth}) → Block wird angewendet. Stack: {Develop.DiagStack()}");
         if (GetOrCreateAndAdd(record.StringContent, string.Empty, ChangeFlags.None, string.Empty) is not { } item) {
-            Develop.Diagnose("Add", $"Eintrag '{record.StringContent}' fehlt — Block ({firstLeaf.ValueId}) wird fallen gelassen. Stack: {Develop.DiagStack()}");
             // Block konsumieren: alle Sätze tiefer als der Nav-Satz gehören zum
             // fehlenden Eintrag; der Stream bleibt vor dem nächsten Satz der
             // eigenen Ebene stehen, damit die Folgeblöcke korrekt lesen.

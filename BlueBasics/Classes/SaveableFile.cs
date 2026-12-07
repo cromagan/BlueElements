@@ -938,8 +938,17 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Setzt den Master-Stempel dieser Instanz und trägt den Anspruch als
     /// Steuer-Sätze ins Journal, damit andere Prozesse ihn erkennen.
+    /// Läuft der Anspruch bereits und ist nicht abgelaufen, bleibt der
+    /// Erst-Stempel erhalten und nur der Journal-Antrag wird aufgefrischt —
+    /// sonst startet der Propagations-Schutz erneut und verwaiste Zeilen
+    /// warten zusätzlich die volle Anspruchs-Frist.
     /// </summary>
     public void MasterMe() {
+        if (IsMaster && DateTime.UtcNow.Subtract(MasterSinceUtc).TotalMinutes < MasterClaimMinutes) {
+            WriteMasterClaim();
+            return;
+        }
+
         IsMaster = true;
         MasterSinceUtc = DateTime.UtcNow;
         WriteMasterClaim();
@@ -1551,9 +1560,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Fehler werden gemeldet, nicht an den Aufrufer zurückgegeben.
     /// </summary>
     public OperationResult Save() {
-        Develop.Diagnose("SaveableFile.Save", $"Entry: SaveRequired={SaveRequired}, AllReadOnly={Develop.AllReadOnly}");
         if (Develop.AllReadOnly) { return OperationResult.Success; }
-        if (!SaveRequired) { Develop.Diagnose("SaveableFile.Save", "SaveRequired false — kein Speichern."); return OperationResult.Success; }
+        if (!SaveRequired) { return OperationResult.Success; }
 
         lock (_saveLock) {
             if (_saveTask is { IsCompleted: false }) {
@@ -1653,8 +1661,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// sie nach.
     /// </summary>
     private string SaveInternal() {
-        Develop.Diagnose("SaveInternal", $"Entry: SaveRequired={SaveRequired}, ChunkPath={ChunkPath.Count}, Scoped={ScopedSaveChunkIds is not null}");
-
         // Speicher-Willen-Zähler am Start merken: Jeder während des Speicherns
         // eintreffende MarkChanged-Ruf muss den Bedarf am Ende aufrecht erhalten.
         var markChangedAtStart = Interlocked.Read(ref _markChangedCount);
@@ -1783,7 +1789,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private bool RefreshHeadJournals(bool firstTime) {
         if (string.IsNullOrEmpty(Filename)) { return true; }
 
-        if (firstTime) { _isInCache = LastSaveMainFileUtcDate; }
+        if (firstTime) {
+            // Das erste Lesen deckt den kompletten Datei-Stand ab: Die Frische-
+            // Buchhaltung erhält den Lese-Zeitpunkt, nicht das (ggf. Tage alte)
+            // Datei-Datum — sonst bliebe eine frisch geladene Tabelle für immer
+            // „nicht frisch genug" und der Master-Anspruch würde nie anerkannt.
+            _isInCache = DateTime.UtcNow;
+        }
 
         if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename + "'"); }
 
@@ -1923,13 +1935,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Beim Laden, beim Einspielen fremder Fragmente und im Nur-Lese-Modus still.
     /// </summary>
     public void LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
-        if (IsDataReloading) { Develop.Diagnose("LogUndo", $"SKIP IsDataReloading count={entry.Count}"); return; }
+        if (IsDataReloading) { return; }
 
-        if (IsDisposed || Ending) { Develop.Diagnose("LogUndo", $"SKIP DisposedEnding count={entry.Count}"); return; }
-        if (Develop.AllReadOnly) { Develop.Diagnose("LogUndo", "SKIP AllReadOnly"); return; }
-        if (InitialSavePending) { Develop.Diagnose("LogUndo", $"SKIP InitialSavePending count={entry.Count}"); return; }
-        if (_doingChanges > 0) { Develop.Diagnose("LogUndo", $"SKIP doingChanges={_doingChanges} count={entry.Count}"); return; }
-        if (entry is not { Count: > 0 }) { Develop.Diagnose("LogUndo", "SKIP leere entry"); return; }
+        if (IsDisposed || Ending) { return; }
+        if (Develop.AllReadOnly) { return; }
+        if (InitialSavePending) { return; }
+        if (_doingChanges > 0) { return; }
+        if (entry is not { Count: > 0 }) { return; }
 
         try {
             lock (_writerLock) {
@@ -3046,11 +3058,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Ohne Chunk-Pfad gibt es keine Chunk-Verteilung: ALLES wird im
         // Kopf-Fragment geführt (Snapshot und Journal).
-        if (ChunkPath is not { Count: > 0 }) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: ChunkPath leer."); return string.Empty; }
+        if (ChunkPath is not { Count: > 0 }) { return string.Empty; }
 
         // Ohne Chunk-Ordner und ohne Items mit Chunk-Wert gibt es nichts zu tun —
         // das Verhalten ist vollständig das des Fragment-Journals.
-        if (!IO.DirectoryExists(BaseChunkFolder()) && KnownChunkIds().Count == 0) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: kein Chunk-Ordner und keine bekannten Chunks."); return string.Empty; }
+        if (!IO.DirectoryExists(BaseChunkFolder()) && KnownChunkIds().Count == 0) { return string.Empty; }
 
         var x = LastChangeUtc;
         var timestamp = GenerateChunkTimestamp();
@@ -3077,7 +3089,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             }
         }
 
-        if (dataChunkIds.Count == 0) { Develop.Diagnose("SaveChunks", "Früh-Abbruch: keine Daten-Chunks ermittelt."); return string.Empty; }
+        if (dataChunkIds.Count == 0) { return string.Empty; }
 
         // Ein Daten-Chunk wird nur gespeichert, wenn er vorher geladen wurde —
         // der Inhalt wird aus dem Fragment-Baum geschnitten. Wandert ein Wert
@@ -3146,13 +3158,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
             // Vollständigen Inhalt aufbauen (inkl. Stempel und Abschluss-Marker)
             var fullContent = BuildChunkContent(idLower, source, sourceRecords, itemIds);
-            if (fullContent.Count == 0) { Develop.Diagnose("SaveChunks", $"Chunk '{idLower}': BuildChunkContent liefert leer (Items={itemIds.Count})."); return; }
+            if (fullContent.Count == 0) { return; }
 
             var fullHash = Generic.GetSHA256HashString(ChunkCompareBasis([.. fullContent]));
             newHashes[idLower] = fullHash;
 
             // Unchanged-Check: bei identischem Inhalt keine neue Datei schreiben
-            if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { Develop.Diagnose("SaveChunks", $"Chunk '{idLower}': unverändert (Hash-Skip)."); return; }
+            if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { return; }
 
             chunkData[$"{GetChunkFolder(idLower)}{timestamp}.{SuffixOfChunks}"] = fullContent;
             changedChunkIds[idLower] = default;
@@ -3514,7 +3526,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Während des Einspielens fremder Inhalte keine Undo-Einträge verbuchen
         PauseDataReload();
 
-        try {
+       try {
             if (chunkContent[0] == FragmentRecord.StandardStorageType) {
                 // Neues Fragment-Format: Datei-Stempel überspringen; der Inhalt wird über
                 // den Standard-Deserialize des Owners eingelesen — dessen Klassen-Switch

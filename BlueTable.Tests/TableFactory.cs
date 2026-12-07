@@ -129,7 +129,7 @@ public static class TableFactory {
     /// <summary>
     /// Sucht das Spalten-Format 'TextOneLine' über den Instanzen-Cache.
     /// </summary>
-    private static ColumnFormat? TextOneLineFormat() {
+    public static ColumnFormat? TextOneLineFormat() {
         foreach (var format in ColumnFormat.AllFormats.Instances) {
             if (string.Equals(format.KeyName, "TextOneLine", StringComparison.OrdinalIgnoreCase)) { return format; }
         }

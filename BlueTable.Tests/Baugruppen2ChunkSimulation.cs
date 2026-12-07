@@ -23,8 +23,6 @@ public class Baugruppen2ChunkSimulation {
     /// </summary>
     [TestMethod]
     public void ChunkAenderungSpeichernUndNachladen() {
-        Develop.DiagFlag = true;
-
         var problems = new List<string>();
         var prot = new List<string>();
 
@@ -262,11 +260,6 @@ public class Baugruppen2ChunkSimulation {
         Console.WriteLine("==== Baugruppen2-Simulation ====");
         foreach (var zeile in prot) { Console.WriteLine(zeile); }
         foreach (var problem in problems) { Console.WriteLine("PROBLEM: " + problem); }
-
-        Develop.Diagnose("Baugruppen2Simu", "Protokoll: " + string.Join(" ;; ", prot));
-        if (problems.Count > 0) {
-            Develop.Diagnose("Baugruppen2Simu", "Probleme: " + string.Join(" ;; ", problems));
-        }
     }
 
     #endregion

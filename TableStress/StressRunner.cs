@@ -1181,22 +1181,25 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private static string Logtext(string text) => (text.Length > 80 ? text[..60] + "..." : text).Replace('|', '/');
 
     /// <summary>
-    /// Detail-Text für eine nicht erfolgte Zell-Änderung: Fremde Edit-Sperren und
-    /// Unique-Verweigerungen sind erwartete Schutzzustände des Mehrbenutzer-Betriebs
-    /// und kein FEHLER; alles andere bleibt ein FEHLER-Detail.
+    /// Detail-Text für eine nicht erfolgte Zell-Änderung: Fremde Edit-Sperren,
+    /// Fremd-Einspielungen und Unique-Verweigerungen sind erwartete Schutzzustände
+    /// des Mehrbenutzer-Betriebs und kein FEHLER; alles andere bleibt ein FEHLER-Detail.
     /// </summary>
     private static string ZellDetail(string failed) {
         if (failed.StartsWith("Der Chunk '", StringComparison.Ordinal)) { return "Sperre: " + Logtext(failed); }
+        if (IstFremdeSperre(failed)) { return "Sperre (Fremd-Einspielung): " + Logtext(failed); }
         if (failed.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) { return "Verweigert (Unique): " + Logtext(failed); }
         return "FEHLER: " + Logtext(failed);
     }
 
     /// <summary>
-    /// True, wenn der Grund einer Verweigerung eine fremde Edit-Sperre ist —
-    /// ein legitimer Nebenläufigkeitsfall, kein Fehler. Der Sperrentext kann
-    /// je Pfad mit einem Präfix stehen (z. B. "Neue Zeilen nicht möglich: …").
+    /// True, wenn der Grund einer Verweigerung eine fremde Edit-Sperre oder eine
+    /// laufende Fremd-Einspielung ist — legitime Nebenläufigkeitsfälle, kein Fehler.
+    /// Der Sperrentext kann je Pfad mit einem Präfix stehen (z. B. "Neue Zeilen nicht möglich: …").
     /// </summary>
-    private static bool IstFremdeSperre(string? reason) => reason is { Length: > 0 } r && r.Contains("Der Chunk '", StringComparison.Ordinal);
+    private static bool IstFremdeSperre(string? reason) => reason is { Length: > 0 } r && (
+        r.Contains("Der Chunk '", StringComparison.Ordinal) ||
+        r.Contains("spielt gerade fremde Daten ein", StringComparison.Ordinal));
 
     /// <summary>
     /// Detail für eine abgelehnte Zeilen-Anlage: Fremde Edit-Sperren und

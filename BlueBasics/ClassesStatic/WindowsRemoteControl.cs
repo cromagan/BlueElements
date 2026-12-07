@@ -77,11 +77,8 @@ public static class WindowsRemoteControl {
         var prid = 0;
         var hParent = GetAncestor(wDescr.MainWindowHandle);
         _ = GetWindowThreadProcessId(hParent, ref prid);
-        Develop.Diagnose("WRC", "Handle " + wDescr.MainWindowHandle + ": Titel wird gelesen");
         wDescr.MainWindowTitle = WinTitle(wDescr.MainWindowHandle);
-        Develop.Diagnose("WRC", "Handle " + wDescr.MainWindowHandle + ": Klasse wird gelesen");
         wDescr.Klasse = WinClass(wDescr.MainWindowHandle);
-        Develop.Diagnose("WRC", "Handle " + wDescr.MainWindowHandle + ": Exe wird gelesen");
         wDescr.ExeName = WinExeName(wDescr.MainWindowHandle);
         wDescr.Prid = prid;
     }
@@ -214,16 +211,13 @@ public static class WindowsRemoteControl {
     /// <param name="maximized"></param>
     public static void WinPlace(IntPtr handle, Rectangle bounds, bool maximized) {
         var target = WinBoundsOnScreen(bounds);
-        Develop.Diagnose("WRC", "WinPlace " + handle + " -> " + target + (maximized ? " maximiert" : " normal"));
 
         // Schon am Zielbildschirm? Dann direkt maximieren bzw. nichts tun - das spart das sichtbare Anpositionieren.
         if (maximized && WinState(handle) != FormWindowState.Minimized && SameScreen(handle, target)) {
             if (WinState(handle) == FormWindowState.Maximized) {
                 _ = SetWindowPos(handle, 0, 0, 0, 0, 0, SwpNoactivate | SwpNomove | SwpNosize); // 0 = HwndTop, nur Z-Ordnung
-                Develop.Diagnose("WRC", "WinPlace bereits maximiert am Zielbildschirm: " + handle);
             } else {
                 _ = ShowWindow(handle, (int)Sw.ShowMaximized);
-                Develop.Diagnose("WRC", "WinPlace direkt maximiert: " + handle);
             }
             return;
         }
@@ -231,16 +225,13 @@ public static class WindowsRemoteControl {
         // Minimierte und maximierte Fenster melden falsche Maße - daher zuerst in den Normalzustand
         if (WinState(handle) != FormWindowState.Normal) {
             FensterRestore(handle);
-            Develop.Diagnose("WRC", "WinPlace Restore fertig: " + handle);
         }
 
         _ = SetWindowPos(handle, 0, target.X, target.Y, target.Width, target.Height, SwpNoactivate); // 0 = HwndTop
-        Develop.Diagnose("WRC", "WinPlace SetWindowPos fertig: " + handle);
 
         if (maximized) {
             // Erst an den Zielbildschirm heranschieben und dann maximieren, damit der richtige Monitor maximiert wird
             _ = ShowWindow(handle, (int)Sw.ShowMaximized);
-            Develop.Diagnose("WRC", "WinPlace maximiert: " + handle);
         }
     }
 

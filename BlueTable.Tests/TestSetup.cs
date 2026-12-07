@@ -28,7 +28,6 @@ public static class TestSetup {
         _ = context;
         RunId = DateTime.UtcNow.ToString("HHmmssfff", CultureInfo.InvariantCulture);
         Develop.StartService();
-        Develop.DiagFlag = true;
         Develop.TraceLogging_End();
         Generic.UserName = "RTTEST";
         RowCollection.AllowProcessingAborts = false;

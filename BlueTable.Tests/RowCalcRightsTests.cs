@@ -50,8 +50,12 @@ public class RowCalcRightsTests {
     /// Wartezeit im Master-Fall: Der eigene Master-Anspruch entsteht beim Laden und ist wegen
     /// des Propagations-Schutzes (MasterTry = 7 Minuten) frühestens danach für die Übernahme
     /// verwaister Zeilen vertrauenswürdig — drei Minuten sind konstruktionsbedingt unerreichbar.
+    /// Zusätzlich arbeitet der Master fensterweise: Das Tick-Nachladen kommt alle 3 Minuten
+    /// (RefreshOnTickTicks) und setzt dabei die Frische (DataFreshEnough, 1 Minute), in der
+    /// allein Zeilen übernommen werden. Zwei Fenster liegen dadurch bei ~9 und ~12 Minuten,
+    /// je Fenster werden rund 60 Zeilen durchgerechnet — 14 Minuten decken beide ab.
     /// </summary>
-    private static readonly TimeSpan PrüfZeitMaster = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan PrüfZeitMaster = TimeSpan.FromMinutes(14);
 
     /// <summary>Wartezeit der Negativ-Prüfungen: In diesem Fenster darf nichts geschehen.</summary>
     private static readonly TimeSpan BeobachtZeit = TimeSpan.FromMinutes(3);
@@ -225,7 +229,7 @@ public class RowCalcRightsTests {
 
         if (tbl is null) { return "Tabelle nach dem Anlegen nicht ladbar"; }
 
-        var format = TextOneLineFormat();
+        var format = TableFactory.TextOneLineFormat();
 
         if (format is null) {
             tbl.Dispose();
@@ -341,18 +345,6 @@ public class RowCalcRightsTests {
         var fehler = row.CellSet(column, value, "RowCalcRights Stempel", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns, AufbauBenutzer, changedUtc);
 
         if (fehler is { Length: > 0 }) { problems.Add(fehlerkontext + ": " + fehler); }
-    }
-
-    /// <summary>
-    /// Sucht das Spalten-Format 'TextOneLine': Nur Spalten mit Skript-Typ erzeugen
-    /// Skript-Variablen, die das Zeilen-Skript beschreiben kann.
-    /// </summary>
-    private static ColumnFormat? TextOneLineFormat() {
-        foreach (var format in ColumnFormat.AllFormats.Instances) {
-            if (string.Equals(format.KeyName, "TextOneLine", StringComparison.OrdinalIgnoreCase)) { return format; }
-        }
-
-        return null;
     }
 
     /// <summary>

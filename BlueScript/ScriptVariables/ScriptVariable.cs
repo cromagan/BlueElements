@@ -93,8 +93,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
             value = value.ToUpperInvariant();
             if (field == value) { return; }
             field = value;
-
-            if (DiagProbeAktiv && field is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("VarInstanz", $"'{field}' Instanz erzeugt/geändert. Stack: {Develop.DiagStack()}"); }
         }
     }
 
@@ -108,17 +106,10 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         set {
             if (field == value) { return; }
 
-            if (DiagProbeAktiv && KeyName is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("ReadOnlySet", $"'{KeyName}' {field}→{value}, Instanz={GetHashCode()}. Stack: {Develop.DiagStack()}"); }
-
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value, "Property intern geändert"));
         }
     }
-
-    /// <summary>
-    /// Schaltet die Diagnose-Ausgabe der ReadOnly-Rücksetzung (nur für Fehlersuchen).
-    /// </summary>
-    public static bool DiagProbeAktiv { get; set; }
 
     /// <summary>
     /// Wichtig für Boolsche Vergleiche
@@ -352,8 +343,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         var allok = true;
 
         if (ToStringPossible) {
-            if (DiagProbeAktiv && KeyName is "FF_VAR2" or "FF_SV1" or "FF_SV2") { Develop.Diagnose("VarSerialize", $"'{KeyName}' wird geschrieben, ReadOnly={ReadOnly}, Instanz={GetHashCode()}. Stack: {Develop.DiagStack()}"); }
-
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Type, MyClassId);
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.KeyName, KeyName);
             allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Value, ValueForReplace);

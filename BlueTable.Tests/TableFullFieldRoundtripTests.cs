@@ -130,7 +130,6 @@ public class TableFullFieldRoundtripTests {
     /// </summary>
     [TestMethod]
     public void Kopie_Roundtrip_QuelleUnveraendert() {
-        ScriptVariable.DiagProbeAktiv = true;
         var dir = TestDirs.NewLayoutFolder("Table_Kopie");
         var quelldatei = Path.Combine(dir, "fq" + TestSetup.RunId + ".btb");
         var kopiedatei = Path.Combine(dir, "fk" + TestSetup.RunId + ".btb");
