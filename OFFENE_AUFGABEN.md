@@ -200,3 +200,14 @@ KeyedColletion: Add, Remove, Clear, etc immer einen Comment anfordern und diesen
 ## Aufgabe
     public static OperationResult Remove(ICollection<RowItem>? rows, string comment) {
 zu KeyedItemCollectio als RemoveRange verschieben	
+
+## Aufgabe
+Es werden willkürlich Chunk-Dateien geladen.
+
+## Aufgabe
+Beim komplettieren gehen definitiv Daten verloren!
+Kann es sein, dass ein alter stand geladen wird?
+Z.B. wenn ein neue Snap erscheint, dass der alte geladen wird?
+
+## Aufgabe
+TableViewForm, Spaltenanordnung. Bei Ansichten größer 0 müssen Move Pfeile erlaubt sein.
