@@ -197,4 +197,6 @@ Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
 ## Aufgabe  
 KeyedColletion: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
 
-	
+## Aufgabe
+    public static OperationResult Remove(ICollection<RowItem>? rows, string comment) {
+zu KeyedItemCollectio als RemoveRange verschieben	
