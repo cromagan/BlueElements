@@ -186,35 +186,52 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
             var autoc = new List<FlexiControlForCell>();
 
+            // Sichtbare Elemente zuerst: erst deren Controls erzeugen. CreateControl
+            // lädt dabei die jeweils benötigte Tabelle — Elemente anderer Ansichten
+            // dürfen hier keine Tabellen nachladen.
             foreach (var thisit in Page) {
                 if (Page is null) { break; }
-                if (thisit is IItemToControl thisitco) {
-                    if (SearchOrGenerate(thisitco, Mode) is { } con) {
-                        unused.Remove(con);
+                if (thisit is not IItemToControl thisitco) { continue; }
+                if (thisit is ReciverPadItem rp && !rp.IsVisibleForMe(Mode, true)) { continue; }
 
-                        con.Visible = thisit is not ReciverPadItem cspi || cspi.IsVisibleForMe(Mode, true);
+                if (SearchOrGenerate(thisitco, Mode, true) is { } con) {
+                    unused.Remove(con);
 
-                        if (thisit is IAutosizable autoItem && posLookup.TryGetValue(autoItem, out var newpos)) {
-                            con.Left = (int)newpos.Left + x1;
-                            con.Top = (int)newpos.Top + y1;
-                            con.Width = (int)newpos.Width;
-                            con.Height = (int)newpos.Height;
-                        }
+                    con.Visible = true;
 
-                        if (thisit is RowEntryPadItem rep) {
-                            DoDefaultSettings(null, rep, Mode);
-                        }
-
-                        if (thisit is TabFormulaPadItem tabItem) {
-                            tabItem.CreateTabs((TabControl)con, this, Mode);
-                        }
-
-                        if (con.Visible && con is FlexiControlForCell fo &&
-                            thisit is EditFieldPadItem {
-                                AutoX: true, CaptionPosition: CaptionPosition.Links_neben_dem_Feld or
-                                CaptionPosition.Links_neben_dem_Feld_unsichtbar
-                            }) { autoc.Add(fo); }
+                    if (thisit is IAutosizable autoItem && posLookup.TryGetValue(autoItem, out var newpos)) {
+                        con.Left = (int)newpos.Left + x1;
+                        con.Top = (int)newpos.Top + y1;
+                        con.Width = (int)newpos.Width;
+                        con.Height = (int)newpos.Height;
                     }
+
+                    if (thisit is RowEntryPadItem rep) {
+                        DoDefaultSettings(null, rep, Mode);
+                    }
+
+                    if (thisit is TabFormulaPadItem tabItem) {
+                        tabItem.CreateTabs((TabControl)con, this, Mode);
+                    }
+
+                    if (con.Visible && con is FlexiControlForCell fo &&
+                        thisit is EditFieldPadItem {
+                            AutoX: true, CaptionPosition: CaptionPosition.Links_neben_dem_Feld or
+                            CaptionPosition.Links_neben_dem_Feld_unsichtbar
+                        }) { autoc.Add(fo); }
+                }
+            }
+
+            // Unsichtbare Elemente: vorhandene Controls weiterverwenden, aber keines
+            // erzeugen — unsichtbare Elemente bleiben auch außen vor bei Filter-Übergaben.
+            foreach (var thisit in Page) {
+                if (Page is null) { break; }
+                if (thisit is not IItemToControl thisitco) { continue; }
+                if (thisit is not ReciverPadItem rp || rp.IsVisibleForMe(Mode, true)) { continue; }
+
+                if (SearchOrGenerate(thisitco, Mode, false) is { } con) {
+                    unused.Remove(con);
+                    con.Visible = false;
                 }
             }
 
@@ -269,7 +286,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         Invalidate(); // Sonst wird es nie neu gezeichnet
     }
 
-    public System.Windows.Forms.Control? SearchOrGenerate(IItemToControl? thisit, string mode) {
+    public System.Windows.Forms.Control? SearchOrGenerate(IItemToControl? thisit, string mode, bool createIfMissing) {
         if (thisit is null) { return null; }
         if (Page is null) { return null; }
 
@@ -279,6 +296,10 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
             foreach (var thisC in Controls) {
                 if (thisC is System.Windows.Forms.Control { Name: { } sx } cx && sx == thisit.DefaultItemToControlName(pageId) && !cx.IsDisposed) { return cx; }
             }
+
+            // Nur weiterverwenden, nicht erzeugen: CreateControl lädt die Tabelle
+            // des Elements, was unsichtbaren Ansichten vorbehalten bleiben muss.
+            if (!createIfMissing) { return null; }
 
             if (_createControlDepth > 10) { return null; }
 

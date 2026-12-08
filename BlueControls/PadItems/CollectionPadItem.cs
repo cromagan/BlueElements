@@ -1058,10 +1058,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTable, _referenceTableName);
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.ReferenceTableHintPath, _referenceTableHintPath);
 
-        if (ReferenceTable is { Filename: { Length: > 0 } fn }) {
-            _referenceTableHintPath = fn;
-        }
-
         allok &= FragmentRecord.Append(stream, depth, CollectionPadItemFragmentType.Items, _internal);
 
         return allok;

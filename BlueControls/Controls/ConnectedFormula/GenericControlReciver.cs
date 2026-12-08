@@ -162,7 +162,9 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
                 var it = icpi[thisKey];
 
                 if (it is IItemToControl itc) {
-                    var parentCon = parentFormula.SearchOrGenerate(itc, mode);
+                    // Eingänge eines erzeugten Controls werden stets benötigt,
+                    // auch wenn deren Element in dieser Ansicht unsichtbar ist.
+                    var parentCon = parentFormula.SearchOrGenerate(itc, mode, true);
                     if (parentCon is GenericControlReciverSender parentConSender) {
                         parentConSender.ChildIsBorn(this);
                     }
