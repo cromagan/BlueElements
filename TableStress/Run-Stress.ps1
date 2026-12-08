@@ -10,6 +10,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Alle Pfade absolut auflösen: Die Instanzen starten mit dem Ziel-Ordner als
+# Arbeitsverzeichnis — relative Pfade würden dort falsch zusammengesetzt.
+$ExePath = [System.IO.Path]::GetFullPath($ExePath)
+$SourceTable = [System.IO.Path]::GetFullPath($SourceTable)
+$TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
+
 if (-not (Test-Path $ExePath)) { throw "TableStress.exe nicht gefunden: $ExePath" }
 if (-not (Test-Path $SourceTable)) { throw "Quell-Tabelle nicht gefunden: $SourceTable" }
 
@@ -29,13 +35,14 @@ Write-Host "Stresstest gegen Kopie: $table (Modus $Mode)"
 $procs = @()
 for ($i = 0; $i -lt 10; $i++) {
     $p = Start-Process -FilePath $ExePath -ArgumentList @("`"$table`"", "$i", $Mode) -WorkingDirectory $TargetDir -PassThru -NoNewWindow
+    $null = $p.Handle    # Handle cachen, damit ExitCode nach WaitForExit lesbar ist
     $procs += $p
     Write-Host ("Gestartet: Benutzer B{0} (PID {1})" -f $i, $p.Id)
     Start-Sleep -Seconds 3
 }
 
 Write-Host "Warte auf alle 10 Läufe (je ~10-11 Minuten)..."
-$procs | Wait-Process
+foreach ($p in $procs) { $p.WaitForExit() }
 
 Write-Host "Alle Läufe beendet. ExitCodes:"
 foreach ($p in $procs) { Write-Host ("PID {0}: ExitCode {1}" -f $p.Id, $p.ExitCode) }

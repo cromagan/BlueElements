@@ -343,6 +343,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private bool _canDeleteWriter = true;
 
     /// <summary>
+    /// True, wenn gelöscht und komplettiert werden darf. Ein fehlgeschlagener
+    /// Leseversuch einer Fragment-Datei setzt false: Solange ist nicht sicher,
+    /// ob alle Journale ausgelesen sind — nichts wird gelöscht und nicht
+    /// komplettiert. Der nächste erfolgreich abgeschlossene Lese-Durchlauf
+    /// stellt true wieder her.
+    /// </summary>
+    private bool DeleteAllowed { get; set; } = true;
+
+    /// <summary>
     /// Dateiname der aktuell geführten Journal-Datei; leer, wenn kein Writer offen ist.
     /// </summary>
     private string _myJournalFile = string.Empty;
@@ -637,6 +646,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Fordert die Aktualisierung der Nachschlage-Systeme des besitzenden Objekts an.
     /// </summary>
     public event EventHandler? RefreshDataSystems;
+
+    /// <summary>
+    /// Meldet, dass das Objekt wegen eines kritischen Fehlers endgültig eingefroren
+    /// wird; der Besitzer setzt darauf seinen Freeze-Zustand (nur noch Ansicht).
+    /// </summary>
+    public event EventHandler<SaveableFileFreezeEventArgs>? Freeze;
 
     #endregion
 
@@ -1267,6 +1282,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // keinen Bestand löschen, der danach nicht neu geschrieben werden kann.
         if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
+        // Unausgelesene Fragmente: Nichts löschen und nicht komplettieren —
+        // der nächste erfolgreich abgeschlossene Lese-Durchlauf erlaubt es wieder.
+        if (!DeleteAllowed) { return "Fragmente sind noch nicht vollständig ausgelesen — Löschen und Komplettieren sind ausgesetzt."; }
+
         var chunkFolder = BaseChunkFolder();
         var hasChunkPath = ChunkPath is { Count: > 0 };
 
@@ -1390,7 +1409,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Schreibschutz (ReadOnly) wird separat geprüft.
     /// </summary>
     public string EditableError(bool isloading) {
-
         // Während des Hintergrund-Speicherns: keine Skripte, Zell-Änderungen und
         // Editoren; nur der speichernde Thread selbst läuft durch diese Prüfung.
         // Kurzes Speichern wird statt einer Ablehnung begrenzt abgewartet — eine
@@ -1438,7 +1456,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private bool ParseMainContent(Stream stream) {
         if (!ReadCreationStamp(stream)) { return false; }
 
-        return Owner.Deserialize(stream, 0);
+        // Das Einspielen von Journal-/Snapshot-Inhalten ist keine Änderung: Die
+        // Feuerstellen des Eigentümers stehen still, damit das Nachspielen seine
+        // eigenen Sätze nicht erneut ins Journal schreibt.
+        Owner.SuppressEvents();
+        try {
+            return Owner.Deserialize(stream, 0);
+        } finally {
+            Owner.ResumeEvents();
+        }
     }
 
     /// <summary>
@@ -1851,6 +1877,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // nächsten Aufruf erneut gelesen - lieber doppelt als verloren.
         var readStartedUtc = DateTime.UtcNow;
 
+        // Neuer Lese-Durchlauf: Löschen und Komplettieren sind wieder erlaubt;
+        // ein Lesefehler in diesem Durchlauf setzt das Flag erneut auf false.
+        DeleteAllowed = true;
+
         // Alle Journale des tabelleneigenen Arbeitsordners lesen — auch
         // Alt-Bestand mit Tabellennamen im Dateinamen.
         var fragmentFiles = allFiles.Where(f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -1970,39 +2000,73 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
+    /// Löst das Freeze-Event aus: Das Objekt ist wegen eines kritischen Fehlers
+    /// endgültig eingefroren; der Besitzer setzt seinen Freeze-Zustand.
+    /// </summary>
+    private void OnFreeze(string reason) {
+        if (IsDisposed) { return; }
+        SetReadOnly();
+        Freeze?.Invoke(this, new SaveableFileFreezeEventArgs(reason));
+    }
+
+    /// <summary>
     /// Nimmt einen kompletten Undo-Eintrag als Kopf-Fragment entgegen und schreibt
     /// ihn als Journal-Eintrag: In einem Stück in die Journal-Datei, als verarbeitet
     /// verbucht und samt Fingerabdruck in die Änderungs-Historie gebucht; danach
     /// markiert die Routine den Speicher-Bedarf selbst, damit die Chunks nachziehen.
-    /// Beim Laden, beim Einspielen fremder Fragmente und im Nur-Lese-Modus still.
+    /// Liefert true, wenn der Eintrag sicher im Journal steht; bei Fehlschlag wird
+    /// das besitzende Objekt über OnFreeze eingefroren und false zurückgegeben.
+    /// Beim Laden und beim Einspielen fremder Fragmente still.
     /// </summary>
-    public void LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
-        if (IsDataReloading) { return; }
+    public bool LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
+        if (entry is not { Count: > 0 }) { return true; }
 
-        if (IsDisposed || Ending) { return; }
-        if (Develop.AllReadOnly) { return; }
-        if (InitialSavePending) { return; }
-        if (_doingChanges > 0) { return; }
-        if (entry is not { Count: > 0 }) { return; }
+        if (IsDisposed) { return false; }
+        if (Develop.AllReadOnly) { return true; }
+
+        byte[] entryBytes;
+
+        // Die Eintrags-Bytes zuerst bauen: Ein nicht serialisierbarer Eintrag ist
+        // unbrauchbar — ohne Journal-Satz darf die Änderung nicht durchgehen.
+        try {
+            using var ms = new MemoryStream();
+            var failedRecord = entry.FirstOrDefault(record => !record.Append(ms, record.Depth));
+
+            if (failedRecord is not null) {
+                OnFreeze("Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — das Objekt wird eingefroren.");
+                return false;
+            }
+
+            entryBytes = ms.ToArray();
+        } catch (Exception ex) {
+            Develop.Message(ErrorType.Error, this, ImageCode.Kritisch, "Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — " + ex.Message);
+            return false;
+        }
 
         try {
             lock (_writerLock) {
                 if (_writer is null) { StartWriter(); }
-                if (_writer is null) { return; }
 
-                using var ms = new MemoryStream();
+                var written = false;
+                try {
+                    if (_writer is not null) {
+                        _writer.Write(entryBytes, 0, entryBytes.Length);
+                        _writer.Flush();
+                        written = true;
+                    }
+                } catch  {
+                    try {
+                        _writer?.Dispose();
+                    } catch { }
+                    _writer = null;
+                }
 
-                var failedRecord = entry.FirstOrDefault(record => !record.Append(ms, record.Depth));
-                if (failedRecord is not null) {
-                    SetReadOnly();
-                    return;
+                if (!written) {
+                    OnFreeze("Änderung konnte nicht gesichert werden: " + Filename + " — das Objekt wird eingefroren.");
+                    return false;
                 }
 
                 _canDeleteWriter = false;
-
-                var entryBytes = ms.ToArray();
-                _writer.Write(entryBytes, 0, entryBytes.Length);
-                _writer.Flush();
 
                 // Eigene Änderung als verarbeitet verbuchen: Der gleiche Eintrag
                 // wird beim Nachladen fremder Journale nicht erneut angewendet.
@@ -2015,9 +2079,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // Der Journal-Eintrag zieht den Datenstand nach: Den Speicher-Bedarf
                 // an dieser einzigen Stelle markieren, nicht beim Aufrufer koppeln.
                 MarkChanged();
+
+                return true;
             }
-        } catch {
-            SetReadOnly();
+        } catch (Exception ex) {
+            OnFreeze("Änderung konnte nicht verbucht werden: " + Filename + " — " + ex.Message);
+            return false;
         }
     }
 
@@ -2069,7 +2136,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 }
 
                 if (_canDeleteWriter) {
-                    // Eigenes Sitzungs-Journal: Best-effort ohne Lösch-Bestätigung.
+                    // Eigenes Sitzungs-Journal ohne eigene Einträge: Best-effort
+                    // ohne Lösch-Bestätigung.
                     IO.DeleteFile(_myJournalFile, 5f, false);
                 }
             }
@@ -2086,6 +2154,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private void DoWorkAfterLastChanges(List<string> fragmentFiles, DateTime startTimeUtc, IEnumerable<string> allFiles) {
         if (Ending || ReadOnly) { return; }
         if (!string.IsNullOrEmpty(EditableError(false))) { return; }
+
+        // Ein Lesefehler in diesem Durchlauf: Nichts löschen und nicht komplettieren
+        // — es ist nicht sicher, ob alle Journale ausgelesen sind. Der nächste
+        // erfolgreich abgeschlossene Durchlauf erlaubt beides wieder.
+        if (!DeleteAllowed) { return; }
 
         // Auch fremde Komplettierungen erkennen: Neuesten Snapshot-Stand übernehmen.
         // Die Auflistung vom Zyklus-Start dient beiden Prüfungen (Stempel + Aufräum),
@@ -2274,12 +2347,20 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// erhält die Eintrags-Daten (Entry, Container, EntryDateTimeUtc) als Felder.
     /// </summary>
     private void ReadJournalFile(string container, List<FragmentRecord> undoRecords) {
-        if (IO.ReadAllBytes(container, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) { return; }
+        if (IO.ReadAllBytes(container, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) {
+            // Lesefehler (langsames/überlastetes Laufwerk): Löschen und Komplettieren
+            // aussetzen — es ist nicht sicher, ob alle Journale ausgelesen sind.
+            DeleteAllowed = false;
+            return;
+        }
 
         byte[] data;
         if (rawBytes.IsZipped()) {
             data = rawBytes.UnzipIt() ?? [];
-            if (data.Length == 0) { return; }
+            if (data.Length == 0) {
+                DeleteAllowed = false;
+                return;
+            }
         } else {
             data = rawBytes;
         }
@@ -2303,8 +2384,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                     // Abweichende Format-Version: die ganze Datei übergehen.
                     if (first.IsFileTag && first.TagType == FragmentTagType.FileSaveUser) { headUser = first.StringContent; }
 
+                    // Abweichende Format-Version: die ganze Datei übergehen — und
+                    // Löschen/Komplettieren aussetzen: Ihre Einträge können nicht
+                    // geprüft werden, die Datei darf nicht gelöscht werden.
                     if (first.IsFileTag && first.TagType == FragmentTagType.SerializerVersion
-                        && !string.Equals(first.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) { return; }
+                        && !string.Equals(first.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) {
+                        DeleteAllowed = false;
+                        return;
+                    }
 
                     TrackForeignMasterClaim(first);
 
@@ -2363,9 +2450,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                 var entry = data[entryStart..entryEnd];
 
-                // Atomar als verarbeitet markieren; bei Duplikat sofort überspringen.
-                if (!MarkProcessed(EntryHash(entry))) { continue; }
-
+                // Dedup bewusst erst anwendungsseitig (InjectData) verbuchen: Ein
+                // dort fehlgeschlagener Eintrag bleibt so wiederholbar.
                 foreach (var thisRecord in entryRecords) {
                     undoRecords.Add(thisRecord.WithEntry(entry, container, dateTimeUtc));
                 }
@@ -2436,10 +2522,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // einmalig angewendet, seine Sätze sammeln sich bis zum nächsten Eintrag.
                 var pendingRecords = new List<FragmentRecord>();
                 byte[]? appliedEntry = null;
+                var currentEntrySkipped = false;
 
                 foreach (var thisWork in dataSorted) {
                     if (ReferenceEquals(appliedEntry, thisWork.Entry)) {
-                        pendingRecords.Add(thisWork);
+                        if (!currentEntrySkipped) { pendingRecords.Add(thisWork); }
                         continue;
                     }
 
@@ -2451,12 +2538,24 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                         }
 
                         pendingRecords.Clear();
+                        currentEntrySkipped = false;
                     }
 
                     // Eintrag ohne Bytes gibt es nicht anzuwenden — überspringen.
                     if (thisWork.Entry is not { } entryBytes) { continue; }
 
                     appliedEntry = entryBytes;
+
+                    // Dedup erst anwendungsseitig verbuchen: Schlägt die Anwendung
+                    // fehl, bleibt der Eintrag wiederholbar — ein beim Lesen
+                    // vorab gebuchter Hash würde ihn dauerhaft verschwinden lassen.
+                    var entryHash = EntryHash(entryBytes);
+
+                    if (!MarkProcessed(entryHash)) {
+                        currentEntrySkipped = true;
+                        continue;
+                    }
+
                     _filesNotIncluded.Add(thisWork.Container);
 
                     using var ms = new MemoryStream(entryBytes);
@@ -2466,6 +2565,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                     try {
                         parsed = ParseMainContent(ms);
                     } catch {
+                        // Hash wieder freigeben: Ein späterer Zyklus versucht den
+                        // Eintrag erneut, statt ihn als verarbeitet zu übersehen.
+                        _ = _processedHashes.TryRemove(entryHash, out _);
                         // Ein kaputter Eintrag darf den Prozess nicht beenden:
                         // als Schreibschutz mit Ursache quittieren und den Rest verwerfen.
                         SetReadOnly();
@@ -2488,8 +2590,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                             detail += " [Typ " + failRecord.LeafType + ", T" + failRecord.Depth + ", '" + failRecord.ReadableContent().Left(20) + "']";
                         }
 
+                        _ = _processedHashes.TryRemove(entryHash, out _);
                         SetReadOnly();
-                        return OperationResult.Failed("Journal-Eintrag konnte nicht angewendet werden");
+                        return OperationResult.Failed("Journal-Eintrag konnte nicht angewendet werden" + (detail is { Length: > 0 } ? ": " + detail : string.Empty));
                     }
 
                     pendingRecords.Add(thisWork);
@@ -3342,8 +3445,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Legacy-Sitzungs-Journale (.tblc) sind ausgenommen: Deren Union ergibt den
     /// Bestand, ein EOF-Marker ist dort nicht vorgesehen.
     /// </summary>
-    private static void CleanupOldChunkFiles(List<string> files) {
+    private void CleanupOldChunkFiles(List<string> files) {
         if (files.Count == 0) { return; }
+
+        // Unausgelesene Fragmente: nichts löschen — der nächste erfolgreich
+        // abgeschlossene Lese-Durchlauf erlaubt das Aufräumen wieder.
+        if (!DeleteAllowed) { return; }
 
         var threshold = DateTime.UtcNow.AddHours(-DeleteOldChunkFilesAfterHours);
         var eofThreshold = DateTime.UtcNow.AddMinutes(-EofGraceMinutes);

@@ -203,6 +203,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         saveable.Loaded += SaveableLoaded;
         saveable.InvalidateView += SaveableInvalidateView;
         saveable.RefreshDataSystems += SaveableRefreshDataSystems;
+        saveable.Freeze += SaveableFreeze;
 
         // Chunk-Zuordnung: Die Verwaltung kennt genau EINEN Wert — den
         // Chunk-Pfad. Er wird nur gesetzt, wenn eine Chunk-Spalte gesetzt ist;
@@ -2489,7 +2490,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (tableHeadVariables) {
                 var combined = VariableCollection.Combine(Variables, vars, "TB_").ToStringableListVariable();
                 foreach (var thisv in combined) {
-                    thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
+                    thisv.ReadOnly = true;
                 }
 
                 // Mit UserCommand: geänderte Werte müssen die Datei erreichen —
@@ -2642,6 +2643,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 saveable.Loaded -= SaveableLoaded;
                 saveable.InvalidateView -= SaveableInvalidateView;
                 saveable.RefreshDataSystems -= SaveableRefreshDataSystems;
+                saveable.Freeze -= SaveableFreeze;
 
                 // Die Datei-Verwaltung schließt ihre Handles danach.
                 saveable.Dispose();
@@ -2696,6 +2698,16 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (Saveable is not { } saveable) { return; }
 
         SyncChunkPath(saveable.MainLoadDone);
+    }
+
+    /// <summary>
+    /// Friert die Tabelle ein, wenn die Datei-Verwaltung einen kritischen Fehler
+    /// meldet; der konkrete Grund kommt aus der Datei-Verwaltung.
+    /// </summary>
+    private void SaveableFreeze(object? sender, SaveableFileFreezeEventArgs e) {
+        if (IsDisposed) { return; }
+
+        Freeze(e.Reason);
     }
 
     /// <summary>
@@ -3011,11 +3023,13 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (IsInitializing) { return; }
 
         // Undo-Sätze nur einmal je Änderung erzeugen: Diagnose liest die Zahl mit,
-        // der Journal-Schrieb übernimmt die Sätze direkt.
+        // der Journal-Schrieb übernimmt die Sätze direkt. Schlägt der Schrieb fehl,
+        // wird die Tabelle eingefroren — Änderungen ohne sicheren Journal-Satz
+        // dürfen nicht weiterlaufen.
         var undoRecords = e.UndoRecords();
 
-        if (Saveable is { } s && !s.IsDataReloading && !IsFreezed) {
-            s.LogUndoEntry(undoRecords);
+        if (Saveable is { } s) {
+            _ = s.LogUndoEntry(undoRecords);
         }
 
         FragmentChanged?.Invoke(this, e);

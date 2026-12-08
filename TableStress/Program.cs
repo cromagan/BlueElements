@@ -33,6 +33,13 @@ internal static class Program {
             return ChunkSetup(args[1].Trim());
         }
 
+        // Skript-Reparatur: Skript-Dateien (<tabelle>.<skript>.txt) im Tabellen-Ordner
+        // in die Tabelle übernehmen — für Runden, deren gespeicherte Skripte nicht
+        // mehr zur aktuellen Befehlssyntax passen.
+        if (args.Length == 2 && args[0].Equals("--fixscripts", StringComparison.OrdinalIgnoreCase)) {
+            return FixScripts(args[1].Trim());
+        }
+
         // Formular-Modus: Stresstest auf einer .cfo/.bcr-Datei statt auf einer Tabelle.
         if (args.Length == 3 && args[0].Equals("--formula", StringComparison.OrdinalIgnoreCase)) {
             if (!int.TryParse(args[2].Trim(), out var formelUser)) {
@@ -233,6 +240,78 @@ internal static class Program {
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine($"ChunkSetup fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Übernimmt Skript-Dateien (<tabelle>.<skript>.txt) aus dem Ordner der Tabelle
+    /// in die gespeicherten Skripte — nur wenn sich der Text unterscheidet. Rückgabe
+    /// ist der Exit-Code.
+    /// </summary>
+    private static int FixScripts(string tablePath) {
+        if (!Path.IsPathRooted(tablePath)) { tablePath = Path.GetFullPath(tablePath); }
+
+        Develop.StartService();
+        Generic.UserName = "SETUP";
+        RowCollection.AllowProcessingAborts = false;
+
+        try {
+            var tbl = Table.Get(tablePath);
+
+            if (tbl is not { IsDisposed: false }) {
+                Console.Error.WriteLine("Tabelle nicht gefunden oder unbrauchbar: " + tablePath);
+                return 1;
+            }
+
+            if (!tbl.BeSureToBeUpToDate(false)) {
+                Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
+                tbl.Dispose();
+                return 1;
+            }
+
+            var ordner = tbl.Filename.FilePath();
+            var basis = tbl.Filename.FileNameWithoutSuffix();
+            var übernommen = 0;
+
+            foreach (var script in tbl.EventScript.ToList()) {
+                if (script is not { IsDisposed: false }) { continue; }
+
+                var datei = Path.Combine(ordner, basis + "." + script.KeyName.ToNonCritical() + ".txt");
+
+                if (!IO.FileExists(datei)) { continue; }
+
+                var text = IO.ReadAllText(datei);
+                var neu = text.Replace("\r\n", "\r").TrimEnd();
+                var alt = script.Script.Replace("\r\n", "\r").TrimEnd();
+
+                if (neu == alt) { continue; }
+
+                script.Script = text;
+                übernommen++;
+                Console.Out.WriteLine("Übernommen: " + script.KeyName);
+            }
+
+            if (übernommen == 0) {
+                Console.Out.WriteLine("Keine Änderungen gefunden.");
+                tbl.Dispose();
+                return 0;
+            }
+
+            var opr = tbl.Save();
+            tbl.WaitDiskOperationFinished();
+
+            if (opr.IsFailed || tbl.SaveRequired) {
+                Console.Error.WriteLine("Speichern fehlgeschlagen: " + opr.FailedReason);
+                tbl.Dispose();
+                return 1;
+            }
+
+            Console.Out.WriteLine($"Gespeichert: {übernommen} Skripte übernommen, Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count}");
+            tbl.Dispose();
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"FixScripts fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
             return 1;
         }
     }

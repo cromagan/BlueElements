@@ -198,13 +198,15 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// <summary>
     /// Löst das FragmentChanged-Event aus und reicht die Änderung an die
     /// Datei-Verwaltung weiter: Journal-Eintrag schreiben, Speicherstand als geändert
-    /// markieren. Während einer Unterdrückung ist die Methode eine No-Op.
+    /// markieren. Schlägt der Schrieb fehl, wird das Formular eingefroren —
+    /// Änderungen ohne sicheren Journal-Satz dürfen nicht weiterlaufen.
+    /// Während einer Unterdrückung ist die Methode eine No-Op.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
-        if (Saveable is { } s && !s.IsDataReloading) {
-            s.LogUndoEntry(e.UndoRecords());
+        if (Saveable is { } s) {
+            _ = s.LogUndoEntry(e.UndoRecords());
         }
 
         FragmentChanged?.Invoke(this, e);
@@ -527,11 +529,42 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     public string IsNowEditable() {
         if (IsDisposed) { return "Verworfen."; }
 
+        if (IsFreezed) { return "Formular eingefroren: " + FreezedReason; }
+
         if (Saveable is not { } s) { return "Datei im Legacy-Format — Konvertierung erforderlich."; }
 
         if (s.ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
         return s.EditableError(false);
+    }
+
+    /// <summary>
+    /// Grund des eingefrorenen Zustands; leer, wenn das Formular frei ist.
+    /// Ein Freeze ist endgültig — nur noch Ansicht möglich.
+    /// </summary>
+    public string FreezedReason { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// True, wenn das Formular eingefroren ist (nur noch Ansicht möglich).
+    /// </summary>
+    public bool IsFreezed => !string.IsNullOrEmpty(FreezedReason);
+
+    /// <summary>
+    /// Friert das Formular komplett ein, nur noch Ansicht möglich. Der Freeze-Grund
+    /// wird formularseitig gehalten; Schreibschutz und das Schließen der Schreib-
+    /// Handles übernimmt die Datei-Verwaltung.
+    /// </summary>
+    /// <param name="reason"></param>
+    public void Freeze(string reason) {
+        if (string.IsNullOrEmpty(reason)) { reason = "Eingefroren"; }
+
+        if (!IsFreezed) {
+            Develop.Message(ErrorType.Info, this, ImageCode.Formel, $"Formular {KeyName} wird eingefroren: {reason}");
+        }
+
+        Saveable?.SetReadOnly();
+
+        FreezedReason = reason;
     }
 
     /// <summary>
@@ -741,6 +774,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         newSaveable.Loading += Saveable_Loading;
         newSaveable.Loaded += Saveable_Loaded;
         newSaveable.InvalidateView += Saveable_InvalidateView;
+        newSaveable.Freeze += Saveable_Freeze;
 
         Saveable = newSaveable;
         return newSaveable;
@@ -808,6 +842,16 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     private void Saveable_Loading(object? sender, System.EventArgs e) {
         // Bewusst leer: der Lade-Beginn braucht keine Reaktion.
+    }
+
+    /// <summary>
+    /// Friert das Formular ein, wenn die Datei-Verwaltung einen kritischen Fehler
+    /// meldet; der konkrete Grund kommt aus der Datei-Verwaltung.
+    /// </summary>
+    private void Saveable_Freeze(object? sender, SaveableFileFreezeEventArgs e) {
+        if (IsDisposed) { return; }
+
+        Freeze(e.Reason);
     }
 
     /// <summary>

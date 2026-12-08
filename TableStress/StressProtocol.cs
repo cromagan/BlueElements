@@ -77,6 +77,7 @@ public sealed class StressProtocol : IDisposable {
     /// </summary>
     public static StressProtocol Create(string tablePath, string user) {
         var dir = Path.GetDirectoryName(Path.GetFullPath(tablePath)) ?? AppContext.BaseDirectory;
+        _ = Directory.CreateDirectory(dir);
         var name = $"{user}-{DateTime.Now:HH-mm-ss}";
         var fullPath = Path.Combine(dir, name + ".txt");
 

@@ -25,6 +25,10 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
         Comment = 3,
 
+        /// <summary>
+        /// Schreibschutz der Variablen; Bestandteil des Voll-Snapshots und des
+        /// Classic-Textformats, wirft aber kein Journal-Blatt.
+        /// </summary>
         ReadOnly = 4,
 
         /// <summary>
@@ -99,7 +103,10 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public virtual string ReadableText => "Objekt: " + MyClassId;
 
     /// <summary>
-    /// Schreibschutz der Variablen; jeder Wechsel wird als Fragment-Blatt gemeldet.
+    /// Schreibschutz der Variablen; Bestandteil des Voll-Snapshots und des ItemAdd-Blocks.
+    /// Der Setter wirft ein Journal-Blatt, damit persistente Änderungen den Neustart
+    /// überstehen; Laufzeit-Freigaben (Skript-Writeback) unterdrücken es über den
+    /// EventSuppressor.
     /// </summary>
     public bool ReadOnly {
         get;
@@ -406,10 +413,20 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
         // Der Schreibschutz wird für die Übernahme gelöst; der Endstand übernimmt
         // ihn aus der Quelle — der alte Stand des Ziels wäre bei einer neu
-        // erzeugten Instanz stets false und würde den Schutz verschlucken.
+        // erzeugten Instanz stets false und würde den Schutz verschluckt.
+        // Nur der transiente Freigabe-Toggle läuft unterdrückt; der Endstand und
+        // der Kommentar feuern selbst und nur bei echter Änderung.
         var oldValue = ValueForReplace;
-        ReadOnly = false;
-        var error = GetValueFrom(sourceVariable);
+        string error;
+
+        EventSuppressor.Suppress();
+        try {
+            ReadOnly = false;
+        } finally {
+            _ = EventSuppressor.Resume();
+        }
+
+        error = GetValueFrom(sourceVariable);
         Comment = sourceVariable.Comment;
         ReadOnly = sourceVariable.ReadOnly;
 

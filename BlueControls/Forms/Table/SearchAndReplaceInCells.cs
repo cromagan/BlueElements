@@ -185,14 +185,16 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
 
             // Ersetzungen durchführen
             var replaceCount = 0;
+            var fehlertext = string.Empty;
             var progress = Progressbar.Show("Ersetze...", targetRows.Count);
             try {
                 progress.CancelSupported = true;
 
-                // Jeder CellSet löst synchron Events aus, die die UI neu aufbauen.
-                // Bei vielen Ersetzungen entsteht pro Zelle ein voller Layout-Durchlauf.
-                // Die Ersetzungen laufen stumm (ChangeFlags.None), ReloadViews macht am
-                // Ende einmalig den Aufbau.
+                // ChangeFlags.UserCommand ist Pflicht: Nur so wird jede Ersetzung als
+                // Journal-Eintrag gebucht und beim Beenden gespeichert. Ohne das Flag
+                // blieben die Änderungen nur im Speicher und gingen beim Neustart
+                // verloren. Die Ansichten bauen am Ende einmalig über ReloadViews auf.
+
                 for (var i = 0; i < targetRows.Count; i++) {
                     Develop.DoEvents();
 
@@ -209,8 +211,13 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
                         var newText = ComputeReplacementText(originalText, suchText, ersetzText);
                         if (newText == originalText) { continue; }
 
-                        replaceCount++;
-                        targetRows[i].CellSet(column, newText, "Suchen und Ersetzen", ChangeFlags.None);
+                        var fehler = targetRows[i].CellSet(column, newText, "Suchen und Ersetzen", ChangeFlags.UserCommand);
+
+                        if (fehlertext.Length == 0 && fehler is { Length: > 0 }) {
+                            fehlertext = "Zeile " + (i + 1) + ", Spalte '" + column.ReadableText() + "': " + fehler;
+                        }
+
+                        if (fehler.Length == 0) { replaceCount++; }
                     }
 
                     progress.Update(i + 1);
@@ -222,7 +229,11 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
                 progress.Close();
             }
 
-            Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.", ImageCode.Information, "OK");
+            if (fehlertext is { Length: > 0 }) {
+                Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.<br>Erste Ablehnung: " + fehlertext, ImageCode.Warnung, "Teilweise ausgeführt");
+            } else {
+                Forms.MessageBox.Show(replaceCount + " Ersetzung(en) vorgenommen.", ImageCode.Information, "OK");
+            }
         } finally {
             _isWorking = false;
         }

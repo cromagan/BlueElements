@@ -731,8 +731,15 @@ public static partial class Extensions {
                     comment = false;
                     addChar = false;
                 } else if (currentChar == '\n') {
-                    // \n ignorieren wenn lineBreakReplacement gesetzt
+                    // \n ebenfalls als Zeilenende behandeln: Sonst überlebt ein
+                    // Kommentar bei LF-only-Texten bis zum Dateiende und verschluckt
+                    // den restlichen Skripttext. Der Marker wird nur gesetzt, wenn
+                    // nicht bereits einer endet (bei \r\n nicht doppelt zählen).
+                    if (result.Length == 0 || result[^1] != lineBreakReplacement) {
+                        result.Append(lineBreakReplacement);
+                    }
 
+                    comment = false;
                     addChar = false;
                 } else if (currentChar is ' ' or '\t') {
                     // Leerzeichen und Tabs normalisieren, mehrfache Leerzeichen vermeiden

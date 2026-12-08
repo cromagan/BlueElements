@@ -23,15 +23,21 @@ public class RowCalcRightsTests {
 
     private const string ScriptName = "RowCalc";
 
-    /// <summary>Test-Skript: trägt den Marker 'ok' in die Notiz-Spalte der jeweiligen Zeile.</summary>
+    /// <summary>
+    /// Test-Skript: trägt den Marker 'ok' in die Notiz-Spalte der jeweiligen Zeile.
+    /// </summary>
     private const string SkriptText = "notiz = \"ok\";";
 
-    /// <summary>Fester Pool von Chunk-Werten: genau fünf Chunks, je 20 Zeilen.</summary>
+    /// <summary>
+    /// Fester Pool von Chunk-Werten: genau fünf Chunks, je 20 Zeilen.
+    /// </summary>
     private static readonly string[] ChunkWerte = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
 
     private const int ZeilenJeChunk = 20;
 
-    /// <summary>Der Aufbau-Benutzer; nach dem Neuladen wird auf den Prüf-Benutzer gewechselt.</summary>
+    /// <summary>
+    /// Der Aufbau-Benutzer; nach dem Neuladen wird auf den Prüf-Benutzer gewechselt.
+    /// </summary>
     private const string AufbauBenutzer = "RCUSER";
 
     private const string PrüfBenutzer = "RCUSERW";
@@ -43,7 +49,9 @@ public class RowCalcRightsTests {
     /// </summary>
     private static readonly TimeSpan Alter = TimeSpan.FromMinutes(60);
 
-    /// <summary>Wartezeit der Selbst-Durchrechnung im Chunk-Fall: Chunk-Rechte sind sofort beantragbar.</summary>
+    /// <summary>
+    /// Wartezeit der Selbst-Durchrechnung im Chunk-Fall: Chunk-Rechte sind sofort beantragbar.
+    /// </summary>
     private static readonly TimeSpan PrüfZeitChunk = TimeSpan.FromMinutes(3);
 
     /// <summary>
@@ -57,16 +65,24 @@ public class RowCalcRightsTests {
     /// </summary>
     private static readonly TimeSpan PrüfZeitMaster = TimeSpan.FromMinutes(14);
 
-    /// <summary>Wartezeit der Negativ-Prüfungen: In diesem Fenster darf nichts geschehen.</summary>
+    /// <summary>
+    /// Wartezeit der Negativ-Prüfungen: In diesem Fenster darf nichts geschehen.
+    /// </summary>
     private static readonly TimeSpan BeobachtZeit = TimeSpan.FromMinutes(3);
 
-    /// <summary>Künstliche Skript-Laufzeit der Langsam-Variante: 10 Minuten.</summary>
+    /// <summary>
+    /// Künstliche Skript-Laufzeit der Langsam-Variante: 10 Minuten.
+    /// </summary>
     private const long LangsameLaufzeitMs = 10 * 60 * 1000;
 
-    /// <summary>Messungen der Langsam-Variante: über 20, damit das Skript als zu lang gilt.</summary>
+    /// <summary>
+    /// Messungen der Langsam-Variante: über 20, damit das Skript als zu lang gilt.
+    /// </summary>
     private const int LangsameMessungen = 25;
 
-    /// <summary>Die im Test geforderte Edit-Sperre (Sekunden): Claims müssen Ablauf und Erneuerung wirklich üben.</summary>
+    /// <summary>
+    /// Die im Test geforderte Edit-Sperre (Sekunden): Claims müssen Ablauf und Erneuerung wirklich üben.
+    /// </summary>
     private const int EditLockSekunden = 300;
 
     private static int GesamtZeilen => ChunkWerte.Length * ZeilenJeChunk;
@@ -75,37 +91,49 @@ public class RowCalcRightsTests {
 
     #region Methods
 
-    /// <summary>Positive Prüfung mit Chunk-Spalte: alle 100 Zeilen müssen sich selbstständig durchrechnen.</summary>
+    /// <summary>
+    /// Positive Prüfung mit Chunk-Spalte: alle 100 Zeilen müssen sich selbstständig durchrechnen.
+    /// </summary>
     [TestMethod]
     public void Selbstrechnung_Mit_Chunk_Alle_Zeilen_Durchgerechnet() {
         LaufeUndPrüfe("RowCalc_Mit_Chunk_Skript", true, true, false);
     }
 
-    /// <summary>Positive Prüfung ohne Chunk-Spalte: alle 100 Zeilen müssen sich selbstständig durchrechnen.</summary>
+    /// <summary>
+    /// Positive Prüfung ohne Chunk-Spalte: alle 100 Zeilen müssen sich selbstständig durchrechnen.
+    /// </summary>
     [TestMethod]
     public void Selbstrechnung_Ohne_Chunk_Alle_Zeilen_Durchgerechnet() {
         LaufeUndPrüfe("RowCalc_Ohne_Chunk_Skript", false, true, false);
     }
 
-    /// <summary>Negativ-Prüfung mit Chunk-Spalte und ohne Skript: keine neuen Chunk-Dateien.</summary>
+    /// <summary>
+    /// Negativ-Prüfung mit Chunk-Spalte und ohne Skript: keine neuen Chunk-Dateien.
+    /// </summary>
     [TestMethod]
     public void Ohne_Skript_Mit_Chunk_Keine_Neuen_Chunk_Dateien() {
         LaufeUndPrüfe("RowCalc_Mit_Chunk_OhneSkript", true, false, false);
     }
 
-    /// <summary>Negativ-Prüfung ohne Chunk-Spalte und ohne Skript: keine neuen Undo-Einträge.</summary>
+    /// <summary>
+    /// Negativ-Prüfung ohne Chunk-Spalte und ohne Skript: keine neuen Undo-Einträge.
+    /// </summary>
     [TestMethod]
     public void Ohne_Skript_Ohne_Chunk_Keine_Neuen_Undo_Eintraege() {
         LaufeUndPrüfe("RowCalc_Ohne_Chunk_OhneSkript", false, false, false);
     }
 
-    /// <summary>Negativ-Prüfung mit Chunk-Spalte und zu langsamem Skript: keine neuen Chunk-Dateien.</summary>
+    /// <summary>
+    /// Negativ-Prüfung mit Chunk-Spalte und zu langsamem Skript: keine neuen Chunk-Dateien.
+    /// </summary>
     [TestMethod]
     public void Langsames_Skript_Mit_Chunk_Keine_Neuen_Chunk_Dateien() {
         LaufeUndPrüfe("RowCalc_Mit_Chunk_Langsam", true, true, true);
     }
 
-    /// <summary>Negativ-Prüfung ohne Chunk-Spalte und zu langsamem Skript: keine neuen Undo-Einträge.</summary>
+    /// <summary>
+    /// Negativ-Prüfung ohne Chunk-Spalte und zu langsamem Skript: keine neuen Undo-Einträge.
+    /// </summary>
     [TestMethod]
     public void Langsames_Skript_Ohne_Chunk_Keine_Neuen_Undo_Eintraege() {
         LaufeUndPrüfe("RowCalc_Ohne_Chunk_Langsam", false, true, true);
@@ -378,10 +406,14 @@ public class RowCalcRightsTests {
         return umbenannt == 0 ? "Keine Fragment-Datei gealtert — keine Zeitstempel-Namen in: " + basis : string.Empty;
     }
 
-    /// <summary>Liefert den Arbeitsordner (Fragment-Ablage) der Tabelle.</summary>
+    /// <summary>
+    /// Liefert den Arbeitsordner (Fragment-Ablage) der Tabelle.
+    /// </summary>
     private static string ArbeitsOrdner(string mainFile) => $"{mainFile.FilePath()}{mainFile.FileNameWithoutSuffix()}\\";
 
-    /// <summary>Prüft Zeilenzahl und (mit Chunk-Spalte) die Chunk-Spalte nach dem Neuladen.</summary>
+    /// <summary>
+    /// Prüft Zeilenzahl und (mit Chunk-Spalte) die Chunk-Spalte nach dem Neuladen.
+    /// </summary>
     private static string PrüfeBestand(Table tbl, bool withChunk) {
         if (tbl.Row.Count != GesamtZeilen) { return $"Nach dem Neuladen {tbl.Row.Count} Zeilen, erwartet {GesamtZeilen}."; }
 
@@ -491,7 +523,9 @@ public class RowCalcRightsTests {
         }
     }
 
-    /// <summary>Prüft, dass jede nicht mehr offene Zeile den erwarteten Notiz-Marker trägt.</summary>
+    /// <summary>
+    /// Prüft, dass jede nicht mehr offene Zeile den erwarteten Notiz-Marker trägt.
+    /// </summary>
     private static void MarkerPrüfen(Table tbl, string erwartet, List<string> problems) {
         var notizSpalte = tbl.Column["notiz"];
 
@@ -543,7 +577,9 @@ public class RowCalcRightsTests {
         }
     }
 
-    /// <summary>Zählt alle Dateien in den Chunk-Unterordnern des Arbeitsordners.</summary>
+    /// <summary>
+    /// Zählt alle Dateien in den Chunk-Unterordnern des Arbeitsordners.
+    /// </summary>
     private static int ChunkDateiZahl(string mainFile) {
         var basis = ArbeitsOrdner(mainFile);
 
@@ -558,7 +594,9 @@ public class RowCalcRightsTests {
         return zahl;
     }
 
-    /// <summary>Liest den Benutzer aus einem Fragment-Dateinamen (&lt;Zeitstempel&gt;_&lt;Benutzer&gt;[-&lt;Hash&gt;]).</summary>
+    /// <summary>
+    /// Liest den Benutzer aus einem Fragment-Dateinamen (&lt;Zeitstempel&gt;_&lt;Benutzer&gt;[-&lt;Hash&gt;]).
+    /// </summary>
     private static string? BenutzerAusDateiName(string datei) {
         var n = datei.FileNameWithoutSuffix();
         var idx = n.IndexOf('_');
@@ -571,7 +609,9 @@ public class RowCalcRightsTests {
         return sepIdx >= 0 && sepIdx == userAndHash.Length - 4 ? userAndHash[..sepIdx] : userAndHash;
     }
 
-    /// <summary>Zählt die Zeilen, die noch eine Durchrechnung brauchen; je Chunk-Wert mitgezählt.</summary>
+    /// <summary>
+    /// Zählt die Zeilen, die noch eine Durchrechnung brauchen; je Chunk-Wert mitgezählt.
+    /// </summary>
     private static int OffeneZeilen(Table tbl, out Dictionary<string, int> jeChunk) {
         Dictionary<string, int> zähler = [];
         var offen = 0;
@@ -591,7 +631,9 @@ public class RowCalcRightsTests {
         return offen;
     }
 
-    /// <summary>Baut eine kompakte Offen-Liste je Chunk-Wert für die Fehlermeldung.</summary>
+    /// <summary>
+    /// Baut eine kompakte Offen-Liste je Chunk-Wert für die Fehlermeldung.
+    /// </summary>
     private static string ChunkText(Dictionary<string, int> jeChunk) {
         if (jeChunk.Count == 0) { return string.Empty; }
 
@@ -605,7 +647,9 @@ public class RowCalcRightsTests {
         return " Offen je Chunk: " + string.Join(",", teile);
     }
 
-    /// <summary>Liefert einen kurzen Auszug der FailedRows-Gründe.</summary>
+    /// <summary>
+    /// Liefert einen kurzen Auszug der FailedRows-Gründe.
+    /// </summary>
     private static string FailedRowsText() {
         List<string> teile = [];
 
@@ -619,7 +663,9 @@ public class RowCalcRightsTests {
         return string.Join("; ", teile);
     }
 
-    /// <summary>Verbindet die Problemliste zu einem Prüftext.</summary>
+    /// <summary>
+    /// Verbindet die Problemliste zu einem Prüftext.
+    /// </summary>
     private static string JoinProblems(List<string> problems) => problems.Count == 0 ? string.Empty : string.Join("\r\n", problems);
 
     #endregion

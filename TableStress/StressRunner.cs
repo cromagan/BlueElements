@@ -1238,14 +1238,15 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private ColumnItem? ChunkSpalte() => tbl.Column.ChunkValueColumn is { IsDisposed: false } c ? c : null;
 
     /// <summary>
-    /// Muss-Spalten-Wert beim Zeilen-Anlegen: die Chunk-Spalte erhält einen
-    /// Pool-Wert, alles andere den AutoCorrect-geprüften Zufallswert mit
-    /// Benutzer-Stempel. Der Wert wird bewusst so übernommen, wie das System
-    /// ihn speichern würde — kollabiert AutoCorrect das Format (z. B. zu leer),
-    /// liefert der Get-or-Create-Pfad die bestehende Zeile statt einer Verweigerung.
+    /// Muss-Spalten-Wert beim Zeilen-Anlegen: die Chunk-Spalte erhält den
+    /// übergebenen Wert oder, falls leer, einen Pool-Wert; alles andere den
+    /// AutoCorrect-geprüften Zufallswert mit Benutzer-Stempel. Der Wert wird
+    /// bewusst so übernommen, wie das System ihn speichern würde — kollabiert
+    /// AutoCorrect das Format (z. B. zu leer), liefert der Get-or-Create-Pfad
+    /// die bestehende Zeile statt einer Verweigerung.
     /// </summary>
-    private string MussWert(ColumnItem column, ColumnItem? chunkSpalte) {
-        if (column == chunkSpalte) { return ZufallsChunk(); }
+    private string MussWert(ColumnItem column, ColumnItem? chunkSpalte, string chunkWert) {
+        if (column == chunkSpalte) { return chunkWert is { Length: > 0 } ? chunkWert : ZufallsChunk(); }
         if (column.ScriptType == ScriptType.Bool) { return random.Next(2) == 0 ? "+" : "-"; }
 
         return column.AutoCorrect(RandomValue(), true);
@@ -1259,20 +1260,33 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// ist das Ergebnis mit der neuen bzw. gefundenen Zeile.
     /// </summary>
     private OperationResult NeueMussZeile(string kommentar) {
-        var opr = NeueMussZeileCore(kommentar);
+        var opr = NeueMussZeileCore(kommentar, string.Empty);
 
         if (opr.IsRetryable && opr.FailedReason is { Length: > 0 } grund && grund.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) {
             Thread.Sleep(250);
-            opr = NeueMussZeileCore(kommentar);
+            opr = NeueMussZeileCore(kommentar, string.Empty);
+        }
+
+        // Unter Zehn-Benutzer-Last ist jeder Chunk-Ordner fast immer fremd-gesperrt
+        // (EditLockSeconds), das Anlegen würde sonst nie ausgeübt. Ausweichwert: ein
+        // eigener, frischer Chunk, in dem nur dieser Benutzer schreibt.
+        if (opr.IsFailed && opr.FailedReason is { Length: > 0 } sperre && IstFremdeSperre(sperre)) {
+            opr = NeueMussZeileCore(kommentar, FrischerChunkWert());
         }
 
         return opr;
     }
 
     /// <summary>
+    /// Stabiler Ausweich-Chunk je Benutzer: Der Ordner existiert vor der ersten
+    /// Anlage noch nicht, daher kann ihn keine fremde Edit-Sperre blockieren.
+    /// </summary>
+    private string FrischerChunkWert() => $"NeuStress{user}";
+
+    /// <summary>
     /// Ein Anlage-Versuch: Muss-Spalten-Filter bauen und Add rufen.
     /// </summary>
-    private OperationResult NeueMussZeileCore(string kommentar) {
+    private OperationResult NeueMussZeileCore(string kommentar, string chunkWert) {
         var chunkSpalte = ChunkSpalte();
         var ordered = tbl.Column.ToList();
 
@@ -1287,7 +1301,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         foreach (var thisColumn in ordered) {
             if (thisColumn is not { IsDisposed: false }) { continue; }
             if (thisColumn.IsFirst || thisColumn.Value_for_Chunk != ChunkType.None || uniqueColumns.Contains(thisColumn)) {
-                filter.Add(new FilterItem(thisColumn, FilterType.Istgleich, MussWert(thisColumn, chunkSpalte)));
+                filter.Add(new FilterItem(thisColumn, FilterType.Istgleich, MussWert(thisColumn, chunkSpalte, chunkWert)));
             }
         }
 

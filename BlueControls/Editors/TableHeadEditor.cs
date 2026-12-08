@@ -498,7 +498,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         if (((IIsEditor)variableEditor).OutputItem is VariableCollection vl) {
             var headVariables = vl.ToStringableListVariable();
             foreach (var thisv in headVariables) {
-                thisv.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
+                thisv.ReadOnly = true;
             }
 
             _ = Table.Variables.Update(headVariables, ChangeFlags.None, "Update aus dem Kopf-Editor");

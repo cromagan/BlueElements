@@ -16,16 +16,24 @@ public class KeyedItemCollectionTests {
 
     #region Fields
 
-    /// <summary>Zähler der FragmentChanged-Aufrufe im zugehörigen Test.</summary>
+    /// <summary>
+    /// Zähler der FragmentChanged-Aufrufe im zugehörigen Test.
+    /// </summary>
     private int _fragmentZaehler;
 
-    /// <summary>Zähler der ItemAdded-Aufrufe im zugehörigen Test.</summary>
+    /// <summary>
+    /// Zähler der ItemAdded-Aufrufe im zugehörigen Test.
+    /// </summary>
     private int _hinzufuegZaehler;
 
-    /// <summary>Zähler der ItemRemoved-Aufrufe im zugehörigen Test.</summary>
+    /// <summary>
+    /// Zähler der ItemRemoved-Aufrufe im zugehörigen Test.
+    /// </summary>
     private int _entferntZaehler;
 
-    /// <summary>Das zuletzt per ItemRemoved gemeldete Item.</summary>
+    /// <summary>
+    /// Das zuletzt per ItemRemoved gemeldete Item.
+    /// </summary>
     private TestEintrag? _letztesEntferntesItem;
 
     #endregion
@@ -383,19 +391,27 @@ public class KeyedItemCollectionTests {
 
     #region Helpers
 
-    /// <summary>Zählt die FragmentChanged-Meldungen der Sammlung.</summary>
+    /// <summary>
+    /// Zählt die FragmentChanged-Meldungen der Sammlung.
+    /// </summary>
     private void FragmentGeaendertMerken(object? sender, FragmentChangedEventArgs e) => _fragmentZaehler++;
 
-    /// <summary>Zählt die ItemAdded-Meldungen der Sammlung.</summary>
+    /// <summary>
+    /// Zählt die ItemAdded-Meldungen der Sammlung.
+    /// </summary>
     private void HinzugefuegtMerken(object? sender, TestEintrag e) => _hinzufuegZaehler++;
 
-    /// <summary>Merkt das zuletzt entfernte Item und zählt die Meldung.</summary>
+    /// <summary>
+    /// Merkt das zuletzt entfernte Item und zählt die Meldung.
+    /// </summary>
     private void EntferntMerken(object? sender, TestEintrag e) {
         _letztesEntferntesItem = e;
         _entferntZaehler++;
     }
 
-    /// <summary>Liefert den Schlüssel des Items; fehlt es, bricht der Test ab.</summary>
+    /// <summary>
+    /// Liefert den Schlüssel des Items; fehlt es, bricht der Test ab.
+    /// </summary>
     private static string SchluesselVon(TestEintrag? item) {
         if (item is not { } eintrag) { Assert.Fail("Item fehlt in der Reihenfolge"); return string.Empty; }
 
@@ -410,40 +426,56 @@ public class KeyedItemCollectionTests {
 
         #region Constructors
 
-        /// <summary>Erstellt den Eintrag mit eigenem Beispiel-Wert; für Quell-Items des Abgleichs.</summary>
+        /// <summary>
+        /// Erstellt den Eintrag mit eigenem Beispiel-Wert; für Quell-Items des Abgleichs.
+        /// </summary>
         public TestEintrag(string keyName, string wert) : this(keyName) { Wert = wert; }
 
         #endregion
 
         #region Properties
 
-        /// <summary>Schlüssel des Eintrags.</summary>
+        /// <summary>
+        /// Schlüssel des Eintrags.
+        /// </summary>
         public string KeyName { get; } = keyName;
 
-        /// <summary>Beispiel-Wert, dessen Übernahme der Update-Pfad zeigt.</summary>
+        /// <summary>
+        /// Beispiel-Wert, dessen Übernahme der Update-Pfad zeigt.
+        /// </summary>
         public string Wert { get; private set; } = string.Empty;
 
-        /// <summary>True, sobald der Eintrag verworfen wurde.</summary>
+        /// <summary>
+        /// True, sobald der Eintrag verworfen wurde.
+        /// </summary>
         public bool IsDisposed { get; private set; }
 
-        /// <summary>Zähler der aktiven Event-Unterdrückungen.</summary>
+        /// <summary>
+        /// Zähler der aktiven Event-Unterdrückungen.
+        /// </summary>
         public EventSuppressCounter EventSuppressor { get; } = new();
 
         #endregion
 
         #region Events
 
-        /// <summary>Wird beim Verwerfen ausgelöst.</summary>
+        /// <summary>
+        /// Wird beim Verwerfen ausgelöst.
+        /// </summary>
         public event EventHandler? Disposed;
 
-        /// <summary>Bubbling-Event für Fragment-Änderungen.</summary>
+        /// <summary>
+        /// Bubbling-Event für Fragment-Änderungen.
+        /// </summary>
         public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
         #endregion
 
         #region Methods
 
-        /// <summary>Verwirft den Eintrag; das Disposed-Event feuert einmalig.</summary>
+        /// <summary>
+        /// Verwirft den Eintrag; das Disposed-Event feuert einmalig.
+        /// </summary>
         public void Dispose() {
             if (IsDisposed) { return; }
 
@@ -453,19 +485,25 @@ public class KeyedItemCollectionTests {
             FragmentChanged = null;
         }
 
-        /// <summary>Löst das Disposed-Event aus; IsDisposed ist zu diesem Zeitpunkt bereits true.</summary>
+        /// <summary>
+        /// Löst das Disposed-Event aus; IsDisposed ist zu diesem Zeitpunkt bereits true.
+        /// </summary>
         private void OnDisposed() {
             if (IsDisposed) { Disposed?.Invoke(this, System.EventArgs.Empty); }
         }
 
-        /// <summary>Löst das FragmentChanged-Event aus; nach dem Verwerfen oder während einer Unterdrückung still.</summary>
+        /// <summary>
+        /// Löst das FragmentChanged-Event aus; nach dem Verwerfen oder während einer Unterdrückung still.
+        /// </summary>
         public void OnFragmentChanged(FragmentChangedEventArgs e) {
             if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
             FragmentChanged?.Invoke(this, e);
         }
 
-        /// <summary>Übernimmt den Beispiel-Wert der Quelle; fremde Quell-Typen liefern einen Fehlergrund.</summary>
+        /// <summary>
+        /// Übernimmt den Beispiel-Wert der Quelle; fremde Quell-Typen liefern einen Fehlergrund.
+        /// </summary>
         public string Update(IFragmentStoreable source, string comment) {
             if (source is not TestEintrag quelle) { return "Quelltyp ungültig"; }
 
@@ -473,10 +511,14 @@ public class KeyedItemCollectionTests {
             return string.Empty;
         }
 
-        /// <summary>Schreibt keinen Inhalt; die Fixture braucht kein Datei-Format.</summary>
+        /// <summary>
+        /// Schreibt keinen Inhalt; die Fixture braucht kein Datei-Format.
+        /// </summary>
         public bool SerializeCore(Stream stream, int depth) => true;
 
-        /// <summary>Verarbeitet keine Sätze; die Fixture braucht kein Datei-Format.</summary>
+        /// <summary>
+        /// Verarbeitet keine Sätze; die Fixture braucht kein Datei-Format.
+        /// </summary>
         public bool DeserializeThis(Stream stream, FragmentRecord record) => true;
 
         #endregion
@@ -490,21 +532,27 @@ public class KeyedItemCollectionTests {
 
         #region Fields
 
-        /// <summary>Eigene Reihenfolge der Aufnahme.</summary>
+        /// <summary>
+        /// Eigene Reihenfolge der Aufnahme.
+        /// </summary>
         private readonly List<TestEintrag> _reihenfolge = [];
 
         #endregion
 
         #region Methods
 
-        /// <summary>Erzeugt den Eintrag zum bekannten Typ; fremde Typen werden abgelehnt.</summary>
+        /// <summary>
+        /// Erzeugt den Eintrag zum bekannten Typ; fremde Typen werden abgelehnt.
+        /// </summary>
         protected override TestEintrag? Create(string keyName, string typeName) {
             if (typeName != nameof(TestEintrag)) { return null; }
 
             return new TestEintrag(keyName);
         }
 
-        /// <summary>Liefert die eigene Reihenfolge; das Schreiben übernimmt sie.</summary>
+        /// <summary>
+        /// Liefert die eigene Reihenfolge; das Schreiben übernimmt sie.
+        /// </summary>
         public override IReadOnlyList<TestEintrag>? Order {
             get => _reihenfolge;
             set {
@@ -515,14 +563,18 @@ public class KeyedItemCollectionTests {
             }
         }
 
-        /// <summary>Hängt neue Items an die Reihenfolge an.</summary>
+        /// <summary>
+        /// Hängt neue Items an die Reihenfolge an.
+        /// </summary>
         protected override void OnItemAdded(TestEintrag item, ChangeFlags reason, string comment) {
             base.OnItemAdded(item, reason, comment);
 
             if (!_reihenfolge.Contains(item)) { _reihenfolge.Add(item); }
         }
 
-        /// <summary>Nimmt entfernte Items aus der Reihenfolge.</summary>
+        /// <summary>
+        /// Nimmt entfernte Items aus der Reihenfolge.
+        /// </summary>
         protected override void OnItemRemoved(TestEintrag item, ChangeFlags reason, string comment) {
             base.OnItemRemoved(item, reason, comment);
 
@@ -540,7 +592,9 @@ public class KeyedItemCollectionTests {
 
         #region Methods
 
-        /// <summary>Erzeugt den Eintrag zum bekannten Typ; fremde Typen werden abgelehnt.</summary>
+        /// <summary>
+        /// Erzeugt den Eintrag zum bekannten Typ; fremde Typen werden abgelehnt.
+        /// </summary>
         protected override TestEintrag? Create(string keyName, string typeName) {
             if (typeName != nameof(TestEintrag)) { return null; }
 

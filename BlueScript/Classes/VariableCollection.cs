@@ -49,9 +49,23 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             var v = newValues.GetByKey(newValsPrefix + thisvar.KeyName);
             if (v is null) { continue; }
 
-            thisvar.ReadOnly = false; // weil kein OnPropertyChanged vorhanden ist
+            // Schutz für die Übernahme kurzzeitig lösen; die ReadOnly-Toggles
+            // laufen unterdrückt — nur eine echte Wert-Änderung feuert selbst.
+            thisvar.EventSuppressor.Suppress();
+            try {
+                thisvar.ReadOnly = false;
+            } finally {
+                _ = thisvar.EventSuppressor.Resume();
+            }
+
             var error = thisvar.GetValueFrom(v);
-            thisvar.ReadOnly = true; // weil kein OnPropertyChanged vorhanden ist
+
+            thisvar.EventSuppressor.Suppress();
+            try {
+                thisvar.ReadOnly = true;
+            } finally {
+                _ = thisvar.EventSuppressor.Resume();
+            }
 
             if (error is { Length: > 0 }) { Develop.DebugPrint(error); }
         }
@@ -66,7 +80,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             if (ParseableItem.NewByParsing<ScriptVariable>(t) is not { } l) { continue; }
 
             if (setReadOnly) {
-                l.ReadOnly = true; // Weil kein OnPropertyChangedEreigniss vorhanden ist
+                l.ReadOnly = true;
             }
 
             result.Add(l);
@@ -211,9 +225,23 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             return false;
         }
 
-        vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        // ReadOnly-Toggles unterdrückt — nur die Wert-Änderung feuert selbst.
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         vf.ValueString = value;
-        vf.ReadOnly = true;
+
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = true;
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         return true;
     }
 
@@ -235,9 +263,23 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             return false;
         }
 
-        vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        // ReadOnly-Toggles unterdrückt — nur die Wert-Änderung feuert selbst.
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         vf.ValueNum = value;
-        vf.ReadOnly = true;
+
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = true;
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         return true;
     }
 
@@ -259,9 +301,23 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             return false;
         }
 
-        vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        // ReadOnly-Toggles unterdrückt — nur die Wert-Änderung feuert selbst.
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         vf.ValueList = value;
-        vf.ReadOnly = true;
+
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = true;
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         return true;
     }
 
@@ -283,9 +339,23 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
             return false;
         }
 
-        vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        // ReadOnly-Toggles unterdrückt — nur die Wert-Änderung feuert selbst.
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = false; // sonst werden keine Daten geschrieben
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         vf.ValueBool = value;
-        vf.ReadOnly = true;
+
+        vf.EventSuppressor.Suppress();
+        try {
+            vf.ReadOnly = true;
+        } finally {
+            _ = vf.EventSuppressor.Resume();
+        }
+
         return true;
     }
 

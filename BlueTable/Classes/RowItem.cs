@@ -54,7 +54,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public string ChunkValue {
         get {
-            if (IsDisposed || Table is not { } tb) { return string.Empty; }
+            if (IsDisposed || Table is not { IsDisposed: false } tb) { return string.Empty; }
 
             if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) { return CellGetStringCore(spc); }
             return string.Empty;
@@ -116,10 +116,19 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             if (list.ReadOnly && !readOnly) { list.ReadOnly = false; }
 
+            // Der transiente Freigabe-Toggle läuft unterdrückt — die Listen-Übernahme
+            // erzeugt kein Journal-Blatt; die Zell-Sätze tragen die Werte.
             var wasReadOnly = list.ReadOnly;
-            list.ReadOnly = false; // Der ValueList-Setter blockt sonst auch das Befüllen rein lesbarer Listen
-            list.ValueList = FillListElement(list.ValueList, elementNr, value);
-            list.ReadOnly = wasReadOnly;
+
+            list.EventSuppressor.Suppress();
+            try {
+                list.ReadOnly = false; // Der ValueList-Setter blockt sonst auch das Befüllen rein lesbarer Listen
+                list.ValueList = FillListElement(list.ValueList, elementNr, value);
+                list.ReadOnly = wasReadOnly;
+            } finally {
+                _ = list.EventSuppressor.Resume();
+            }
+
             return list;
         }
 
@@ -725,9 +734,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return false; }
 
         // Leer oder ohne gültigen Zeitstempel: noch nie berechnet, sofort aktualisieren
-        if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) {
-            return true;
-        }
+        if (CellGetStringCore(srs) is not { Length: > 0 } dts || !DateTimeTryParse(dts, out var dt)) { return true; }
 
         return dt < tb.EventScript.EventScriptVersion;
     }
