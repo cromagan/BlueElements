@@ -112,18 +112,6 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     }
 
     /// <summary>
-    /// Löst die Ausgangs-Tabelle aktiv erneut auf; für das Nachfassen sichtbarer
-    /// Elemente mit verlorenem Bezug. Ein geladenes Bestands-Objekt wird ohne
-    /// Ladezugriff geliefert.
-    /// </summary>
-    public Table? TableOutput_Nachfassen() {
-        if (_tableOutput is { IsDisposed: false }) { return _tableOutput; }
-
-        _tableOutputTried = false;
-        return TableOutput;
-    }
-
-    /// <summary>
     /// Der gespeicherte Name der Ausgangs-Tabelle; leer, wenn keine angegeben ist.
     /// Für Diagnosen ohne Ladezugriff.
     /// </summary>

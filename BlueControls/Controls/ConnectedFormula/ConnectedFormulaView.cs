@@ -563,15 +563,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         // Ansichtserzeugung nachholen, falls GenerateView() beim ersten Versuch
         // übersprungen hat; Fremd-Änderungen meldet die Datei-Verwaltung alle
         // 3 Minuten über Invalidated — die Ansicht erzeugt sich dann neu.
-        if (!_generated) {
-            Invalidate();
-        } else {
-            // Nachfassen: Sichtbare Filter, deren Spalte inzwischen passiv
-            // auflösbar ist, heilen so selbst — es wird dabei nichts nachgeladen.
-            foreach (var thisCon in Controls) {
-                if (thisCon is FlexiControlForFilter { Visible: true } flx) { flx.CheckFilterColumn(); }
-            }
-        }
+        if (!_generated) { Invalidate(); }
 
         _updater?.Change(2000, 2000);
     }

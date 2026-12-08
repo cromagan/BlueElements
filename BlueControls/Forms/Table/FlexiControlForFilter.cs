@@ -112,21 +112,6 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
 
     public void SetValueFromVariable(ScriptVariable v) => Value = v.ValueForCell;
 
-    /// <summary>
-    /// Fasst eine verlorene Spalte nach: Die Ausgangs-Tabelle wird aktiv erneut
-    /// aufgelöst und das Control invalidiert; heilt die Auflösung, übernimmt das
-    /// passive Nachfassen die Spalte. Die Tick-Logik ruft dies nur für sichtbare
-    /// Controls — unsichtbare Elemente laden nicht nach.
-    /// </summary>
-    public void CheckFilterColumn() {
-        if (IsDisposed || f is null) { return; }
-        if (FilterSingleColumn is { IsDisposed: false } ok && ok.Table is { IsDisposed: false }) { return; }
-
-        if (GeneratedFrom is OutputFilterPadItem quelle && quelle.TableOutput_Nachfassen() is { IsDisposed: false }) {
-            Invalidate_FilterInput();
-        }
-    }
-
     protected override void Dispose(bool disposing) {
         base.Dispose(disposing);
 
