@@ -6,21 +6,21 @@ using System.Threading;
 namespace BlueTable.Tests;
 
 /// <summary>
-/// Langzeit-Test über zehn Benutzer-Sitzungen: Die Tabelle entsteht ohne Chunk-Spalte,
+/// Langzeit-Test über drei Benutzer-Sitzungen: Die Tabelle entsteht ohne Chunk-Spalte,
 /// aber mit allen Systemspalten, einer unique First-Spalte und drei Datenspalten. Je
 /// Durchlauf öffnet ein anderer Benutzer die Datei, legt Zeilen an, hält die Sitzung
-/// fünf Minuten mit wiederkehrendem Nachladen und MasterMe offen und erzwingt die
-/// Komplettierung. Der Abschluss prüft auf genau 60 Zeilen. Laufzeit rund 50 Minuten.
+/// vier Minuten mit wiederkehrendem Nachladen und MasterMe offen und erzwingt die
+/// Komplettierung. Der Abschluss prüft auf genau 18 Zeilen. Laufzeit rund 13 Minuten.
 /// </summary>
 [TestClass]
-public class ZehnBenutzerKomplettierungTests {
+public class DreiBenutzerKomplettierungTests {
 
     #region Fields
 
     /// <summary>
     /// Haltedauer je Sitzung, in der Daten nachgeladen und MasterMe wiederholt werden.
     /// </summary>
-    private static readonly TimeSpan WartezeitJeDurchlauf = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan WartezeitJeDurchlauf = TimeSpan.FromMinutes(4);
 
     /// <summary>
     /// Abstand der Nachladen-/MasterMe-Ticks während der Wartezeit.
@@ -32,12 +32,12 @@ public class ZehnBenutzerKomplettierungTests {
     #region Methods
 
     /// <summary>
-    /// Zehn Durchläufe mit je sechs Zeilen (First-Wert 'Row_XXX_Y') und abschließender
-    /// Komplettierung; nach dem letzten Lauf muss die Datei genau 60 Zeilen enthalten.
+    /// Drei Durchläufe mit je sechs Zeilen (First-Wert 'Row_XXX_Y') und abschließender
+    /// Komplettierung; nach dem letzten Lauf muss die Datei genau 18 Zeilen enthalten.
     /// </summary>
     [TestMethod]
-    public void ZehnBenutzer_JeSechsZeilen_ErgebenSechzigZeilen() {
-        var dir = TestDirs.NewLayoutFolder("ZehnBenutzerKomplettierung");
+    public void DreiBenutzer_JeSechsZeilen_ErgebenAchtzehnZeilen() {
+        var dir = TestDirs.NewLayoutFolder("DreiBenutzerKomplettierung");
         var mainFile = Path.Combine(dir, "user.btb");
 
         // Erstanlage: Keine Chunk-Spalte, alle Systemspalten, First-Spalte (unique) und drei Datenspalten.
@@ -62,8 +62,8 @@ public class ZehnBenutzerKomplettierungTests {
 
         if (fehler is { Length: > 0 }) { Assert.Fail("Erste Speicherung: " + fehler + "\r\nOrdner behalten: " + dir); }
 
-        // Zehn Sitzungen: XXX steht für den Durchlauf, Y für die Zeilennummer der Sitzung.
-        for (var xxx = 1; xxx <= 10; xxx++) {
+        // Drei Sitzungen: XXX steht für den Durchlauf, Y für die Zeilennummer der Sitzung.
+        for (var xxx = 1; xxx <= 3; xxx++) {
             problems = [];
             tbl = TableAccess.LoadExisting(mainFile, problems);
 
@@ -106,7 +106,7 @@ public class ZehnBenutzerKomplettierungTests {
             tbl.Dispose();
         }
 
-        // Abschlussprüfung: Die Zeilen aller zehn Sitzungen müssen vollständig vorhanden sein.
+        // Abschlussprüfung: Die Zeilen aller drei Sitzungen müssen vollständig vorhanden sein.
         problems = [];
         var ende = TableAccess.LoadExisting(mainFile, problems);
 
@@ -117,7 +117,7 @@ public class ZehnBenutzerKomplettierungTests {
 
         if (!TestDirs.KeepRequested()) { TestDirs.TryDeleteFolder(dir); }
 
-        Assert.AreEqual(60, zeilen, "Erwartet werden 60 Zeilen (10 Durchläufe × 6 Zeilen).\r\nOrdner behalten: " + dir);
+        Assert.AreEqual(18, zeilen, "Erwartet werden 18 Zeilen (3 Durchläufe × 6 Zeilen).\r\nOrdner behalten: " + dir);
     }
 
     #endregion

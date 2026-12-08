@@ -27,7 +27,8 @@ namespace BlueBasics.Classes;
 /// Ableitungen liefern nur Domänen-Wissen: die Fabrik Create(keyName, typeName),
 /// die Item-Verdrahtung RegisterItem/UnregisterItem, den Besitzer-Guard IsUsable,
 /// die Eigenreihenfolge Order und die Hooks OnItemRemoving (cancelbar),
-/// OnItemRemoved, OnDisposing, OnUpdateCompleted, NormalizeKey und DisposeOnRemove.
+/// OnItemRemoved, OnItemDisposed, OnDisposing, OnUpdateCompleted, NormalizeKey
+/// und DisposeOnRemove.
 /// Alle Calls sind threadsicher: Die Ablage ist ein ConcurrentDictionary, zusammengesetzte
 /// Schreiboperationen und Dispose sind über einen Lock bzw. ein Interlocked-Flag abgesichert.
 /// </summary>
@@ -247,6 +248,11 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
             ItemAdded = null;
             ItemRemoving = null;
             ItemRemoved = null;
+
+            // Verwerfungs-Verdrahtung lösen, bevor die Items parallel verworfen
+            // werden: Item_Disposed meldet nicht ins eigene Aufräumen, die Listen
+            // der Ableitungen bleiben von der Parallelität unberührt.
+            foreach (var item in items) { item.Disposed -= Item_Disposed; }
 
             Parallel.ForEach(items, item => item.Dispose());
 
@@ -899,15 +905,23 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Reagiert auf die Verwerfung eines Kinds: der Eintrag wird über die
-    /// Standard-Entfernung (OnItemRemoving/OnItemRemoved) aus der Ablage genommen.
+    /// Reagiert auf die Verwerfung eines Kinds: ruft OnItemDisposed und nimmt den
+    /// Eintrag über die Standard-Entfernung (OnItemRemoving/OnItemRemoved) aus der Ablage.
     /// </summary>
     private void Item_Disposed(object? sender, System.EventArgs e) {
         if (sender is not TItem item) { return; }
 
         item.Disposed -= Item_Disposed;
+        OnItemDisposed(item);
         _ = Remove(item.KeyName);
     }
+
+    /// <summary>
+    /// Nach der Verwerfung eines Kinds, vor der Standard-Entfernung: Ableitungen
+    /// mit eigener Buchhaltung (z. B. der Eigenreihenfolge Order) tragen das Item
+    /// hier aus.
+    /// </summary>
+    protected virtual void OnItemDisposed(TItem item) { }
 
     /// <summary>
     /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); nach dem Verwerfen oder während einer Unterdrückung wird nicht mehr versendet.

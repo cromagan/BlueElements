@@ -92,7 +92,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Reihenfolge-Träger der persistenten Einträge; parallel dazu liegt die
     /// Schlüssel-Ablage der Basis (Internal).
     /// </summary>
-    private readonly List<ColumnViewItem> _internal = [];
+    private readonly List<ColumnViewItem> _order = [];
     private readonly List<ColumnViewItem> _onDemand = [];
     private readonly List<string> _permissionGroups_show = [];
 
@@ -291,7 +291,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             var add = _onDemand.OfType<AddColumnItem>().FirstOrDefault();
             var similarity = _onDemand.OfType<SimilarityColumnItem>().FirstOrDefault();
 
-            IEnumerable<ColumnViewItem> result = _internal;
+            IEnumerable<ColumnViewItem> result = _order;
             if (add is not null) { result = result.Append(add); }
             if (similarity is not null) { result = result.Prepend(similarity); }
             if (pin is not null) { result = result.Prepend(pin); }
@@ -351,7 +351,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public ColumnViewItem? this[ColumnItem? column] {
         get {
             if (column is null) { return null; }
-            foreach (var thisViewItem in _internal) {
+            foreach (var thisViewItem in _order) {
                 if (thisViewItem is not null && thisViewItem.Column == column) { return thisViewItem; }
             }
             return null;
@@ -382,12 +382,12 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     protected override void RegisterItem(ColumnViewItem columnViewItem, ChangeFlags reason) {
         columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
-        _internal.Add(columnViewItem);
+        _order.Add(columnViewItem);
     }
 
     public object Clone() => new ColumnViewCollection(Table, this);
 
-    public ColumnViewItem? First() => _internal.Find(thisViewItem => thisViewItem?.Column is not null);
+    public ColumnViewItem? First() => _order.Find(thisViewItem => thisViewItem?.Column is not null);
 
     /// <summary>
     /// Reihenfolge-Träger der persistenten Einträge; Enumeration, IndexOf, Move
@@ -397,7 +397,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// und Reparatur sind über die Ereignis-Guards stumm.
     /// </summary>
     public override IReadOnlyList<ColumnViewItem>? Order {
-        get => _internal;
+        get => _order;
         set {
             if (value is not { } reihenfolge) { return; }
 
@@ -407,14 +407,14 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
                 if (ReferenceEquals(GetByKey(thisViewItem.KeyName), thisViewItem) && !geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
             }
 
-            foreach (var thisViewItem in _internal) {
+            foreach (var thisViewItem in _order) {
                 if (!geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
             }
 
-            if (geordnet.IsDifferentTo(_internal)) {
-                _internal.Clear();
-                _internal.AddRange(geordnet);
-                OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnOrder, _internal.ToListOfString(), "Spaltenreihenfolge geändert"));
+            if (geordnet.IsDifferentTo(_order)) {
+                _order.Clear();
+                _order.AddRange(geordnet);
+                OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ColumnOrder, _order.ToListOfString(), "Spaltenreihenfolge geändert"));
             }
         }
     }
@@ -436,11 +436,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         return tb.IsValueEditable(string.Empty);
     }
 
-    public ColumnViewItem? Last() => _internal.Last(thisViewItem => thisViewItem?.Column is not null);
+    public ColumnViewItem? Last() => _order.Last(thisViewItem => thisViewItem?.Column is not null);
 
     public List<ColumnItem> ListOfUsedColumn() {
         List<ColumnItem> colList = [];
-        foreach (var t in _internal) {
+        foreach (var t in _order) {
             if (t?.Column is not null) { colList.Add(t.Column); }
         }
         return colList;
@@ -454,8 +454,8 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         if (viewItemNo < 0) { return null; }
         do {
             viewItemNo++;
-            if (viewItemNo >= _internal.Count) { return null; }
-            if (_internal[viewItemNo]?.Column is not null) { return _internal[viewItemNo]; }
+            if (viewItemNo >= _order.Count) { return null; }
+            if (_order[viewItemNo]?.Column is not null) { return _order[viewItemNo]; }
         } while (true);
     }
 
@@ -467,7 +467,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         do {
             viewItemNo--;
             if (viewItemNo < 0) { return null; }
-            if (_internal[viewItemNo]?.Column is not null) { return _internal[viewItemNo]; }
+            if (_order[viewItemNo]?.Column is not null) { return _order[viewItemNo]; }
         } while (true);
     }
 
@@ -506,13 +506,13 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         // Persistente Hinzufügen-Spalten ("Neue Spalte") auflösen — sie werden
         // ausschließlich on-demand bereitgestellt und dürfen nicht in der
         // Ansicht gespeichert werden.
-        foreach (var add in _internal.OfType<AddColumnItem>().ToList()) {
+        foreach (var add in _order.OfType<AddColumnItem>().ToList()) {
             // Leitet über die Key-Variante zur KeyedItemCollection.
             _ = Remove(add.KeyName);
             changed = true;
         }
 
-        if (needPin && !_internal.OfType<PinColumnItem>().Any() && !_onDemand.OfType<PinColumnItem>().Any()) {
+        if (needPin && !_order.OfType<PinColumnItem>().Any() && !_onDemand.OfType<PinColumnItem>().Any()) {
             var p = new PinColumnItem {
                 Permanent = true
             };
@@ -521,14 +521,14 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             changed = true;
         }
 
-        if (needAdd && !_internal.OfType<AddColumnItem>().Any() && !_onDemand.OfType<AddColumnItem>().Any()) {
+        if (needAdd && !_order.OfType<AddColumnItem>().Any() && !_onDemand.OfType<AddColumnItem>().Any()) {
             var a = new AddColumnItem();
             a.PropertyChanged += ColumnViewItem_PropertyChanged;
             _onDemand.Add(a);
             changed = true;
         }
 
-        if (needSimilarity && !_internal.OfType<SimilarityColumnItem>().Any() && !_onDemand.OfType<SimilarityColumnItem>().Any()) {
+        if (needSimilarity && !_order.OfType<SimilarityColumnItem>().Any() && !_onDemand.OfType<SimilarityColumnItem>().Any()) {
             var s = new SimilarityColumnItem();
             s.PropertyChanged += ColumnViewItem_PropertyChanged;
             _onDemand.Add(s);
@@ -539,7 +539,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     }
 
     public void Reduce(string[] columns) {
-        foreach (var thiscv in _internal) {
+        foreach (var thiscv in _order) {
             if (thiscv?.Column is { IsDisposed: false } ci) {
                 thiscv.IsExpanded = !columns.Contains(ci.KeyName);
             }
@@ -548,7 +548,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     public List<ColumnItem> ReducedColumns() {
         var x = new List<ColumnItem>();
-        foreach (var thiscol in _internal) {
+        foreach (var thiscol in _order) {
             if (thiscol is { Column: not null, IsExpanded: false }) { x.Add(thiscol.Column); }
         }
         return x;
@@ -560,7 +560,15 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     protected override void UnregisterItem(ColumnViewItem columnViewItem) {
         columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
-        _ = _internal.Remove(columnViewItem);
+        _ = _order.Remove(columnViewItem);
+    }
+
+    /// <summary>
+    /// Verworfene Einträge fallen sofort aus der Eigenreihenfolge.
+    /// </summary>
+    protected override void OnItemDisposed(ColumnViewItem columnViewItem) {
+        base.OnItemDisposed(columnViewItem);
+        _ = _order.Remove(columnViewItem);
     }
 
     /// <summary>
@@ -585,10 +593,10 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
         #region Ungültige Spalten entfernen
 
-        for (var z = 0; z < _internal.Count; z++) {
-            var thisViewItem = _internal[z];
+        for (var z = 0; z < _order.Count; z++) {
+            var thisViewItem = _order[z];
             if (thisViewItem is null) {
-                _internal.RemoveAt(z);
+                _order.RemoveAt(z);
                 z--;
                 continue;
             }
@@ -621,8 +629,8 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
                 // Ansicht 0 zeigt ausschließlich alle echten Spalten.
                 // Virtuelle (persistente) Spalten — Pin, Hinzufügen —
                 // sind hier nicht erlaubt und werden entfernt.
-                for (var z = _internal.Count - 1; z >= 0; z--) {
-                    if (_internal[z] is { StorageKey: not null } v) { Remove(v, ChangeFlags.None); }
+                for (var z = _order.Count - 1; z >= 0; z--) {
+                    if (_order[z] is { StorageKey: not null } v) { Remove(v, ChangeFlags.None); }
                 }
                 ShowAllColumns();
                 break;
@@ -740,7 +748,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
         allok &= FragmentRecord.Append(stream, depth, ViewFragmentType.PermissionGroups, tmp);
 
-        allok &= FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, _internal);
+        allok &= FragmentRecord.Append(stream, depth, FragmentTagType.ItemList, _order);
 
         return allok;
     }
@@ -820,7 +828,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
                 break;
 
             case ViewFragmentType.ColumnOrder:
-                Order = _internal.Reorder([.. record.ListContent]);
+                Order = _order.Reorder([.. record.ListContent]);
                 break;
 
             default:
@@ -861,14 +869,14 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         Filter_immer_Anzeigen = sourceView.Filter_immer_Anzeigen;
         PermissionGroups_Show = sourceView.PermissionGroups_Show;
 
-        foreach (var thisItem in _internal.ToList()) {
+        foreach (var thisItem in _order.ToList()) {
             if (sourceView[thisItem.KeyName] is not null) { continue; }
 
             // Remove meldet die Entfernung selbst als Journal-Eintrag.
             Remove(thisItem);
         }
 
-        foreach (var sourceItem in sourceView._internal) {
+        foreach (var sourceItem in sourceView._order) {
             if (sourceItem is not { IsDisposed: false }) { continue; }
 
             // Fehlende Einträge in dieser Tabelle rekonstruieren (Spalte auflösen
@@ -882,11 +890,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
         // Reihenfolge der Quelle übernehmen: der Abgleich oben lässt bestehende
         // Einträge an ihrer Position und hängt neue hinten an.
-        for (var z = 0; z < sourceView._internal.Count; z++) {
-            if (sourceView._internal[z] is not { IsDisposed: false } quelle) { continue; }
-            if (this[quelle.KeyName] is not { IsDisposed: false } ziel || !_internal.Contains(ziel)) { continue; }
+        for (var z = 0; z < sourceView._order.Count; z++) {
+            if (sourceView._order[z] is not { IsDisposed: false } quelle) { continue; }
+            if (this[quelle.KeyName] is not { IsDisposed: false } ziel || !_order.Contains(ziel)) { continue; }
 
-            var index = _internal.IndexOf(ziel);
+            var index = _order.IndexOf(ziel);
             if (index != z) { Move(index, z); }
         }
 

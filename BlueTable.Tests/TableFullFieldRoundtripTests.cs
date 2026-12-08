@@ -1120,13 +1120,18 @@ public class TableFullFieldRoundtripTests {
 
     /// <summary>
     /// Dokumentierte Ladereparaturen: Die Spalten-Reparatur normalisiert Prüf-Regeln,
-    /// die Ansicht 0 wird befüllt, Unique-Definitionen gechunkter Tabellen erhalten die
-    /// Chunk-Spalte. Jede Regel prüft nur die dokumentierte Richtung.
+    /// die beiden Standard-Ansichten werden angelegt und befüllt, die Ansichten-Reihenfolge
+    /// rückt die Standard-Ansichten nach vorne und Unique-Definitionen gechunkter Tabellen
+    /// erhalten die Chunk-Spalte. Jede Regel prüft nur die dokumentierte Richtung.
     /// </summary>
     private static bool IstDokumentierteReparatur(string key, string erwartet, string geladen) {
         // Ansicht 0 ('Alle Spalten') wird beim Laden mit allen Spalten befüllt;
         // zusätzliche Einträge und deren Eigenschaften sind dokumentiert.
         if (key.StartsWith("Ansicht|Alle Spalten|Eintrag", StringComparison.Ordinal)) { return true; }
+
+        // Die beiden Standard-Ansichten ("Alle Spalten", "Standard") legt die
+        // Ladereparatur neu an — ihr vollständiger Stand ist dokumentiert.
+        if (erwartet == "<fehlt>" && (key.StartsWith("Ansicht|Alle Spalten|", StringComparison.Ordinal) || key.StartsWith("Ansicht|Standard|", StringComparison.Ordinal))) { return true; }
 
         if (erwartet == "<fehlt>" || geladen == "<fehlt>") { return false; }
 
@@ -1184,7 +1189,21 @@ public class TableFullFieldRoundtripTests {
         }
 
         if (key.StartsWith("Unique|", StringComparison.Ordinal) && key.EndsWith("|KeyName", StringComparison.Ordinal)) {
-            return geladen.Contains(erwartet, StringComparison.Ordinal);
+            // Die Reparatur sortiert nach Speicher-Reihenfolge um und ergänzt CHUNK:
+            // Alle erwarteten Spalten müssen weiterhin enthalten sein, zusätzlich
+            // ist nur die Chunk-Spalte erlaubt.
+            var erwartetSpalten = erwartet.Split(';');
+            var geladenSpalten = geladen.Split(';');
+            return erwartetSpalten.All(e => geladenSpalten.Contains(e, StringComparer.OrdinalIgnoreCase))
+                && geladenSpalten.All(g => erwartetSpalten.Contains(g, StringComparer.OrdinalIgnoreCase) || string.Equals(g, "CHUNK", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Die Ansichten-Reihenfolge rückt die (neu angelegten) Standard-Ansichten
+        // nach vorne; die übrigen Ansichten müssen ihre Reihenfolge behalten.
+        if (string.Equals(key, "Ansicht|Reihenfolge", StringComparison.Ordinal)) {
+            var erwarteteAnsichten = erwartet.Split('|').Where(v => !IstStandardAnsicht(v)).ToList();
+            var geladeneAnsichten = geladen.Split('|').Where(v => !IstStandardAnsicht(v)).ToList();
+            return erwarteteAnsichten.SequenceEqual(geladeneAnsichten, StringComparer.OrdinalIgnoreCase);
         }
 
         if (string.Equals(key, "Ansicht|Alle Spalten|EintragAnzahl", StringComparison.Ordinal)) {
@@ -1208,6 +1227,11 @@ public class TableFullFieldRoundtripTests {
 
         return true;
     }
+
+    /// <summary>
+    /// True für die beiden von der Ladereparatur geführten Standard-Ansichten.
+    /// </summary>
+    private static bool IstStandardAnsicht(string keyName) => keyName is "Alle Spalten" or "Standard";
 
     /// <summary>
     /// Entfernt Zeilenumbrüche und Leerzeichen für den ForbiddenChars-Vergleich.

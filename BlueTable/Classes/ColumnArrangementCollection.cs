@@ -64,28 +64,34 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     private List<ColumnViewCollection> _order = [];
 
     /// <summary>
-    /// Reihenfolge der Ansichten; Index 0 ist die Standard-Ansicht. Die
-    /// Mitgliedschaft führt die Ablage — die Eigenliste liefert nur die
-    /// Abfolge: Fehlende Ansichten rücken hinten nach, entfernte fallen
-    /// heraus. Jede Neuordnung — direkte Zuweisung wie Move, Swap und
-    /// InsertAt der Basis — läuft über den Setter und wird als Journal-Satz
-    /// (ViewOrder) gemeldet.
+    /// Reihenfolge der Ansichten; Index 0 ist die Standard-Ansicht. Die Liste
+    /// wird bei jeder Änderung gepflegt — Aufnahme hinten, Austrag bei
+    /// Entfernung und Verwerfen, Zusammensetzung über den Setter — und enthält
+    /// stets genau die abgelegten, lebenden Ansichten. Jede Neuordnung —
+    /// direkte Zuweisung wie Move, Swap und InsertAt der Basis — läuft über
+    /// den Setter und wird als Journal-Satz (ViewOrder) gemeldet.
     /// </summary>
     public override IReadOnlyList<ColumnViewCollection> Order {
-        get {
-            return  _order;
-        }
+        get => _order;
         set {
             if (value is not { } reihenfolge) { return; }
 
-            // "Alle Spalten" immer an Position 0
-            List<ColumnViewCollection> neu = [.. reihenfolge];
-            if (neu.FirstOrDefault(v => string.Equals(v.KeyName, "Alle Spalten", StringComparison.OrdinalIgnoreCase)) is { } alleSpalten) {
-                _ = neu.Remove(alleSpalten);
-                neu.Insert(0, alleSpalten);
+            // Nur abgelegte, lebende Instanzen übernehmen; Dubletten auslassen.
+            List<ColumnViewCollection> neu = [];
+
+            foreach (var view in reihenfolge) {
+                if (view is { IsDisposed: false } && ReferenceEquals(GetByKey(view.KeyName), view) && !neu.Contains(view)) { neu.Add(view); }
             }
 
-            if (neu.IsDifferentTo(Order)) {
+            // Fehlende Ansichten der Ablage rücken hinten nach — die Mitgliedschaft führt die Ablage.
+            foreach (var view in Internal.Values) {
+                if (view is { IsDisposed: false } && !neu.Contains(view)) { neu.Add(view); }
+            }
+
+            // "Alle Spalten" immer an Position 0
+            if (GetByKey("Alle Spalten") is { IsDisposed: false } alleSpalten && neu.Remove(alleSpalten)) { neu.Insert(0, alleSpalten); }
+
+            if (neu.IsDifferentTo(_order)) {
                 _order = neu;
                 OnFragmentChanged(new FragmentChangedEventArgs(this, ArrangementFragmentType.ViewOrder, _order.ToListOfString(), "Reihenfolge der Ansichten geändert"));
             }
@@ -97,48 +103,75 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     #region Methods
 
     /// <summary>
-    /// Nimmt die Ansicht an der Position auf; liegt sie bereits in der Ablage,
-    /// wird sie nur neu positioniert — die Datei-Reihenfolge ist maßgeblich.
+    /// Nimmt neue Ansichten hinten in die Eigenreihenfolge auf — die Ablage-Mitgliedschaft
+    /// bleibt beim Basis-Add; die Reihenfolge entspricht danach der Aufnahme-/Datei-Reihenfolge.
     /// </summary>
-    public bool Add(ColumnViewCollection? item, int index, ChangeFlags reason) {
-        if (item is null || IsDisposed) { return false; }
+    protected override void OnItemAdded(ColumnViewCollection item, ChangeFlags reason, string comment) {
+        base.OnItemAdded(item, reason, comment);
 
-        if (GetByKey(item.KeyName) is { } bekannt) {
-            // Bereits in der Ablage: nur fortführen, wenn es dieselbe Instanz ist (Neupositionierung beim Laden).
-            if (!ReferenceEquals(bekannt, item)) { return false; }
-        } else if (Add(item, reason).IsFailed) { return false; } // Standard-Aufnahme: Ablage, Verdrahtung, Journal
-
-        // Position einhalten
-        _ = _order.Remove(item);
-        _order.Insert(Math.Min(index, _order.Count), item);
-
-        return true;
+        if (item is { IsDisposed: false } && !_order.Contains(item)) { _order.Add(item); }
     }
 
     /// <summary>
-    /// Repariert die Ansichten: mindestens zwei Anordnungen sicherstellen und
-    /// jede Ansicht anhand ihrer Position reparieren
-    /// Die Ereignis-Unterdrückung übernimmt der Aufrufer (Table.Repair) über die Kaskade.
+    /// Trägt entfernte Ansichten aus der Eigenreihenfolge aus.
+    /// </summary>
+    protected override void OnItemRemoved(ColumnViewCollection item, ChangeFlags reason, string comment) {
+        base.OnItemRemoved(item, reason, comment);
+        _ = _order.Remove(item);
+    }
+
+    /// <summary>
+    /// Verworfene Ansichten fallen sofort aus der Eigenreihenfolge.
+    /// </summary>
+    protected override void OnItemDisposed(ColumnViewCollection item) {
+        base.OnItemDisposed(item);
+        _ = _order.Remove(item);
+    }
+
+    /// <summary>
+    /// Repariert die Ansichten: Die beiden Standard-Ansichten ("Alle Spalten" an
+    /// Position 0, "Standard" an Position 1) sicherstellen und jede Ansicht anhand
+    /// ihrer Position reparieren. Die Ereignis-Unterdrückung übernimmt der Aufrufer
+    /// (Table.Repair) über die Kaskade.
     /// </summary>
     public override void Repair() {
-        if (Table is not { IsDisposed: false } tb) { return; }
+        if (Table is not { IsDisposed: false }) { return; }
 
-        // Neue Ansichten brauchen vorab einen eindeutigen Namen: Das Add legt
-        // am KeyName ab und nimmt keine zweite Ansicht mit gleichem Key auf.
-        while (Count < 2) {
-            var view = new ColumnViewCollection(tb);
-            var num = Count;
-            do {
-                num++;
-                if (num == 1) { view.KeyName = "Alle Spalten"; }
-                else if (num == 2) { view.KeyName = "Standard"; }
-                else { view.KeyName = "Ansicht " + num; }
-            } while (Contains(view.KeyName));
-
-            _ = Add(view, ChangeFlags.None);
-        }
+        // Die beiden Standard-Ansichten sind Pflicht: Die Index-basierte Ansichts-
+        // Reparatur (Ansicht 0 zeigt alle Spalten) baut auf ihre Positionen auf.
+        AnsichtSicherstellen("Alle Spalten");
+        AnsichtSicherstellen("Standard");
+        StandardAnsichtenVorne();
 
         base.Repair();
+    }
+
+    /// <summary>
+    /// Legt die Standard-Ansicht zum Namen an, wenn sie fehlt; bestehende bleiben unangetastet.
+    /// </summary>
+    private void AnsichtSicherstellen(string keyName) {
+        if (GetByKey(keyName) is { IsDisposed: false }) { return; }
+
+        var view = new ColumnViewCollection(Table) { KeyName = keyName };
+        _ = Add(view, ChangeFlags.None);
+    }
+
+    /// <summary>
+    /// Zieht "Alle Spalten" an Position 0 und "Standard" an Position 1; alle
+    /// übrigen Ansichten folgen in ihrer geführten Reihenfolge.
+    /// </summary>
+    private void StandardAnsichtenVorne() {
+        List<ColumnViewCollection> geordnet = [];
+
+        if (GetByKey("Alle Spalten") is { IsDisposed: false } alleSpalten) { geordnet.Add(alleSpalten); }
+
+        if (GetByKey("Standard") is { IsDisposed: false } standard && !geordnet.Contains(standard)) { geordnet.Add(standard); }
+
+        foreach (var view in Order) {
+            if (!geordnet.Contains(view)) { geordnet.Add(view); }
+        }
+
+        if (geordnet.IsDifferentTo(Order)) { Order = geordnet; }
     }
 
     /// <summary>
@@ -152,6 +185,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
     protected override void OnDisposing(bool disposing) {
         if (disposing) {
             Table = null;
+            _order.Clear();
         }
     }
 
