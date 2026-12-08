@@ -27,6 +27,10 @@ public partial class FormWithStatusBar : Form {
 
     private readonly System.Threading.Timer? _timMessageClearer;
     private DateTime _lastMessage = DateTime.UtcNow;
+    private string _lastStatusMessage = string.Empty;
+
+    /// <summary>Kennzeichnung in <see cref="_lastStatusMessage"/>, wenn die Statusleiste auf „nix zu berichten" steht.</summary>
+    private const string ClearStatusKey = "Nix besonderes zu berichten...";
 
     #endregion
 
@@ -67,8 +71,6 @@ public partial class FormWithStatusBar : Form {
     /// Statischer Handler der an alle FormWithStatusBar-Instanzen weiterleitet
     /// </summary>
     public static void UpdateStatusBar(ErrorType type, object? reference, ImageCode symbol, string message) {
-        message = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + message;
-
         List<FormWithStatusBar> l = [.. _formsWithStatusBar];
 
         var did = false;
@@ -108,8 +110,11 @@ public partial class FormWithStatusBar : Form {
 
             if (string.IsNullOrEmpty(message)) {
                 if (!ShowStatusBar) { return false; }
-                capStatusBar.Text = string.Empty;
-                capStatusBar.Refresh();
+                if (_lastStatusMessage.Length > 0) {
+                    _lastStatusMessage = string.Empty;
+                    capStatusBar.Text = string.Empty;
+                    capStatusBar.Refresh();
+                }
                 return false;
             }
 
@@ -125,8 +130,16 @@ public partial class FormWithStatusBar : Form {
 
             if (type is ErrorType.Info || !MessageBoxOnError || didAlreadyMessagebox) {
                 if (!ShowStatusBar) { return false; }
-                capStatusBar.Text = QuickImage.Get(symbol, 16).HTMLCode + " " + message;
-                capStatusBar.Refresh();
+
+                // Identische Meldung nicht erneut schreiben: Der Zeitstempel im Text
+                // würde das Setzen zu einer immer neuen Änderung machen — jedes Setzen
+                // feuert OnTextChanged → Invalidate → Paint und koppelt Meldungsquellen
+                // im Paint-Pfad zu einer Endlosschleife zurück.
+                if (type + ";" + message != _lastStatusMessage) {
+                    _lastStatusMessage = type + ";" + message;
+                    capStatusBar.Text = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + QuickImage.Get(symbol, 16).HTMLCode + " " + message;
+                    capStatusBar.Refresh();
+                }
                 return false;
             }
 
@@ -220,8 +233,11 @@ public partial class FormWithStatusBar : Form {
 
         if (DateTime.UtcNow.Subtract(_lastMessage).TotalSeconds >= MessageSeconds) {
             _timMessageClearer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-            capStatusBar.Text = QuickImage.Get(ImageCode.Häkchen, 16).HTMLCode + " Nix besonderes zu berichten...";
-            capStatusBar.Refresh();
+            if (_lastStatusMessage != ClearStatusKey) {
+                _lastStatusMessage = ClearStatusKey;
+                capStatusBar.Text = QuickImage.Get(ImageCode.Häkchen, 16).HTMLCode + " Nix besonderes zu berichten...";
+                capStatusBar.Refresh();
+            }
         }
     }
 

@@ -93,6 +93,24 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         }
     }
 
+    /// <summary>
+    /// Die Ausgangs-Tabelle, ohne einen Ladeversuch auszulösen; null, wenn sie
+    /// (noch) nicht aufgelöst ist. Sichtbarkeits- und Nachfass-Logik beladen damit
+    /// keine Tabellen unsichtbarer Elemente.
+    /// </summary>
+    public Table? TableOutput_WhenLoaded {
+        get {
+            if (_tableOutput is { IsDisposed: false }) { return _tableOutput; }
+
+            // Passiv über die Eingangskette: Nur bereits aufgelöste Vorgänger lesen.
+            foreach (var quelle in GetFilterFromGet()) {
+                if (quelle.TableOutput_WhenLoaded is { IsDisposed: false } t) { return t; }
+            }
+
+            return null;
+        }
+    }
+
     #endregion
 
     //public void AddChild(IHasKeyName add) {
@@ -177,7 +195,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         if (IsDisposed) { return []; }
         List<string> result = [.. base.ParseableItems()];
 
-        if (TableInputMustMatchOutputTable && TableInput is { IsDisposed: false } tb) {
+        if (TableInputMustMatchOutputTable && TableOutput_WhenLoaded is { IsDisposed: false } tb) {
             result.ParseableAdd("OutputTable", tb.KeyName);
         } else {
             result.ParseableAdd("OutputTable", _tableOutputName);
@@ -216,14 +234,9 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     public override bool SerializeCore(Stream stream, int depth) {
         if (IsDisposed) { return true; }
 
-        // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt;
-        // eine fehlgeschlagene Auflösung wird dafür genau einmal nachgesetzt.
-        if (TableOutput is not { } tbo) {
-            _tableOutputTried = false;
-            tbo = TableOutput;
-        }
-
-        if (tbo is { Filename: { Length: > 0 } fn }) {
+        // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt.
+        // Passiv: Nur eine bereits aufgelöste Tabelle wird gelesen — nichts nachgeladen.
+        if (TableOutput_WhenLoaded is { Filename: { Length: > 0 } fn }) {
             _tableOutputHintPath = fn;
         }
 

@@ -112,6 +112,20 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
 
     public void SetValueFromVariable(ScriptVariable v) => Value = v.ValueForCell;
 
+    /// <summary>
+    /// Fasst eine verlorene Spalte passiv nach, wenn sie inzwischen auflösbar ist;
+    /// dabei wird nichts nachgeladen. Für den periodischen Ansichts-Tick.
+    /// </summary>
+    public void CheckFilterColumn() {
+        if (IsDisposed || f is null) { return; }
+        if (FilterSingleColumn is { IsDisposed: false } ok && ok.Table is { IsDisposed: false }) { return; }
+
+        // Nur bei realer Heil-Möglichkeit invalidieren, sonst bleibt es bei der Meldung.
+        if (GeneratedFrom is OutputFilterPadItem quelle && quelle.Column_WhenLoaded is { IsDisposed: false }) {
+            Invalidate_FilterInput();
+        }
+    }
+
     protected override void Dispose(bool disposing) {
         base.Dispose(disposing);
 
@@ -351,10 +365,10 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
         #region Spalte nachfassen
 
         // Wurde das Control erzeugt, bevor sich die Ausgangs-Tabelle auflösen ließ,
-        // trägt es null oder eine verworfene Spalte. Löst das erzeugende Element
-        // inzwischen eine gültige Spalte auf, wird diese übernommen.
+        // trägt es null oder eine verworfene Spalte. Ist die Tabelle inzwischen
+        // geladen, wird die Spalte passiv übernommen — ohne Nachladen.
         if (FilterSingleColumn is not { IsDisposed: false } haltbareSpalte || haltbareSpalte.Table is not { IsDisposed: false }) {
-            if (GeneratedFrom is OutputFilterPadItem quelle && quelle.Column is { IsDisposed: false } neueSpalte) {
+            if (GeneratedFrom is OutputFilterPadItem quelle && quelle.Column_WhenLoaded is { IsDisposed: false } neueSpalte) {
                 FilterSingleColumn = neueSpalte;
                 _renderer = TableView.RendererOf(neueSpalte, Win11);
             }

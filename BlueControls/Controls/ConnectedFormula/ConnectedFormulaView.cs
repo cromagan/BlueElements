@@ -245,6 +245,11 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
             }
 
             Invalidate_RowsInput();
+        } catch (Exception ex) {
+            // Ein Abbruch darf nicht aus DrawControl/Updater_Tick in OnPaint
+            // durchreichen — jede Meldung pro Paint koppelt über MessageDG in die
+            // Statusleiste zurück (Text → OnTextChanged → Invalidate → Paint …).
+            Develop.DebugPrint("Fehler beim Erzeugen der Formular-Ansicht", ex);
         } finally {
             _generating = false;
             ResumeLayout(true);
@@ -558,7 +563,15 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         // Ansichtserzeugung nachholen, falls GenerateView() beim ersten Versuch
         // übersprungen hat; Fremd-Änderungen meldet die Datei-Verwaltung alle
         // 3 Minuten über Invalidated — die Ansicht erzeugt sich dann neu.
-        if (!_generated) { Invalidate(); }
+        if (!_generated) {
+            Invalidate();
+        } else {
+            // Nachfassen: Sichtbare Filter, deren Spalte inzwischen passiv
+            // auflösbar ist, heilen so selbst — es wird dabei nichts nachgeladen.
+            foreach (var thisCon in Controls) {
+                if (thisCon is FlexiControlForFilter { Visible: true } flx) { flx.CheckFilterColumn(); }
+            }
+        }
 
         _updater?.Change(2000, 2000);
     }

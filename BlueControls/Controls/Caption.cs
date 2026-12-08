@@ -105,10 +105,12 @@ public partial class Caption : GenericControl, IContextMenu, IBackgroundNone, IT
                 if (_design == Design.Undefined) { return; }
             }
 
-            if (state is not States.Standard and not States.Standard_Disabled) {
-                Develop.DebugPrint(state);
-                return;
-            }
+            // Hover-/Zustands-Anhänge entfernen — gezeichnet wird nicht danach
+            // unterschieden. Kein DebugPrint hier: Der feuerte pro Paint und koppelte
+            // über MessageDG in die Statusleiste zurück (Text → OnTextChanged →
+            // Invalidate → Paint → Meldung …).
+            state &= ~(States.Standard_MouseOver | States.Standard_MousePressed | States.Standard_HasFocus);
+            if (state is not States.Standard and not States.Standard_Disabled) { return; }
 
             if (!string.IsNullOrEmpty(Text)) {
                 _quickModePossible ??= QuickModePossible(Text, _design, Width);

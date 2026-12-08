@@ -67,6 +67,17 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
     }
 
     /// <summary>
+    /// Die Spalte, ohne dass die Ausgangs-Tabelle nachgeladen wird; null, wenn sie
+    /// (noch) nicht aufgelöst ist.
+    /// </summary>
+    public ColumnItem? Column_WhenLoaded {
+        get {
+            var c = TableOutput_WhenLoaded?.Column[ColumnKey];
+            return c is { IsDisposed: false } ? c : null;
+        }
+    }
+
+    /// <summary>
     /// Die Spalte, die dieser Filter einschränkt.
     /// </summary>
     public string ColumnKey {
@@ -95,7 +106,9 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
 
     public string FieldName {
         get {
-            if (Column is not { IsDisposed: false } c || c.Table is not { IsDisposed: false } tb) { return string.Empty; }
+            // Passiv: Ein Feld ohne geladene Ausgangs-Tabelle trägt keinen Namen,
+            // damit Sammlungen (z. B. Timer-Skripte) keine Tabellen nachladen.
+            if (Column_WhenLoaded is not { IsDisposed: false } c || c.Table is not { IsDisposed: false } tb) { return string.Empty; }
             return $"FIELD_{tb.KeyName}_{c.KeyName}";
         }
     }
@@ -157,7 +170,7 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
 
     public ScriptVariable? GetFieldVariable() {
         var fn = FieldName;
-        if (!string.IsNullOrEmpty(fn) && Column is { IsDisposed: false } c) {
+        if (!string.IsNullOrEmpty(fn) && Column_WhenLoaded is { IsDisposed: false } c) {
             return RowItem.CellToVariable(fn, c.ScriptType, c.MostUsedValue, false, "Feld im Formular");
         }
         return null;

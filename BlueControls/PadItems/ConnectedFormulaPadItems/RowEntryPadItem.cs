@@ -44,7 +44,8 @@ public class RowEntryPadItem : ReciverSenderPadItem, IReadableText, IHasFieldVar
     public ScriptVariable? GetFieldVariable() {
         var fn = FieldName;
 
-        if (!string.IsNullOrEmpty(fn) && TableOutput?.Row?.First() is { } r) {
+        // Passiv: Nur eine bereits aufgelöste Tabelle wird gelesen — nichts nachgeladen.
+        if (!string.IsNullOrEmpty(fn) && TableOutput_WhenLoaded?.Row?.First() is { } r) {
             return new RowScriptVariable(fn, r, true, "Die Eingangszeile des Formulares");
         }
 
