@@ -1091,6 +1091,8 @@ public static class IO {
             return new(Directory.GetDirectories(directory, pattern, option));
         } catch (UnauthorizedAccessException ex) {
             return OperationResult.Failed(ex);
+        } catch (FileNotFoundException ex) {
+            return OperationResult.Failed(ex); // Kein Retry: Eine fehlende Datei kommt nicht durch Warten zurück
         } catch (Exception ex) {
             return OperationResult.FailedRetryable(ex);
         }
@@ -1148,6 +1150,8 @@ public static class IO {
             return new(files.ToArray());
         } catch (UnauthorizedAccessException ex) {
             return OperationResult.Failed(ex);
+        } catch (FileNotFoundException ex) {
+            return OperationResult.Failed(ex); // Kein Retry: Eine fehlende Datei kommt nicht durch Warten zurück
         } catch (Exception ex) {
             return OperationResult.FailedRetryable(ex);
         }
