@@ -17,7 +17,7 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
     #region Fields
 
     private const int MaxRecentFilterEntries = 20;
-    private readonly Renderer.Renderer _renderer;
+    private Renderer.Renderer _renderer;
 
     #endregion
 
@@ -67,7 +67,7 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public ColumnItem? FilterSingleColumn { get; }
+    public ColumnItem? FilterSingleColumn { get; private set; }
 
     /// <summary>
     /// Bei True werden die zuletzt eingegebenen Werte auf Festplatte gespeichert und geladen.
@@ -348,6 +348,20 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
     private void UpdateFilterData(FilterItem? filterSingle) {
         if (IsDisposed || f is null) { return; }
 
+        #region Spalte nachfassen
+
+        // Wurde das Control erzeugt, bevor sich die Ausgangs-Tabelle auflösen ließ,
+        // trägt es null oder eine verworfene Spalte. Löst das erzeugende Element
+        // inzwischen eine gültige Spalte auf, wird diese übernommen.
+        if (FilterSingleColumn is not { IsDisposed: false } haltbareSpalte || haltbareSpalte.Table is not { IsDisposed: false }) {
+            if (GeneratedFrom is OutputFilterPadItem quelle && quelle.Column is { IsDisposed: false } neueSpalte) {
+                FilterSingleColumn = neueSpalte;
+                _renderer = TableView.RendererOf(neueSpalte, Win11);
+            }
+        }
+
+        #endregion
+
         #region Endlosschleifen abfangen
 
         var stackTrace = new StackTrace();
@@ -365,7 +379,16 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
         #region Wenn keine Spalte vorhanden, Fehler machen
 
         if (FilterSingleColumn?.Table is not { IsDisposed: false } tb) {
-            f.DisabledReason = "Bezug zum Filter verloren.";
+            string grund;
+            if (FilterSingleColumn is null) {
+                grund = "Keine Spalte bekannt.";
+            } else if (FilterSingleColumn.Table is null) {
+                grund = "Die Spalte wurde verworfen.";
+            } else {
+                grund = "Die Tabelle wurde verworfen.";
+            }
+
+            f.DisabledReason = "Bezug zum Filter verloren.\r\n" + grund;
             f.Caption = "?";
             f.ControlStrategy = TextControlStrategy.ClassId;
             QuickInfo = string.Empty;

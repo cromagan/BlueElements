@@ -756,12 +756,11 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     private void Item_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
         // CanvasPosition ist ein Layout-ERGEBNIS und wird in ComputeAllItemPositions
-        // selbst gesetzt. Darauf erneut Layout/Slider anstoßen, würde einen
-        // Rückkopplungs-Loop erzeugen.
-        if (e.PropertyName == nameof(ListItem.CanvasPosition)) {
-            Invalidate();
-            return;
-        }
+        // innerhalb eines laufenden Paint-/Bounds-Durchlaufs gesetzt. Jegliche
+        // Reaktion — auch nur Invalidate — koppelt den Loop zurück ins Paint
+        // (Layout → PropertyChanged → Invalidate → Paint → Layout …) und ergibt
+        // eine Endlosschleife. Der Durchlauf zeichnet die neuen Positionen selbst.
+        if (e.PropertyName == nameof(ListItem.CanvasPosition)) { return; }
         // Inhalt/Größe kann sich geändert haben (Text, Symbol, Fehler-Status …):
         // Item-Positionen neu berechnen lassen, damit z.B. der Hinzufügen-Button
         // des äußeren ListBox-Controls richtig nachrutscht.

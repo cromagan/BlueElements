@@ -216,6 +216,17 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     public override bool SerializeCore(Stream stream, int depth) {
         if (IsDisposed) { return true; }
 
+        // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt;
+        // eine fehlgeschlagene Auflösung wird dafür genau einmal nachgesetzt.
+        if (TableOutput is not { } tbo) {
+            _tableOutputTried = false;
+            tbo = TableOutput;
+        }
+
+        if (tbo is { Filename: { Length: > 0 } fn }) {
+            _tableOutputHintPath = fn;
+        }
+
         var allok = base.SerializeCore(stream, depth);
         allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName);
         allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath);
