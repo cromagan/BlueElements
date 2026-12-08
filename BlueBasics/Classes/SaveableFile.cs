@@ -1094,13 +1094,19 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Stellt sicher, dass der Chunk zum Chunk-Wert geladen ist.
+    /// Stellt sicher, dass der Chunk zum Chunk-Wert geladen ist; ohne
+    /// Chunk-Verteilung liegt alles im Kopf-Fragment und es wird nichts geladen.
     /// </summary>
     /// <param name="chunk">Der Chunk-Wert der Zeile.</param>
     /// <param name="trustProcessedFile">True: bereits geladene Chunks (Eintrag in _processedFile)
     /// erzeugen keinen Verzeichniszugriff mehr — der Reload läuft ausschließlich
     /// über RefreshLoadedChunks. False: immer prüfen.</param>
     public OperationResult EnsureLoaded(string chunk, bool trustProcessedFile) {
+        // Ohne Chunk-Verteilung gibt es keine Chunk-Ordner: Weder Nachladen
+        // noch ein Ordner-Zugriff — auch nicht für den "_"-Chunk des leeren
+        // Chunk-Werts. Nachladen von Altbeständen läuft über EnsureDataLoaded.
+        if (ChunkPath is not { Count: > 0 }) { return OperationResult.SuccessFalse; }
+
         var chunkId = IHasChunkValueExtension.ChunkId(chunk);
 
         // Reload ignorieren: Der Chunk ist geladen und wird nicht erneut von der
