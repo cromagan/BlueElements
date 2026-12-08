@@ -534,12 +534,9 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
     private void Updater_Tick() {
         if (Ending || IsDisposed || Disposing) { return; }
 
-        // Fremd-Änderungen am Formular periodisch nachladen; die Verwaltung
-        // meldet frisch eingespielte Daten über Invalidated — die Ansicht erzeugt sich neu.
-        if (Page?.GetConnectedFormula() is { IsDisposed: false } cf) {
-            _ = cf.Refresh();
-        }
-
+        // Ansichtserzeugung nachholen, falls GenerateView() beim ersten Versuch
+        // übersprungen hat; Fremd-Änderungen meldet die Datei-Verwaltung alle
+        // 3 Minuten über Invalidated — die Ansicht erzeugt sich dann neu.
         if (!_generated) { Invalidate(); }
 
         _updater?.Change(2000, 2000);

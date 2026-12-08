@@ -1079,7 +1079,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         OnLoading();
 
         foreach (var chunkId in chunkIds) {
-            var result = LoadChunkWithChunkId(chunkId, false);
+            var result = LoadChunkWithChunkId(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
             loaded = loaded || result.Value is true;
             ok = ok && result.IsSuccessful;
         }
@@ -1096,8 +1096,21 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Stellt sicher, dass der Chunk zum Chunk-Wert geladen ist.
     /// </summary>
+    /// <param name="chunk">Der Chunk-Wert der Zeile.</param>
+    /// <param name="trustProcessedFile">True: bereits geladene Chunks (Eintrag in _processedFile)
+    /// erzeugen keinen Verzeichniszugriff mehr — der Reload läuft ausschließlich
+    /// über RefreshLoadedChunks. False: immer prüfen.</param>
     public OperationResult EnsureLoaded(string chunk, bool trustProcessedFile) {
-        var result = LoadChunkWithChunkId(IHasChunkValueExtension.ChunkId(chunk), trustProcessedFile);
+        var chunkId = IHasChunkValueExtension.ChunkId(chunk);
+
+        // Reload ignorieren: Der Chunk ist geladen und wird nicht erneut von der
+        // Festplatte geprüft. Aktualität liefert RefreshLoadedChunks (Fenster).
+        if (trustProcessedFile && _processedFile.ContainsKey(chunkId)) {
+            _lastUsed[chunkId] = DateTime.UtcNow;
+            return OperationResult.SuccessFalse;
+        }
+
+        var result = LoadChunkWithChunkId(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
 
         // Bei neuen Daten die Ansichten informieren (u. a. Spaltenbreiten neu berechnen).
         if (result.Value is true) { OnInvalidateView(); }
@@ -1111,7 +1124,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     public string IsEditable(string chunk) {
         if (chunk is not { Length: > 0 }) { return string.Empty; }
 
-        return CheckEditLock(IHasChunkValueExtension.ChunkId(chunk));
+        var chunkId = IHasChunkValueExtension.ChunkId(chunk);
+        return CheckEditLock(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
     }
 
     /// <summary>
@@ -1141,17 +1155,22 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var chunkId = IHasChunkValueExtension.ChunkId(chunk);
 
-        if (CheckEditLock(chunkId) is { Length: > 0 } f) { return f; }
+        var folder = GetChunkFolder(chunkId);
 
-        var result = LoadChunkWithChunkId(chunkId, false);
+        // Ein Listing dient der Sperren-Prüfung, dem Nachladen, der Neueste-Datei-
+        // Prüfung und dem Aufräumen; ein fehlender Ordner liefert eine leere Liste
+        // und damit nichts zu beanspruchen.
+        var chunkFiles = GetChunkFilesOrderedByTime(folder, SuffixOfChunks);
+
+        if (CheckEditLock(chunkId, chunkFiles) is { Length: > 0 } f) { return f; }
+
+        var result = LoadChunkWithChunkId(chunkId, chunkFiles);
 
         if (result.IsFailed) { return result.FailedReason; }
 
-        var folder = GetChunkFolder(chunkId);
+        if (chunkFiles.Count == 0) { return string.Empty; }
 
-        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
-        // Ordner liefert keine Datei und damit nichts zu beanspruchen.
-        if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
+        var newestFile = chunkFiles[0];
 
         // Bereits markiert: Die neueste Datei ist frisch und von dieser Instanz.
         if (ExtractDateFromFileName(newestFile) is { } fileDate
@@ -1166,7 +1185,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         _processedFile[chunkId] = claimedPath;
         _lastUsed[chunkId] = DateTime.UtcNow;
 
-        CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray());
+        CleanupOldChunkFiles(chunkFiles);
 
         return string.Empty;
     }
@@ -1344,11 +1363,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
 
     /// <summary>
-    /// Löscht alle Chunk-Ordner und verwirft deren Verarbeitungs-Stempel.
+    /// Löscht alle Chunk-Ordner und verwirft deren Verarbeitungs-Stempel;
+    /// ein fehlender Ordner liefert keine Untereinträge.
     /// </summary>
     private void RemoveAllChunkFolders(string chunkFolder) {
-        if (!IO.DirectoryExists(chunkFolder)) { return; }
-
         foreach (var subDir in IO.GetDirectories(chunkFolder)) {
             var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
@@ -1812,9 +1830,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename + "'"); }
 
+        // Eine einzige Ordner-Enumeration dient dem Snapshot-Ersatz und dem
+        // Journal-Nachladen, damit der Refresh-Zyklus nur ein Listing kostet.
+        var allFiles = IO.GetFiles(BaseChunkFolder());
+
         // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
         // die Toleranz-Prüfung des Journal-Nachladens fest.
-        ReplaceByNewerSnapshot();
+        ReplaceByNewerSnapshot(GetSnapshotFilesNewestFirst(allFiles));
 
         // Zeitstempel VOR dem Lesen der Fragmente erfassen.
         // Wird als readStartedUtc an InjectData übergeben und dort als _isInCache
@@ -1825,25 +1847,26 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Alle Journale des tabelleneigenen Arbeitsordners lesen — auch
         // Alt-Bestand mit Tabellennamen im Dateinamen.
-        var fragmentFiles = IO.GetFiles(BaseChunkFolder(), "*." + SuffixOfFragments, SearchOption.TopDirectoryOnly).ToList();
+        var fragmentFiles = allFiles.Where(f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)).ToList();
         fragmentFiles.Remove(_myJournalFile);
 
         var undoRecords = GetLastChanges(fragmentFiles);
         if (undoRecords.IsFailed) { return false; }
 
-        var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime);
+        var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime, allFiles);
         return opr.IsSuccessful;
     }
 
     /// <summary>
-    /// Ersetzt den Speicherstand durch einen neueren fremden Komplettstand.
+    /// Ersetzt den Speicherstand durch einen neueren fremden Komplettstand aus
+    /// der übergebenen, nach Datum sortierten Snapshot-Liste.
     /// Der Kopf-Snapshot trägt nur Items ohne Chunk-Wert: Geladene Chunk-Zeilen
     /// bleiben unangetastet — Items mit Chunk-Wert gehören zu ihren Chunks und
     /// werden hier weder angerührt noch nachgeladen. Journale spielen im selben
     /// Zyklus die Nachfolger-Einträge ein; der Ersatz ist gegen Save, Reorganize
     /// und Komplettierung über die Reserve-Semaphore serialisiert.
     /// </summary>
-    private void ReplaceByNewerSnapshot() {
+    private void ReplaceByNewerSnapshot(List<string> snapshotFiles) {
         if (InitialSavePending || IsDisposed) { return; }
 
         // Läuft bereits ein datenverändernder Vorgang, wird der Ersatz im
@@ -1851,7 +1874,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (!_saveSemaphore.Wait(0)) { return; }
 
         try {
-            foreach (var candidate in GetSnapshotFilesNewestFirst()) {
+            foreach (var candidate in snapshotFiles) {
                 if (ExtractDateFromFileName(candidate) is not { } candidateDate) { continue; }
 
                 // Kein Stand neuer als der eigene Basis-Stand: nichts zu ersetzen.
@@ -2053,14 +2076,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     /// <param name="fragmentFiles">Die im selben Lesezyklus ermittelten Fragment-Dateien.</param>
     /// <param name="startTimeUtc">UTC-Zeitpunkt des Lese-Starts des Nachlade-Durchlaufs</param>
-    private void DoWorkAfterLastChanges(List<string> fragmentFiles, DateTime startTimeUtc) {
+    /// <param name="allFiles">Die Ordner-Auflistung vom Zyklus-Start; Grundlage der Snapshot-Erkennung und des Aufräumens.</param>
+    private void DoWorkAfterLastChanges(List<string> fragmentFiles, DateTime startTimeUtc, IEnumerable<string> allFiles) {
         if (Ending || ReadOnly) { return; }
         if (!string.IsNullOrEmpty(EditableError(false))) { return; }
 
         // Auch fremde Komplettierungen erkennen: Neuesten Snapshot-Stand übernehmen.
-        // Eine einzige Ordner-Enumeration dient beiden Prüfungen (Stempel + Aufräum),
-        // damit der Refresh-Zyklus nur ein Listing kostet.
-        var snapshots = GetSnapshotFilesNewestFirst();
+        // Die Auflistung vom Zyklus-Start dient beiden Prüfungen (Stempel + Aufräum),
+        // damit der Refresh-Zyklus insgesamt nur ein Listing kostet.
+        var snapshots = GetSnapshotFilesNewestFirst(allFiles);
         RefreshNewestSnapshotUtc(snapshots);
 
         MasterNeeded = DateTime.UtcNow.Subtract(LastSaveMainFileUtcDate).TotalMinutes > DoComplete;
@@ -2382,7 +2406,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <param name="undoRecords">Die Undo-Sätze aus GetLastChanges.</param>
     /// <param name="readStartedUtc">UTC-Zeitpunkt vor dem Lesen der Journale; Grundlage der Toleranz-Prüfung bei der Komplettierung</param>
     /// <param name="initialload"></param>
-    private OperationResult InjectData(List<string> fragmentFiles, OperationResult undoRecords, DateTime readStartedUtc, bool initialload) {
+    /// <param name="allFiles">Die Ordner-Auflistung vom Zyklus-Start; Grundlage der nachgelagerten Snapshot-Prüfungen.</param>
+    private OperationResult InjectData(List<string> fragmentFiles, OperationResult undoRecords, DateTime readStartedUtc, bool initialload, IEnumerable<string> allFiles) {
         if (undoRecords.Value is not List<FragmentRecord> data) { return OperationResult.Success; }
 
         // Bei initialload die MainLoadDone-Sperre umgehen - das Objekt
@@ -2484,7 +2509,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                     // sonst würden Fremd-Einträge, die während der Lese-Phase
                     // geschrieben wurden, nach der Komplettierung dauerhaft
                     // übersprungen.
-                    DoWorkAfterLastChanges(fragmentFiles, readStartedUtc);
+                    DoWorkAfterLastChanges(fragmentFiles, readStartedUtc, allFiles);
                     TryToSetMeTemporaryMaster();
                     OnInvalidateView();
                     // Loaded zuletzt: Die Nacharbeiten (Repair) des
@@ -2595,23 +2620,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Listet die Snapshot-Dateien im Arbeitsverzeichnis auf, sortiert nach dem
-    /// Zeitstempel im Dateinamen (neueste zuerst). Dateien ohne gültiges Datum
-    /// werden ans Ende sortiert. Liest direkt vom Dateisystem, damit Snapshots
-    /// anderer Master sofort erkannt werden.
+    /// Filtert aus der übergebenen Ordner-Auflistung die Snapshot-Dateien heraus,
+    /// sortiert nach dem Zeitstempel im Dateinamen (neueste zuerst). Dateien ohne
+    /// gültiges Datum werden ans Ende sortiert.
     /// </summary>
-    private List<string> GetSnapshotFilesNewestFirst() {
-        try {
-            // Ein fehlender Arbeitsordner liefert ein leeres Ergebnis — der separate
-            // Exists-Check entfällt, um je Zyklus einen Metadaten-Roundtrip zu sparen.
-            return IO.GetFiles(BaseChunkFolder())
-                .Where(f => string.Equals(f.FileSuffix(), SuffixOfSnapshots, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue)
-                .ToList();
-        } catch {
-            return [];
-        }
-    }
+    private static List<string> GetSnapshotFilesNewestFirst(IEnumerable<string> allFiles) =>
+        allFiles.Where(f => string.Equals(f.FileSuffix(), SuffixOfSnapshots, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue)
+            .ToList();
 
     /// <summary>
     /// Löscht überzählige Snapshots: Die KeepSnapshots neuesten bleiben stehen,
@@ -2749,10 +2765,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Erstanlage-Snapshot würde ihn als neue Wahrheit überschreiben.
         if (content.Count < MinimumContentSize) {
             var folder = BaseChunkFolder();
-            var hatBestand = InitialSavePending && IO.DirectoryExists(folder) &&
-                (GetSnapshotFilesNewestFirst().Count > 0 ||
-                 IO.GetFiles(folder, "*." + SuffixOfFragments, SearchOption.TopDirectoryOnly).Length > 0 ||
-                 GetAvailableChunkIds().Count > 0);
+            var hatBestand = false;
+
+            if (InitialSavePending && IO.DirectoryExists(folder)) {
+                // Eine einzige Ordner-Enumeration prüft Snapshots und Journale gemeinsam.
+                var folderFiles = IO.GetFiles(folder);
+                hatBestand = GetSnapshotFilesNewestFirst(folderFiles).Count > 0 ||
+                    Array.Exists(folderFiles, f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) ||
+                    GetAvailableChunkIds().Count > 0;
+            }
 
             if (hatBestand) {
                 Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Speicherung verweigert: Datenbestand vorhanden, aber Snapshot-Inhalt zu klein — Alter Bestand wird nicht überschrieben: " + Filename);
@@ -3150,7 +3171,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         foreach (var thisChunkId in dataChunkIds) {
             if (_processedFile.ContainsKey(thisChunkId)) { continue; }
 
-            var loadResult = LoadChunkWithChunkId(thisChunkId, false);
+            var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(thisChunkId), SuffixOfChunks);
+            var loadResult = LoadChunkWithChunkId(thisChunkId, chunkFiles);
 
             if (loadResult.IsFailed) {
                 loadFailedChunkIds.Add(thisChunkId);
@@ -3198,7 +3220,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             // Per-Chunk-Editierbarkeit: ist der Chunk durch einen anderen
             // Benutzer gesperrt, wird er übersprungen — die anderen Chunks
             // werden weiter gespeichert.
-            if (CheckEditLock(idLower) is { Length: > 0 }) {
+            var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(idLower), SuffixOfChunks);
+            if (CheckEditLock(idLower, chunkFiles) is { Length: > 0 }) {
                 Interlocked.Increment(ref chunksSkipped);
                 return;
             }
@@ -3224,7 +3247,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Änderungen bleiben im Kopf-Journal und der nächste Versuch holt nach.
         // Ein Schreibschutz wäre hier falsch: Die Sperre ist zeitlich begrenzt.
         foreach (var chunkId in changedChunkIds.Keys) {
-            if (CheckEditLock(chunkId) is { Length: > 0 }) {
+            // Bewusst frisches Listing: Seit dem Vorab-Check kann fremd gesperrt worden sein.
+            if (CheckEditLock(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks)) is { Length: > 0 }) {
                 chunksSkipped++;
                 _ = chunkData.TryRemove($"{GetChunkFolder(chunkId)}{timestamp}.{SuffixOfChunks}", out _);
                 _ = newHashes.TryRemove(chunkId, out _);
@@ -3263,7 +3287,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             var chunkId = folder.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
             _processedFile[chunkId] = path;
             _lastUsed[chunkId] = DateTime.UtcNow;
-            CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray());
+            CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks));
         });
 
         if (writeError is { Length: > 0 }) { return writeError; }
@@ -3312,13 +3336,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Legacy-Sitzungs-Journale (.tblc) sind ausgenommen: Deren Union ergibt den
     /// Bestand, ein EOF-Marker ist dort nicht vorgesehen.
     /// </summary>
-    private static void CleanupOldChunkFiles(string[] files) {
-        if (files.Length == 0) { return; }
+    private static void CleanupOldChunkFiles(List<string> files) {
+        if (files.Count == 0) { return; }
 
         var threshold = DateTime.UtcNow.AddHours(-DeleteOldChunkFilesAfterHours);
         var eofThreshold = DateTime.UtcNow.AddMinutes(-EofGraceMinutes);
 
-        for (var i = files.Length - 1; i >= 0; i--) {
+        for (var i = files.Count - 1; i >= 0; i--) {
             var file = files[i];
             var fileDate = ExtractDateFromFileName(file);
 
@@ -3396,19 +3420,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Listet alle Chunk-Dateien des Ordners mit dem angegebenen Suffix auf,
     /// sortiert nach Datum im Dateinamen (neueste zuerst). Dateien ohne gültiges
-    /// Datum werden ans Ende sortiert.
+    /// Datum werden ans Ende sortiert; ein fehlender Ordner liefert eine leere Liste.
     /// </summary>
-    private static IEnumerable<string> GetChunkFilesOrderedByTime(string folder, string suffix) {
-        if (!IO.DirectoryExists(folder)) { return []; }
-
-        try {
-            return IO.GetFiles(folder)
-                .Where(f => string.Equals(f.FileSuffix(), suffix, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue);
-        } catch {
-            return [];
-        }
-    }
+    private static List<string> GetChunkFilesOrderedByTime(string folder, string suffix) =>
+        IO.GetFiles(folder)
+            .Where(f => string.Equals(f.FileSuffix(), suffix, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue)
+            .ToList();
 
     /// <summary>
     /// [Datenordner]\[Name]\
@@ -3420,12 +3438,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// jünger als die Sperrzeit ist und nicht vom aktuellen Benutzer stammt,
     /// wird das Bearbeiten blockiert.
     /// </summary>
-    private string CheckEditLock(string chunkId) {
-        var folder = GetChunkFolder(chunkId);
-
-        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
-        // Ordner liefert keine Datei und damit keine Sperre.
-        if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { return string.Empty; }
+    /// <param name="chunkId">Chunk-ID des geprüften Chunks.</param>
+    /// <param name="chunkFiles">Die vom Aufrufer ermittelte Ordner-Auflistung, neueste Datei zuerst.</param>
+    private string CheckEditLock(string chunkId, List<string> chunkFiles) {
+        // Ein fehlender oder leerer Ordner liefert keine Sperre.
+        if (chunkFiles.FirstOrDefault() is not { } newestFile) { return string.Empty; }
 
         var fileDate = ExtractDateFromFileName(newestFile);
         if (!fileDate.HasValue) { return "Datums-Fehler in Dateien"; }
@@ -3450,13 +3467,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private List<string> GetAvailableChunkIds() {
         if (string.IsNullOrEmpty(Filename)) { return []; }
 
-        var chunkFolder = BaseChunkFolder();
-        if (!IO.DirectoryExists(chunkFolder)) { return []; }
-
-        // Ordnernamen (= Chunk-IDs) direkt als Chunk-Werte verwenden.
+        // Ordnernamen (= Chunk-IDs) direkt als Chunk-Werte verwenden; ein
+        // fehlender Ordner liefert eine leere Liste.
         var allChunkIds = new List<string>();
 
-        foreach (var subDir in IO.GetDirectories(chunkFolder)) {
+        foreach (var subDir in IO.GetDirectories(BaseChunkFolder())) {
             allChunkIds.Add(subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant());
         }
 
@@ -3499,29 +3514,17 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// für Aktualitätsprüfungen gemerkt.
     /// </summary>
     /// <param name="chunkId">Chunk-ID (wird auf Lowercase normalisiert).</param>
-    /// <param name="trustProcessedFile">True: bereits geladene Chunks (Eintrag in _processedFile)
-    /// erzeugen keinen Verzeichniszugriff mehr — der erste Load bleibt unberührt,
-    /// der Reload läuft ausschließlich über RefreshLoadedChunks. False: immer prüfen.</param>
+    /// <param name="chunkFiles">Die vom Aufrufer ermittelte Ordner-Auflistung, neueste Datei zuerst;
+    /// ein fehlender oder leerer Ordner liefert eine leere Liste.</param>
     /// <returns>Ob ein Load stattgefunden hat. False heißt, es ist so alles in Ordnung gewesen. Fehler können mit IsFailed abgefragt werden.</returns>
-    private OperationResult LoadChunkWithChunkId(string chunkId, bool trustProcessedFile) {
+    private OperationResult LoadChunkWithChunkId(string chunkId, List<string> chunkFiles) {
         if (string.IsNullOrEmpty(chunkId)) { return OperationResult.Failed("Keine ID angekommen"); }
         chunkId = chunkId.ToLowerInvariant();
 
-        // Reload ignorieren: Der Chunk ist geladen und wird nicht erneut von der
-        // Festplatte geprüft. Aktualität liefert RefreshLoadedChunks (Fenster).
-        if (trustProcessedFile && _processedFile.ContainsKey(chunkId)) {
-            _lastUsed[chunkId] = DateTime.UtcNow;
-            return OperationResult.SuccessFalse;
-        }
-
-        var folder = GetChunkFolder(chunkId);
-
-        // Neueste Datei im Ordner ermitteln — entscheidend für den Multi-User-Abgleich.
-        // Ein anderer Benutzer konnte zwischenzeitlich eine neuere Datei ablegen.
-        // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst; ein fehlender
-        // oder leerer Ordner liefert keine Datei.
-        var chunkFiles = GetChunkFilesOrderedByTime(folder, SuffixOfChunks).ToArray();
-        string? newestFile = chunkFiles.Length > 0 ? chunkFiles[0] : null;
+        // Die Neueste-Datei-Ermittlung kommt vom Aufrufer — entscheidend für den
+        // Multi-User-Abgleich: Ein anderer Benutzer konnte zwischenzeitlich eine
+        // neuere Datei ablegen; der Ordner wird so je Aufruf nur einmal gelesen.
+        string? newestFile = chunkFiles.Count > 0 ? chunkFiles[0] : null;
 
         // Bereits aktuell? (gleiche Datei wie zuletzt verarbeitet)
         if (newestFile is not null &&
@@ -3552,7 +3555,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// in den Owner und aktualisiert das Tracking (verarbeitete Datei, Hashes,
     /// alte Dateien).
     /// </summary>
-    private OperationResult LoadChunkFile(string chunkId, string newestFile, string[] chunkFiles) {
+    private OperationResult LoadChunkFile(string chunkId, string newestFile, List<string> chunkFiles) {
         Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename}'");
 
         if (IO.ReadAllBytes(newestFile, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) {
@@ -3610,12 +3613,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Aktualisiert alle bekannten Daten-Chunks (Einträge in _processedFile):
-    /// Prüft für jeden, ob eine neuere Datei im Ordner existiert und lädt
-    /// diese ggf. neu. Neue Chunk-Ordner anderer Benutzer werden hier nicht
-    /// entdeckt — das übernimmt GetAvailableChunkIds via EnsureDataLoaded.
-    /// Chunks, deren LastUsed-Stempel älter als SkipIfUnusedMinutes ist,
-    /// werden übersprungen, sofern firstTime false ist.
-    /// Da Chunks write-once sind, reicht der Dateiname-Vergleich.
+    /// Jeder Ordner wird einmal aufgelistet; ob die neueste Datei bereits
+    /// verarbeitet ist, entscheidet LoadChunkWithChunkId (Chunks sind
+    /// write-once, der Dateiname-Vergleich genügt). Neue Chunk-Ordner anderer
+    /// Benutzer werden hier nicht entdeckt — das übernimmt GetAvailableChunkIds
+    /// via EnsureDataLoaded. Chunks, deren LastUsed-Stempel älter als
+    /// SkipIfUnusedMinutes ist, werden übersprungen, sofern firstTime false ist.
     /// </summary>
     private bool RefreshLoadedChunks(bool firstTime) {
         if (string.IsNullOrEmpty(Filename)) { return false; }
@@ -3623,26 +3626,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         var loaded = false;
 
         // Gezielter Zugriff pro bekanntem Chunk (alle im Speicher befindlichen
-        // Chunk-IDs aus _processedFile). Die neueste Datei wird direkt mit der
-        // zuletzt verarbeiteten verglichen.
+        // Chunk-IDs aus _processedFile); die Auflistung wandert als Parameter
+        // nach unten, damit der Ordner je Zyklus nur einmal gelesen wird.
         foreach (var chunkId in _processedFile.Keys.ToList()) {
             // SkipIfUnusedMinutes-Fenster: Niemand schaut den Chunk mehr an — kein Refresh nötig.
             if (!firstTime && _lastUsed.TryGetValue(chunkId, out var lastUsed)
                 && DateTime.UtcNow.Subtract(lastUsed).TotalMinutes >= SkipIfUnusedMinutes) { continue; }
 
-            var folder = GetChunkFolder(chunkId);
+            // Ein fehlender Ordner liefert eine leere Liste und damit nichts zu tun.
+            var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks);
+            if (chunkFiles.Count == 0) { continue; }
 
-            // Neueste Datei ermitteln und mit der zuletzt verarbeiteten vergleichen.
-            // GetChunkFilesOrderedByTime prüft die Ordner-Existenz selbst.
-            if (GetChunkFilesOrderedByTime(folder, SuffixOfChunks).FirstOrDefault() is not { } newestFile) { continue; }
-
-            var processedFile = _processedFile[chunkId];
-
-            // Reload wenn eine andere Datei die neueste ist. Da Chunks write-once
-            // sind, bedeutet ein anderer Dateiname zwingend anderen Inhalt.
-            if (string.Equals(processedFile, newestFile, StringComparison.OrdinalIgnoreCase)) { continue; }
-
-            var result = LoadChunkWithChunkId(chunkId, false);
+            var result = LoadChunkWithChunkId(chunkId, chunkFiles);
             if (result.IsFailed) {
                 Develop.DebugPrint(ErrorType.Warning, $"Chunk '{chunkId}' Refresh fehlgeschlagen: {result.FailedReason}");
             }
@@ -3778,7 +3773,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             return false;
         }
 
-        var snapshots = GetSnapshotFilesNewestFirst();
+        var snapshots = GetSnapshotFilesNewestFirst(IO.GetFiles(BaseChunkFolder()));
 
         foreach (var candidate in snapshots) {
             // Read mit Retry: Ein anderer Master kann die Datei gerade anlegen.
