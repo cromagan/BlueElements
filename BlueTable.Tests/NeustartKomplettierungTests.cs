@@ -162,7 +162,7 @@ public class NeustartKomplettierungTests {
     /// Undo-History-Steuer-Sätze; -1 bei fehlendem oder unlesbarem Snapshot.
     /// </summary>
     private static int UndoHistoryCountOfNewestSnapshot(string dir, string mainFile) {
-        var folder = Path.Combine(dir, Path.GetFileNameWithoutExtension(mainFile));
+        var folder = Path.Combine(dir, Path.GetFileNameWithoutExtension(mainFile), "_Head");
 
         if (!Directory.Exists(folder)) { return -1; }
 

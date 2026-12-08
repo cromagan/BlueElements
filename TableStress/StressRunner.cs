@@ -1436,15 +1436,27 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var basis = dateiName.FilePath() + dateiName.FileNameWithoutSuffix() + "\\";
         if (!Directory.Exists(basis)) { return; }
 
-        var kopfDateien = Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly);
+        var headOrdner = basis + "_Head\\";
+        var kopfDateien = Directory.Exists(headOrdner)
+            ? Directory.GetFiles(headOrdner, "*", SearchOption.TopDirectoryOnly)
+            : [];
+
+        // Neue Kopf-Snapshots und -Journale (.snp/.frg) liegen im _Head-Ordner,
+        // Legacy-Stände (.tbls/.tblf) noch direkt im Arbeitsverzeichnis.
         var snaps = 0;
         var journale = 0;
 
-        // Kopf-Snapshots und -Journale in beiden Formaten zählen: neu (.snp/.frg) und Legacy (.tbls/.tblf).
         foreach (var f in kopfDateien) {
             switch (f.FileSuffix().ToLowerInvariant()) {
-                case "snp" or "tbls": snaps++; break;
-                case "frg" or "tblf": journale++; break;
+                case "snp": snaps++; break;
+                case "frg": journale++; break;
+            }
+        }
+
+        foreach (var f in Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly)) {
+            switch (f.FileSuffix().ToLowerInvariant()) {
+                case "tbls": snaps++; break;
+                case "tblf": journale++; break;
             }
         }
 
@@ -1458,7 +1470,8 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
     /// <summary>
     /// Zählt die Chunk-Ordner: System-Ordner („_“-Präfix) je Datei-Anzahl,
-    /// Daten-Ordner gesamt, leer und je Datei-Anzahl.
+    /// Daten-Ordner gesamt, leer und je Datei-Anzahl. Der _Head-Ordner der
+    /// Kopf-Fragmente zählt nicht als Chunk-Ordner.
     /// </summary>
     private static (int Gesamt, int Leer, List<string> SystemOrdner, List<string> DatenOrdner) OrdnerStatistik(string basis) {
         List<string> systemOrdner = [];
@@ -1468,6 +1481,9 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
         foreach (var dir in Directory.GetDirectories(basis)) {
             var name = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar));
+
+            if (name.Equals("_Head", StringComparison.OrdinalIgnoreCase)) { continue; }
+
             var dateien = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
 
             if (name.Length > 0 && name[0] == '_') {

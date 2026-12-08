@@ -9,7 +9,9 @@ namespace BeCreative;
 
 /// <summary>
 /// Konvertiert Legacy-Formulare bzw. -Layouts (.cfo/.bcr) eines Verzeichnisses
-/// ins Fragment-Format. Fertige sind am Format-Stempel der Kopf-Datei erkennbar.
+/// ins Fragment-Format und übernimmt lose Kopf-Snapshots und -Journale alter
+/// Stände in den Unterordner _Head. Fertige sind am Format-Stempel der
+/// Kopf-Datei erkennbar.
 /// </summary>
 public sealed partial class FormulaConverter : FormWithStatusBar {
 
@@ -36,9 +38,9 @@ public sealed partial class FormulaConverter : FormWithStatusBar {
     private bool _cancelRequested;
 
     /// <summary>
-    /// Suffixe der Legacy-Formular- und Legacy-Layout-Dateien.
+    /// Suffixe der Tabellen-, Formular- und Layout-Hauptdateien.
     /// </summary>
-    private static readonly string[] LegacyFormulaSuffixes = ["cfo", "bcr"];
+    private static readonly string[] LegacyFormulaSuffixes = ["btb", "cfo", "bcr"];
 
     #endregion
 
@@ -53,7 +55,7 @@ public sealed partial class FormulaConverter : FormWithStatusBar {
 
     #region Methods
 
-    [StandaloneInfo("Formular-Konverter", ImageCode.Formel, "Admin", "Legacy-Formulare/Layouts (.cfo/.bcr) ins Fragment-Format konvertieren — fortsetzbar; Originale werden nach Erfolg gelöscht", 900, EigenerThread = true)]
+    [StandaloneInfo("Formular-Konverter", ImageCode.Formel, "Admin", "Legacy-Dateien (.cfo/.bcr) ins Fragment-Format konvertieren und Kopf-Dateien nach _Head verschieben — fortsetzbar; Originale werden nach Erfolg gelöscht", 900, EigenerThread = true)]
     public static System.Windows.Forms.Form Start() => new FormulaConverter();
 
     private void BtnVerzeichnis_Click(object sender, System.EventArgs e) {
@@ -135,6 +137,8 @@ public sealed partial class FormulaConverter : FormWithStatusBar {
     /// Läuft den Verzeichnis-Baum einmal durch und konvertiert jede gefundene
     /// Legacy-Formular- oder Legacy-Layout-Datei (.cfo/.bcr). Bereits konvertierte
     /// Dateien (gültiger Kopf) werden übersprungen — der Lauf ist damit fortsetzbar.
+    /// Je Hauptdatei (.btb/.cfo/.bcr) werden zusätzlich lose Kopf-Snapshots und
+    /// -Journale des Arbeitsordners in den Unterordner _Head verschoben.
     /// Liefert Abbruch, Formular- und Fehleranzahl.
     /// </summary>
     private (bool Abgebrochen, int Formulare, int Fehler) ConvertFormulaFolder(string folder) {
@@ -148,27 +152,29 @@ public sealed partial class FormulaConverter : FormWithStatusBar {
 
             if (!LegacyFormulaSuffixes.Contains(file.FileSuffix(), StringComparer.OrdinalIgnoreCase)) { continue; }
 
-            // Schon im Fragment-Format (gültiger Kopf) — nichts zu tun.
-            if (SaveableFile.HasValidHead(file)) { continue; }
+            // Schon im Fragment-Format (gültiger Kopf) — nur der Arbeitsordner wird aufgeräumt.
+            if (!SaveableFile.HasValidHead(file)) {
+                formulare++;
 
-            formulare++;
+                bool ok;
 
-            bool ok;
+                try {
+                    ok = ConvertFormulaFile(file);
+                } catch (Exception ex) {
+                    LogLine(file.FileNameWithSuffix() + ": Fehler — " + ex.Message);
+                    fehler++;
+                    continue;
+                }
 
-            try {
-                ok = ConvertFormulaFile(file);
-            } catch (Exception ex) {
-                LogLine(file.FileNameWithSuffix() + ": Fehler — " + ex.Message);
-                fehler++;
-                continue;
+                if (ok) {
+                    LogLine(file.FileNameWithSuffix() + ": OK — konvertiert.");
+                } else {
+                    LogLine(file.FileNameWithSuffix() + ": Fehler — Konvertierung fehlgeschlagen.");
+                    fehler++;
+                }
             }
 
-            if (ok) {
-                LogLine(file.FileNameWithSuffix() + ": OK — konvertiert.");
-            } else {
-                LogLine(file.FileNameWithSuffix() + ": Fehler — Konvertierung fehlgeschlagen.");
-                fehler++;
-            }
+            fehler += HeadDateienVerschieben(file);
         }
 
         foreach (var sub in GetDirectories(folder)) {
@@ -213,6 +219,44 @@ public sealed partial class FormulaConverter : FormWithStatusBar {
         } finally {
             cf?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Verschiebt lose Kopf-Snapshots und -Journale des Arbeitsordners der
+    /// Hauptdatei in den Unterordner _Head; die SaveableFile liest und
+    /// schreibt ausschließlich dort. Liefert die Fehleranzahl.
+    /// </summary>
+    private int HeadDateienVerschieben(string file) {
+        var arbeitsOrdner = file.FilePath() + file.FileNameWithoutSuffix() + "\\";
+
+        if (!DirectoryExists(arbeitsOrdner)) { return 0; }
+
+        var loseDateien = GetFiles(arbeitsOrdner);
+
+        if (loseDateien.Length == 0) { return 0; }
+
+        var headOrdner = arbeitsOrdner + "_Head\\";
+        _ = CreateDirectory(headOrdner);
+
+        var fehler = 0;
+
+        foreach (var loseDatei in loseDateien) {
+            var ziel = headOrdner + loseDatei.FileNameWithSuffix();
+
+            if (FileExists(ziel)) {
+                LogLine(loseDatei.FileNameWithSuffix() + ": übersprungen — liegt bereits in _Head.");
+                continue;
+            }
+
+            if (MoveFile(loseDatei, ziel, false)) {
+                LogLine(loseDatei.FileNameWithSuffix() + ": nach _Head verschoben.");
+            } else {
+                LogLine(loseDatei.FileNameWithSuffix() + ": Fehler — Verschieben nach _Head fehlgeschlagen.");
+                fehler++;
+            }
+        }
+
+        return fehler;
     }
 
     /// <summary>

@@ -375,10 +375,10 @@ public abstract class CliCommand : IHasKeyName {
         string directory;
         string suffix;
 
-        // Kopf-Journale liegen direkt im Chunk-Basisordner.
-        if (string.IsNullOrEmpty(tbl.BaseChunkFolder())) { return null; }
+        // Kopf-Journale liegen im _Head-Unterordner des Arbeitsverzeichnisses.
+        if (string.IsNullOrEmpty(tbl.HeadFolder())) { return null; }
 
-        directory = tbl.BaseChunkFolder();
+        directory = tbl.HeadFolder();
         suffix = SaveableFile.SuffixOfFragments;
 
         string? newest = null;

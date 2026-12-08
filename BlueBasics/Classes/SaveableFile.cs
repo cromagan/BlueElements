@@ -12,7 +12,8 @@ namespace BlueBasics.Classes;
 /// Datei-Verwaltung für das Fragment-Format: Die Kopf-Datei trägt die Verwaltung
 /// selbst als Fragment-Baum. Die Daten liegen
 /// im Arbeitsunterordner gleichen Namens ohne Suffix: Der Kopf-Stand als
-/// Zeitstempel-Snapshot (write-once) plus Fragment-Journal je Benutzer, die Daten
+/// Zeitstempel-Snapshot (write-once) plus Fragment-Journal je Benutzer im
+/// Unterordner _Head, die Daten
 /// mit Chunk-Wert zusätzlich als unveränderliche Chunk-Dateien je Chunk-Ordner.
 /// Jede Änderung wird als binäres Fragment (Navigationspfad + Blatt-Satz mit Meta)
 /// geschrieben — eine bestehende Datei wird nie überschrieben. Alle Benutzer laden
@@ -112,6 +113,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Suffix der Fragment-Dateien (Journale).
     /// </summary>
     public const string SuffixOfFragments = "frg";
+
+    /// <summary>
+    /// Name des Unterordners im Arbeitsverzeichnis, in dem Kopf-Snapshots und Fragment-Journale liegen.
+    /// </summary>
+    private const string HeadFolderName = "_Head";
 
     /// <summary>
     /// Wert in Sekunden. Toleranz-Fenster zwischen dem Lesen der Journale und dem
@@ -1389,11 +1395,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Löscht alle Chunk-Ordner und verwirft deren Verarbeitungs-Stempel;
-    /// ein fehlender Ordner liefert keine Untereinträge.
+    /// ein fehlender Ordner liefert keine Untereinträge. Der _Head-Ordner
+    /// der Kopf-Fragmente bleibt unangetastet.
     /// </summary>
     private void RemoveAllChunkFolders(string chunkFolder) {
         foreach (var subDir in IO.GetDirectories(chunkFolder)) {
             var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
+
+            if (chunkId.Equals(HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             IO.DeleteDir(subDir, false);
             _processedFile.TryRemove(chunkId, out _);
@@ -1864,7 +1873,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Eine einzige Ordner-Enumeration dient dem Snapshot-Ersatz und dem
         // Journal-Nachladen, damit der Refresh-Zyklus nur ein Listing kostet.
-        var allFiles = IO.GetFiles(BaseChunkFolder());
+        var allFiles = IO.GetFiles(HeadFolder());
 
         // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
         // die Toleranz-Prüfung des Journal-Nachladens fest.
@@ -1881,7 +1890,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // ein Lesefehler in diesem Durchlauf setzt das Flag erneut auf false.
         DeleteAllowed = true;
 
-        // Alle Journale des tabelleneigenen Arbeitsordners lesen — auch
+        // Alle Journale des _Head-Ordners lesen — auch
         // Alt-Bestand mit Tabellennamen im Dateinamen.
         var fragmentFiles = allFiles.Where(f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)).ToList();
         fragmentFiles.Remove(_myJournalFile);
@@ -1978,7 +1987,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Liefert bei Problemen die Fehlermeldung, sonst leer.
     /// </summary>
     public string ContinueFragment(string fragmentFilename) {
-        if (!fragmentFilename.StartsWith(BaseChunkFolder(), StringComparison.OrdinalIgnoreCase)) { return "Die Datei liegt nicht im Fragment-Ordner: " + fragmentFilename; }
+        if (!fragmentFilename.StartsWith(HeadFolder(), StringComparison.OrdinalIgnoreCase)) { return "Die Datei liegt nicht im Fragment-Ordner: " + fragmentFilename; }
         if (!IO.FileExists(fragmentFilename)) { return "Fragment-Datei nicht gefunden: " + fragmentFilename; }
 
         // Ggf. bereits offenen Writer schließen (z. B. Master-Eintrag beim Laden):
@@ -2113,7 +2122,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// </summary>
     private void CheckPath() {
         if (string.IsNullOrEmpty(Filename)) { return; }
-        IO.CreateDirectory(BaseChunkFolder());
+        IO.CreateDirectory(HeadFolder());
     }
 
     /// <summary>
@@ -2671,7 +2680,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // Sekunden-Stempel wird erhöht, bis der Name frei ist. CreateNew
                 // bleibt der atomare Schiedsrichter gegen Fremd-Zugriffe.
                 var stempel = DateTime.UtcNow;
-                var basis = BaseChunkFolder().NormalizePath() + wunschName + "-";
+                var basis = HeadFolder().NormalizePath() + wunschName + "-";
                 _myJournalFile = basis + stempel.ToString4() + "." + SuffixOfFragments;
 
                 while (IO.FileExists(_myJournalFile)) {
@@ -2869,11 +2878,11 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // Die Mindestgrößen-Prüfung schützt vor korrupten Snapshots. Beim initialen
         // Snapshot ist der Inhalt legitim klein und darf
         // nicht zum Schreibschutz führen — sonst wäre das neue Objekt sofort blockiert.
-        // Datenbestand im Arbeitsordner (Snapshots, Journale, Chunk-Ordner)
+        // Datenbestand (_Head-Ordner, Chunk-Ordner)
         // widerspricht dem: Der Kopf-Stand ist dann verloren, und ein leerer
         // Erstanlage-Snapshot würde ihn als neue Wahrheit überschreiben.
         if (content.Count < MinimumContentSize) {
-            var folder = BaseChunkFolder();
+            var folder = HeadFolder();
             var hatBestand = false;
 
             if (InitialSavePending && IO.DirectoryExists(folder)) {
@@ -2904,10 +2913,10 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Liefert bei Problemen die Fehlermeldung, sonst leer.
     /// </summary>
     private string WriteSnapshotFile(List<byte> content) {
-        if (IO.CreateDirectory(BaseChunkFolder()).IsFailed) { return "Verzeichnis konnte nicht erstellt werden."; }
+        if (IO.CreateDirectory(HeadFolder()).IsFailed) { return "Verzeichnis konnte nicht erstellt werden."; }
 
         // UTC-Zeitstempel, Benutzer, Maschinen/Instanz-Hash.
-        var path = BaseChunkFolder() + $"{DateTime.UtcNow:yyyy-MM-dd-HH-mm-ss-fff}_{UserName}-{MyId}.{SuffixOfSnapshots}";
+        var path = HeadFolder() + $"{DateTime.UtcNow:yyyy-MM-dd-HH-mm-ss-fff}_{UserName}-{MyId}.{SuffixOfSnapshots}";
 
         // Snapshots werden gezippt gespeichert.
         var zipped = content.ToArray().ZipIt();
@@ -3542,9 +3551,14 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             .ToList();
 
     /// <summary>
-    /// [Datenordner]\[Name]\
+    /// [Datenordner]\[Name]\ — Arbeitsverzeichnis der Chunk-Dateien.
     /// </summary>
     public string BaseChunkFolder() => $"{Filename.FilePath()}{Filename.FileNameWithoutSuffix()}\\";
+
+    /// <summary>
+    /// [Datenordner]\[Name]\_Head\ — Ablage der Kopf-Snapshots und Fragment-Journale.
+    /// </summary>
+    public string HeadFolder() => $"{BaseChunkFolder()}{HeadFolderName}\\";
 
     /// <summary>
     /// Prüft die Edit-Sperre für einen Chunk: Wenn die neueste Datei im Ordner
@@ -3575,7 +3589,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Listet alle Chunk-IDs aus dem Dateisystem auf — jeder Ordner ist ein
-    /// Chunk (bis auf Altlasten-Ordner).
+    /// Chunk; der _Head-Ordner der Kopf-Fragmente bleibt außen vor.
     /// </summary>
     private List<string> GetAvailableChunkIds() {
         if (string.IsNullOrEmpty(Filename)) { return []; }
@@ -3585,14 +3599,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         var allChunkIds = new List<string>();
 
         foreach (var subDir in IO.GetDirectories(BaseChunkFolder())) {
-            allChunkIds.Add(subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant());
+            var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
+
+            if (chunkId.Equals(HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
+
+            allChunkIds.Add(chunkId);
         }
 
         return allChunkIds.OrderBy(c => c).ToList();
     }
 
     /// <summary>
-    /// [Datenordner]\[Name]\[Chunk]\
+    /// [Datenordner]\[Name]\[Chunk]\ — Ablage der Chunk-Dateien eines Chunks.
     /// </summary>
     private string GetChunkFolder(string chunkId) => $"{BaseChunkFolder()}{chunkId.ToLowerInvariant()}\\";
 
@@ -3881,12 +3899,12 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Fragmente lädt Refresh nach.
     /// </summary>
     private bool LoadMainDataCore() {
-        if (IO.CreateDirectory(BaseChunkFolder()).IsFailed) {
+        if (IO.CreateDirectory(HeadFolder()).IsFailed) {
             SetReadOnly();
             return false;
         }
 
-        var snapshots = GetSnapshotFilesNewestFirst(IO.GetFiles(BaseChunkFolder()));
+        var snapshots = GetSnapshotFilesNewestFirst(IO.GetFiles(HeadFolder()));
 
         foreach (var candidate in snapshots) {
             // Read mit Retry: Ein anderer Master kann die Datei gerade anlegen.

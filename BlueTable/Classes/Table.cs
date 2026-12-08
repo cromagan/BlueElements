@@ -510,9 +510,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public List<string> KnownChunkIds() => Saveable?.KnownChunkIds() ?? [];
 
     /// <summary>
-    /// Basisordner der Chunks und Fragment-Journale; leer bei Dummy-Instanzen.
+    /// [Datenordner]\[Name]\_Head\ — Ablage der Kopf-Snapshots und Fragment-Journale.
     /// </summary>
-    public string BaseChunkFolder() => Saveable?.BaseChunkFolder() ?? string.Empty;
+    public string HeadFolder() => Saveable?.HeadFolder() ?? string.Empty;
 
     /// <summary>
     /// Setzt das Fragment-Journal an der genannten, sauber abgeschlossenen Datei fort

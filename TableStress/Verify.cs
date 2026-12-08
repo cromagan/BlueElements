@@ -191,6 +191,11 @@ public static class Verify {
         }
 
         foreach (var dir in Directory.GetDirectories(basis)) {            var name = dir.TrimEnd(Path.DirectorySeparatorChar).FileNameWithSuffix();
+
+            // Der _Head-Ordner trägt die Kopf-Snapshots und -Journale und wird
+            // unten gesondert geprüft — kein Chunk-Ordner.
+            if (name.Equals("_Head", StringComparison.OrdinalIgnoreCase)) { continue; }
+
             var files = Directory.GetFiles(dir, "*", SearchOption.TopDirectoryOnly);
 
             if (name.Length > 0 && name[0] == '_') {
@@ -254,15 +259,21 @@ public static class Verify {
             Warnung($"Leere Daten-Ordner={leereDatenOrdner.Count} (Marker/Nachläufer, Aufräumarbeit durch Reorganize) Beispiele={beispiele}");
         }
 
-        // Kopf-Dateien (Snapshots und Journale, neues Format und Legacy) liegen im
-        // Arbeitsverzeichnis und werden ebenso auf Name und Abschluss geprüft.
-        // Das eigene, während des Laufs offene Journal bleibt außen vor.
+        // Kopf-Dateien werden ebenso auf Name und Abschluss geprüft: Neue Snapshots
+        // und Journale (.snp/.frg) liegen im _Head-Ordner, Legacy-Stände (.tbls/.tblf)
+        // direkt im Arbeitsverzeichnis. Das eigene, während des Laufs offene Journal
+        // bleibt außen vor.
         var eigenesJournalMuster = "_" + Generic.UserName + "-";
+        var headOrdner = basis + "_Head\\";
+        var kopfDateien = (Directory.Exists(headOrdner)
+            ? Directory.GetFiles(headOrdner, "*", SearchOption.TopDirectoryOnly)
+            : []).ToList();
         var loseDateien = Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly);
+        kopfDateien.AddRange(loseDateien);
         var kopfNeu = 0;
         var kopfLegacy = 0;
 
-        foreach (var f in loseDateien) {
+        foreach (var f in kopfDateien) {
             if (f.FileNameWithoutSuffix().StartsWith(eigenesJournalMuster, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             var suffix = f.FileSuffix().ToLowerInvariant();
@@ -301,7 +312,7 @@ public static class Verify {
             Warnung("Unerwartete Datei im Arbeitsverzeichnis: " + f);
         }
 
-        Write("VERZEICHNIS", $"SystemOrdner={systemOrdner} DatenOrdner={datenOrdner} LeereDatenOrdner={leereDatenOrdner.Count} Dateien={dateiGesamt + loseDateien.Length} KopfNeu={kopfNeu} KopfLegacy={kopfLegacy} Basis={basis}");
+        Write("VERZEICHNIS", $"SystemOrdner={systemOrdner} DatenOrdner={datenOrdner} LeereDatenOrdner={leereDatenOrdner.Count} Dateien={dateiGesamt + kopfDateien.Count} KopfNeu={kopfNeu} KopfLegacy={kopfLegacy} Basis={basis}");
     }
 
     /// <summary>
@@ -514,6 +525,10 @@ public static class Verify {
 
         foreach (var dir in Directory.GetDirectories(basis)) {
             var id = dir.TrimEnd(Path.DirectorySeparatorChar).FileNameWithSuffix().ToLowerInvariant();
+
+            // Der _Head-Ordner gehört zu den Kopf-Dateien, nicht zu den Chunks.
+            if (id.Equals("_Head", StringComparison.OrdinalIgnoreCase)) { continue; }
+
             var set = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var file in Directory.GetFiles(dir, "*", SearchOption.TopDirectoryOnly)) {
@@ -525,10 +540,17 @@ public static class Verify {
             if (set.Count > 0) { result[id] = set; }
         }
 
-        // Kopf-Fragmente: Snapshots und Journale im Wurzelverzeichnis.
+        // Kopf-Fragmente: Snapshots und Journale im _Head-Ordner, Legacy-Stände
+        // (.tbls/.tblf) direkt im Wurzelverzeichnis.
         var head = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var f in Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly)) {
+        var headOrdner = basis + "_Head\\";
+        var kopfDateien = (Directory.Exists(headOrdner)
+            ? Directory.GetFiles(headOrdner, "*", SearchOption.TopDirectoryOnly)
+            : []).ToList();
+        kopfDateien.AddRange(Directory.GetFiles(basis, "*", SearchOption.TopDirectoryOnly));
+
+        foreach (var f in kopfDateien) {
             var suffix = f.FileSuffix().ToLowerInvariant();
             if (!SnapshotSuffixe.Contains(suffix) && !JournalSuffixe.Contains(suffix)) { continue; }
 

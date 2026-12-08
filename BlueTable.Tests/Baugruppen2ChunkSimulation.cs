@@ -185,8 +185,9 @@ public class Baugruppen2ChunkSimulation {
     /// Schreibt den Speicherzustand der Datei-Verwaltung ins Protokoll.
     /// </summary>
     private static void ZustandProtokollieren(string phase, Table tfn, string arbeitsOrdner, List<string> prot) {
-        var frg = Directory.Exists(arbeitsOrdner) ? Directory.GetFiles(arbeitsOrdner, "*.frg", SearchOption.TopDirectoryOnly).Length : 0;
-        var snp = Directory.Exists(arbeitsOrdner) ? Directory.GetFiles(arbeitsOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length : 0;
+        var headOrdner = Path.Combine(arbeitsOrdner, "_Head");
+        var frg = Directory.Exists(headOrdner) ? Directory.GetFiles(headOrdner, "*.frg", SearchOption.TopDirectoryOnly).Length : 0;
+        var snp = Directory.Exists(headOrdner) ? Directory.GetFiles(headOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length : 0;
         var chunkSpalte = tfn.Column.ChunkValueColumn;
 
         prot.Add($"Zustand {phase}: SaveRequired={tfn.SaveRequired} InitialSavePending={tfn.InitialSavePending}"

@@ -121,7 +121,7 @@ public class TableRoundtripCliCommand : CliCommand {
         // Phase 1: Anlegen, füllen, speichern.
         if (!CreateFilled(failures, head, rows)) { return; }
 
-        var rawBefore = ReadDataRaw(failures, head, true);
+        var rawBefore = ReadDataRaw(failures, head);
         var inventoryBefore = InventoryOf(dir, "rta");
 
         // Phase 2: Laden, ohne Änderung erneut speichern — Bytes müssen gleich sein (bis auf Zip-Datum).
@@ -311,7 +311,7 @@ public class TableRoundtripCliCommand : CliCommand {
     /// abgelegt; die jüngsten Nutzdaten müssen dem ersten Stand entsprechen.
     /// </summary>
     private static void CheckResaveChunk(List<string> failures, string head, Dictionary<string, byte[]> rawBefore, Dictionary<string, byte[]> inventoryBefore) {
-        var rawAfter = ReadDataRaw(failures, head, true);
+        var rawAfter = ReadDataRaw(failures, head);
 
         foreach (var kvp in rawBefore) {
             if (!rawAfter.TryGetValue(kvp.Key, out var after)) {
@@ -370,7 +370,7 @@ public class TableRoundtripCliCommand : CliCommand {
                 return;
             }
 
-            var rawCopy = ReadDataRaw(failures, headCopy, true);
+            var rawCopy = ReadDataRaw(failures, headCopy);
 
             if (rawBefore.Count != rawCopy.Count) {
                 Fail(failures, "Kopie", "Datenbestand weicht ab: " + rawBefore.Count.ToString1() + " vs " + rawCopy.Count.ToString1() + " Bereiche.");
@@ -535,15 +535,16 @@ public class TableRoundtripCliCommand : CliCommand {
     #region Helpers
 
     /// <summary>
-    /// Liest die Roh-Bytes der Datendateien: der jüngste Kopf-Snapshot plus die
-    /// jüngste Datei je Chunk-Ordner. Key ist der Bereichsname ('snapshot', Chunk-Id).
+    /// Liest die Roh-Bytes der Datendateien: der jüngste Kopf-Snapshot aus dem
+    /// _Head-Ordner plus die jüngste Datei je Chunk-Ordner. Key ist der
+    /// Bereichsname ('snapshot', Chunk-Id).
     /// </summary>
-    private static Dictionary<string, byte[]> ReadDataRaw(List<string> failures, string head, bool ignoreMaster) {
+    private static Dictionary<string, byte[]> ReadDataRaw(List<string> failures, string head) {
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var folder = head.FilePath() + head.FileNameWithoutSuffix() + "\\";
 
         // Die Suffixe .snp und .chk sind in SaveableFile private Konstanten.
-        var snapshot = NewestFileOf(failures, folder, "*.snp");
+        var snapshot = NewestFileOf(failures, folder + "_Head\\", "*.snp");
         if (snapshot is not null) {
             var snapBytes = ReadRaw(failures, snapshot);
             if (snapBytes is { Length: > 0 }) { result.Add("snapshot", snapBytes); }
@@ -553,7 +554,7 @@ public class TableRoundtripCliCommand : CliCommand {
             foreach (var sub in GetDirectories(folder)) {
                 var chunkId = sub.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
-                if (ignoreMaster && string.Equals(chunkId, "_master", StringComparison.OrdinalIgnoreCase)) { continue; }
+                if (string.Equals(chunkId, "_Head", StringComparison.OrdinalIgnoreCase)) { continue; }
 
                 var chunkFile = NewestFileOf(failures, sub, "*.chk");
                 if (chunkFile is null) { continue; }

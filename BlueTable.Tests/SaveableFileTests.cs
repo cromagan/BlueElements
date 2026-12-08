@@ -148,7 +148,9 @@ public class SaveableFileTests {
 
         var arbeitsOrdner = Path.Combine(dir, basisName);
 
-        if (IO.GetFiles(arbeitsOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Erstanlage hat keinen Snapshot (.snp) geschrieben."); }
+        var headOrdner = Path.Combine(arbeitsOrdner, "_Head");
+
+        if (IO.GetFiles(headOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Erstanlage hat keinen Snapshot (.snp) geschrieben."); }
 
         var satz = FragmentRecord.Create(5, FragmentDataType.String, Encoding.UTF8.GetBytes("Undo-Testwert"), Generic.UserName, DateTime.UtcNow, "Journal-Kommentar");
         List<FragmentRecord> eintrag = [satz];
@@ -231,9 +233,11 @@ public class SaveableFileTests {
         if (!IO.DirectoryExists(arbeitsOrdner)) {
             problems.Add("Arbeitsordner wurde nicht angelegt: " + arbeitsOrdner);
         } else {
-            if (IO.GetFiles(arbeitsOrdner, "*.frg", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Keine Journal-Datei (*.frg) nach dem Speichern."); }
+            var headOrdner = Path.Combine(arbeitsOrdner, "_Head");
 
-            if (IO.GetFiles(arbeitsOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Kein Snapshot (*.snp) nach dem Speichern."); }
+            if (IO.GetFiles(headOrdner, "*.frg", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Keine Journal-Datei (*.frg) nach dem Speichern."); }
+
+            if (IO.GetFiles(headOrdner, "*.snp", SearchOption.TopDirectoryOnly).Length == 0) { problems.Add("Kein Snapshot (*.snp) nach dem Speichern."); }
 
             var alleDateien = IO.GetFiles(arbeitsOrdner, "*", SearchOption.AllDirectories);
 

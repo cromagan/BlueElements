@@ -302,7 +302,7 @@ public class Baugruppen2UniqueDiagnose {
     public void FremdBestandDumpen() {
         var prot = new List<string>();
 
-        var ordner = @"D:\01_Data\Desktop\Test - Kopie\test_baugruppen2";
+        var ordner = @"D:\01_Data\Desktop\Test - Kopie\test_baugruppen2\_Head";
         if (Directory.Exists(ordner)) {
             foreach (var datei in Directory.GetFiles(ordner, "*.frg", SearchOption.TopDirectoryOnly).Order()) {
                 SätzeDumpen(datei, "Desktop-Journal", prot);

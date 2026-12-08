@@ -74,7 +74,7 @@ public class SnapshotRueckkopierungTests {
         // überholt den Komplettstand und wird damit die Ladegrundlage. Ihr Datum bleibt
         // innerhalb der Journal-Toleranz, damit die Einträge nicht als 'im Stand
         // enthalten' übersprungen werden.
-        var folder = Path.Combine(dir, "sr");
+        var folder = Path.Combine(dir, "sr", "_Head");
         var ersterSnapshot = Directory.GetFiles(folder, "*.snp", SearchOption.TopDirectoryOnly).OrderBy(f => f).FirstOrDefault();
 
         if (ersterSnapshot is null) { Assert.Fail("Kein Snapshot im Arbeitsverzeichnis vorhanden.\r\nOrdner behalten: " + dir); }
