@@ -168,6 +168,24 @@ public class OutputFilterPadItem : ReciverSenderPadItem, IItemToControl, IAutosi
         return base.ErrorReason();
     }
 
+    /// <summary>
+    /// Grund, warum die Spalte nicht auflösbar ist; leer bei Erfolg. Rein passiv,
+    /// keine Ladezugriffe.
+    /// </summary>
+    public string ColumnFehler() {
+        if (string.IsNullOrEmpty(ColumnKey)) { return "Keine Spalte gewählt."; }
+
+        var tb = TableOutput_WhenLoaded;
+
+        if (tb is null) {
+            return string.IsNullOrEmpty(TableOutputName)
+                ? "Keine Ausgangs-Tabelle angegeben."
+                : $"Ausgangs-Tabelle '{TableOutputName}' ist nicht geladen.";
+        }
+
+        return tb.Column[ColumnKey] is { IsDisposed: false } ? string.Empty : $"Spalte '{ColumnKey}' fehlt in Tabelle '{tb.KeyName}'.";
+    }
+
     public ScriptVariable? GetFieldVariable() {
         var fn = FieldName;
         if (!string.IsNullOrEmpty(fn) && Column_WhenLoaded is { IsDisposed: false } c) {

@@ -111,6 +111,24 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         }
     }
 
+    /// <summary>
+    /// Löst die Ausgangs-Tabelle aktiv erneut auf; für das Nachfassen sichtbarer
+    /// Elemente mit verlorenem Bezug. Ein geladenes Bestands-Objekt wird ohne
+    /// Ladezugriff geliefert.
+    /// </summary>
+    public Table? TableOutput_Nachfassen() {
+        if (_tableOutput is { IsDisposed: false }) { return _tableOutput; }
+
+        _tableOutputTried = false;
+        return TableOutput;
+    }
+
+    /// <summary>
+    /// Der gespeicherte Name der Ausgangs-Tabelle; leer, wenn keine angegeben ist.
+    /// Für Diagnosen ohne Ladezugriff.
+    /// </summary>
+    public string TableOutputName => _tableOutputName;
+
     #endregion
 
     //public void AddChild(IHasKeyName add) {
@@ -199,8 +217,11 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             result.ParseableAdd("OutputTable", tb.KeyName);
         } else {
             result.ParseableAdd("OutputTable", _tableOutputName);
-            result.ParseableAdd("OutputTableHintPath", _tableOutputHintPath);
         }
+
+        // Der HintPath geht immer mit: Er ist der einzige Weg, eine Tabelle zu
+        // finden, die per Name allein (fremder Ordner, noch nicht geladen) nicht auflösbar ist.
+        result.ParseableAdd("OutputTableHintPath", _tableOutputHintPath);
 
         //result.ParseableAdd("SentToChildIds", _childIds, false);
 

@@ -113,15 +113,16 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
     public void SetValueFromVariable(ScriptVariable v) => Value = v.ValueForCell;
 
     /// <summary>
-    /// Fasst eine verlorene Spalte passiv nach, wenn sie inzwischen auflösbar ist;
-    /// dabei wird nichts nachgeladen. Für den periodischen Ansichts-Tick.
+    /// Fasst eine verlorene Spalte nach: Die Ausgangs-Tabelle wird aktiv erneut
+    /// aufgelöst und das Control invalidiert; heilt die Auflösung, übernimmt das
+    /// passive Nachfassen die Spalte. Die Tick-Logik ruft dies nur für sichtbare
+    /// Controls — unsichtbare Elemente laden nicht nach.
     /// </summary>
     public void CheckFilterColumn() {
         if (IsDisposed || f is null) { return; }
         if (FilterSingleColumn is { IsDisposed: false } ok && ok.Table is { IsDisposed: false }) { return; }
 
-        // Nur bei realer Heil-Möglichkeit invalidieren, sonst bleibt es bei der Meldung.
-        if (GeneratedFrom is OutputFilterPadItem quelle && quelle.Column_WhenLoaded is { IsDisposed: false }) {
+        if (GeneratedFrom is OutputFilterPadItem quelle && quelle.TableOutput_Nachfassen() is { IsDisposed: false }) {
             Invalidate_FilterInput();
         }
     }
@@ -395,7 +396,7 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
         if (FilterSingleColumn?.Table is not { IsDisposed: false } tb) {
             string grund;
             if (FilterSingleColumn is null) {
-                grund = "Keine Spalte bekannt.";
+                grund = GeneratedFrom is OutputFilterPadItem quelle ? quelle.ColumnFehler() : "Keine Spalte bekannt.";
             } else if (FilterSingleColumn.Table is null) {
                 grund = "Die Spalte wurde verworfen.";
             } else {
