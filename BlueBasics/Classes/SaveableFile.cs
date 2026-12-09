@@ -146,6 +146,13 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private const int RefreshOnTickTicks = 90;
 
     /// <summary>
+    /// Wert in Sekunden. Fremde Fragment-Journale, die jünger sind, gelten als
+    /// in Bearbeitung: Der komplette Aktualisierungs-Lauf wird übersprungen und
+    /// Löschen/Komplettieren über das Sperrflag ausgesetzt.
+    /// </summary>
+    private const int FreshFragmentSkipSeconds = 5;
+
+    /// <summary>
     /// Nachlaufzeit in Sekunden, die automatische Scripte nach dem Ende eines
     /// Lade- oder Speichervorgangs warten.
     /// </summary>
@@ -1828,9 +1835,24 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         if (Interlocked.CompareExchange(ref _isRefreshing, 1, 0) != 0) { return true; }
 
         try {
-            if (!RefreshHeadJournals(firstTime)) { return false; }
-
             if (IsDisposed || string.IsNullOrEmpty(Filename)) { return true; }
+
+            // Eine einzige Ordner-Enumeration dient der Frische-Prüfung, dem
+            // Snapshot-Ersatz und dem Journal-Nachladen, damit der
+            // Refresh-Zyklus nur ein Listing kostet.
+            var allFiles = IO.GetFiles(HeadFolder());
+
+            // Frisch veränderte fremde Fragmente: Ein anderer Benutzer schreibt
+            // vermutlich noch an seinen Journalen. Der Lauf wird komplett
+            // übersprungen und das Sperrflag gesetzt — Löschen und Komplettieren
+            // bleiben ausgesetzt, bis ein späterer Lauf alles ausgelesen hat.
+            if (!firstTime && HasFreshForeignFragment(allFiles)) {
+                DeleteAllowed = false;
+                if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Aktualisierung ausgesetzt, Fragmente frisch verändert: '" + Filename + "'"); }
+                return true;
+            }
+
+            if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
 
             bool loaded;
 
@@ -1858,9 +1880,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// neuerer fremder Komplettstand übernommen und die Journale aller
     /// Benutzer nachgeladen werden.
     /// </summary>
-    private bool RefreshHeadJournals(bool firstTime) {
-        if (string.IsNullOrEmpty(Filename)) { return true; }
-
+    private bool RefreshHeadJournals(bool firstTime, string[] allFiles) {
         if (firstTime) {
             // Das erste Lesen deckt den kompletten Datei-Stand ab: Die Frische-
             // Buchhaltung erhält den Lese-Zeitpunkt, nicht das (ggf. Tage alte)
@@ -1870,10 +1890,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename + "'"); }
-
-        // Eine einzige Ordner-Enumeration dient dem Snapshot-Ersatz und dem
-        // Journal-Nachladen, damit der Refresh-Zyklus nur ein Listing kostet.
-        var allFiles = IO.GetFiles(HeadFolder());
 
         // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
         // die Toleranz-Prüfung des Journal-Nachladens fest.
@@ -1900,6 +1916,29 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime, allFiles);
         return opr.IsSuccessful;
+    }
+
+    /// <summary>
+    /// True, wenn ein fremdes Fragment-Journal innerhalb des Skip-Fensters
+    /// verändert wurde: Ein anderer Benutzer schreibt vermutlich noch, der
+    /// Aktualisierungs-Lauf wird ausgesetzt. Das eigene Journal zählt nicht —
+    /// eigene Saves dürfen das Nachladen fremder Daten nicht blockieren.
+    /// </summary>
+    private bool HasFreshForeignFragment(string[] allFiles) {
+        var freshUntilUtc = DateTime.UtcNow.AddSeconds(-FreshFragmentSkipSeconds);
+
+        foreach (var thisf in allFiles) {
+            if (!string.Equals(thisf.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) { continue; }
+            if (thisf == _myJournalFile) { continue; }
+
+            try {
+                if (new FileInfo(thisf).LastWriteTimeUtc > freshUntilUtc) { return true; }
+            } catch {
+                // Unlesbare/verschwundene Datei: kein Grund zur Aussetzung.
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

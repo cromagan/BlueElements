@@ -882,7 +882,7 @@ public class TableFullFieldRoundtripTests {
     /// Nimmt alle persistierbaren Spalten-Eigenschaften auf.
     /// </summary>
     private static void SpaltenSnapshot(Table tbl, Dictionary<string, string> result) {
-        result["System|SpaltenReihenfolge"] = Join(tbl.Order.Select(c => c.KeyName));
+        result["System|SpaltenReihenfolge"] = Join(tbl.Column.ViewZeroOrder.Select(c => c.KeyName));
 
         foreach (var column in tbl.Column) {
             if (column is not { IsDisposed: false } c) { continue; }

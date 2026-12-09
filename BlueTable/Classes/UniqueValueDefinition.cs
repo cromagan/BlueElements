@@ -136,12 +136,12 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
 
     /// <summary>
     /// Sortiert die Spalten in der Reihenfolge, in der sie auch gespeichert werden
-    /// (Ansicht 1 / Index 1, danach alphabetisch). Siehe Table.Order.
+    /// (FIRST, Unique, Überschrift, Farbe; Systemspalten zuletzt). Siehe ColumnCollection.ViewZeroOrder.
     /// </summary>
     private void SortColumnsBySaveOrder() {
         if (Table is not { IsDisposed: false }) { return; }
 
-        List<ColumnItem> saveOrder = [.. Table.Order];
+        List<ColumnItem> saveOrder = [.. Table.Column.ViewZeroOrder];
         if (saveOrder.Count == 0) { return; }
 
         _columns.Sort((a, b) => saveOrder.IndexOf(a).CompareTo(saveOrder.IndexOf(b)));

@@ -28,6 +28,23 @@ public static class SourceFiles {
     public static bool IsUtf8(string file) => IsValidUtf8(File.ReadAllBytes(file));
 
     /// <summary>
+    /// Liefert true, wenn die Datei mit einem UTF-8-BOM beginnt.
+    /// </summary>
+    public static bool HasUtf8Bom(string file) {
+        using var fs = File.OpenRead(file);
+        var b = new byte[3];
+        var read = 0;
+
+        while (read < 3) {
+            var n = fs.Read(b, read, 3 - read);
+            if (n == 0) { break; }
+            read += n;
+        }
+
+        return read == 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF;
+    }
+
+    /// <summary>
     /// Liefert true, wenn die Bytes gültiges UTF-8 sind; der UTF-8-BOM ist dabei erlaubt.
     /// NUL-Bytes (z. B. UTF-16 ohne BOM oder Binärdaten) führen zu false, damit solche Dateien nicht als Text umgeschrieben werden.
     /// </summary>

@@ -95,6 +95,28 @@ public abstract class CodeOptimizerPlugin : IComparable<CodeOptimizerPlugin>, IR
     }
 
     /// <summary>
+    /// Schreibt den neuen Inhalt nur bei echter Änderung zurück und liefert true, wenn geschrieben wurde.
+    /// Nur geänderte Zeilenenden sind keine echte Änderung; der BOM-Zustand der Datei bleibt erhalten.
+    /// </summary>
+    protected static bool WriteIfReallyChanged(string file, string original, string content) {
+        // Nur geänderte Zeilenenden sind keine echte Änderung - die Datei bleibt unberührt
+        if (OnlyLineEndingsChanged(original, content)) { return false; }
+
+        File.WriteAllText(file, content, new UTF8Encoding(SourceFiles.HasUtf8Bom(file)));
+        return true;
+    }
+
+    /// <summary>
+    /// Liefert das Zeilenende des Inhalts: CRLF, wenn vorhanden, sonst LF.
+    /// </summary>
+    protected static string NewlineOf(string content) => content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+    /// <summary>
+    /// Liefert true, wenn sich der Inhalt nur in den Zeilenenden unterscheidet; das ist keine echte Änderung und wird nicht geschrieben.
+    /// </summary>
+    protected static bool OnlyLineEndingsChanged(string original, string content) => content.Replace("\r\n", "\n", StringComparison.Ordinal) == original.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    /// <summary>
     /// Löst das OptionsChanged-Event aus.
     /// </summary>
     protected virtual void OnOptionsChanged() => OptionsChanged?.Invoke(this, EventArgs.Empty);

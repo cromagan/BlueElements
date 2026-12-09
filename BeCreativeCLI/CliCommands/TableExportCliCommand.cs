@@ -71,7 +71,7 @@ public class TableExportCliCommand : CliCommand {
 
             columns = selected;
         } else {
-            columns = tbl.Order.Where(c => c.SaveContent).ToList();
+            columns = tbl.Column.ViewZeroOrder.Where(c => c.SaveContent).ToList();
         }
 
         if (args.Flag("no-system-columns")) {

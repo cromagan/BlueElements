@@ -33,6 +33,23 @@ public static class SystemColumnKeys {
 
     public const string Chapter_Obsolete = "SYS_CHAPTER";
 
+    /// <summary>
+    /// Feste Reihenfolge der Systemspalten: AddSystem legt sie so an und
+    /// ColumnItem.SaveOrderRank ordnet sie am Ende der Spalten so ein.
+    /// </summary>
+    public static readonly string[] Order = [
+        RowKey,
+        RowState,
+        DateChanged,
+        Changer,
+        ChangeComment,
+        DateCreated,
+        Creator,
+        CreateComment,
+        Correct,
+        Locked
+    ];
+
     // Alte Alternativnamen
     public const string ChangeDate_Alt = "SYS_CHANGEDATE";
     public const string CreateDate_Alt = "SYS_CREATEDATE";

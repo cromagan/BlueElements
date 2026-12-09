@@ -335,7 +335,7 @@ public static class Verify {
         var chunkSpalte = tbl.Column.ChunkValueColumn;
 
         if (chunkSpalte is { IsDisposed: false } cvc) {
-            List<ColumnItem> saveOrder = [.. tbl.Order];
+            List<ColumnItem> saveOrder = [.. tbl.Column.ViewZeroOrder];
             Write("CHUNK-INFO", $"ChunkValueColumn={cvc.KeyName} SaveContent={cvc.SaveContent} ValueForChunk={cvc.Value_for_Chunk} SaveOrder={(saveOrder.Exists(c => c.KeyName.Equals(cvc.KeyName, StringComparison.OrdinalIgnoreCase)) ? "enthalten" : "FEHLT")}");
         }
 

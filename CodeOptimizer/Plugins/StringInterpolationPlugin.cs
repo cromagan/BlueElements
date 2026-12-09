@@ -3,9 +3,10 @@
 namespace CodeOptimizer.Plugins;
 
 /// <summary>
-/// Wandelt String-Konkatenationen mit '+' in interpolierte Strings um, wenn die Kette mit einem einfachen
-/// Literal beginnt; Ketten ohne Variablen-Anteil werden zu einem einzelnen Literal verschmolzen.
-/// Verbatim-, Raw- und interpolierte Literale sowie komplexe Operanden (z. B. ternäre Ausdrücke) bleiben unangetastet.
+/// Wandelt einzeilige String-Konkatenationen mit '+' in interpolierte Strings um; bereits interpolierte
+/// Glieder werden übernommen, sodass Mischformen wie Variable + $"..." zu einem Literal zusammenwachsen.
+/// Ketten ohne Variablen-Anteil werden zu einem einzelnen Literal verschmolzen.
+/// Verbatim- und Raw-Literale, komplexe Operanden (z. B. ternäre Ausdrücke) und Ketten über mehrere Zeilen bleiben unangetastet.
 /// Vor const-, case- und ähnlichen konstanten Kontexten wird nicht umgebaut.
 /// </summary>
 public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
@@ -20,10 +21,17 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
     /// <summary>
     /// Einfaches String-Literal (nicht verbatim, nicht interpoliert, kein Raw-String).
     /// </summary>
-    private const string PlainLiteral = @"""(?:[^""\\\r\n]|\\.)*""";    /// <summary>
+    private const string PlainLiteral = @"""(?:[^""\\\r\n]|\\.)*""";
+
+    /// <summary>
     /// Einfaches String-Literal, das nicht direkt hinter @, $ oder einem anderen Literal steht.
     /// </summary>
     private const string GuardedLiteral = @"(?<![@$""])""(?:[^""\\\r\n]|\\.)*""";
+
+    /// <summary>
+    /// Einfaches interpoliertes Literal; Löcher mit einer Ebene Klammer-Verschachtelung und ohne Anführungszeichen.
+    /// </summary>
+    private const string InterpolatedLiteral = @"(?<![@$])\$""(?:[^""{}\\]|\\.|{(?:[^{}]|{[^{}]*})*})*""";
 
     /// <summary>
     /// Argumentliste mit ausgeglichener Klammerung; verträgt String-Literale und eine weitere Klammer-Ebene.
@@ -53,7 +61,7 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
 
     public override ImageCode Symbol => ImageCode.Gänsefüßchen;
 
-    public override string QuickInfo => "Wandelt \"text \" + variable + \" text\" in $\"text {variable} text\" um; reine Literal-Ketten werden zu einem Literal verschmolzen.";
+    public override string QuickInfo => "Wandelt \"text \" + variable + \" text\" in $\"text {variable} text\" um; auch variable + $\"text\" wächst zu einem Literal zusammen. Reine Literal-Ketten werden verschmolzen, Ketten über mehrere Zeilen bleiben stehen.";
 
     public override int Order => 35;
 
@@ -87,6 +95,9 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
                     if (kinds[p.Index] != CsSanitizer.KindCode) { return m.Value; }
                 }
 
+                // Ketten über mehrere Zeilen bleiben stehen
+                if (m.Value.Contains('\n') || m.Value.Contains('\r')) { return m.Value; }
+
                 // Analyzer-sensible Aufrufe (AppendLine, Write, ...) bleiben Konkatenation, sonst löst CA1305 aus
                 if (IsAnalyzerSensitiveCall(content, kinds, m.Index)) { return m.Value; }
 
@@ -99,9 +110,7 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
                 return replacement;
             });
 
-            if (content == original) { continue; }
-
-            File.WriteAllText(file, content, new UTF8Encoding(true));
+            if (!WriteIfReallyChanged(file, original, content)) { continue; }
             totalFiles++;
         }
 
@@ -115,43 +124,72 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
     }
 
     /// <summary>
-    /// Baut den Ersatz für eine Konkatenations-Kette: interpoliertes Literal oder verschmolzenes Literal ohne Variablen-Anteil.
+    /// Baut den Ersatz für eine Konkatenations-Kette: interpoliertes Literal bei Variablen- oder Interpolations-Anteil,
+    /// sonst ein verschmolzenes reines Literal. Ketten ohne Literal-Anteil bleiben unverändert.
     /// </summary>
     private static string Fold(Match m) {
+        var first = m.Groups["first"].Value;
         var parts = m.Groups["part"].Captures;
-        var hasOperand = false;
+
+        var firstIsLiteral = first[0] is '"' or '$';
+        var hasOperand = !firstIsLiteral;
+        var hasInterpolated = first[0] == '$';
 
         for (var i = 0; i < parts.Count; i++) {
-            if (parts[i].Value[0] != '"') { hasOperand = true; break; }
+            var c = parts[i].Value[0];
+            if (c == '"') { continue; }
+            if (c == '$') { hasInterpolated = true; } else { hasOperand = true; }
         }
 
-        var result = new StringBuilder(m.Groups["first"].Value[1..^1]);
+        // Beginnt die Kette nicht mit einem Literal, ist der Ergebnistyp nicht gesichert (z. B. numerische Addition);
+        // nur ein interpolierter Teil macht die Umwandlung sicher
+        if (!firstIsLiteral && !hasInterpolated) { return m.Value; }
 
-        if (!hasOperand) {
+        // Reine Literal-Ketten werden zu einem einzelnen Literal verschmolzen
+        if (firstIsLiteral && !hasOperand && !hasInterpolated) {
+            var plain = new StringBuilder(first[1..^1]);
+
             for (var i = 0; i < parts.Count; i++) {
-                result.Append(parts[i].Value[1..^1]);
+                plain.Append(parts[i].Value[1..^1]);
             }
-            result.Insert(0, "\"").Append('"');
-            return result.ToString();
+
+            return plain.Insert(0, "\"").Append('"').ToString();
         }
 
-        result.Replace("{", "{{").Replace("}", "}}").Insert(0, "$\"");
+        // Operanden vorab prüfen, damit nichts halb ersetzt wird
+        if (!firstIsLiteral && !IsSafeOperand(first)) { return m.Value; }
 
         for (var i = 0; i < parts.Count; i++) {
-            var part = parts[i].Value;
-
-            if (part[0] == '"') {
-                result.Append(EscapeBraces(part[1..^1]));
-                continue;
-            }
-
-            if (!IsSafeOperand(part)) { return m.Value; }
-
-            result.Append('{').Append(part).Append('}');
+            var piece = parts[i].Value;
+            if (piece[0] != '"' && piece[0] != '$' && !IsSafeOperand(piece)) { return m.Value; }
         }
 
-        result.Append('"');
-        return result.ToString();
+        var result = new StringBuilder("$\"");
+        AppendPiece(result, first);
+
+        for (var i = 0; i < parts.Count; i++) {
+            AppendPiece(result, parts[i].Value);
+        }
+
+        return result.Append('"').ToString();
+    }
+
+    /// <summary>
+    /// Hängt ein Kettenglied an den Inhalt eines interpolierten Literals: Literaltext mit verdoppelten geschweiften
+    /// Klammern, vorhandene Interpolation unverändert oder den Operanden als Loch.
+    /// </summary>
+    private static void AppendPiece(StringBuilder result, string piece) {
+        if (piece[0] == '"') {
+            result.Append(EscapeBraces(piece[1..^1]));
+            return;
+        }
+
+        if (piece[0] == '$') {
+            result.Append(piece[2..^1]);
+            return;
+        }
+
+        result.Append('{').Append(piece).Append('}');
     }
 
     /// <summary>
@@ -224,7 +262,7 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
         return depth == 0;
     }
 
-    [GeneratedRegex(@"(?<!const[ \t\r\n]+)(?<!case[ \t\r\n]+)(?<![@$""])(?<first>" + PlainLiteral + @")(?:[ \t\r\n]*(?<plus>\+)[ \t\r\n]*(?>(?<part>" + GuardedLiteral + @"|" + Operand + @")))+(?!\+\+)(?!--)(?![ \t\r\n]*[.\[<(?])(?![ \t\r\n]*!(?!=))")]
+    [GeneratedRegex(@"(?<!\bconst[ \t\r\n]+[\w.]+[ \t\r\n]+\w+[ \t\r\n]*=[ \t\r\n]*)(?<!case[ \t\r\n]+)(?<![@$""])(?<!\+[ \t\r\n]*)(?<first>" + PlainLiteral + @"|" + InterpolatedLiteral + @"|" + Operand + @")(?:[ \t\r\n]*(?<plus>\+)[ \t\r\n]*(?>(?<part>" + GuardedLiteral + @"|" + InterpolatedLiteral + @"|" + Operand + @")))+(?!\+\+)(?!--)(?![ \t\r\n]*\+)(?![ \t\r\n]*[.\[<(?])(?![ \t\r\n]*!(?!=))")]
     private static partial Regex ChainRegex();
 
     #endregion

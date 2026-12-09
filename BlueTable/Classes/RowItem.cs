@@ -1595,7 +1595,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         var allok = FragmentRecord.Append(stream, depth, RowNavigationType.RowKey, KeyName);
 
-        foreach (var column in tb.Order) {
+        foreach (var column in tb.Column.ViewZeroOrder) {
             if (column is not { IsDisposed: false } || !column.SaveContent) { continue; }
 
             var content = CellGetStringCore(column);

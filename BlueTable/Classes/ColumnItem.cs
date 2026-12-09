@@ -1698,6 +1698,24 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             SystemColumnKeys.CreateComment or
             SystemColumnKeys.ChangeComment;
 
+    /// <summary>
+    /// Rang der Spalte in der Ansicht-0-Reihenfolge (ColumnCollection.ViewZeroOrder):
+    /// FIRST vor Unique vor Überschrift vor Farbe; Systemspalten zuletzt in der
+    /// festen Reihenfolge SystemColumnKeys.Order (unten aufgeführte danach).
+    /// </summary>
+    public int SaveOrderRank(HashSet<ColumnItem> uniques) {
+        if (IsSystemColumn()) {
+            var index = Array.IndexOf(SystemColumnKeys.Order, _keyName);
+            return index >= 0 ? 5 + index : 5 + SystemColumnKeys.Order.Length;
+        }
+
+        if (IsFirst) { return 0; }
+        if (uniques.Contains(this)) { return 1; }
+        if (_captionGroup1.Length > 0 || _captionGroup2.Length > 0 || _captionGroup3.Length > 0) { return 2; }
+        if (_backColor.ToArgb() != System.Drawing.Color.White.ToArgb() || _foreColor.ToArgb() != System.Drawing.Color.Black.ToArgb()) { return 3; }
+        return 4;
+    }
+
     public bool MayHaveDropDown() {
         return _relationType == RelationType.DropDownValues
             || _showValuesOfOtherCellsInDropdown

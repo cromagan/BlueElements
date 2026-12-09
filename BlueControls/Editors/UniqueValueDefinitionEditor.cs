@@ -57,7 +57,18 @@ public partial class UniqueValueDefinitionEditor : EditorEasy, IHasTable, INotif
     protected override bool SetValuesToFormula(object? toEdit) {
         if (toEdit is not UniqueValueDefinition { } uvd) { return false; }
 
-        lbxKeyColumns.ItemAddRange(ItemsOf(uvd.Table.Column.Where(c => c.RelationType == RelationType.None)));
+        var items = ItemsOf(uvd.Table.Column.Where(c => c is { IsDisposed: false }));
+
+        // Verlinkte Spalten dürfen nicht Teil einer Unique-Definition sein
+        // (ErrorReason); sie bleiben sichtbar, sind aber nicht ankreuzbar.
+        foreach (var item in items.OfType<ReadableListItem>()) {
+            if (item.Item is ColumnItem { RelationType: not RelationType.None }) {
+                item.Enabled = false;
+                item.QuickInfo = "Verlinkte Spalten können nicht einzigartig sein.";
+            }
+        }
+
+        lbxKeyColumns.ItemAddRange(items);
 
         foreach (var thisColumn in uvd.KeyColumns) {
             if (thisColumn is { IsDisposed: false }) {
@@ -78,6 +89,8 @@ public partial class UniqueValueDefinitionEditor : EditorEasy, IHasTable, INotif
         // angekreuzten Spalten neu erzeugt wird.
         OnPropertyChanged("Columns");
     }
+
+    private void txbFilter_TextChanged(object? sender, System.EventArgs e) => lbxKeyColumns.FilterText = txbFilter.Text;
 
     private void OnPropertyChanged(string propertyName) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 

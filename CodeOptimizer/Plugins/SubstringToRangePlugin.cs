@@ -49,8 +49,11 @@ public partial class SubstringToRangePlugin : CodeOptimizerPlugin {
 
             if (replacements == 0) { continue; }
 
+            var original = content;
             content = CsSanitizer.ReplaceInCode(content, SubstringRegex(), FoldSubstring);
-            File.WriteAllText(file, content, new UTF8Encoding(true));
+
+            if (!WriteIfReallyChanged(file, original, content)) { continue; }
+
             counterFiles++;
             counterReplacements += replacements;
         }

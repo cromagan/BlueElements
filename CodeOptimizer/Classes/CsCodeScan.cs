@@ -231,6 +231,18 @@ public static partial class CsCodeScan {
     }
 
     /// <summary>
+    /// Liefert true, wenn das Member per [StandaloneInfo] als Framework-Einstiegspunkt deklariert ist
+    /// und folglich per Reflection ohne Namens-Aufrufstellen gestartet wird.
+    /// </summary>
+    public static bool HasStandaloneInfoAttribute(CsMemberInfo member, List<string> lines) {
+        for (var j = member.TriviaStart; j <= member.HeaderStart; j++) {
+            if (lines[j].Contains("[StandaloneInfo", StringComparison.Ordinal)) { return true; }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Liefert je Zeile die Klammer-Tiefe nach Abarbeitung der Zeile.
     /// </summary>
     public static int[] Depths(List<string> clean) {

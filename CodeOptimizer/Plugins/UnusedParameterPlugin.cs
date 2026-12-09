@@ -9,7 +9,8 @@ namespace CodeOptimizer.Plugins;
 /// Löscht unbenutzte Parameter direkt aus den Signaturen und entfernt das zugehörige Argument an allen
 /// Aufrufstellen. Override-, Interface- und partielle Ketten werden gemeinsam behandelt: Ein Parameter wird
 /// nur gelöscht, wenn keine Implementierung der Kette ihn benutzt; er wird dann in der Deklaration und in
-/// allen Implementierungen entfernt. Delegat-Deklarationen bleiben unverändert. Ein Löschen unterbleibt bei
+/// allen Implementierungen entfernt. Delegat-Deklarationen und [StandaloneInfo]-Einstiegspunkte (feste
+/// Reflection-Signatur) bleiben unverändert. Ein Löschen unterbleibt bei
 /// Mehrdeutigkeiten (Überladungen mit gleicher oder Ziel-Arity, benannte Argumente, Methodengruppen-Referenzen,
 /// params-Parameter, Konstruktor-Ketten mit unklarer Basis). Veraltete 'TODO: Unused'-Marker werden entfernt.
 /// Optional erhalten Parameter, die an allen Aufrufstellen dasselbe Argument bekommen, einen
@@ -43,7 +44,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
     public override int Order => 70;
 
-    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen. Die Option 'Immer gleiche Argumente markieren' setzt bei Parametern, die an allen Aufrufstellen denselben Wert bekommen, einen '// TODO: Constant'-Marker.";
+    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte unangetastet. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen. Die Option 'Immer gleiche Argumente markieren' setzt bei Parametern, die an allen Aufrufstellen denselben Wert bekommen, einen '// TODO: Constant'-Marker.";
 
     public override ImageCode Symbol => ImageCode.Trichter;
 
@@ -108,7 +109,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
         foreach (var entry in files) {
             foreach (var member in entry.Members) {
-                if (!IsRootCandidate(member)) { continue; }
+                if (!IsRootCandidate(member, entry.Lines)) { continue; }
 
                 var visible = visibleByFile[member.File];
                 var indices = new List<int>();
@@ -203,7 +204,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
             var markedChains = new HashSet<CsMemberInfo>();
             var deletedParams = new HashSet<(CsMemberInfo Member, int Index)>();
 
-            foreach (var (m, idx, chain) in specs) {
+            foreach (var (_, idx, chain) in specs) {
                 foreach (var c in chain) {
                     foreach (var i in idx) { deletedParams.Add((c, i)); }
                 }
@@ -211,7 +212,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
             foreach (var entry in files) {
                 foreach (var member in entry.Members) {
-                    if (!IsRootCandidate(member)) { continue; }
+                    if (!IsRootCandidate(member, entry.Lines)) { continue; }
 
                     var chain = CsCodeScan.ImplementationChain(member, methodsByName, interfaceNames);
 
@@ -221,7 +222,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                     // Arität machen die Aufrufstellen unzuordenbar
                     var arity = member.Parameters.Count;
                     var siblings = member.Category == "Constructors" ? ctorsByType.GetValueOrDefault(member.TypeName) ?? [] : methodsByName.GetValueOrDefault(member.Name) ?? [];
-                    var usable = arity > 0 && chain.All(c => c.Parameters.Count == arity) && !siblings.Any(o => !chain.Contains(o) && o.Parameters.Count == arity);
+                    var usable = arity > 0 && chain.All(c => c.Parameters.Count == arity) && !siblings.Exists(o => !chain.Contains(o) && o.Parameters.Count == arity);
 
                     if (!usable) { continue; }
 
@@ -308,9 +309,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
             var result = ApplySpans(content, spans, insertions);
 
-            if (result == content) { continue; }
-
-            File.WriteAllText(file, result, new UTF8Encoding(true));
+            if (!WriteIfReallyChanged(file, content, result)) { continue; }
             filesChanged++;
         }
 
@@ -371,10 +370,13 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
     /// <summary>
     /// Liefert true, wenn das Member als Wurzel für Parameter-Prüfungen in Frage kommt: Methode oder
-    /// Konstruktor mit Körper; Delegaten und Overrides laufen über ihre Kette.
+    /// Konstruktor mit Körper; Delegaten, Overrides und [StandaloneInfo]-Einstiegspunkte (feste Reflection-Signatur)
+    /// scheiden aus.
     /// </summary>
-    private static bool IsRootCandidate(CsMemberInfo member) {
+    private static bool IsRootCandidate(CsMemberInfo member, List<string> lines) {
         if (member.Category == "Delegates" || member.IsOverride) { return false; }
+
+        if (CsCodeScan.HasStandaloneInfoAttribute(member, lines)) { return false; }
 
         if (member.Category == "Constructors") { return member.HasBody; }
 
@@ -712,7 +714,8 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
     }
 
     /// <summary>
-    /// Zerlegt die Argumentliste ab der öffnenden Klammer; Strings und Kommentare stören die Trennung nicht.
+    /// Zerlegt die Argumentliste ab der öffnenden Klammer; Strings und Kommentare stören die Trennung nicht,
+    /// gehören aber mit zum Argument-Umfang.
     /// </summary>
     private static (List<(int Start, int End)> Args, bool Closed) ParseArgs(string content, string kinds, int openPos) {
         var args = new List<(int Start, int End)>();
@@ -723,9 +726,14 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         var hasCode = false;
 
         for (var i = openPos + 1; i < content.Length; i++) {
-            if (kinds[i] != CsSanitizer.KindCode) { continue; }
-
             var c = content[i];
+
+            if (!char.IsWhiteSpace(c)) {
+                if (argStart < 0) { argStart = i; }
+                hasCode = true;
+            }
+
+            if (kinds[i] != CsSanitizer.KindCode) { continue; }
 
             if (paren == 0 && brace == 0 && bracket == 0) {
                 switch (c) {
@@ -759,11 +767,6 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
                 case ']':
                     bracket--;
                     break;
-            }
-
-            if (!char.IsWhiteSpace(c)) {
-                if (argStart < 0) { argStart = i; }
-                hasCode = true;
             }
         }
 
@@ -968,31 +971,32 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
         if (accepted.Count == 0 && insertions.Count == 0) { return content; }
 
-        var orderedSpans = accepted.OrderByDescending(s => s.Start).ToList();
-        var orderedInsertions = insertions.OrderByDescending(i => i.Offset).ToList();
+        var orderedSpans = accepted.OrderBy(s => s.Start).ToList();
+        var orderedInsertions = insertions.OrderBy(i => i.Offset).ToList();
         var result = new StringBuilder(content.Length);
-        var pos = content.Length;
+        var pos = 0;
         var s = 0;
         var t = 0;
 
-        // Von hinten nach vorn bauen; bei gleicher Position gilt die Entfernung zuerst
+        // Vorwärts bauen; bei gleicher Position gilt die Entfernung zuerst
         while (s < orderedSpans.Count || t < orderedInsertions.Count) {
-            var takeSpan = t >= orderedInsertions.Count || (s < orderedSpans.Count && orderedSpans[s].Start >= orderedInsertions[t].Offset);
+            var takeSpan = t >= orderedInsertions.Count || (s < orderedSpans.Count && orderedSpans[s].Start <= orderedInsertions[t].Offset);
 
             if (takeSpan) {
                 var (start, end) = orderedSpans[s];
-                result.Append(content[Math.Min(end, pos)..pos]);
-                pos = start;
+                result.Append(content[pos..start]);
+                pos = Math.Max(pos, end);
                 s++;
             } else {
                 var (offset, text) = orderedInsertions[t];
+                result.Append(content[pos..Math.Min(offset, content.Length)]);
                 result.Append(text);
-                pos = Math.Min(offset, pos);
+                pos = Math.Max(pos, offset);
                 t++;
             }
         }
 
-        result.Append(content[..pos]);
+        result.Append(content[pos..]);
         return result.ToString();
     }
 

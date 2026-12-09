@@ -6,7 +6,7 @@ namespace CodeOptimizer.Plugins;
 /// Löscht unbenutzte Methoden und Funktionen in Interfaces, Klassen und Strukturen vollständig inklusive
 /// Doc-Kommentaren und Attributen. Überschreibungen und Interface-Implementierungen werden gemeinsam mit
 /// ihrer Basis gelöscht; veraltete Marker ('// TODO: Unused') werden entfernt. Methodennamen, die das
-/// Framework selbst aufrufen kann, bleiben unangetastet.
+/// Framework selbst aufrufen kann, und [StandaloneInfo]-Einstiegspunkte (Reflection) bleiben unangetastet.
 /// </summary>
 public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
 
@@ -25,7 +25,7 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
 
     public override int Order => 60;
 
-    public override string QuickInfo => "Löscht unbenutzte Methoden und Funktionen in Interfaces, Klassen und Strukturen inklusive Doc-Kommentaren und Attributen. Beachtet Überschreibungen und Interfaces: Diese werden gemeinsam mit ihrer Basis gelöscht. Der Verwendungscheck zählt reine Code-Vorkommen des Namens im ganzen Projekt (Strings und Kommentare zählen nicht).";
+    public override string QuickInfo => "Löscht unbenutzte Methoden und Funktionen in Interfaces, Klassen und Strukturen inklusive Doc-Kommentaren und Attributen. Beachtet Überschreibungen und Interfaces: Diese werden gemeinsam mit ihrer Basis gelöscht. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte erhalten. Der Verwendungscheck zählt reine Code-Vorkommen des Namens im ganzen Projekt (Strings und Kommentare zählen nicht).";
 
     public override ImageCode Symbol => ImageCode.Papierkorb;
 
@@ -41,6 +41,7 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
         var interfaceNames = new HashSet<string>(StringComparer.Ordinal);
         var methodsByName = new Dictionary<string, List<CsMemberInfo>>(StringComparer.Ordinal);
         var linesByFile = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var newlineByFile = new Dictionary<string, string>(StringComparer.Ordinal);
 
         // Pass 1: Member sammeln und je Datei die reinen Code-Vorkommen aller Bezeichner zählen
         foreach (var file in SourceFiles.Enumerate(rootPath)) {
@@ -59,6 +60,7 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
             var members = CsCodeScan.Members(file, lines, clean);
             candidates.Add((file, lines, members));
             linesByFile.Add(file, lines);
+            newlineByFile.Add(file, NewlineOf(content));
 
             foreach (var member in members) {
                 if (member.Category != "Methods" || member.Name is not { Length: > 0 }) { continue; }
@@ -83,6 +85,9 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
                 if (member.Category != "Methods" || member.Name is not { Length: > 0 }) { continue; }
                 if (FrameworkNames.Contains(member.Name)) { continue; }
                 if (member.IsOverride || member.IsExplicitImplementation || member.IsPartial || member.IsExtern) { continue; }
+
+                // [StandaloneInfo]-Einstiegspunkte ruft das Framework per Reflection; ihr Name hat keine Code-Aufrufe
+                if (CsCodeScan.HasStandaloneInfoAttribute(member, lines)) { continue; }
 
                 // Implizite Interface-Implementierungen erben die Verwendung vom Interface-Member
                 if (!member.TypeIsInterface && !member.IsStatic && member.IsPublic && !member.IsVirtual && !member.IsAbstract && interfaceNames.Contains(member.Name)) { continue; }
@@ -134,12 +139,13 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
 
             if (edits.Count == 0) { continue; }
 
+            var original = string.Join(newlineByFile[file], lines);
+
             foreach (var (start, end) in edits.OrderByDescending(e => e.Start)) {
                 lines.RemoveRange(start, end - start + 1);
             }
 
-            File.WriteAllText(file, string.Join("\r\n", lines), new UTF8Encoding(true));
-            filesChanged++;
+            if (WriteIfReallyChanged(file, original, string.Join(newlineByFile[file], lines))) { filesChanged++; }
         }
 
         var report = new StringBuilder();

@@ -241,7 +241,7 @@ public class TableControlStrategy : ControlStrategy {
     /// muss Groß/Klein-ignorierend sein, KeyName liefert Großbuchstaben.
     /// </summary>
     private static List<ColumnItem> CsvColumns(Table tb) =>
-        tb.Order.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).ToList();
+        tb.Column.ViewZeroOrder.Where(c => !c.IsSystemColumn() && !string.Equals(c.KeyName, _chapterColumnKey, StringComparison.OrdinalIgnoreCase)).ToList();
 
     /// <summary>
     /// Serialisiert die Tabelle als CSV. Ändert sich die Kapitel-Spalte gegenüber

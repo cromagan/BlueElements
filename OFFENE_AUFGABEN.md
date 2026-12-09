@@ -197,34 +197,12 @@ Speichern unter im TableViewForm geht nicht mehr. Es erscheint kein Dialog.
 ## Aufgabe  
 KeyedColletion: Add, Remove, Clear, etc immer einen Comment anfordern und diesen mitspeichern.
 
-## Aufgabe
-Einzigartige Definitionen:
-Füge ich eine hinzu, erscheinet beim nächsten öffnen des Heads noch eine zusätzliche leere
-beende ich und starte ich neu, ist keine mehr da.
-Zusätzlich werden nicht alle Spalten angezeigt zum auswählen.
-Das aufräumen funktioniert auch nicht zuverlässig.
-
-## Aufgabe
-Wenn Fragmente vorhanden sind, die zuletzt vor 2 Sekunden bverändert wurden, übespringe das einlesen komplett.
-Natürlich muss das Sperrflag gesetzt werden.
-
-## Aufgaben
-Sortiere Ansicht 0 der Spalten und die Spaltenreihenfolge zum Speichern neu:
-Mit FIRST Markierte, Uniques, Nach überschriften, nach Farben. Und immer ganz am Ende die Systemspalten.
 
 ## Aufgaben
 Irgendwie entstehen leere Zeilen. 
 
-## Aufgaben
-Methoden mit StandaloneInfo sinnd nict unnötig
 
 ## Aufgabe
-CodeConverter: Fehler: IndexOutOfRangeException: Index was outside the bounds of the array. bei  ungenutzte Parameter
+Macht es sinn, ViewZeroOrder zu cachen?
 
-## Aufgabe
-Codeconverter: Code-Stil ändert viele Dateien ohne echte Ändeurng. Aber im Gut Compare ist es sichtbar
 
-## Aufgabe
-Codeconverter: String interpolation:
-String verknüpfungen über mehrere Zeilen solle nicht zusammengefast werden - als Option anbieten
-und sowas muss bei spätestens dem  nächsten Durchlauf auch repariert werden: Char_AZ + $"_{Char_Numerals}"; => $"{Char_AZ}_{Char_Numerals}";

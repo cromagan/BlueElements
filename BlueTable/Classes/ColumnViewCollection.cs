@@ -626,13 +626,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         switch (number) {
             case 0:
                 if (string.IsNullOrEmpty(KeyName)) { KeyName = "Alle Spalten"; }
-                // Ansicht 0 zeigt ausschließlich alle echten Spalten.
-                // Virtuelle (persistente) Spalten — Pin, Hinzufügen —
-                // sind hier nicht erlaubt und werden entfernt.
-                for (var z = _order.Count - 1; z >= 0; z--) {
-                    if (_order[z] is { StorageKey: not null } v) { Remove(v, ChangeFlags.None); }
-                }
-                ShowAllColumns();
+                // Ansicht 0 zeigt ausschließlich alle echten Spalten; virtuelle Spalten sind hier nicht erlaubt.
+                RemoveVirtualColumns();
+
+                // Ansicht 0 folgt der Speicher-Reihenfolge der Spalten (ViewZeroOrder).
+                Order = ShowAllColumns();
                 break;
 
             case 1:
@@ -646,20 +644,38 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
         if (string.IsNullOrEmpty(KeyName)) { KeyName = "Ansicht " + number; }
     }
 
-    public void ShowAllColumns() {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
+    /// <summary>
+    /// Entfernt alle persistenten virtuellen Spalten (Pin, Hinzufügen, Ähnlichkeit) aus der Ansicht und der Ablage.
+    /// Die Entfernung ist still (kein Journal-Eintrag).
+    /// </summary>
+    public void RemoveVirtualColumns() {
+        for (var z = _order.Count - 1; z >= 0; z--) {
+            if (_order[z] is { StorageKey: not null } v) { Remove(v, ChangeFlags.None); }
+        }
+    }
 
-        foreach (var thisColumn in tb.Column) {
-            if (this[thisColumn] is null && !thisColumn.IsDisposed && !thisColumn.IsSystemColumn()) {
-                _ = Add(new ColumnViewItem(thisColumn));
+    /// <summary>
+    /// Blendet alle fehlenden echten Spalten ein und liefert die sichtbaren Ansicht-Einträge
+    /// in ViewZeroOrder-Reihenfolge; virtuelle Spalten (VIR_) sind nicht enthalten.
+    /// </summary>
+    public List<ColumnViewItem> ShowAllColumns() {
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return []; }
+
+        // ViewZeroOrder ordnet nach Ansicht-0-Kriterien; Systemspalten stehen so automatisch am Ende.
+        List<ColumnViewItem> result = [];
+
+        foreach (var thisColumn in tb.Column.ViewZeroOrder) {
+            var viewItem = this[thisColumn];
+
+            if (viewItem is null) {
+                viewItem = new ColumnViewItem(thisColumn);
+                _ = Add(viewItem);
             }
+
+            if (viewItem is { IsDisposed: false }) { result.Add(viewItem); }
         }
 
-        foreach (var thisColumn in tb.Column) {
-            if (this[thisColumn] is null && !thisColumn.IsDisposed && thisColumn.IsSystemColumn()) {
-                _ = Add(new ColumnViewItem(thisColumn));
-            }
-        }
+        return result;
     }
 
     public void ShowColumns(params string[] columnKeys) {

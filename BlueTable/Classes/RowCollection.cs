@@ -412,37 +412,33 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         var bearbeitet = 0;
         if (progress?.Invoke(state, bearbeitet, gesamt) == true) { return false; }
 
-        var repariert = false;
-        try {
-            foreach (var thisDef in tb.UniqueValues) {
-                // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
-                var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
-                if (keyColumns.Count == 0) { continue; }
+        foreach (var thisDef in tb.UniqueValues) {
+            // Spalten der Definition; die Chunk-Spalte ergänzt DuplicateGroups selbst.
+            var keyColumns = thisDef.KeyColumns.Where(c => c is { IsDisposed: false }).ToList();
+            if (keyColumns.Count == 0) { continue; }
 
-                foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
-                    bearbeitet += rows.Count;
-                    if (progress?.Invoke(state, Math.Min(bearbeitet, gesamt), gesamt) == true) { return false; }
+            foreach (var rows in DuplicateGroups(tb, keyColumns, null, true)) {
+                bearbeitet += rows.Count;
+                if (progress?.Invoke(state, Math.Min(bearbeitet, gesamt), gesamt) == true) { return false; }
 
-                    if (rows.Count > maxRows) {
-                        // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
-                        if (dryRun || abortIfToMany) { return false; }
-                    }
-
-                    if (dryRun) { continue; }
-
-                    // Sammel-Reparatur: ChangeFlags.None hält jeden Einzel-Schritt ohne
-                    // Journal und ohne Events; die Ansichten frischt ReloadViews einmalig auf.
-                    repariert = true;
-                    var error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
-                    if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.None, "Duplikate bereinigt").FailedReason; }
-
-                    if (!string.IsNullOrEmpty(error)) { return false; }
+                if (rows.Count > maxRows) {
+                    // Trockenlauf: abbrechen, damit der Aufrufer die Rückfrage stellen kann.
+                    if (dryRun || abortIfToMany) { return false; }
                 }
+
+                if (dryRun) { continue; }
+
+                // Sammel-Reparatur: Jeder Schritt läuft über die volle Pipeline
+                // (Journal-Sätze, Events, Systemspalten) — nur so landet der
+                // reparierte Stand als Fragment auf der Platte. Mit ChangeFlags.None
+                // gäbe es keine Journal-Sätze und der reparierte Stand wäre bei
+                // Tabellen ohne Chunks nach dem Neustart verloren. Die Ansichten
+                // frischen die Ereignisse je Schritt selbst auf.
+                var error = tb.Row.Combine(rows, ChangeFlags.UserCommand).FailedReason;
+                if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand, "Duplikate bereinigt").FailedReason; }
+
+                if (!string.IsNullOrEmpty(error)) { return false; }
             }
-        } finally {
-            // Auch bei Abbruch oder Fehler: bereits ausgeführte Reparaturen sind
-            // reale Änderungen; die Ansichten müssen den geänderten Stand zeigen.
-            if (repariert) { tb.ReloadViews(); }
         }
 
         return true;

@@ -86,6 +86,30 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     }
 
     /// <summary>
+    /// Die Spalten in der Reihenfolge der Ansicht 0 und des Speicherns:
+    /// Mit FIRST markierte Spalten, dann die Unique-Spalten, dann Spalten
+    /// mit Überschrift, dann Spalten mit Farbe — jeweils nach Überschrift,
+    /// Farbe, Beschriftung und Schlüssel geordnet. Die Systemspalten bleiben
+    /// unabhängig von Überschrift und Farbe immer ganz am Ende, in der festen
+    /// Reihenfolge SystemColumnKeys.Order.
+    /// </summary>
+    public IReadOnlyList<ColumnItem> ViewZeroOrder {
+        get {
+            var uniques = ColumnsUsedInUniqueDefinition();
+
+            return this
+                .Where(c => c is { IsDisposed: false } && c.KeyName.Length > 0)
+                .OrderBy(c => c.SaveOrderRank(uniques))
+                .ThenBy(c => c.CaptionsCombined, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.BackColor.ToArgb())
+                .ThenBy(c => c.ForeColor.ToArgb())
+                .ThenBy(c => c.Caption, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.KeyName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    /// <summary>
     /// Erzeugt die Spalte zum ColumnKey des ItemAdd-Kopfs.
     /// </summary>
     protected override ColumnItem? Create(string keyName, string typeName) {
@@ -155,21 +179,7 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         return item;
     }
 
-    public void AddSystem() {
-        string[] w = [
-            SystemColumnKeys.RowKey,
-            SystemColumnKeys.RowState,
-            SystemColumnKeys.DateChanged,
-            SystemColumnKeys.Changer,
-            SystemColumnKeys.ChangeComment,
-            SystemColumnKeys.DateCreated,
-            SystemColumnKeys.Creator,
-            SystemColumnKeys.CreateComment,
-            SystemColumnKeys.Correct,
-            SystemColumnKeys.Locked
-        ];
-        AddSystem(w);
-    }
+    public void AddSystem() => AddSystem(SystemColumnKeys.Order);
 
     public void AddSystem(params string[] sysnames) {
         foreach (var thisstring in sysnames) {

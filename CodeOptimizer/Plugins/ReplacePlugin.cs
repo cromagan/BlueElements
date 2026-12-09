@@ -62,9 +62,8 @@ public class ReplacePlugin : CodeOptimizerPlugin {
                 continue;
             }
 
-            if (replacements == 0) { continue; }
+            if (replacements == 0 || !WriteIfReallyChanged(file, content, newContent)) { continue; }
 
-            File.WriteAllText(file, newContent, new UTF8Encoding(true));
             counterFiles++;
             counterReplacements += replacements;
         }

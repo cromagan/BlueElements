@@ -11,8 +11,6 @@ public class LicenseHeaderPlugin : CodeOptimizerPlugin {
 
     private const string LicenseHeaderText = "// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.";
 
-    private const string LicenseHeader = LicenseHeaderText + "\r\n\r\n";
-
     #endregion
 
     #region Properties
@@ -44,6 +42,8 @@ public class LicenseHeaderPlugin : CodeOptimizerPlugin {
             // Leere Dateien bleiben leer
             if (content.Length == 0) { continue; }
 
+            var newline = NewlineOf(content);
+            var header = LicenseHeaderText + newline + newline;
             var lines = new List<string>(content.Split(["\r\n", "\n"], StringSplitOptions.None));
             string newContent;
             var stripped = 0;
@@ -57,7 +57,7 @@ public class LicenseHeaderPlugin : CodeOptimizerPlugin {
                     stripped++;
                 }
 
-                newContent = LicenseHeader + string.Join("\r\n", rest);
+                newContent = header + string.Join(newline, rest);
             } else {
                 // Kein Header: führende Leer- und Kommentarzeilen (alter Header) entfernen und Header ergänzen
                 while (lines.Count > 0 && (string.IsNullOrWhiteSpace(lines[0]) || lines[0].TrimStart(' ', '\t').StartsWith("//", StringComparison.Ordinal))) {
@@ -65,15 +65,14 @@ public class LicenseHeaderPlugin : CodeOptimizerPlugin {
                     stripped++;
                 }
 
-                newContent = LicenseHeader + string.Join("\r\n", lines);
+                newContent = header + string.Join(newline, lines);
             }
 
-            if (newContent == content) {
+            if (!WriteIfReallyChanged(file, content, newContent)) {
                 counterOk++;
                 continue;
             }
 
-            File.WriteAllText(file, newContent, new UTF8Encoding(true));
             counterAdded++;
             counterStripped += stripped;
         }

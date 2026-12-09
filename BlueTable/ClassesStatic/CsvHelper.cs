@@ -61,7 +61,7 @@ public static class CsvHelper {
 
     /// <summary>
     /// Serialisiert die Tabelle zu einem CSV-String. Spalten- und Zeilenauswahl
-    /// erfolgen einheitlich über Table.Order bzw.
+    /// erfolgen einheitlich über ColumnCollection.ViewZeroOrder bzw.
     /// Table.RowsInSaveOrder; Spalten mit
     /// ColumnItem.SaveContent == false werden ausgelassen.
     /// Felder werden escapet (in Anführungszeichen gesetzt, wenn sie Separator,
@@ -74,7 +74,7 @@ public static class CsvHelper {
     public static string ExportCSV(Table table, char separator, bool firstLineIsHeader) {
         var sb = new StringBuilder();
 
-        var columns = table.Order
+        var columns = table.Column.ViewZeroOrder
             .Where(col => col.SaveContent)
             .ToList();
 

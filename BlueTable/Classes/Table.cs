@@ -1212,29 +1212,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     /// <summary>
-    /// Die Spalten der Tabelle in der Speicherreihenfolge:
-    /// Zuerst die Spalten aus Ansicht 1 (Index 1) in deren Reihenfolge,
-    /// dann die verbleibenden Spalten alphabetisch nach KeyName.
-    /// </summary>
-    public IReadOnlyList<ColumnItem> Order {
-        get {
-            List<ColumnItem> result = [];
-
-            if (ColumnArrangements.Count > 1 && ColumnArrangements[1] is { } standard) {
-                foreach (var col in standard.ListOfUsedColumn()) {
-                    if (col is { IsDisposed: false } c && !string.IsNullOrEmpty(c.KeyName)) { result.AddIfNotExists(c); }
-                }
-            }
-
-            foreach (var col in Column.OrderBy(t => t.KeyName)) {
-                if (col is { IsDisposed: false } c && !string.IsNullOrEmpty(c.KeyName)) { result.AddIfNotExists(c); }
-            }
-
-            return result;
-        }
-    }
-
-    /// <summary>
     /// Übernimmt den kompletten Tabellenstand aus der Quelltabelle: Spalten, die
     /// geladenen Zeilen, alle Kopf-Werte und die Änderungs-Historie. Das Nachladen
     /// der Zeilen der Quelle (LoadTableRows) obliegt dem Aufrufer.

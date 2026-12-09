@@ -146,6 +146,9 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             var content = IO.ReadAllText(file);
             var original = content;
 
+            // Zeilenende der Datei übernehmen - die Regeln dürfen keine Enden umstellen (das ist Sache des Encoding-Moduls)
+            var newline = NewlineOf(content);
+
             // 1. Leere Klammern über zwei Zeilen -> eine Zeile
             var prev = content;
             content = CsSanitizer.ReplaceInCode(content, EmptyBracesRegex(), CollapseEmptyBraces);
@@ -199,19 +202,19 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             // 9a. /// <summary> mit Text -> Tag in eigene Zeile
             prev = content;
             var kinds = new CsSanitizer().SanitizeKinds(content);
-            content = SummaryOpenRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : SplitSummaryOpen(m));
+            content = SummaryOpenRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : SplitSummaryOpen(m, newline));
             var c9a = content != prev;
 
             // 9b. Text + </summary> am Zeilenende -> Tag in eigene Zeile
             prev = content;
             kinds = new CsSanitizer().SanitizeKinds(content);
-            content = SummaryCloseRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : SplitSummaryClose(m));
+            content = SummaryCloseRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : SplitSummaryClose(m, newline));
             var c9b = content != prev;
 
             // 10. Einheitliche Einrückung von ///-Blöcken (an der Folgezeile ausgerichtet)
             prev = content;
             kinds = new CsSanitizer().SanitizeKinds(content);
-            content = DocIndentRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : FixDocIndent(m));
+            content = DocIndentRegex().Replace(content, m => CsSanitizer.ContainsString(kinds, m.Index, m.Length) ? m.Value : FixDocIndent(m, newline));
             var c10 = content != prev;
 
             // 11. Redundante ToLower/ToUpper-Kette vor EndsWith/StartsWith/Contains/IndexOf/Equals -> StringComparison.OrdinalIgnoreCase
@@ -278,9 +281,7 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             if (c17) { readIo++; }
             if (c18) { nullAssign++; }
 
-            if (content == original) { continue; }
-
-            File.WriteAllText(file, content, new UTF8Encoding(true));
+            if (!WriteIfReallyChanged(file, original, content)) { continue; }
             totalFiles++;
         }
 
@@ -315,22 +316,22 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
 
     private static string RemoveParenSpace(Match m) => _keywords.Contains(m.Groups[1].Value) ? m.Value : m.Groups[1].Value + "(";
 
-    private static string SplitSummaryOpen(Match m) {
+    private static string SplitSummaryOpen(Match m, string newline) {
         var indent = m.Groups[1].Value;
         var text = m.Groups[2].Value;
 
         if (text is not { Length: > 0 }) { return m.Value; }
 
         if (m.Groups[3].Success) {
-            return $"{indent}/// <summary>\r\n{indent}/// {text}\r\n{indent}/// </summary>";
+            return $"{indent}/// <summary>{newline}{indent}/// {text}{newline}{indent}/// </summary>";
         }
 
-        return $"{indent}/// <summary>\r\n{indent}/// {text}";
+        return $"{indent}/// <summary>{newline}{indent}/// {text}";
     }
 
-    private static string SplitSummaryClose(Match m) => $"{m.Groups[1].Value}/// {m.Groups[2].Value}\r\n{m.Groups[1].Value}/// </summary>";
+    private static string SplitSummaryClose(Match m, string newline) => $"{m.Groups[1].Value}/// {m.Groups[2].Value}{newline}{m.Groups[1].Value}/// </summary>";
 
-    private static string FixDocIndent(Match m) {
+    private static string FixDocIndent(Match m, string newline) {
         var indent = m.Groups[1].Value;
         var lines = m.Value.Split(["\r\n", "\n"], StringSplitOptions.None);
 
@@ -338,7 +339,7 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             lines[i] = indent + lines[i].TrimStart(' ', '\t');
         }
 
-        return string.Join("\r\n", lines);
+        return string.Join(newline, lines);
     }
 
     /// <summary>

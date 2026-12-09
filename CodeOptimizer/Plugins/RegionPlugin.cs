@@ -50,11 +50,10 @@ public partial class RegionPlugin : CodeOptimizerPlugin {
             }
 
             var content = IO.ReadAllText(file);
-            var result = ReorganizeFile(content, out var types, out var removed, out var added);
+            var result = ReorganizeFile(content, NewlineOf(content), out var types, out var removed, out var added);
 
-            if (result is null || result == content) { continue; }
+            if (result is null || !WriteIfReallyChanged(file, content, result)) { continue; }
 
-            File.WriteAllText(file, result, new UTF8Encoding(true));
             counterChanged++;
             counterTypes += types;
             counterRemoved += removed;
@@ -74,7 +73,7 @@ public partial class RegionPlugin : CodeOptimizerPlugin {
     /// <summary>
     /// Baut die Elementbereiche aller obersten Typen neu auf. Liefert null, wenn nichts zu ändern ist.
     /// </summary>
-    private static string? ReorganizeFile(string content, out int typesReorganized, out int regionsRemoved, out int regionsAdded) {
+    private static string? ReorganizeFile(string content, string newline, out int typesReorganized, out int regionsRemoved, out int regionsAdded) {
         typesReorganized = 0;
         regionsRemoved = 0;
         regionsAdded = 0;
@@ -135,7 +134,7 @@ public partial class RegionPlugin : CodeOptimizerPlugin {
         typesReorganized = rebuilt;
         regionsRemoved = totalRemoved;
         regionsAdded = totalAdded;
-        return string.Join("\r\n", output);
+        return string.Join(newline, output);
     }
 
     /// <summary>

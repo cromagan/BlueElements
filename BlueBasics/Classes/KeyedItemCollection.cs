@@ -680,9 +680,19 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
             foreach (var sourceItem in source) {
                 if (GetByKey(sourceItem.KeyName) is not { } existing) {
-                    if (GetOrCreateAndAdd(sourceItem.KeyName, sourceItem.TypeName, reason, comment) is null) { return $"Aufnahme von '{sourceItem.KeyName}' fehlgeschlagen"; }
+                    if (sourceItem.KeyName is not { Length: > 0 }) { return "Item ohne Schlüssel"; }
 
-                    if (UpdateChild(sourceItem, reason, comment) is { Length: > 0 } addFehler) { return addFehler; }
+                    // Die frische Instanz direkt übernehmen, statt sie per UpdateChild
+                    // erneut zu suchen: Items mit inhaltsbasiertem Schlüssel
+                    // (UniqueValueDefinition: Create liefert „LEER", der echte Schlüssel
+                    // entsteht erst aus den Spalten) liegen sonst unter ihrem
+                    // Erstlings-Schlüssel in der Ablage, und UpdateChild würde die Quelle
+                    // zusätzlich unter ihrem echten Schlüssel aufnehmen — der Leereintrag
+                    // bliebe als Geist zurück. Die Wert-Übernahme zieht den Schlüssel
+                    // per ChangeKey an die richtige Stelle.
+                    if (GetOrCreateAndAdd(sourceItem.KeyName, sourceItem.TypeName, reason, comment) is not { } neu) { return $"Aufnahme von '{sourceItem.KeyName}' fehlgeschlagen"; }
+
+                    if (neu.Update(sourceItem, comment) is { Length: > 0 } addFehler) { return addFehler; }
                     continue;
                 }
 

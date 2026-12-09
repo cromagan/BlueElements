@@ -58,6 +58,13 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     private bool tabellenVerlust;
 
+    /// <summary>
+    /// True, nachdem die volle Skript-Diagnose zur gewollten Skript-Sperre einmal
+    /// protokolliert wurde; weitere Sperr-Meldungen laufen kompakt, damit das
+    /// Protokoll nicht flutet.
+    /// </summary>
+    private bool skriptSperreDiagnoseGeloggt;
+
     private int scriptCount;
 
     private int spaltenCount;
@@ -1206,12 +1213,21 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// <summary>
     /// Detail für eine abgelehnte Zeilen-Anlage: Fremde Edit-Sperren und
     /// Unique-Verweigerungen sind erwartete Schutzzustände des Mehrbenutzer-Betriebs;
-    /// alles andere bleibt ein FEHLER-Detail samt Skript-Diagnose.
+    /// alles andere bleibt ein FEHLER-Detail samt Skript-Diagnose. Die gewollte
+    /// Skript-Sperre (gespeicherte Skript-Fehler bis zur Admin-Freigabe) läuft
+    /// kompakt — die volle Diagnose erscheint nur beim ersten Auftreten, sonst flutet das Protokoll.
     /// </summary>
     private string ZeilenAnlageDetail(string? failedReason) {
         if (IstFremdeSperre(failedReason)) { return "Sperre: " + Logtext(failedReason ?? string.Empty); }
 
         if (failedReason is { Length: > 0 } f && f.Contains("einzigartig", StringComparison.OrdinalIgnoreCase)) { return "Verweigert (Unique): " + Logtext(f); }
+
+        if (failedReason is { Length: > 0 } sperre && sperre.Contains("Skripte nicht ausführbar", StringComparison.Ordinal)) {
+            if (skriptSperreDiagnoseGeloggt) { return "Skripte gesperrt (gespeicherte Skript-Fehler, Admin-Freigabe ausständig)"; }
+
+            skriptSperreDiagnoseGeloggt = true;
+            return "Fehlgeschlagen: " + sperre + SkriptDiagnoseBei(sperre);
+        }
 
         return "Fehlgeschlagen: " + failedReason + SkriptDiagnoseBei(failedReason ?? string.Empty);
     }

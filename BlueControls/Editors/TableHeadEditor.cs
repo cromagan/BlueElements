@@ -276,7 +276,10 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         // Die Arbeitskopie zuerst ins Backend zurückschreiben, damit die
         // Duplikat-Suche die aktuellen (ggf. im Dialog geänderten) Definitionen nutzt.
-        _ = tb.UniqueValues.Update(WorkingCopyUniques(), ChangeFlags.None, "Update aus dem Kopf-Editor");
+        // UserCommand (nicht None): Die stumme Variante hinterlässt weder Journal-Satz
+        // noch Speicher-Markierung — der bereinigte Stand würde den Neustart nicht
+        // überleben.
+        _ = tb.UniqueValues.Update(WorkingCopyUniques(), ChangeFlags.UserCommand, "Update aus dem Kopf-Editor");
 
         // Fortschritt und Abbrechen: Nur dort kann die Reparatur durch
         // Chunk-Zugriffe spürbar dauern.
@@ -466,7 +469,10 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         var uniquesChanged = UniquesChanged(Table.UniqueValues, neueDefinitions);
 
-        _ = Table.UniqueValues.Update(neueDefinitions, ChangeFlags.None, "Update aus dem Kopf-Editor");
+        // UserCommand (nicht None): Die stumme Variante erzeugt keinen Journal-Satz
+        // und markiert den Speicherstand nicht — die Änderungen wären nach einem
+        // Neustart verloren.
+        _ = Table.UniqueValues.Update(neueDefinitions, ChangeFlags.UserCommand, "Update aus dem Kopf-Editor");
 
         // Hat der Benutzer die Unique-Definitionen verändert, werden die
         // Zeilen-Duplikate aller Definitionen repariert (Warnung ab mehr als 5 gleichen Zeilen).
@@ -475,8 +481,12 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
             var fortsetzen = RowCollection.RepairUniques(Table, true, 5, true, null, null)
                 || Forms.MessageBox.Show("Es wurden mehr als 5 gleiche Zeilen innerhalb einer Unique-Definition gefunden.<br>Reparatur fortsetzen?", ImageCode.Warnung, "OK", "Abbrechen") == 0;
 
-            if (fortsetzen && !RowCollection.RepairUniques(Table, false, 5, false, null, null)) {
-                Forms.MessageBox.Show("Die Reparatur der Duplikate war nicht erfolgreich.<br>Die Zeilen verletzen weiterhin eine Unique-Definition.", ImageCode.Warnung, "OK");
+            if (fortsetzen) {
+                var ok = RowCollection.RepairUniques(Table, false, 5, false, null, null);
+
+                if (!ok) {
+                    Forms.MessageBox.Show("Die Reparatur der Duplikate war nicht erfolgreich.<br>Die Zeilen verletzen weiterhin eine Unique-Definition.", ImageCode.Warnung, "OK");
+                }
             }
         }
 
@@ -501,7 +511,9 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
                 thisv.ReadOnly = true;
             }
 
-            _ = Table.Variables.Update(headVariables, ChangeFlags.None, "Update aus dem Kopf-Editor");
+            // UserCommand (nicht None): Ohne Journal-Satz und Speicher-Markierung
+            // wären die Variablen nach einem Neustart verloren.
+            _ = Table.Variables.Update(headVariables, ChangeFlags.UserCommand, "Update aus dem Kopf-Editor");
         }
 
         #endregion

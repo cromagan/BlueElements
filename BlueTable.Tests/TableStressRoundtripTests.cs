@@ -732,7 +732,7 @@ public class TableStressRoundtripTests {
 
         result["Kopf|Caption"] = tbl.Caption;
         result["Kopf|Zeilen"] = tbl.Row.Count.ToString1();
-        result["Kopf|Spalten"] = Join(tbl.Order.Select(c => c.KeyName));
+        result["Kopf|Spalten"] = Join(tbl.Column.ViewZeroOrder.Select(c => c.KeyName));
 
         return result;
     }
