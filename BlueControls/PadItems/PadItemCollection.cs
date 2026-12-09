@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.PadItems.Abstract;
-using System.IO;
 
 namespace BlueControls.PadItems;
 

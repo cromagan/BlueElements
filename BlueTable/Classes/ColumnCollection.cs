@@ -1,7 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.IO;
-
 namespace BlueTable.Classes;
 
 public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTable {

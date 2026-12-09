@@ -53,12 +53,6 @@ public static class IO {
     #region Methods
 
     /// <summary>
-    /// Berechnet den Backup-Dateinamen im Format "originaldatei.suffix.bak".
-    /// Beispiel: "daten.mbdb" → "daten.mbdb.bak"
-    /// </summary>
-    public static string BackupName(string filename) => $"{filename}.bak";
-
-    /// <summary>
     /// Prüft, ob eine Datei gespeichert werden kann, basierend auf Dateizugriff und zeitlichen Beschränkungen
     /// </summary>
     /// <param name="filename">Der Pfad zur zu prüfenden Datei</param>
@@ -540,63 +534,6 @@ public static class IO {
 
         return encoding.GetString(b, bomOffset, b.Length - bomOffset);
     }
-
-    /// <summary>
-    /// Erweiterter Speicherpfad: Schreibt zuerst lokal (SSD), rotiert dann über Backup zur Hauptdatei im Netzwerk.
-    /// Minimiert Netzwerk-Latenz-Probleme während des Schreibvorgangs.
-    /// Führt nur Dateioperationen aus — die Aktualisierung von Instanz-Zuständen
-    /// (Hashes, FileInfo, OnSaved) obliegt dem Aufrufer.
-    /// </summary>
-    public static OperationResult SaveExtended(string filename, byte[] contentToWrite) {
-        var backup = BackupName(filename);
-        // Tempfile im Zielverzeichnis anlegen, damit File.Replace funktioniert
-        // (gleiche Volume erforderlich) und Cross-Volume-Kopien vermieden werden.
-        var tempfile = TempFile(filename.FilePath(), $"{filename.FileNameWithoutSuffix()}-{UserName}", "tmp");
-        try {
-            // 1. Lokal schreiben (schnell, sicher vor Netzwerk-Abbrüchen)
-            var result = WriteAllBytes(tempfile, contentToWrite);
-            if (result.IsFailed) { return result; }
-
-            if (!FileExists(filename)) {
-                // Erstspeicherung: kein Backup nötig und File.Replace nicht möglich.
-                if (MoveFile(tempfile, filename, false)) {
-                    return OperationResult.Success;
-                } else {
-                    return OperationResult.Failed("Erstspeicherung fehlgeschlagen");
-                }
-            }
-
-            // File.Replace führt Ersetzen+Backup atomar aus. Eine IOException ist
-            // meist eine transiente Kollision mit einem parallelen Schreibvorgang
-            // (z. B. SMB-Share) — kurz retryen, bevor der Move-Fallback greift.
-            try {
-                File.Replace(tempfile, filename, backup, ignoreMetadataErrors: true);
-                return OperationResult.Success;
-            } catch {
-                // Fallback bei exotischen Filesystems, die File.Replace nicht unterstützen
-            }
-
-            if (FileExists(backup) && !DeleteFile(backup, false)) {
-                return OperationResult.Failed("Backup konnte nicht gelöscht werden");
-            }
-
-            if (!MoveFile(filename, backup, false)) {
-                return OperationResult.Failed("Hauptdatei konnte nicht verschoben werden");
-            }
-
-            if (!MoveFile(tempfile, filename, false)) {
-                MoveFile(backup, filename, false);
-                return OperationResult.Failed("Speichervorgang fehlgeschlagen");
-            }
-
-            return OperationResult.Success;
-        } catch (Exception ex) {
-            return OperationResult.Failed(ex);
-        } finally {
-            DeleteFile(tempfile, false);
-        }
-    }
-
     /// <summary>
     /// Synchronisiert den Inhalt von <paramref name="sourceDir"/> nach <paramref name="targetDir"/>.
     /// Kopiert neue/geänderte Dateien und löscht im Ziel alles, was in der Quelle nicht mehr existiert.

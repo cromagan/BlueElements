@@ -116,36 +116,6 @@ public static partial class Extensions {
     public static List<string> GetListString(this JsonObject json, string key, List<string>? defaultValue) =>
         json[key] is JsonArray arr ? arr.ToStringList() : defaultValue ?? [];
 
-    /// <summary>
-    /// Liest ein vom Set geschriebenes verschachteltes Objekt
-    /// unter <paramref name="key" />. Fehlt der Key oder ist kein Objekt, wird
-    /// <paramref name="defaultValue" /> geliefert.
-    /// </summary>
-    public static System.Windows.Forms.Padding GetPadding(this JsonObject json, string key, System.Windows.Forms.Padding defaultValue) {
-        if (json[key] is not JsonObject jo) { return defaultValue; }
-        return new System.Windows.Forms.Padding(jo.GetInt("left"), jo.GetInt("top"), jo.GetInt("right"), jo.GetInt("bottom"));
-    }
-
-    /// <summary>
-    /// Liest ein vom Set geschriebenes verschachteltes Objekt
-    /// unter <paramref name="key" />. Fehlt der Key oder ist kein Objekt, wird
-    /// <paramref name="defaultValue" /> geliefert.
-    /// </summary>
-    public static Rectangle GetRectangle(this JsonObject json, string key, Rectangle defaultValue) {
-        if (json[key] is not JsonObject jo) { return defaultValue; }
-        return new Rectangle(jo.GetInt("left"), jo.GetInt("top"), jo.GetInt("width"), jo.GetInt("height"));
-    }
-
-    /// <summary>
-    /// Liest ein vom Set geschriebenes verschachteltes Objekt
-    /// unter <paramref name="key" />. Fehlt der Key oder ist kein Objekt, wird
-    /// <paramref name="defaultValue" /> geliefert.
-    /// </summary>
-    public static SizeF GetSizeF(this JsonObject json, string key, SizeF defaultValue) {
-        if (json[key] is not JsonObject jo) { return defaultValue; }
-        return new SizeF(jo.GetFloat("width"), jo.GetFloat("height"));
-    }
-
     public static string GetString(this JsonElement json, string key, string defaultValue = "") {
         if (json.TryGetProperty(key, out var elem) && elem.ValueKind == JsonValueKind.String) { return elem.GetString() ?? defaultValue; }
         return defaultValue;

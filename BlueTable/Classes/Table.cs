@@ -3039,14 +3039,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     /// <summary>
-    /// Meldet die geänderte Skript-Version der Skript-Sammlung als Kopf-Blatt;
-    /// der Typ-Selektor ist tabelleneigen.
-    /// </summary>
-    // TODO: Unused
-    internal void OnEventScriptVersionChanged(DateTime value) =>
-        OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.EventScriptVersion, value.ToString5(), "Property intern geändert"));
-
-    /// <summary>
     /// Reicht eine Kind-Änderung eine Ebene höher und stellt jedem Blatt den eigenen
     /// Navigationssatz (Segmenteintritt, leerer Key) voran; die tieferen Stufen
     /// ergänzen ihre Sätze ihrerseits in deren ChildFragmentChanged (Item-Nav mit Schlüssel).

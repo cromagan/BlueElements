@@ -6,7 +6,6 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -863,20 +862,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     public OperationResult Remove(FilterItem fi, string comment) => RemoveRange(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
-
-    public OperationResult RemoveObsoleteRows(IEnumerable<RowItem> posssibleObsoelte, HashSet<string> stillused) {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
-
-        var rowsToRemove = posssibleObsoelte.Where(r => !r.IsDisposed && !stillused.Contains(r.KeyName)).ToList();
-
-        if (rowsToRemove.Count > 0) {
-            // Sammel-Entfernung mit einem Journal-Satz-Kommentar je Zeile
-            _ = RemoveRange(rowsToRemove.Select(r => r.KeyName).ToList(), ChangeFlags.IgnoreFreeze, "Veraltete Zeilen entfernt");
-            tb.Cell.RemoveOrphans();
-        }
-
-        return OperationResult.Success;
-    }
 
     //    var x = (from thisrowitem in _internal.Values where thisrowitem is not null let d = thisrowitem.CellGetDateTime(src) where DateTime.UtcNow.Subtract(d).TotalHours > inHours select thisrowitem).ToList();
     //    //foreach (var thisrowitem in _Internal.Values)

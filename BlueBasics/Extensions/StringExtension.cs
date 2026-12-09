@@ -1311,7 +1311,5 @@ public static partial class Extensions {
         }
     }
 
-    public static byte[] UTF8_ToByte(this string? tXt) => string.IsNullOrEmpty(tXt) ? [] : Encoding.UTF8.GetBytes(tXt);
-
     #endregion
 }

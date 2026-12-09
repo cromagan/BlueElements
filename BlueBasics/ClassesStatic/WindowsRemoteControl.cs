@@ -2,7 +2,6 @@
 
 using BlueBasics.Structs;
 using System.Runtime.InteropServices;
-using FormWindowState = System.Windows.Forms.FormWindowState;
 
 namespace BlueBasics.ClassesStatic;
 
@@ -10,21 +9,11 @@ public static class WindowsRemoteControl {
 
     #region Fields
 
-    private const int DwmwaCloaked = 14;
-
-    private const int GwlExstyle = -20;
 
     private const int KeyeventfKeydown = 0x0;
 
     private const int KeyeventfKeyup = 0x2;
 
-    private const int SwpNoactivate = 0x0010;
-
-    private const int SwpNomove = 0x0002;
-
-    private const int SwpNosize = 0x0001;
-
-    private const int WsexToolwindow = 0x00000080;
 
     #endregion
 
@@ -55,33 +44,6 @@ public static class WindowsRemoteControl {
     #endregion
 
     #region Methods
-
-    public static void FensterRestore(IntPtr handle) => _ = ShowWindow(handle, (int)Sw.Restore);
-
-    public static IntPtr GetAncestor(IntPtr hWnd) {
-        var hw = hWnd;
-        IntPtr hParent;
-        do {
-            hParent = GetParent(hw);
-            if (hParent.ToInt32() != 0) { hw = hParent; }
-        } while (hParent.ToInt32() != 0);
-        return hw;
-    }
-
-    /// <summary>
-    /// Liest Informationen des Zielfensters aus
-    /// </summary>
-    /// <param name="wDescr"></param>
-    /// <remarks></remarks>
-    public static void GetWindowInfo(ref StrProcess wDescr) {
-        var prid = 0;
-        var hParent = GetAncestor(wDescr.MainWindowHandle);
-        _ = GetWindowThreadProcessId(hParent, ref prid);
-        wDescr.MainWindowTitle = WinTitle(wDescr.MainWindowHandle);
-        wDescr.Klasse = WinClass(wDescr.MainWindowHandle);
-        wDescr.ExeName = WinExeName(wDescr.MainWindowHandle);
-        wDescr.Prid = prid;
-    }
 
     public static void KeyDown(KeyCode k) => _ = keybd_event((byte)k, 0, KeyeventfKeydown, 0);
 
@@ -116,210 +78,11 @@ public static class WindowsRemoteControl {
         return SendInput(1, input, Marshal.SizeOf(input_Move));
     }
 
-    /// <summary>
-    /// Diese Funktion Sucht alle offenen Fenster.
-    /// </summary>
-    /// <returns></returns>
-    /// <remarks></remarks>
-    public static List<StrProcess> Prozesse() {
-        List<StrProcess> wDescr = [];
-        var hh = GetTopWindow(0);
-        while (true) {
-            hh = GetWindow(hh, 2);
-            if (hh.ToInt32() != 0) {
-                var l = new StrProcess() {
-                    MainWindowHandle = hh
-                };
-                GetWindowInfo(ref l);
-                wDescr.Add(l);
-            } else {
-                return wDescr;
-            }
-        }
-    }
-
 
 
     public static void ShowWindowNoActivate(IntPtr handle) => _ = ShowWindow(handle, (int)Sw.ShowNoActivate);
 
 
-
-    /// <summary>
-    /// Liefert die Bildschirmkoordinaten (Position und Größe) des Fensters.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    public static Rectangle WinBounds(IntPtr handle) {
-        if (GetWindowRect(handle, out var rect) == 0) { return Rectangle.Empty; }
-
-        return new Rectangle(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
-    }
-
-    /// <summary>
-    /// Liest den KlassenNames aus.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    /// <remarks></remarks>
-    public static string WinClass(IntPtr handle) {
-        var buffer = Marshal.AllocHGlobal(512);
-        try {
-            var l = GetClassName(handle, buffer, 511);
-            return l <= 0 ? string.Empty : Marshal.PtrToStringAnsi(buffer, l) ?? string.Empty;
-        } finally {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
-    /// <summary>
-    /// Liest den vollständigen Pfad und den Exe-Dateinamen aus.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    /// <remarks></remarks>
-    public static string WinExeName(IntPtr handle) {
-        var buffer = Marshal.AllocHGlobal(1024);
-        try {
-            var l = GetWindowModuleFileName(handle, buffer, 1023);
-            return l <= 0 ? string.Empty : (Marshal.PtrToStringAnsi(buffer, l) ?? string.Empty).TrimEnd('\0');
-        } finally {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
-    /// <summary>
-    /// True, wenn das Fenster als Werkzeugfenster (WS_EX_TOOLWINDOW) markiert ist und typischerweise nicht gesichert werden soll.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    public static bool WinIsToolWindow(IntPtr handle) => (GetWindowLong(handle, GwlExstyle) & WsexToolwindow) != 0;
-
-    /// <summary>
-    /// True, wenn das Fenster sichtbar und nicht von einer anderen Anwendung "verhüllt" (Cloaked) ist.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    public static bool WinIsVisible(IntPtr handle) => IsWindowVisible(handle) && !WinIsCloaked(handle);
-
-    /// <summary>
-    /// Bringt das Fenster auf die gewünschte Position/Größe, stellt den Fensterzustand wieder her und holt es in den Vordergrund.
-    /// Liegt das Ziel auf einem nicht mehr vorhandenen Bildschirm, wird es auf den nächstgelegenen verfügbaren verschoben.
-    /// Soll maximiert werden und liegt das Fenster bereits am Zielbildschirm, entfällt das Anpositionieren.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <param name="bounds"></param>
-    /// <param name="maximized"></param>
-    public static void WinPlace(IntPtr handle, Rectangle bounds, bool maximized) {
-        var target = WinBoundsOnScreen(bounds);
-
-        // Schon am Zielbildschirm? Dann direkt maximieren bzw. nichts tun - das spart das sichtbare Anpositionieren.
-        if (maximized && WinState(handle) != FormWindowState.Minimized && SameScreen(handle, target)) {
-            if (WinState(handle) == FormWindowState.Maximized) {
-                _ = SetWindowPos(handle, 0, 0, 0, 0, 0, SwpNoactivate | SwpNomove | SwpNosize); // 0 = HwndTop, nur Z-Ordnung
-            } else {
-                _ = ShowWindow(handle, (int)Sw.ShowMaximized);
-            }
-            return;
-        }
-
-        // Minimierte und maximierte Fenster melden falsche Maße - daher zuerst in den Normalzustand
-        if (WinState(handle) != FormWindowState.Normal) {
-            FensterRestore(handle);
-        }
-
-        _ = SetWindowPos(handle, 0, target.X, target.Y, target.Width, target.Height, SwpNoactivate); // 0 = HwndTop
-
-        if (maximized) {
-            // Erst an den Zielbildschirm heranschieben und dann maximieren, damit der richtige Monitor maximiert wird
-            _ = ShowWindow(handle, (int)Sw.ShowMaximized);
-        }
-    }
-
-    /// <summary>
-    /// True, wenn das Fenster aktuell auf demselben Bildschirm liegt wie das Zielrechteck.
-    /// </summary>
-    private static bool SameScreen(IntPtr handle, Rectangle target) {
-        var current = WinBounds(handle);
-
-        if (current.IsEmpty || target.IsEmpty) { return false; }
-
-        return System.Windows.Forms.Screen.FromRectangle(current).DeviceName == System.Windows.Forms.Screen.FromRectangle(target).DeviceName;
-    }
-
-    /// <summary>
-    /// Projiziert gesicherte Fensterkoordinaten auf die vorhandenen Bildschirme:
-    /// liegt das Rechteck ganz oder teilweise auf einem Bildschirm, bleibt es unverändert;
-    /// ist der Bildschirm verschwunden, landet es passend skaliert auf dem nächstgelegenen verfügbaren Bildschirm.
-    /// </summary>
-    public static Rectangle WinBoundsOnScreen(Rectangle bounds) {
-        if (bounds.IsEmpty) { return bounds; }
-
-        foreach (var screen in System.Windows.Forms.Screen.AllScreens) {
-            var r = screen.Bounds;
-            if (bounds.Left < r.Right && r.Left < bounds.Right && bounds.Top < r.Bottom && r.Top < bounds.Bottom) {
-                return bounds;
-            }
-        }
-
-        var nearest = System.Windows.Forms.Screen.FromRectangle(bounds).Bounds;
-        var width = Math.Min(bounds.Width, nearest.Width);
-        var height = Math.Min(bounds.Height, nearest.Height);
-
-        return new Rectangle(
-            Math.Clamp(bounds.Left, nearest.Left, nearest.Right - width),
-            Math.Clamp(bounds.Top, nearest.Top, nearest.Bottom - height),
-            width,
-            height);
-    }
-
-    /// <summary>
-    /// Minimiert das Fenster.
-    /// </summary>
-    public static void WinMinimize(IntPtr handle) => _ = ShowWindow(handle, (int)Sw.Minimize);
-
-    /// <summary>
-    /// Liefert den Fensterzustand des Fensters.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    public static FormWindowState WinState(IntPtr handle) {
-        if (IsIconic(handle)) { return FormWindowState.Minimized; }
-
-        return IsZoomed(handle) ? FormWindowState.Maximized : FormWindowState.Normal;
-    }
-
-    /// <summary>
-    /// Liefert Position und Größe des Fensters im Normalzustand - auch für minimierte Fenster.
-    /// </summary>
-    public static Rectangle WinNormalBounds(IntPtr handle) {
-        var placement = new WindowPlacement {
-            Length = Marshal.SizeOf<WindowPlacement>()
-        };
-
-        if (!GetWindowPlacement(handle, ref placement)) { return Rectangle.Empty; }
-
-        var r = placement.NormalPosition;
-        return new Rectangle(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
-    }
-
-    /// <summary>
-    ///  Liest den Titel der Anwendung aus.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    /// <remarks></remarks>
-    public static string WinTitle(IntPtr handle) {
-        var l = GetWindowTextLength(handle) + 1;
-        if (l <= 1) { return string.Empty; }
-
-        var buffer = Marshal.AllocHGlobal(l * 2);
-        try {
-            _ = GetWindowText(handle, buffer, l);
-            return (Marshal.PtrToStringUni(buffer) ?? string.Empty).TrimEnd('\0');
-        } finally {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
 
     [DllImport("user32", EntryPoint = "GetAsyncKeyState", ExactSpelling = true, CharSet = CharSet.Ansi, SetLastError = true)]
     private static extern short GetAsyncKeyState(int vKey);
@@ -409,16 +172,6 @@ public static class WindowsRemoteControl {
 
     [DllImport("user32", EntryPoint = "ShowWindow", ExactSpelling = true, CharSet = CharSet.Ansi, SetLastError = true)]
     private static extern int ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    /// <summary>
-    /// True, wenn das Fenster von einer anderen Anwendung "verhüllt" (Cloaked, z.B. UWP im Hintergrund) ist.
-    /// </summary>
-    /// <param name="handle"></param>
-    /// <returns></returns>
-    private static bool WinIsCloaked(IntPtr handle) {
-        var result = DwmGetWindowAttribute(handle, DwmwaCloaked, out var cloak, sizeof(int));
-        return result == 0 && cloak != 0;
-    }
 
     #endregion
 

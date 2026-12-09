@@ -141,19 +141,6 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     #region Lookup
 
     /// <summary>
-    /// Liefert die beobachtete Instanz eines Items: zum KeyName, sonst die Instanz, die bereits in der Ablage liegt; null, wenn neu.
-    /// </summary>
-    protected TItem? ExistingOrThis(TItem item) {
-        if (GetByKey(item.KeyName) is { } existing) { return existing; }
-
-        foreach (var thisItem in Items()) {
-            if (ReferenceEquals(thisItem, item)) { return thisItem; }
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// Liefert eine flache Kopie der Items in Enumerationsreihenfolge.
     /// </summary>
     protected List<TItem> Items() => [.. Internal.Values];

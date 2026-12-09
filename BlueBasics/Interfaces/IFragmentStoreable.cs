@@ -499,17 +499,6 @@ public static class FragmentStoreableExtension {
     }
 
     /// <summary>
-    /// Liest den Block eines einzelnen Sub*-Objekts: Der bereits gelesene
-    /// Navigations-Satz benennt den Empfänger; ein bestehendes Objekt (existing)
-    /// wird wiederverwendet, sonst per create erzeugt. Liefert null bei Lesefehlern.
-    /// </summary>
-    public static T? DeserializeOrCreate<T>(Stream stream, int depth, T? existing, Func<T> create) where T : class, IFragmentStoreable {
-        var target = existing ?? create();
-
-        return target.Deserialize(stream, depth + 1) ? target : null;
-    }
-
-    /// <summary>
     /// Konsumiert alle Sätze tiefer als die angegebene Ebene; der Stream bleibt
     /// vor dem nächsten Satz dieser Ebene stehen.
     /// </summary>
