@@ -2413,6 +2413,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 }
             }
         } else {
+            // Auch ein erfolgreicher Lauf räumt einen gespeicherten FailedReason
+            // absichtlich nicht weg: Das Skript bleibt gesperrt, bis ein Admin die
+            // Fehlerquelle geprüft und freigegeben hat.
             var newStoppedTime = tim.ElapsedMilliseconds + 500; // +500 wegen Variablen zurückschreiben und so Zeugs
 
             if (extended || scf.Variables?.GetByKey(KeyExtendend) is null) {

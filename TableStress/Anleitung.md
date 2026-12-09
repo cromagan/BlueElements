@@ -140,6 +140,7 @@ Entscheidungen aus bisherigen Läufen — nicht neu diskutieren, sondern beachte
 - **Legacy-Chunks (.tblc) sind Sitzungs-Journale**: Der Bestand eines Chunk-Ordners ergibt sich aus der Union aller Dateien von der ältesten zur neuesten — niemals nur die neueste Datei lesen. Das neue Format (.chk) schreibt je Datei den vollständigen Chunk; die Reihenfolge endet dort ebenfalls auf dem neuesten Stand.
 - **Verify speichert nur bei lesbarem Stand**: Eine Tabelle ohne geladene Spalten wird nicht gesichert — ein Save würde einen leeren Snapshot schreiben und den Inhalt auf der Platte überdecken.
 - **Die Chunk-Spalte ist zugleich Unique-Spalte:** `UniqueValueDefinition.Repair()` nimmt sie per `ColumnsIncludingChunk` in jede Unique-Definition auf (Unique gilt je Chunk). Code, der Muss-Spalten füllt, muss die Chunk-Spalte deshalb **vor** den Unique-Spalten prüfen — sonst erhält sie Zufallswerte statt Pool-Werte (sichtbar an Einzel-Chunks wie `b0_174747`).
+- **Gespeicherte Skript-Fehler blockieren absichtlich, bis ein Admin freigibt:** Ein Skript mit gespeichertem `FailedReason` läuft nicht und blockiert abhängige Aktionen (z. B. `NEUEZEILE` mit „Skripte nicht ausführbar"). Das ist gewollt — der Admin soll die Fehlerquelle sehen; erfolgreiche Läufe dürfen den Fehlerstand **nicht** zurücksetzen. Bei Protokoll-Zeilen wie `NEUEZEILE|Fehlgeschlagen: … Skripte nicht ausführbar` müssen der Test repariert werden und die Script zurückgesetzt werden.
 
 ## WICHTIG
 Bereits abgeklärte Konventionen nur nach Anweisung ergänzen.

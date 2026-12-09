@@ -296,11 +296,12 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     public virtual string ErrorReason() {
         if (!IsValidName(KeyName)) { return "Ungültiger Name"; }
 
-        // Aktueller Syntax-Zustand per PreCheck — FailedReason ist nur das
-        // Diagnose-Snapshot der letzten Live-Ausführung und blockiert OK nicht.
+        // Aktueller Syntax-Zustand per PreCheck: Echte Syntax-Fehler blockieren sofort.
         var preCheck = ScriptPreCheck.Check(Script);
         if (preCheck.HasSyntaxErrors) { return string.Join("\r\n", preCheck.SyntaxErrors); }
 
+        // Ein gespeicherter FailedReason blockiert absichtlich dauerhaft: Das Skript
+        // bleibt gesperrt, bis ein Admin die Fehlerquelle geprüft und freigegeben hat.
         if (!string.IsNullOrEmpty(FailedReason)) { return "Das Skript enthält einen gespeicherten Syntax-Fehler."; }
         return string.Empty;
     }

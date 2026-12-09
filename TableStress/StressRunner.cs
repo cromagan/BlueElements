@@ -1007,7 +1007,9 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         if (rows.Length == 0) { prot.Write("ZELLE-SPEZIAL", "Keine Zeile vorhanden"); return; }
 
         // Systemspalten (SYS_) pflegt das System selbst und ist nie beschreibbar — für den Stresstest ausgenommen.
-        var columns = tbl.Column.Where(c => c is { IsDisposed: false } && !c.KeyName.StartsWith("SYS_", StringComparison.OrdinalIgnoreCase)).ToArray();
+        // Bool-Spalten bleiben ebenfalls außen vor: Kritische Zeichen kollabieren dort
+        // (MaxTextLength=1) zu ungültigen Einzelzeichen statt gültigen Plus/Minus-Werten.
+        var columns = tbl.Column.Where(c => c is { IsDisposed: false } && !c.KeyName.StartsWith("SYS_", StringComparison.OrdinalIgnoreCase) && !IstBoolSpalte(c)).ToArray();
 
         if (columns.Length == 0) { prot.Write("ZELLE-SPEZIAL", "Keine bearbeitbare Spalte vorhanden"); return; }
 
@@ -1222,13 +1224,19 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private string RandomValue() => $"{user}-{DateTime.Now:HHmmss.fff}-{random.Next(1000, 9999)}";
 
     /// <summary>
+    /// True bei Bool-Spalten (lesend oder schreibend): Diese dürfen nur Plus/Minus
+    /// enthalten — Zufallstexte würden beim Parsen unbekannte Warnungen erzeugen.
+    /// </summary>
+    private static bool IstBoolSpalte(ColumnItem column) => column.ScriptType is ScriptType.Bool or ScriptType.Bool_Readonly;
+
+    /// <summary>
     /// Zellwert für eine Spalte: Bool-Spalten erhalten gültige Plus/Minus-Werte
     /// (Zufallstexte würden später beim Parsen unbekannte Warnungen erzeugen),
     /// die Chunk-Spalte einen Pool-Wert, alles andere den Zufallswert.
     /// </summary>
     private string Zellwert(ColumnItem column) {
         if (column == ChunkSpalte()) { return ZufallsChunk(); }
-        if (column.ScriptType == ScriptType.Bool) { return random.Next(2) == 0 ? "+" : "-"; }
+        if (IstBoolSpalte(column)) { return random.Next(2) == 0 ? "+" : "-"; }
         return RandomValue();
     }
 
@@ -1247,7 +1255,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     /// </summary>
     private string MussWert(ColumnItem column, ColumnItem? chunkSpalte, string chunkWert) {
         if (column == chunkSpalte) { return chunkWert is { Length: > 0 } ? chunkWert : ZufallsChunk(); }
-        if (column.ScriptType == ScriptType.Bool) { return random.Next(2) == 0 ? "+" : "-"; }
+        if (IstBoolSpalte(column)) { return random.Next(2) == 0 ? "+" : "-"; }
 
         return column.AutoCorrect(RandomValue(), true);
     }
