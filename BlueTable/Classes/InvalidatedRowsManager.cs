@@ -229,7 +229,9 @@ public class InvalidatedRowsManager {
         // Status-Meldungen nur, wenn die Tabelle der Master-Zeile sie ausgibt
         RowItem? msgRow = masterRow is { IsDisposed: false } mr && mr.Table is { IsDisposed: false } mrtb && mrtb.DropMessages ? mr : null;
 
-        if (!extendedAllowed && row.NeedsRowInitialization()) {
+        // Eigene frisch angelegte Zeilen (innerhalb NewRowTolerance) sofort initialisieren,
+        // fremde oder abgelaufene in die Wiedervorlage
+        if (!extendedAllowed && row.NeedsRowInitialization() && !row.IsMyRow(RowCollection.NewRowTolerance, false)) {
             if (msgRow is not null) {
                 Develop.Message(ErrorType.Info, msgRow, ImageCode.Zeile, $"Nr. {currentIndex}  (Offen: {_invalidatedRows.Count + 1}): Zeile {tb.Caption} / {row.ReadableText()} abbruch, benötigt Initialisierung");
             }
