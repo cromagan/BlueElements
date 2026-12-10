@@ -146,12 +146,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     private const int RefreshOnTickTicks = 90;
 
     /// <summary>
-    /// Wert in Sekunden. Fremde Fragment-Journale, die jünger sind, gelten als
-    /// in Bearbeitung: Der komplette Aktualisierungs-Lauf wird übersprungen und
-    /// </summary>
-    private const int FreshFragmentSkipSeconds = 5;
-
-    /// <summary>
     /// Nachlaufzeit in Sekunden, die automatische Scripte nach dem Ende eines
     /// Lade- oder Speichervorgangs warten.
     /// </summary>
@@ -1822,7 +1816,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Benutzer werden nachgeladen und die geladenen Daten-Chunks auf
     /// neuere Dateien geprüft.
     /// </summary>
-    /// <returns>True, wenn die Daten aktuell sind oder kein Lauf nötig war; false, wenn der Lauf ausgesetzt oder fehlgeschlagen ist.</returns>
+    /// <returns>True, wenn die Daten aktuell sind oder kein Lauf nötig war; false, wenn der Lauf fehlgeschlagen ist.</returns>
     public bool Refresh(bool firstTime) {
         // Reentrancy-Sperre: Tick, Ansichten und UI-Aktionen können Refresh
         // zeitgleich aufrufen. Ohne Sperre würden sich die Aufrufe überlappen.
@@ -1839,22 +1833,17 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Führt den Aktualisierungs-Lauf mit der vorgegebenen Dateiliste des
-    /// _Head-Ordners aus: Eine einzige Ordner-Enumeration dient der
-    /// Frische-Prüfung, dem Snapshot-Ersatz und dem Journal-Nachladen.
+    /// _Head-Ordners aus: Eine einzige Ordner-Enumeration dient dem
+    /// Snapshot-Ersatz und dem Journal-Nachladen.
     /// </summary>
-    /// <param name="firstTime">True beim Ladevorgang; die Frische-Prüfung entfällt.</param>
+    /// <param name="firstTime">True beim Ladevorgang.</param>
     /// <param name="allFiles">Die Dateien des _Head-Ordners, vom Aufrufer gelistet.</param>
     private bool RefreshCore(bool firstTime, string[] allFiles) {
-        // Frisch veränderte fremde Fragmente: Ein anderer Benutzer schreibt
-        // vermutlich noch an seinen Journalen. Der Lauf wird komplett
-        // übersprungen und das Sperrflag gesetzt — Löschen und Komplettieren
-        // bleiben ausgesetzt, bis ein späterer Lauf alles ausgelesen hat.
-        if (!firstTime && HasFreshForeignFragment(allFiles)) {
-            DeleteAllowed = false;
-            if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Aktualisierung ausgesetzt, Fragmente frisch verändert: '" + Filename + "'"); }
-            return false;
-        }
-
+        // Frisch veränderte fremde Fragmente werden bewusst mitgelesen: Die
+        // Journale sind write-once, das Einspielen idempotent und unvollständige
+        // Sätze werden beim Lesen übersprungen. Ein Aussetzen des Laufs bringt
+        // also keinen Schutz — Löschen und Komplettieren bleiben allein über
+        // DeleteAllowed an erfolgreich abgeschlossene Läufe gebunden.
         if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
 
         bool loaded;
@@ -1916,34 +1905,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime, allFiles);
         return opr.IsSuccessful;
-    }
-
-    /// <summary>
-    /// True, wenn ein fremdes Fragment-Journal nach dem letzten Lese-Zyklus
-    /// verändert wurde: Ein anderer Benutzer schreibt vermutlich noch, Löschen
-    /// und Komplettieren bleiben ausgesetzt. Eigene Journale — auch die der
-    /// Vorgänger-Sitzung mit gleichem Benutzer und Rechner — zählen nicht:
-    /// eigene Saves und schnelle Neuanläufe dürfen das Nachladen der eigenen
-    /// Daten nicht blockieren.
-    /// </summary>
-    private bool HasFreshForeignFragment(string[] allFiles) {
-        var freshUntilUtc = DateTime.UtcNow.AddSeconds(-FreshFragmentSkipSeconds);
-        var myPrefix = MyJournalPrefix();
-
-        foreach (var thisf in allFiles) {
-            if (!string.Equals(thisf.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) { continue; }
-            if (thisf == _myJournalFile) { continue; }
-
-            if (thisf.FileNameWithSuffix().StartsWith(myPrefix, StringComparison.OrdinalIgnoreCase)) { continue; }
-
-            try {
-                if (new FileInfo(thisf).LastWriteTimeUtc > freshUntilUtc) { return true; }
-            } catch {
-                // Unlesbare/verschwundene Datei: kein Grund zur Aussetzung.
-            }
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -2608,6 +2569,15 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
                     // Eintrag ohne Bytes gibt es nicht anzuwenden — überspringen.
                     if (thisWork.Entry is not { } entryBytes) { continue; }
+
+                    // Ein mitten im Einspielen beginnendes Speichern würde sonst
+                    // stets mit dem Konsistenz-Check des Speicherlaufs kollidieren.
+                    // Abbrechen zwischen zwei Einträgen ist sicher: Angewendete
+                    // Einträge sind in die Historie übernommen, der aktuelle bleibt
+                    // unverarbeitet und wird beim nächsten Zyklus erneut angewendet.
+                    if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) {
+                        return OperationResult.FailedRetryable("Speicherung läuft — Einspielung zwischen zwei Einträgen unterbrochen");
+                    }
 
                     appliedEntry = entryBytes;
 
@@ -3740,7 +3710,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// alte Dateien).
     /// </summary>
     private OperationResult LoadChunkFile(string chunkId, string newestFile, List<string> chunkFiles) {
-        Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename}'");
+        Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename.FileNameWithoutSuffix()}'");
 
         if (IO.ReadAllBytes(newestFile, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) {
             return OperationResult.Failed($"Chunk '{chunkId}' konnte nicht gelesen werden");

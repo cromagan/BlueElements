@@ -2,6 +2,7 @@
 
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace TableStress;
@@ -114,7 +115,7 @@ internal static class Program {
                 return 1;
             }
 
-            if (!tbl.BeSureToBeUpToDate(false)) {
+            if (!BeSureUpToDateMitWiederholung(tbl, 30)) {
                 prot.Write("FEHLER", $"Tabelle {tbl.KeyName} konnte nicht auf den aktuellen Stand gebracht werden");
                 tbl.Dispose();
                 return 1;
@@ -185,7 +186,7 @@ internal static class Program {
                 return 1;
             }
 
-            if (!tbl.BeSureToBeUpToDate(false)) {
+            if (!BeSureUpToDateMitWiederholung(tbl, 30)) {
                 Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
                 tbl.Dispose();
                 return 1;
@@ -270,7 +271,7 @@ internal static class Program {
                 return 1;
             }
 
-            if (!tbl.BeSureToBeUpToDate(false)) {
+            if (!BeSureUpToDateMitWiederholung(tbl, 30)) {
                 Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
                 tbl.Dispose();
                 return 1;
@@ -343,7 +344,7 @@ internal static class Program {
                 return 1;
             }
 
-            if (!tbl.BeSureToBeUpToDate(false)) {
+            if (!BeSureUpToDateMitWiederholung(tbl, 30)) {
                 Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
                 tbl.Dispose();
                 return 1;
@@ -452,6 +453,24 @@ internal static class Program {
         } catch (Exception ex) {
             prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// Bringt die Tabelle mit Wiederholungen auf den aktuellen Stand: Ein
+    /// Aussetzen wegen frisch veränderter fremder Fragmente ist transient
+    /// (Skip-Fenster wenige Sekunden) und kein Fehler — erst ein dauerhaftes
+    /// Scheitern meldet false.
+    /// </summary>
+    internal static bool BeSureUpToDateMitWiederholung(Table tbl, int maxSeconds) {
+        var bis = DateTime.UtcNow.AddSeconds(maxSeconds);
+
+        while (true) {
+            if (tbl.BeSureToBeUpToDate(false)) { return true; }
+
+            if (tbl.IsDisposed || DateTime.UtcNow >= bis) { return false; }
+
+            Thread.Sleep(1000);
         }
     }
 

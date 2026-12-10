@@ -85,6 +85,12 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
     private long aktionsStartUtcTicks;
 
     /// <summary>
+    /// Thread, der gerade die Zufalls-Aktion ausführt (null = keine); der
+    /// Tick-Wächter liest daraus den Stack der blockierten Aktion.
+    /// </summary>
+    private Thread? aktionsThread;
+
+    /// <summary>
     /// Flag zum Beenden des Tick-Wächter-Threads.
     /// </summary>
     private volatile bool wächterBeenden;
@@ -768,7 +774,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         tbl = neu;
         freezeReported = false;
 
-        if (!tbl.BeSureToBeUpToDate(false)) { prot.Write("FEHLER", $"NEU-LADEN {tbl.KeyName} konnte nicht auf den aktuellen Stand gebracht werden"); }
+        if (!Program.BeSureUpToDateMitWiederholung(tbl, 30)) { prot.Write("FEHLER", $"NEU-LADEN {tbl.KeyName} konnte nicht auf den aktuellen Stand gebracht werden"); }
 
         var geladen = tbl.LoadTableRows(false, -1);
 
@@ -1067,6 +1073,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
         var aktionsStart = DateTime.UtcNow;
         Interlocked.Exchange(ref aktionsBezeichner, action.ToString());
         Interlocked.Exchange(ref aktionsStartUtcTicks, aktionsStart.Ticks);
+        aktionsThread = Thread.CurrentThread;
 
         try {
             switch (action) {
@@ -1109,6 +1116,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
             prot.Write("FEHLER", $"Aktion={action} Zufallswert={value} Typ={wurzel} Meldung={ex.Message} Ursprung={ursprung} Aufrufstack={Develop.DiagStack()}");
         } finally {
+            aktionsThread = null;
             Interlocked.Exchange(ref aktionsBezeichner, string.Empty);
             Interlocked.Exchange(ref aktionsStartUtcTicks, 0);
         }
@@ -1383,17 +1391,19 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
 
     /// <summary>
     /// Wächter-Schleife: meldet jede Aktion, die länger als 60 Sekunden läuft, mit
-    /// Aktionstyp und Laufzeit — einmal je Aktion, ohne das Protokoll zu fluten.
+    /// Aktionstyp, Laufzeit und — bei der ersten Meldung je Aktion — dem Stack des
+    /// Aktions-Threads, damit die Blockier-Ursache sichtbar wird.
     /// </summary>
     private void TickWächterSchleife() {
         var letzteMeldung = string.Empty;
+        var letzteAktion = string.Empty;
 
         while (!wächterBeenden) {
             Thread.Sleep(10000);
 
             var bezeichner = Interlocked.CompareExchange(ref aktionsBezeichner, string.Empty, null);
 
-            if (bezeichner is not { Length: > 0 }) { letzteMeldung = string.Empty; continue; }
+            if (bezeichner is not { Length: > 0 }) { letzteMeldung = string.Empty; letzteAktion = string.Empty; continue; }
 
             var startTicks = Interlocked.Read(ref aktionsStartUtcTicks);
 
@@ -1404,11 +1414,28 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             if (dauer < TimeSpan.FromSeconds(60)) { continue; }
 
             var meldung = $"Aktion={bezeichner} läuft seit {dauer.TotalSeconds:0}s";
+            var ersteWarnung = !bezeichner.Equals(letzteAktion, StringComparison.Ordinal);
+            var zustand = ersteWarnung ? ZustandOf(aktionsThread) : string.Empty;
 
             if (!string.Equals(meldung, letzteMeldung, StringComparison.Ordinal)) {
                 letzteMeldung = meldung;
-                prot.Write("MELDUNG", $"Warning: {meldung} — vermutlich langes Nachladen, kein Stillstand");
+                letzteAktion = bezeichner;
+                prot.Write("MELDUNG", $"Warning: {meldung}{(zustand is { Length: > 0 } ? " ThreadZustand: " + zustand : string.Empty)}");
             }
+        }
+    }
+
+    /// <summary>
+    /// Liest den Zustand des Aktions-Threads: WaitSleepJoin heißt blockiert (Sperre/Nachladen),
+    /// Running heißt rechnend (Skript-Arbeit). Diagnose-only.
+    /// </summary>
+    private static string ZustandOf(Thread? thread) {
+        if (thread is not { IsAlive: true }) { return "Thread beendet"; }
+
+        try {
+            return "T" + thread.ManagedThreadId + "=" + thread.ThreadState;
+        } catch {
+            return "Zustand nicht lesbar";
         }
     }
 

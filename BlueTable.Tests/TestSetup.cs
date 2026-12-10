@@ -44,16 +44,20 @@ public static class TestSetup {
     }
 
     /// <summary>
-    /// Schreibt eine Develop-Meldung mit Zeitstempel und Stack in die Lauf-Datei
-    /// Develop-Meldungen-&lt;RunId&gt;.log im Temp-Ordner.
+    /// Schreibt eine Develop-Meldung mit Zeitstempel in die Lauf-Datei
+    /// Develop-Meldungen-&lt;RunId&gt;.log im Temp-Ordner; den Stack nur ab Warnung,
+    /// damit die vielen Info-Meldungen die Datei nicht fluten.
     /// </summary>
     private static void DevelopMeldungEmpfangen(ErrorType type, object? reference, ImageCode symbol, string message) {
         _ = reference;
         _ = symbol;
 
         try {
-            var zeile = DateTime.UtcNow.ToString1() + " UTC " + type + ": " + message.Replace("\r\n", " | ").Replace("\r", " | ").Replace("\n", " | ") + Environment.NewLine
-                + "    Stack: " + Environment.StackTrace.Replace("\r\n", " | ").Replace("\r", " | ").Replace("\n", " | ") + Environment.NewLine;
+            var zeile = DateTime.UtcNow.ToString1() + " UTC " + type + ": " + message.Replace("\r\n", " | ").Replace("\r", " | ").Replace("\n", " | ") + Environment.NewLine;
+
+            if (type is not ErrorType.Info and not ErrorType.DevelopInfo) {
+                zeile += "    Stack: " + Environment.StackTrace.Replace("\r\n", " | ").Replace("\r", " | ").Replace("\n", " | ") + Environment.NewLine;
+            }
 
             File.AppendAllText(Path.Combine(Path.GetTempPath(), "Develop-Meldungen-" + RunId + ".log"), zeile);
         } catch {

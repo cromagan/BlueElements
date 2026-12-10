@@ -622,7 +622,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             default: {
                     if (addRowIfNotExists) {
-                        var r = linkedTable.Row.Add([.. fc], "LinkedCell aus " + tb.KeyName);
+                        var r = linkedTable.Row.Add([.. fc], $"LinkedCell der Spalte '{inputColumn.KeyName}' aus '{tb.KeyName}'");
                         if (r.Value is not RowItem newrow) { return (targetColumn, null, r.FailedReason, r.IsRetryable); }
                         targetRow = newrow;
                     }

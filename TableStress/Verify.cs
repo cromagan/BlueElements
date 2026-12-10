@@ -414,7 +414,7 @@ public static class Verify {
                 return 1;
             }
 
-            if (!tbl.BeSureToBeUpToDate(false)) { Fehler($"Tabelle {tbl.KeyName} konnte nicht auf den aktuellen Stand gebracht werden"); }
+            if (!Program.BeSureUpToDateMitWiederholung(tbl, 30)) { Fehler($"Tabelle {tbl.KeyName} konnte nicht auf den aktuellen Stand gebracht werden"); }
 
             var okLoad = tbl.LoadTableRows(false, -1);
             Write("DATENLADEN", okLoad ? $"ok Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count}" : "fehlgeschlagen");

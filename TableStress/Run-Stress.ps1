@@ -1,4 +1,4 @@
-# Stresstest-Lauf für BlueTable: Kopiert die Test-Tabelle in einen frischen Ordner
+﻿# Stresstest-Lauf für BlueTable: Kopiert die Test-Tabelle in einen frischen Ordner
 # und startet 10 TableStress-Instanzen (B0..B9) im 3-Sekunden-Abstand.
 # Aufruf: powershell -ExecutionPolicy Bypass -File Run-Stress.ps1 <exe-pfad> <quelle-btb> <ziel-ordner>
 param(
@@ -30,6 +30,11 @@ if (Test-Path $sourceDataDir) { Copy-Item $sourceDataDir $TargetDir -Recurse }
 
 $table = Join-Path $TargetDir (Split-Path $SourceTable -Leaf)
 Write-Host "Stresstest gegen Kopie: $table (Modus $Mode)"
+
+# Gespeicherte Skript-Fehler der Kopie freigeben (Setup-Schritt vor der Runde).
+# Skripte mit Fehlerstand blockieren sonst Zeilen-Anlage und Skript-Ausführung.
+& $ExePath --resetscripts $table
+if ($LASTEXITCODE -ne 0) { throw "resetscripts fehlgeschlagen (ExitCode $LASTEXITCODE) — Runde abgebrochen" }
 
 # 10 Instanzen mit 3 Sekunden Versatz starten
 $procs = @()
