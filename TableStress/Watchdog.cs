@@ -13,7 +13,7 @@ internal static class Watchdog {
     #region Methods
 
     /// <summary>
-    /// Watchdog-Schleife: endet sofort, wenn der Eltern-Prozess endet; nach 6 Minuten wird dieser getötet.
+    /// Watchdog-Schleife: endet sofort, wenn der Eltern-Prozess endet; nach 11 Minuten wird dieser getötet.
     /// </summary>
     public static int RunAsWatchdog(string parentPidText, string protocolFile) {
         if (!int.TryParse(parentPidText, out var pid)) { return 2; }

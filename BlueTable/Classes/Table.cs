@@ -2192,13 +2192,14 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Es gibt keinen etablierten Chunk-Stand, der zu räumen wäre, und der erste
     /// Save verteilt die Zeilen selbst. Ohne die Sperre würde die Spalten-Übernahme
     /// beim Kopieren einer Quelltabelle alle Chunk-Ordner nachladen und räumen.
+    /// Liefert leer bei Erfolg, sonst den Abbruch-Grund.
     /// </summary>
-    public  void ReorganizeChunks() {
+    public string ReorganizeChunks() {
         SyncChunkPath(false);
 
-        if (Saveable is not { } saveable || !saveable.MainLoadDone) { return; }
+        if (Saveable is not { } saveable || !saveable.MainLoadDone) { return string.Empty; }
 
-        saveable.Reorganize();
+        return saveable.Reorganize();
     }
 
     /// <summary>

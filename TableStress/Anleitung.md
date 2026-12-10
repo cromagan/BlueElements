@@ -21,6 +21,7 @@ TableStress.exe --formula <pfad-zur-formulardatei> <usernummer>
 - `--chunk`: stellt sicher, dass eine Chunk-Spalte existiert; fehlt sie, wird `CHUNK` (ChunkType.ByName) angelegt — damit übt der Test die Chunk-Verteilung. Für das explizite Anlegen **vor** der Runde (bevorzugt, weil dann der komplette Lauf inkl. Neuanlage von Zeilen mit Chunk-Werten übt): `bcr table-addcolumn <tabelle> CHUNK --chunk`.
 - `--nochunk`: stellt sicher, dass **keine** Chunk-Spalte existiert; es wird nichts angelegt. Existiert doch eine, meldet das Protokoll einen `FEHLER` und der Lauf endet (ExitCode 1), statt still falsch zu testen.
 - Ohne Schalter: die Tabelle bleibt, wie sie ist (keine automatische Erstellung mehr).
+- `TableStress.exe --resetscripts <pfad-zur-tabelle>`: gibt gespeicherte Skript-Fehler aller Skripte ausdrücklich frei (Admin-Freigabe). Nur als Setup-Schritt auf einer Testkopie vor einer Runde, nie während eines Laufs.
 
 ### Formular-Modus (--formula)
 

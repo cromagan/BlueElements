@@ -40,6 +40,12 @@ internal static class Program {
             return FixScripts(args[1].Trim());
         }
 
+        // Skript-Freigabe: gespeicherte Fehlerstände ausdrücklich zurücksetzen.
+        // Nur als Setup-Schritt auf einer Testkopie vor einer Stress-Runde erlaubt.
+        if (args.Length == 2 && args[0].Equals("--resetscripts", StringComparison.OrdinalIgnoreCase)) {
+            return ResetScripts(args[1].Trim());
+        }
+
         // Formular-Modus: Stresstest auf einer .cfo/.bcr-Datei statt auf einer Tabelle.
         if (args.Length == 3 && args[0].Equals("--formula", StringComparison.OrdinalIgnoreCase)) {
             if (!int.TryParse(args[2].Trim(), out var formelUser)) {
@@ -312,6 +318,77 @@ internal static class Program {
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine($"FixScripts fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Gibt die gespeicherten Fehlerstände aller Skripte einer Tabelle frei. Der
+    /// Fehlerstand blockiert Skripte absichtlich, bis ein Admin ihn zurücksetzt;
+    /// dieser Setup-Schritt gehört deshalb ausdrücklich vor eine Stress-Runde.
+    /// Rückgabe ist der Exit-Code.
+    /// </summary>
+    private static int ResetScripts(string tablePath) {
+        if (!Path.IsPathRooted(tablePath)) { tablePath = Path.GetFullPath(tablePath); }
+
+        Develop.StartService();
+        Generic.UserName = "SETUP";
+        RowCollection.AllowProcessingAborts = false;
+
+        try {
+            var tbl = Table.Get(tablePath);
+
+            if (tbl is not { IsDisposed: false }) {
+                Console.Error.WriteLine("Tabelle nicht gefunden oder unbrauchbar: " + tablePath);
+                return 1;
+            }
+
+            if (!tbl.BeSureToBeUpToDate(false)) {
+                Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
+                tbl.Dispose();
+                return 1;
+            }
+
+            var freigegeben = 0;
+
+            foreach (var script in tbl.EventScript.ToList()) {
+                if (script is not { IsDisposed: false } || string.IsNullOrEmpty(script.FailedReason)) { continue; }
+
+                script.FailedReason = string.Empty;
+                freigegeben++;
+                Console.Out.WriteLine("Freigegeben: " + script.KeyName);
+            }
+
+            if (freigegeben == 0) {
+                Console.Out.WriteLine("Keine gespeicherten Skript-Fehler gefunden.");
+                tbl.Dispose();
+                return 0;
+            }
+
+            var opr = tbl.Save();
+            tbl.WaitDiskOperationFinished();
+
+            // Rest-Speicherbedarf durch nachlaufende Fremd-Journale ist unkritisch:
+            // Die Freigaben liegen im Kopf-Journal und werden vom nächsten
+            // Speicherlauf nachgezogen. Maßgeblich ist allein, dass kein Skript
+            // mehr einen Fehlerstand trägt.
+            if (tbl.EventScript.ToList().Exists(s => s is { IsDisposed: false } && !string.IsNullOrEmpty(s.FailedReason))) {
+                Console.Error.WriteLine("Freigabe unvollständig: Mindestens ein Skript trägt weiterhin einen Fehlerstand.");
+                tbl.Dispose();
+                return 1;
+            }
+
+            if (opr.IsFailed) {
+                Console.Error.WriteLine("Speichern fehlgeschlagen: " + opr.FailedReason);
+                tbl.Dispose();
+                return 1;
+            }
+
+            Console.Out.WriteLine($"Gespeichert: {freigegeben} Skripte freigegeben, Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count}, Rest-Speicherbedarf={(tbl.SaveRequired ? "ja (Fremd-Nachlauf)" : "nein")}");
+            tbl.Dispose();
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"ResetScripts fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
             return 1;
         }
     }

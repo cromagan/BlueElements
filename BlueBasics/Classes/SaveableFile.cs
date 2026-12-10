@@ -148,7 +148,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// Wert in Sekunden. Fremde Fragment-Journale, die jünger sind, gelten als
     /// in Bearbeitung: Der komplette Aktualisierungs-Lauf wird übersprungen und
-    /// Löschen/Komplettieren über das Sperrflag ausgesetzt.
     /// </summary>
     private const int FreshFragmentSkipSeconds = 5;
 
@@ -1232,25 +1231,23 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// nachgeladen, damit keine nur in Chunk-Dateien liegende Zeile verloren
     /// geht; mit fehlgeschlagenem Nachladen wird nichts verändert. Läuft
     /// synchron — der Aufrufer wartet auf das Ergebnis. Ein laufender
-    /// Hintergrund-Speicher-Task wird dabei abgewartet.
+    /// Hintergrund-Speicher-Task wird dabei abgewartet. Liefert leer bei Erfolg,
+    /// sonst den Abbruch-Grund.
     /// </summary>
-    public void Reorganize() {
-        if (IsDisposed || Develop.AllReadOnly) { return; }
+    public string Reorganize() {
+        if (IsDisposed || Develop.AllReadOnly) { return string.Empty; }
 
         // Gegen Save und Komplettierung im Hintergrund serialisiert: Warten ist
         // hier gewollt — der Aufrufer bekommt das Ergebnis der Neuverteilung.
         var reserved = false;
         try {
             reserved = _saveSemaphore.Wait(60000);
-        } catch (ObjectDisposedException) { return; }
+        } catch (ObjectDisposedException) { return string.Empty; }
 
-        if (!reserved) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Reorganize abgebrochen: Auf '{Filename}' läuft weiterhin ein anderer Speichervorgang.");
-            return;
-        }
+        if (!reserved) { return $"Reorganize abgebrochen: Auf '{Filename}' läuft weiterhin ein anderer Speichervorgang."; }
 
         try {
-            ReorganizeCore();
+            return ReorganizeCore();
         } finally {
             try {
                 _saveSemaphore.Release();
@@ -1297,8 +1294,8 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
         // Unausgelesene Fragmente: Nichts löschen und nicht komplettieren —
         // der nächste erfolgreich abgeschlossene Lese-Durchlauf erlaubt es wieder.
-        if (!DeleteAllowed) { return "Fragmente sind noch nicht vollständig ausgelesen — Löschen und Komplettieren sind ausgesetzt."; }
-
+            if (!DeleteAllowed) { return "Fragmente sind noch nicht vollständig ausgelesen — Löschen und Komplettieren sind ausgesetzt."; }
+        
         var chunkFolder = BaseChunkFolder();
         var hasChunkPath = ChunkPath is { Count: > 0 };
 
@@ -1352,30 +1349,28 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
 
     /// <summary>
     /// Eigentlicher Reorganize-Ablauf; nur unter der Reserve-Semaphore aufrufen.
+    /// Liefert leer bei Erfolg, sonst den Abbruch-Grund.
     /// </summary>
-    private void ReorganizeCore() {
-        if (IsDisposed || Develop.AllReadOnly) { return; }
+    private string ReorganizeCore() {
+        if (IsDisposed || Develop.AllReadOnly) { return string.Empty; }
 
         // Fremde Snapshots nach dem eigenen Lade-Stand: Der Speicher kann deren
         // absorbierte Journal-Einträge fehlen — erst neu laden, dann neu verteilen.
         if (!InitialSavePending && LastSaveMainFileUtcDate.Subtract(_loadedSnapshotUtcDate).TotalSeconds > JournalToleranceSeconds) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Reorganize abgebrochen: Der Kopf-Stand von '" + Filename + "' wurde seit dem eigenen Laden fremd komplementiert. Tabelle neu laden.");
-            return;
+            return "Reorganize abgebrochen: Der Kopf-Stand von '" + Filename + "' wurde seit dem eigenen Laden fremd komplementiert. Tabelle neu laden.";
         }
 
         // Eigenes Gedächtnis zu alt: Ohne frische Journal-Lesung fehlen fremde
         // Einträge der letzten Minuten im Speicher. Das Komplett-Schreiben würde
         // sie zurückrollen und deren spätes Einspielen dauerhaft verhindern.
         if (DateTime.UtcNow.Subtract(_isInCache).TotalSeconds > JournalToleranceSeconds) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Reorganize abgebrochen: Der Stand von '" + Filename + "' wird seit mehr als " + JournalToleranceSeconds + " Sekunden nicht mit den Journalen abgeglichen.");
-            return;
+            return "Reorganize abgebrochen: Der Stand von '" + Filename + "' wird seit mehr als " + JournalToleranceSeconds + " Sekunden nicht mit den Journalen abgeglichen.";
         }
 
         var chunkFolder = BaseChunkFolder();
 
         if (IO.DirectoryExists(chunkFolder) && !EnsureDataLoaded(true, -1)) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, "Reorganize abgebrochen: Nicht alle Chunks von '" + Filename + "' konnten geladen werden.");
-            return;
+            return "Reorganize abgebrochen: Nicht alle Chunks von '" + Filename + "' konnten geladen werden.";
         }
 
         MasterMe();
@@ -1385,18 +1380,16 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         // den Kopf-Snapshot erst, wenn das Schreiben gelang.
         var fehl = RenewBaseSnapshotCore();
 
-        if (!string.IsNullOrEmpty(fehl)) {
-            Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {fehl}");
-            return;
-        }
+        if (!string.IsNullOrEmpty(fehl)) { return "Komplettierung fehlgeschlagen: " + fehl; }
 
-        if (IsDisposed) { return; }
+        if (IsDisposed) { return string.Empty; }
 
         OnInvalidateView();
 
-        if (ChunkPath is { Count: > 0 }) { return; }
+        if (ChunkPath is { Count: > 0 }) { return string.Empty; }
 
         SaveRequired = true;
+        return string.Empty;
     }
 
 
@@ -1829,6 +1822,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// Benutzer werden nachgeladen und die geladenen Daten-Chunks auf
     /// neuere Dateien geprüft.
     /// </summary>
+    /// <returns>True, wenn die Daten aktuell sind oder kein Lauf nötig war; false, wenn der Lauf ausgesetzt oder fehlgeschlagen ist.</returns>
     public bool Refresh(bool firstTime) {
         // Reentrancy-Sperre: Tick, Ansichten und UI-Aktionen können Refresh
         // zeitgleich aufrufen. Ohne Sperre würden sich die Aufrufe überlappen.
@@ -1849,7 +1843,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             if (!firstTime && HasFreshForeignFragment(allFiles)) {
                 DeleteAllowed = false;
                 if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Aktualisierung ausgesetzt, Fragmente frisch verändert: '" + Filename + "'"); }
-                return true;
+                return false;
             }
 
             if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
@@ -1919,9 +1913,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// True, wenn ein fremdes Fragment-Journal innerhalb des Skip-Fensters
-    /// verändert wurde: Ein anderer Benutzer schreibt vermutlich noch, der
-    /// Aktualisierungs-Lauf wird ausgesetzt. Das eigene Journal zählt nicht —
+    /// True, wenn ein fremdes Fragment-Journal nach dem letzten Lese-Zyklus
+    /// verändert wurde: Ein anderer Benutzer schreibt vermutlich noch, Löschen
+    /// und Komplettieren bleiben ausgesetzt. Das eigene Journal zählt nicht —
     /// eigene Saves dürfen das Nachladen fremder Daten nicht blockieren.
     /// </summary>
     private bool HasFreshForeignFragment(string[] allFiles) {

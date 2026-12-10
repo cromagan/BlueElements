@@ -65,10 +65,12 @@ public class NeustartKomplettierungTests {
         if (tbl is null) { Assert.Fail(FailText(dir, "Neustart: Laden", problems)); }
 
         var historieVorKomplettierung = CountUndoEntries(tbl.Undos);
+        var snapshotsVorher = SnapshotAnzahl(dir, mainFile);
 
-        tbl.ReorganizeChunks();
+        var reorganizeFehler = tbl.ReorganizeChunks();
         tbl.WaitDiskOperationFinished();
 
+        var snapshotsNachher = SnapshotAnzahl(dir, mainFile);
         var undoBloeckeImNeuenSnapshot = UndoHistoryCountOfNewestSnapshot(dir, mainFile);
 
         tbl.Dispose();
@@ -77,6 +79,12 @@ public class NeustartKomplettierungTests {
 
         if (historieVorKomplettierung <= 0) {
             Assert.Fail("Nach dem Neustart ist die Änderungs-Historie leer — die Wiederherstellung aus dem Kopf-Snapshot fehlt.\r\nOrdner behalten: " + dir);
+        }
+
+        if (snapshotsNachher <= snapshotsVorher) {
+            Assert.Fail("Die Komplettierung hat keinen neuen Snapshot geschrieben — Reorganize: "
+                + (reorganizeFehler is { Length: > 0 } ? reorganizeFehler : "ohne Fehlermeldung abgebrochen")
+                + "\r\nOrdner behalten: " + dir);
         }
 
         if (undoBloeckeImNeuenSnapshot < historieVorKomplettierung) {
@@ -155,6 +163,15 @@ public class NeustartKomplettierungTests {
         }
 
         return count;
+    }
+
+    /// <summary>
+    /// Zählt die Kopf-Snapshots des Arbeitsverzeichnisses.
+    /// </summary>
+    private static int SnapshotAnzahl(string dir, string mainFile) {
+        var folder = Path.Combine(dir, Path.GetFileNameWithoutExtension(mainFile), "_Head");
+
+        return Directory.Exists(folder) ? Directory.GetFiles(folder, "*.snp", SearchOption.TopDirectoryOnly).Length : 0;
     }
 
     /// <summary>

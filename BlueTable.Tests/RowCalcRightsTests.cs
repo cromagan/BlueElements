@@ -578,7 +578,8 @@ public class RowCalcRightsTests {
     }
 
     /// <summary>
-    /// Zählt alle Dateien in den Chunk-Unterordnern des Arbeitsordners.
+    /// Zählt die Daten-Chunk-Dateien der Chunk-Unterordner; Kopf-Fragmente (_Head)
+    /// bleiben außen — deren Komplettierung ist dateiwartung, kein Schreib-Anlass.
     /// </summary>
     private static int ChunkDateiZahl(string mainFile) {
         var basis = ArbeitsOrdner(mainFile);
@@ -588,7 +589,9 @@ public class RowCalcRightsTests {
         var zahl = 0;
 
         foreach (var ordner in Directory.GetDirectories(basis)) {
-            zahl += Directory.GetFiles(ordner).Length;
+            if (string.Equals(Path.GetFileName(ordner), "_Head", StringComparison.OrdinalIgnoreCase)) { continue; }
+
+            zahl += Directory.GetFiles(ordner, "*.chk", SearchOption.TopDirectoryOnly).Length;
         }
 
         return zahl;

@@ -1188,6 +1188,19 @@ public class TableFullFieldRoundtripTests {
             return erwartetListe.All(e => geladenListe.Contains(e, StringComparer.Ordinal));
         }
 
+        // Die Speicher-Reihenfolge rückt die Chunk-Spalte durch ihre Unique-Mitgliedschaft
+        // nach vorne; die übrigen Spalten behalten ihre relative Reihenfolge.
+        if (string.Equals(key, "System|SpaltenReihenfolge", StringComparison.Ordinal)) {
+            var erwarteteSpalten = erwartet.Split('|').ToList();
+            var geladeneSpalten = geladen.Split('|').ToList();
+
+            if (!geladeneSpalten.Remove("CHUNK")) { return false; }
+
+            _ = erwarteteSpalten.Remove("CHUNK");
+
+            return erwarteteSpalten.SequenceEqual(geladeneSpalten, StringComparer.OrdinalIgnoreCase);
+        }
+
         if (key.StartsWith("Unique|", StringComparison.Ordinal) && key.EndsWith("|KeyName", StringComparison.Ordinal)) {
             // Die Reparatur sortiert nach Speicher-Reihenfolge um und ergänzt CHUNK:
             // Alle erwarteten Spalten müssen weiterhin enthalten sein, zusätzlich
