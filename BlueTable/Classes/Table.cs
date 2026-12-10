@@ -901,8 +901,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (!string.IsNullOrEmpty(f)) { return f; }
 
         if (row is not null) {
-            f = tb.IsValueEditable(row.ChunkValue);
-            if (!string.IsNullOrEmpty(f)) { return f; }
+            // Meist ist der bisherige Chunk-Wert identisch mit dem neuen — eine
+            // zweite Ordner-Prüfung ist nur bei einem Wechsel nötig.
+            if (row.ChunkValue != newChunkValue) {
+                f = tb.IsValueEditable(row.ChunkValue);
+                if (!string.IsNullOrEmpty(f)) { return f; }
+            }
         } else {
             if (column.RelationType == RelationType.CellValues) {
                 return "Verknüpfte Tabelle kann keine Initialzeile erstellt werden.";

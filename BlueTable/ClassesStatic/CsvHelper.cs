@@ -145,7 +145,7 @@ public static class CsvHelper {
                     return "Abbruch,<br>ungültiger Spaltenname.";
                 }
 
-                col = table.Column.Add(zeil[0][spaltNo], string.Empty, null, string.Empty, ChangeFlags.None);
+                col = table.Column.Add(zeil[0][spaltNo], string.Empty, null, string.Empty, ChangeFlags.UserCommand);
                 col?.Caption = zeil[0][spaltNo];
             }
 
@@ -157,7 +157,7 @@ public static class CsvHelper {
             columns.Add(col);
         }
 
-        // Stumme Aufnahmen feuern kein FragmentChanged: Die System-Spaltenzeiger hier einmalig neu bilden.
+        // Die System-Spaltenzeiger nach den Spalten-Neuaufnahmen einmalig neu bilden.
         table.Column.GetSystems();
 
         #endregion
@@ -219,7 +219,7 @@ public static class CsvHelper {
 
             if (!dictVorhanden.TryGetValue(thisD.Key, out var row)) {
                 neuZ++;
-                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile", ChangeFlags.None);
+                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile", ChangeFlags.UserCommand);
             } else {
                 dictVorhanden.Remove(thisD.Key); // Speedup
             }
@@ -234,7 +234,7 @@ public static class CsvHelper {
             #region Werte in die Spalten schreiben
 
             for (var colNo = 0; colNo < maxColCount; colNo++) {
-                row.CellSet(columns[colNo], thisD.Value[colNo], "CSV-Import", ChangeFlags.None);
+                row.CellSet(columns[colNo], thisD.Value[colNo], "CSV-Import", ChangeFlags.UserCommand);
             }
 
             #endregion

@@ -1831,42 +1831,48 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         try {
             if (IsDisposed || string.IsNullOrEmpty(Filename)) { return true; }
 
-            // Eine einzige Ordner-Enumeration dient der Frische-Prüfung, dem
-            // Snapshot-Ersatz und dem Journal-Nachladen, damit der
-            // Refresh-Zyklus nur ein Listing kostet.
-            var allFiles = IO.GetFiles(HeadFolder());
-
-            // Frisch veränderte fremde Fragmente: Ein anderer Benutzer schreibt
-            // vermutlich noch an seinen Journalen. Der Lauf wird komplett
-            // übersprungen und das Sperrflag gesetzt — Löschen und Komplettieren
-            // bleiben ausgesetzt, bis ein späterer Lauf alles ausgelesen hat.
-            if (!firstTime && HasFreshForeignFragment(allFiles)) {
-                DeleteAllowed = false;
-                if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Aktualisierung ausgesetzt, Fragmente frisch verändert: '" + Filename + "'"); }
-                return false;
-            }
-
-            if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
-
-            bool loaded;
-
-            PauseDataReload();
-            try {
-                loaded = RefreshLoadedChunks(firstTime);
-            } finally {
-                ResumeDataReload();
-            }
-
-            if (loaded && !IsDisposed) {
-                OnRefreshDataSystems();
-                OnInvalidateView();
-                OnLoaded(false);
-            }
-
-            return true;
+            return RefreshCore(firstTime, IO.GetFiles(HeadFolder()));
         } finally {
             Interlocked.Exchange(ref _isRefreshing, 0);
         }
+    }
+
+    /// <summary>
+    /// Führt den Aktualisierungs-Lauf mit der vorgegebenen Dateiliste des
+    /// _Head-Ordners aus: Eine einzige Ordner-Enumeration dient der
+    /// Frische-Prüfung, dem Snapshot-Ersatz und dem Journal-Nachladen.
+    /// </summary>
+    /// <param name="firstTime">True beim Ladevorgang; die Frische-Prüfung entfällt.</param>
+    /// <param name="allFiles">Die Dateien des _Head-Ordners, vom Aufrufer gelistet.</param>
+    private bool RefreshCore(bool firstTime, string[] allFiles) {
+        // Frisch veränderte fremde Fragmente: Ein anderer Benutzer schreibt
+        // vermutlich noch an seinen Journalen. Der Lauf wird komplett
+        // übersprungen und das Sperrflag gesetzt — Löschen und Komplettieren
+        // bleiben ausgesetzt, bis ein späterer Lauf alles ausgelesen hat.
+        if (!firstTime && HasFreshForeignFragment(allFiles)) {
+            DeleteAllowed = false;
+            if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Aktualisierung ausgesetzt, Fragmente frisch verändert: '" + Filename + "'"); }
+            return false;
+        }
+
+        if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
+
+        bool loaded;
+
+        PauseDataReload();
+        try {
+            loaded = RefreshLoadedChunks(firstTime);
+        } finally {
+            ResumeDataReload();
+        }
+
+        if (loaded && !IsDisposed) {
+            OnRefreshDataSystems();
+            OnInvalidateView();
+            OnLoaded(false);
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -1915,15 +1921,20 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// <summary>
     /// True, wenn ein fremdes Fragment-Journal nach dem letzten Lese-Zyklus
     /// verändert wurde: Ein anderer Benutzer schreibt vermutlich noch, Löschen
-    /// und Komplettieren bleiben ausgesetzt. Das eigene Journal zählt nicht —
-    /// eigene Saves dürfen das Nachladen fremder Daten nicht blockieren.
+    /// und Komplettieren bleiben ausgesetzt. Eigene Journale — auch die der
+    /// Vorgänger-Sitzung mit gleichem Benutzer und Rechner — zählen nicht:
+    /// eigene Saves und schnelle Neuanläufe dürfen das Nachladen der eigenen
+    /// Daten nicht blockieren.
     /// </summary>
     private bool HasFreshForeignFragment(string[] allFiles) {
         var freshUntilUtc = DateTime.UtcNow.AddSeconds(-FreshFragmentSkipSeconds);
+        var myPrefix = MyJournalPrefix();
 
         foreach (var thisf in allFiles) {
             if (!string.Equals(thisf.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) { continue; }
             if (thisf == _myJournalFile) { continue; }
+
+            if (thisf.FileNameWithSuffix().StartsWith(myPrefix, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             try {
                 if (new FileInfo(thisf).LastWriteTimeUtc > freshUntilUtc) { return true; }
@@ -1933,6 +1944,18 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Dateinamen-Präfix der eigenen Journal-Dateien: „_" + Benutzer + "-" + Rechner, reduziert auf die
+    /// erlaubten Zeichen, mit abschließendem Bindestrich vor dem Zeitstempel.
+    /// </summary>
+    private string MyJournalPrefix() {
+        var wunschName = ("_" + UserName + "-" + Environment.MachineName).ReduceToChars(Char_Numerals + " _+-#" + Char_Buchstaben + Char_Buchstaben.ToUpperInvariant());
+
+        if (wunschName.Length > 60) { wunschName = wunschName[..60]; } // Platz für Zeitstempel lassen
+
+        return wunschName + "-";
     }
 
     /// <summary>
@@ -2703,9 +2726,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // Journal, und mehrere Prozesse auf derselben Maschine kollidieren nicht
                 // mehr. CreateNew entscheidet atomar, wem die Datei gehört; der Verlierer
                 // probiert die nächste Sekunde.
-                var wunschName = ("_" + UserName + "-" + Environment.MachineName).ReduceToChars(Char_Numerals + " _+-#" + Char_Buchstaben + Char_Buchstaben.ToUpperInvariant());
-
-                if (wunschName.Length > 60) { wunschName = wunschName[..60]; } // Platz für Zeitstempel lassen
+                var basis = HeadFolder().NormalizePath() + MyJournalPrefix();
 
                 // Der Name endet immer auf den 19-stelligen Zeitstempel, den die
                 // Aufräumarbeit ausliest. Belegte Namen (z. B. das eigene, eben
@@ -2713,7 +2734,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
                 // Sekunden-Stempel wird erhöht, bis der Name frei ist. CreateNew
                 // bleibt der atomare Schiedsrichter gegen Fremd-Zugriffe.
                 var stempel = DateTime.UtcNow;
-                var basis = HeadFolder().NormalizePath() + wunschName + "-";
                 _myJournalFile = basis + stempel.ToString4() + "." + SuffixOfFragments;
 
                 while (IO.FileExists(_myJournalFile)) {
@@ -3885,9 +3905,9 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         try {
             OnLoading();
 
-            if (!LoadMainDataCore()) { return; }
+            if (!LoadMainDataCore(out var allFiles)) { return; }
 
-            var refreshOk = Refresh(true);
+            var refreshOk = RefreshCore(true, allFiles);
 
             // Ohne geladenen Snapshot sind die Journale die einzige Quelle
             // (abgebrochene Erstanlage). Schlägt das Nachladen fehl, darf der
@@ -3931,13 +3951,17 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// abgebrochene Erstanlage) wird als neue Daten gestartet; noch vorhandene
     /// Fragmente lädt Refresh nach.
     /// </summary>
-    private bool LoadMainDataCore() {
+    /// <param name="allFiles">Die Dateien des _Head-Ordners; der Aufrufer reicht sie
+    /// an den Aktualisierungs-Lauf weiter, damit der Ordner nur einmal gelistet wird.</param>
+    private bool LoadMainDataCore(out string[] allFiles) {
         if (IO.CreateDirectory(HeadFolder()).IsFailed) {
             SetReadOnly();
+            allFiles = [];
             return false;
         }
 
-        var snapshots = GetSnapshotFilesNewestFirst(IO.GetFiles(HeadFolder()));
+        allFiles = IO.GetFiles(HeadFolder());
+        var snapshots = GetSnapshotFilesNewestFirst(allFiles);
 
         foreach (var candidate in snapshots) {
             // Read mit Retry: Ein anderer Master kann die Datei gerade anlegen.

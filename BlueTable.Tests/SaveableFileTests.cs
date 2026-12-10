@@ -123,6 +123,41 @@ public class SaveableFileTests {
     }
 
     /// <summary>
+    /// Sofortiges Nachladen direkt nach dem Speichern darf nicht an der Frische-Prüfung
+    /// scheitern: Journale des eigenen Benutzer-/Rechner-Präfix zählen als eigene Dateien.
+    /// </summary>
+    [TestMethod]
+    public void Sofortiges_Nachladen_Nach_Speichern_Blockiert_Nicht() {
+        var dir = TestDirs.NewLayoutFolder("SaveableFile");
+        var mainFile = Path.Combine(dir, "sfreload" + TestSetup.RunId + ".btb");
+        List<string> problems = [];
+
+        var opr = Table.Create(mainFile, null);
+
+        if (opr.IsFailed) {
+            Assert.Fail("Anlegen fehlgeschlagen: " + opr.FailedReason + "\r\nOrdner behalten: " + dir);
+            return;
+        }
+
+        var tbl = TableAccess.LoadExisting(mainFile, problems);
+
+        if (tbl is null) { Fail(dir, problems, "Tabelle nach dem Anlegen nicht benutzbar"); return; }
+
+        var error = TableAccess.SaveAndWait(tbl);
+        tbl.Dispose();
+
+        if (error is { Length: > 0 }) { Fail(dir, problems, "Speichern: " + error); return; }
+
+        var tbl2 = TableAccess.LoadExisting(mainFile, problems);
+
+        if (tbl2 is null) { Fail(dir, problems, "Sofortiges Nachladen nach dem Speichern fehlgeschlagen"); return; }
+
+        tbl2.Dispose();
+
+        Abschluss(dir, problems);
+    }
+
+    /// <summary>
     /// LogUndoEntry bucht einen Eintrag samt Kommentar in die Historie, verwirft die Dublette
     /// desselben Eintrags; ClearUndos leert und AdoptUndos stellt wieder her.
     /// </summary>

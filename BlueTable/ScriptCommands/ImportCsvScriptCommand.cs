@@ -39,9 +39,9 @@ internal class ImportCsvScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback("Import abgebrochen: Die Zeilen verletzen eine Unique-Definition und konnten nicht automatisch repariert werden.", false);
         }
 
-        // Import erzeugt viele Add- und CellSet-Aufrufe; diese laufen stumm
-        // (ChangeFlags.None in CsvHelper), ReloadViews frischt die Ansichten
-        // einmalig am Ende auf.
+        // Import erzeugt viele Add- und CellSet-Aufrufe; jede Änderung wird
+        // journiert (ChangeFlags.UserCommand in CsvHelper), ReloadViews frischt
+        // die Ansichten einmalig am Ende auf.
         string sx;
         sx = tb.ImportCsv(txt, true, sep, false, false);
 
