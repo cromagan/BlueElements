@@ -21,13 +21,22 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
 
     #region Constructors
 
-    public UniqueValueDefinition(Table table, List<ColumnItem> columns) {
+    /// <summary>
+    /// Erzeugt die Definition mit einem frischen festen Schlüssel.
+    /// </summary>
+    public UniqueValueDefinition(Table table, List<ColumnItem> columns) : this(table, GetUniqueKey(), columns) { }
+
+    /// <summary>
+    /// Erzeugt die Definition unter dem mitgegebenen festen Schlüssel; das Einlesen
+    /// adoptiert damit den Schlüssel des Namens-Satzes.
+    /// </summary>
+    public UniqueValueDefinition(Table table, string keyName, List<ColumnItem> columns) {
         Table = table;
+        KeyName = keyName;
         foreach (var thisColumn in columns) {
             if (thisColumn is { IsDisposed: false }) { _columns.Add(thisColumn); }
         }
         SortColumnsBySaveOrder();
-        KeyName = RebuildKeyName();
     }
 
     #endregion
@@ -37,7 +46,11 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
     public string CaptionForEditor => "Unique-Wert-Definition";
 
     public ReadOnlyCollection<ColumnItem> KeyColumns => _columns.AsReadOnly();
-    public string KeyName { get; private set; }
+
+    /// <summary>
+    /// Fester Schlüssel der Definition; er wird nie abgeleitet und nie geändert.
+    /// </summary>
+    public string KeyName { get; }
 
     public string QuickInfo => string.Empty;
     public Table Table { get; }
@@ -54,8 +67,7 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
     public override bool Equals(object? obj) => Equals(obj as UniqueValueDefinition);
 
     /// <summary>
-    /// Sortiert Definitionen nebenwirkungsfrei nach Schlüssel; nötig für den
-    /// Ganzsatz-Schreibweg im UniqueValues-Setter der Tabelle.
+    /// Sortiert Definitionen nebenwirkungsfrei nach Schlüssel.
     /// </summary>
     public int CompareTo(object? obj) {
         if (obj is UniqueValueDefinition other) {
@@ -105,34 +117,40 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
         _columns.RemoveAll(c => c is not { IsDisposed: false } || c.RelationType != RelationType.None);
 
         SortColumnsBySaveOrder();
-        var oldKeyName = KeyName;
-        KeyName = RebuildKeyName();
-        _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName);
     }
 
     public QuickImage? SymbolForReadableText() => QuickImage.Get(ImageCode.Schloss, 16);
 
     /// <summary>
-    /// Übernimmt Spalten und Schlüssel der Quelle; die Aufnahme-/Entfernungs-Meldung
-    /// macht die Sammlung.
+    /// Übernimmt die Spalten der Quelle und journalt die Änderung als Spalten-Blatt;
+    /// der eigene Schlüssel bleibt fest, Aufnahme und Entfernung meldet die Sammlung.
     /// </summary>
     public string Update(IFragmentStoreable source, string comment) {
         if (source is not UniqueValueDefinition sourceDefinition) { return "Quelltyp ungültig"; }
 
+        List<string> alteSpalten = ColumnKeys();
+
         _columns.Clear();
         _columns.AddRange(sourceDefinition._columns);
+        SortColumnsBySaveOrder();
 
-        var oldKeyName = KeyName;
-        KeyName = sourceDefinition.KeyName;
-
-        if (Table is { IsDisposed: false } tb) { _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName); }
+        // Blatt nur bei tatsächlicher Änderung; identische Spalten wären ein redundanter Journalsatz.
+        if (!alteSpalten.SequenceEqual(ColumnKeys(), StringComparer.OrdinalIgnoreCase)) {
+            OnFragmentChanged(new FragmentChangedEventArgs(this, UniqueFragmentType.Columns, ColumnKeys(), comment));
+        }
 
         return string.Empty;
     }
 
-    private string RebuildKeyName() => _columns.Count == 0
-            ? "LEER"
-            : string.Join(";", _columns.Select(x => x.KeyName)).ToUpperInvariant();
+    /// <summary>
+    /// Die Schlüssel der Definitionsspalten als ListSet-Inhalt (SerializeCore und Journal-Blatt).
+    /// </summary>
+    private List<string> ColumnKeys() {
+        List<string> keys = [];
+        foreach (var c in KeyColumns) { keys.Add(c.KeyName); }
+
+        return keys;
+    }
 
     /// <summary>
     /// Sortiert die Spalten in der Reihenfolge, in der sie auch gespeichert werden
@@ -156,7 +174,7 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
     private enum UniqueFragmentType : byte {
 
         /// <summary>
-        /// Spalten der Definition; Content = ColumnKeys, durch „|“ getrennt.
+        /// Spalten der Definition; Content = ColumnKeys als ListSet.
         /// </summary>
         Columns = 1
     }
@@ -177,10 +195,7 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
     public bool SerializeCore(Stream stream, int depth) {
         if (KeyColumns.Count == 0) { return true; }
 
-        List<string> cols = [];
-        foreach (var c in KeyColumns) { cols.Add(c.KeyName); }
-
-        return FragmentRecord.Append(stream, depth, UniqueFragmentType.Columns, cols);
+        return FragmentRecord.Append(stream, depth, UniqueFragmentType.Columns, ColumnKeys());
     }
 
     /// <summary>
@@ -191,8 +206,8 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
 
     /// <summary>
     /// Verarbeitet den Definitions-Block; der Content der Spalten enthält die
-    /// ColumnKeys als ListSet-Einträge. Danach werden Sortierung und KeyName neu gebaut,
-    /// damit eine beim Lesen neu erzeugte Definition per KeyName auffindbar bleibt.
+    /// ColumnKeys als ListSet-Einträge. Der eigene Schlüssel bleibt fest — er kommt
+    /// aus dem Namens-Satz und wird nicht aus den Spalten abgeleitet.
     /// </summary>
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((UniqueFragmentType)record.LeafType) {
@@ -206,11 +221,6 @@ public sealed class UniqueValueDefinition : IEditable, IHasTable, IEquatable<Uni
                 }
 
                 SortColumnsBySaveOrder();
-
-                var oldKeyName = KeyName;
-                KeyName = RebuildKeyName();
-
-                if (Table is { IsDisposed: false } tb) { _ = tb.UniqueValues.ChangeKey(oldKeyName, KeyName); }
                 break;
 
             default:

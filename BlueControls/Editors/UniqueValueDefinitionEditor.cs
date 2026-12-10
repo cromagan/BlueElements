@@ -46,10 +46,12 @@ public partial class UniqueValueDefinitionEditor : EditorEasy, IHasTable, INotif
     public override void Clear() => lbxKeyColumns.ItemClear();
 
     public override object? CreateNewItem() {
-        if (Table is not { IsDisposed: false } tb) { return null; }
+        if (InputItem is not UniqueValueDefinition { } origin || Table is not { IsDisposed: false } tb) { return null; }
 
         var colnam = lbxKeyColumns.CheckedItems.OfType<ReadableListItem>().Select(rli => rli.Item).OfType<ColumnItem>().ToList();
-        return new UniqueValueDefinition(tb, colnam);
+
+        // EditCopy behält die Identität des bearbeiteten Elements: der feste Schlüssel wird übernommen.
+        return new UniqueValueDefinition(tb, origin.KeyName, colnam);
     }
 
     protected override void InitializeComponentDefaultValues() { }

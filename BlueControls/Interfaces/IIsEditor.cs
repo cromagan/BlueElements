@@ -51,6 +51,7 @@ public interface IIsEditor {
 
                 default:
                     if (!IsInputItemLoaded) { return InputItem; }
+
                     return CreateNewItem();
             }
         }
@@ -62,6 +63,10 @@ public interface IIsEditor {
 
     #region Methods
 
+    /// <summary>
+    /// Gibt den aktuell bearbeiteten Zustand als neues Objekt zurück (bei EditCopy);
+    /// null, wenn nichts erzeugt werden kann.
+    /// </summary>
     object? CreateNewItem();
 
     #endregion

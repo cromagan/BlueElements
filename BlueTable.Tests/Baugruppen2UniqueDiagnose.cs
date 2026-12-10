@@ -86,6 +86,84 @@ public class Baugruppen2UniqueDiagnose {
     }
 
     /// <summary>
+    /// Reproduziert den Merge-Weg des Kopf-Editors: Update mit UserCommand kennt die
+    /// Definition noch nicht, die Fabrik erzeugt einen LEER-Eintrag und das Item-Update
+    /// zieht Spalten und Schlüssel nach. Nach Speichern und Neustart muss die Definition
+    /// samt Spalten komplett wieder da sein.
+    /// </summary>
+    [TestMethod]
+    public void UniqueAddViaMergeNachladen() {
+        foreach (var mitChunk in new[] { false, true }) {
+            var problems = new List<string>();
+            var prot = new List<string>();
+            var dir = Path.Combine(Path.GetTempPath(), "BlueTableTests", "UniqueMerge_" + DateTime.UtcNow.Ticks);
+            _ = Directory.CreateDirectory(dir);
+            var mainFile = Path.Combine(dir, "umerge.btb");
+
+            try {
+                var opr = Table.Create(mainFile, null);
+
+                if (opr.IsFailed) { Assert.Fail("Anlegen fehlgeschlagen: " + opr.FailedReason); return; }
+
+                var tbl = TableAccess.LoadExisting(mainFile, problems);
+
+                if (tbl is null) { Assert.Fail("Nach dem Anlegen nicht benutzbar: " + string.Join(" | ", problems)); return; }
+
+                var name = tbl.Column.Add("name", "Name", null, string.Empty);
+                var menge = tbl.Column.Add("menge", "Menge", null, string.Empty);
+
+                if (mitChunk) {
+                    var chunk = tbl.Column.Add("chunk", "Chunk", null, string.Empty);
+
+                    if (chunk is { IsDisposed: false } cs) { cs.Value_for_Chunk = ChunkType.ByName; }
+                }
+
+                var neu = new UniqueValueDefinition(tbl, [name!, menge!]);
+                var mergeFehler = tbl.UniqueValues.Update([neu], ChangeFlags.UserCommand, "Update aus dem Kopf-Editor");
+
+                if (mergeFehler is { Length: > 0 }) { problems.Add("Merge: " + mergeFehler); }
+
+                var schlüssel = tbl.UniqueValues.FirstOrDefault()?.KeyName;
+
+                BestandProtokollieren("nach Merge", tbl, prot);
+
+                var saveFehler = TableAccess.SaveAndWait(tbl);
+
+                if (saveFehler is { Length: > 0 }) { problems.Add("Speichern: " + saveFehler); }
+
+                JournalDumpen(dir, prot);
+                tbl.Dispose();
+
+                var tblNeu = TableAccess.LoadExisting(mainFile, problems);
+
+                if (tblNeu is null) {
+                    problems.Add("Nachladen fehlgeschlagen");
+                } else {
+                    BestandProtokollieren("nach Nachladen", tblNeu, prot);
+
+                    if (tblNeu.UniqueValues.Count != 1) { problems.Add("Definitionsanzahl nach Nachladen falsch: " + tblNeu.UniqueValues.Count + " (erwartet 1)"); }
+
+                    var uvd = tblNeu.UniqueValues.FirstOrDefault();
+
+                    if (uvd is null || uvd.KeyColumns.Count < 2) { problems.Add("Spalten der Definition nach Nachladen verloren"); }
+
+                    // Der feste Schlüssel muss den Neustart unverändert überstehen.
+                    if (!string.Equals(uvd?.KeyName, schlüssel, StringComparison.Ordinal)) { problems.Add("Schlüssel geändert: '" + schlüssel + "' -> '" + uvd?.KeyName + "'"); }
+
+                    tblNeu.Dispose();
+                }
+
+                foreach (var zeile in prot) { Console.WriteLine(zeile); }
+
+                if (problems is { Count: > 0 }) { Assert.Fail((mitChunk ? "MIT" : "OHNE") + " Chunk-Spalte: " + string.Join(" | ", problems) + "\r\nOrdner: " + dir); }
+            } finally {
+                // Ordner bei Fehlschlag behalten (Fehleranalyse), sonst räumen.
+                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { try { Directory.Delete(dir, true); } catch { } }
+            }
+        }
+    }
+
+    /// <summary>
     /// Lädt eine Kopie von test_baugruppen2.btb, prüft den Unique-Bestand, legt eine
     /// Definition neu an, speichert und prüft nach dem Nachladen den ganzen Bestand.
     /// </summary>

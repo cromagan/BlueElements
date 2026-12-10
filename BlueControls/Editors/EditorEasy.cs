@@ -102,7 +102,6 @@ public partial class EditorEasy : System.Windows.Forms.UserControl, IIsEditor {
     /// Wird vom OutputItem-Getter aufgerufen (bei EditCopy).
     /// Abgeleitete Klassen können diese überschreiben,
     /// um den aktuell bearbeiteten Zustand als neues Objekt zurückzugeben (z.B. aus UI-Controls gelesen).
-    /// Gibt null zurück, wenn der Originalwert (_inputItem) verwendet werden soll.
     /// </summary>
     public virtual object? CreateNewItem() => null;
 

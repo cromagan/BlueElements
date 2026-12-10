@@ -183,38 +183,31 @@ public class IFragmentStoreableTests {
     }
 
     [TestMethod]
-    public void DeserializeOrCreate_Nutzt_Bestehendes_Erstellt_Neues_Und_Liefert_Bei_Fehler_Null() {
-        // Bestehende Instanz wird wiederverwendet und mit dem Block überschrieben
+    public void Deserialize_Fuellt_Bestehende_Instanz_Und_Liefert_False_Bei_Fremdem_Blatt() {
+        // Bestehende Instanz behält ihre Identität und übernimmt den Block-Wert
         using var ms = new MemoryStream();
         Assert.IsTrue(MinimalSpeicher.BlattSatz("geerbt", string.Empty, DateTime.MinValue, string.Empty).Append(ms, 1));
         ms.Position = 0;
         var bestehend = new MinimalSpeicher("alter-stand");
 
-        if (FragmentStoreableExtension.DeserializeOrCreate(ms, 0, bestehend, NeuErzeugen) is not { } gleich) {
-            Assert.Fail("Bestehende Instanz wurde nicht wiederverwendet");
-            return;
-        }
+        Assert.IsTrue(bestehend.Deserialize(ms, 1));
+        Assert.AreEqual("geerbt", bestehend.Name);
 
-        Assert.AreSame(bestehend, gleich);
-        Assert.AreEqual("geerbt", gleich.Name);
-
-        // Ohne bestehende Instanz wird eine neue erzeugt und gefüllt
+        // Eine frische Instanz übernimmt denselben Block ebenfalls
         ms.Position = 0;
+        var neu = new MinimalSpeicher();
 
-        if (FragmentStoreableExtension.DeserializeOrCreate(ms, 0, null, NeuErzeugen) is not { } neu) {
-            Assert.Fail("Neue Instanz wurde nicht erzeugt");
-            return;
-        }
-
-        Assert.AreNotSame(bestehend, neu);
+        Assert.IsTrue(neu.Deserialize(ms, 1));
         Assert.AreEqual("geerbt", neu.Name);
+        Assert.AreNotSame(bestehend, neu);
 
-        // Unlesbarer Block (fremder Empfänger-Typ): null statt Ausnahme
+        // Unlesbares Blatt (fremder Empfänger-Typ): false statt Ausnahme
         using var fehlerStream = new MemoryStream();
         Assert.IsTrue(FragmentRecord.CreateNavigation(FragmentTagType.ItemPath, "fremd").Append(fehlerStream, 1));
         fehlerStream.Position = 0;
-        var kaputt = FragmentStoreableExtension.DeserializeOrCreate(fehlerStream, 0, null, NeuErzeugen);
-        Assert.IsNull(kaputt);
+        var kaputt = new MinimalSpeicher();
+
+        Assert.IsFalse(kaputt.Deserialize(fehlerStream, 1));
     }
 
     [TestMethod]
@@ -360,11 +353,6 @@ public class IFragmentStoreableTests {
 
         return null;
     }
-
-    /// <summary>
-    /// Empfänger-Fabrik für DeserializeOrCreate.
-    /// </summary>
-    private static MinimalSpeicher NeuErzeugen() => new();
 
     /// <summary>
     /// Liest alle Sätze des Streams (jede Tiefe) in eine Liste.

@@ -45,9 +45,6 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     /// <summary>
     /// Die zugehörige Tabelle.
     /// </summary>
-    /// <summary>
-    /// Die zugehörige Tabelle.
-    /// </summary>
     public Table? Table {
         get;
         private set => field = this.BindTable(field, value);
@@ -76,12 +73,11 @@ public sealed class UniqueValueCollection : KeyedItemCollection<UniqueValueDefin
     #region IFragmentStoreable
 
     /// <summary>
-    /// Erzeugt die Definition zum Schlüssel des Namens-Satzes. Die frische Definition
-    /// trägt zunächst „LEER“ und bucht sich beim Einlesen der Spalten selbst unter
-    /// dem Zielschlüssel um.
+    /// Erzeugt die Definition zum Schlüssel des Namens-Satzes; der feste Schlüssel
+    /// wird übernommen, die Spalten kommen aus dem nachfolgenden Block.
     /// </summary>
     protected override UniqueValueDefinition? Create(string keyName, string typeName) =>
-        Table is { IsDisposed: false } tb ? new UniqueValueDefinition(tb, []) : null;
+        Table is { IsDisposed: false } tb ? new UniqueValueDefinition(tb, keyName, []) : null;
 
 
 

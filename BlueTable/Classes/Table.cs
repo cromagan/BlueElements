@@ -1254,14 +1254,16 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (sourceTable.UniqueValues is { Count: > 0 }) {
             foreach (var unique in sourceTable.UniqueValues) {
-                // Die Spalten-Keys werden gegen die eigene Tabelle aufgelöst; der Konstruktor sortiert und baut den Schlüssel.
+                // Die Spalten-Keys werden gegen die eigene Tabelle aufgelöst; der feste
+                // Schlüssel der Quelle bleibt erhalten, damit ein erneutes MasterMe die
+                // bestehenden Einträge granular übernimmt statt sie zu tauschen.
                 List<ColumnItem> uniqueColumns = [];
 
                 foreach (var c in unique.KeyColumns) {
                     if (Column[c.KeyName] is { } cc) { uniqueColumns.Add(cc); }
                 }
 
-                uniqueCopies.Add(new UniqueValueDefinition(this, uniqueColumns));
+                uniqueCopies.Add(new UniqueValueDefinition(this, unique.KeyName, uniqueColumns));
             }
         }
 
