@@ -1800,7 +1800,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         try {
-            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere {Filename}");
+            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere '{Filename.FileNameWithoutSuffix}'");
 
             lock (_writerLock) {
                 if (_writer is null) { return string.Empty; }
@@ -1889,7 +1889,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
             _isInCache = DateTime.UtcNow;
         }
 
-        if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename + "'"); }
+        if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename.FileNameWithoutSuffix() + "'"); }
 
         // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
         // die Toleranz-Prüfung des Journal-Nachladens fest.

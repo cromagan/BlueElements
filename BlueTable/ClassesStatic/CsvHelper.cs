@@ -185,9 +185,7 @@ public static class CsvHelper {
         if (zeileZuordnen) {
             foreach (var thisR in table.Row) {
                 var cv = thisR.CellFirstString().ToUpperInvariant();
-                if (!string.IsNullOrEmpty(cv) && !dictVorhanden.ContainsKey(cv)) {
-                    dictVorhanden.Add(cv, thisR);
-                } else {
+                if (!dictVorhanden.TryAdd(cv, thisR)) {
                     Develop.Message(ErrorType.Warning, table, ImageCode.Tabelle, "Abbruch, vorhandene Zeilen der Tabelle '" + table.Caption + "' sind nicht eindeutig.");
                     return "Abbruch, vorhandene Zeilen sind nicht eindeutig.";
                 }
