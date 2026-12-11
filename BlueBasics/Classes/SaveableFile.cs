@@ -1760,7 +1760,7 @@ public sealed class SaveableFile : IDisposableExtended {
         }
 
         try {
-            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere '{Filename.FileNameWithoutSuffix}()'");
+            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere '{Filename.FileNameWithoutSuffix()}'");
 
             lock (_writerLock) {
                 if (_writer is null) { return string.Empty; }

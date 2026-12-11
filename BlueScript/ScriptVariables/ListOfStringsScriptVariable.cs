@@ -70,7 +70,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         get => _list;
         set {
             if (ReadOnly) { return; }
-            if (value.IsDifferentTo(_list)) { return; }
+            if (!value.IsDifferentTo(_list)) { return; }
 
             _list = value;
             //if (value is not null) { _list.AddRange(value); }
