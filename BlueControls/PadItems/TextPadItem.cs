@@ -132,7 +132,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
 
         if (Parent is CollectionPadItem icpi) {
             var vars = icpi.GetExportVariables();
-            var applicableVars = vars.Where(v => v.ToStringPossible).ToList();
+            var applicableVars = vars.ToList();
 
             textFlex.QuickInfo = icpi.GetExportVariablesInfo(textFlex.QuickInfo, applicableVars.Count);
 

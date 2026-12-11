@@ -31,7 +31,6 @@ public class TableScriptVariable : ScriptVariable, IHasTable {
 
     public static string ClassId => "tbl";
     public override int CheckOrder => 99;
-    public override bool GetFromStringPossible => true;
 
     public override string InitializationSample => "var Name = <Rückgabewert eines Tabellen-Befehls>;";
 
@@ -46,8 +45,6 @@ public class TableScriptVariable : ScriptVariable, IHasTable {
     /// Explizite Implementierung, da ein Member nicht wie die Klasse selbst heißen darf.
     /// </summary>
     Table? IHasTable.Table => ValueTable;
-
-    public override bool ToStringPossible => true;
 
     public override string ValueForCell {
         get => ReadableText;
@@ -86,9 +83,14 @@ public class TableScriptVariable : ScriptVariable, IHasTable {
     public override string GetValueFrom(ScriptVariable variable) {
         if (variable is not TableScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
+
+        var changed = _pendingTableKey != v._pendingTableKey || _table != v._table;
         _pendingTableKey = v._pendingTableKey;
         _table = v._table;
         GetText();
+        if (!changed) { return string.Empty; }
+
+        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 

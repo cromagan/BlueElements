@@ -506,7 +506,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         // Schließen. TableScriptEditor besitzt keinen Variablen-Editor und
         // schreibt Table.Variables nicht zurück.
         if (((IIsEditor)variableEditor).OutputItem is VariableCollection vl) {
-            var headVariables = vl.ToStringableListVariable();
+            var headVariables = vl.ToList();
             foreach (var thisv in headVariables) {
                 thisv.ReadOnly = true;
             }

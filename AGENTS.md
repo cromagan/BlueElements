@@ -51,14 +51,14 @@ Sagt der User „Teste die Tabelle komplett durch" oder „Teste Tabelle" (oder 
 
 ## Projektstruktur
 
-7 Projekte in einer Solution. Die Abhängigkeitsreihenfolge ist wichtig:
+6 Projekte in einer Solution. Die Abhängigkeitsreihenfolge ist wichtig:
 
 ```
 BlueBasics          (Basis, keine Abhängigkeiten)
   ← BlueScript        (Skript-Engine, Variablen, Methoden)
     ← BlueTable       (Tabellen-Datenhaltung, CSV, Lokalisierung)
-      ← BlueControls  (WinForms-Controls, Skin-Engine, Forms) ← BlueInternet (KI-Integration)
-      ← BluePaint     (Bildbearbeitung)                       ← BlueInternet (KI-Integration)
+      ← BlueControls  (WinForms-Controls, Skin-Engine, Forms)
+      ← BluePaint     (Bildbearbeitung)
   ← BlueControls
 ```
 
@@ -75,7 +75,6 @@ Für isolierte Entwicklung existieren einzelne Library-Solutions (BlueBasics.sln
 | **BlueTable** | In-Memory-Tabellensystem (`Table`, `ColumnItem`, `RowItem`), CSV-Import/Export (`CsvHelper`), Übersetzungssystem (`LanguageTool`). |
 | **BlueControls** | WinForms-Basisklassen und Controls. Zentrales Theming über `Skin`, eigene Form-Basisklasse (`BlueControls.Forms.Form`), Schriftverwaltung (`BlueFont`), Rechtschreibprüfung (`Dictionary`). |
 | **BluePaint** | Bildbearbeitung mit Werkzeugen (`GenericTool`-Basisklasse) und eigenem Hauptfenster (`MainWindow`). |
-| **BlueInternet** | KI-Integration für die Skript-Engine (`Method_Ai`, `VariableAi`). Wird von BlueControls und BluePaint referenziert. |
 | **BeCreative** | Einstiegspunkt der Anwendung (`Program`). Referenziert alle anderen Projekte. |
 
 ## Code-Stil (abweichend von C#-Standards)

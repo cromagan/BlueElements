@@ -30,7 +30,6 @@ public class RowScriptVariable : ScriptVariable {
 
     public static string ClassId => "row";
     public override int CheckOrder => 99;
-    public override bool GetFromStringPossible => true;
 
     public override string InitializationSample => "var Name = <Rückgabewert eines Zeilen-Befehls>;";
 
@@ -40,8 +39,6 @@ public class RowScriptVariable : ScriptVariable {
     /// Gibt den Text "Row: ReadableText" zurück.
     /// </summary>
     public override string ReadableText => _lastText;
-
-    public override bool ToStringPossible => true;
 
     public override string ValueForCell {
         get => ReadableText;
@@ -61,9 +58,12 @@ public class RowScriptVariable : ScriptVariable {
         get => _row;
         private set {
             if (ReadOnly) { return; }
+            var changed = _row != value;
             _row = value;
 
             GetText();
+            if (!changed) { return; }
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }
 

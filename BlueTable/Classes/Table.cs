@@ -1326,7 +1326,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         // Uniques und Ansichten als Kopien übernommen werden.
         List<ScriptVariable> variableCopies = [];
 
-        foreach (var thisvar in sourceTable.Variables.ToStringableListVariable()) {
+        foreach (var thisvar in sourceTable.Variables.ToList()) {
             var kopie = ParseableItem.NewByTypeName<ScriptVariable>(thisvar.MyClassId);
 
             if (kopie is null) {
@@ -1392,7 +1392,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
 
         if (tableHeadVariables) {
-            foreach (var thisvar in Variables.ToStringableListVariable()) {
+            foreach (var thisvar in Variables.ToList()) {
                 // Typ der Original-Variable erhalten (Bool, Double, …),
                 // damit WriteBackVariables -> Combine den Wert typsicher zurückschreiben kann.
                 // NewByTypeName + GetValueFrom statt Clone: gleicher Mechanismus wie in
@@ -2475,7 +2475,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 }
             }
             if (tableHeadVariables) {
-                var combined = VariableCollection.Combine(Variables, vars, "TB_").ToStringableListVariable();
+                var combined = VariableCollection.Combine(Variables, vars, "TB_").ToList();
                 foreach (var thisv in combined) {
                     thisv.ReadOnly = true;
                 }

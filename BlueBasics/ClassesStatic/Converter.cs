@@ -19,10 +19,12 @@ public static class Converter {
 
         try {
             using var memory = new System.IO.MemoryStream(bytes);
-            // Erstellt eine Kopie im Speicher, damit der Stream geschlossen werden kann
             using var tempBmp = new Bitmap(memory);
 
-            return new Bitmap(tempBmp);
+            // Kopie löst die Stream-Bindung; bei Argb exakt per Clone, sonst kanonisch per DrawImage
+            return tempBmp.PixelFormat == PixelFormat.Format32bppArgb
+                ? tempBmp.Clone(new Rectangle(0, 0, tempBmp.Width, tempBmp.Height), PixelFormat.Format32bppArgb)
+                : new Bitmap(tempBmp);
         } catch {
             return null;
         }
@@ -30,19 +32,26 @@ public static class Converter {
 
     public static byte[]? BitmapBytes(Bitmap? bmp, ImageFormat bFormat) {
         if (bmp is null) { return null; }
-        if (bmp.PixelFormat != PixelFormat.Format32bppPArgb) { bmp = Bitmap_ChangePixelFormat(bmp); }
-        if (bmp is null) { return null; }
+        // Argb ist kanonisch; bereits Argb wird ohne Kopie gespeichert, damit Encode → Decode → Encode byteidentisch bleibt
+        if (bmp.PixelFormat != PixelFormat.Format32bppArgb) {
+            bmp = Bitmap_ChangePixelFormat(bmp);
+            if (bmp is null) { return null; }
+        }
 
         try {
             using var memory = new System.IO.MemoryStream();
             bmp.Save(memory, bFormat);
 
-            return memory.ToArray();
+            var bytes = memory.ToArray();
+            return bFormat.Guid == ImageFormat.Png.Guid ? Png_Kanonisch(bytes) : bytes;
         } catch {
             return null;
         }
     }
 
+    /// <summary>
+    /// Bild als Base64-String. Nur mit PNG ist Encode → Decode → Encode byteidentisch.
+    /// </summary>
     public static string BitmapToBase64(Bitmap? bmp, ImageFormat bFormat) => BitmapBytes(bmp, bFormat) is { } bytes ? Convert.ToBase64String(bytes) : string.Empty;
 
     public static Color ColorParse(string input) {
@@ -193,11 +202,36 @@ public static class Converter {
 
     public static string StringtoUtf8(this string s) => Encoding.Default.GetString(Encoding.UTF8.GetBytes(s));
 
+    /// <summary>
+    /// Wandelt das Bild in ein Format32bppArgb um.
+    /// </summary>
     private static Bitmap? Bitmap_ChangePixelFormat(Image? oldBmp) {
         if (oldBmp is null) { return null; }
         CollectGarbage();
         return new Bitmap(oldBmp);
-        // Return oldBmp.Clone(New Rectangle(0, 0, oldBmp.Width, oldBmp.Height), NewFormat)
+    }
+
+    /// <summary>
+    /// Entfernt alle PNG-Chunks außer IHDR, IDAT und IEND, da GDI+ Metadaten (pHYs, gAMA, sRGB) beim Decode verändert.
+    /// </summary>
+    private static byte[] Png_Kanonisch(byte[] png) {
+        using var memory = new System.IO.MemoryStream();
+        memory.Write(png, 0, 8); // PNG-Signatur
+        var i = 8;
+        var iend = false;
+        while (i + 12 <= png.Length) {
+            var len = (png[i] << 24) | (png[i + 1] << 16) | (png[i + 2] << 8) | png[i + 3];
+            var total = 12 + len;
+            if (i + total > png.Length) { break; }
+            var type = Encoding.ASCII.GetString(png, i + 4, 4);
+            if (type is "IHDR" or "IDAT" or "IEND") {
+                memory.Write(png, i, total);
+                if (type == "IEND") { iend = true; break; }
+            }
+            i += total;
+        }
+        // Ohne sauberes IEND die Originalbytes behalten
+        return iend ? memory.ToArray() : png;
     }
 
     /// <summary>

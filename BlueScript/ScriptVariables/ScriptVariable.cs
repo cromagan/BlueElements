@@ -81,7 +81,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     }
 
     public string CompareKey => CheckOrder.ToString3() + "|" + KeyName.ToUpperInvariant();
-    public abstract bool GetFromStringPossible { get; }
 
     /// <summary>
     /// Beispiel im Skript-Format, wie eine Variable dieses Typs erstellt wird.
@@ -119,11 +118,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     }
 
     /// <summary>
-    /// Wichtig für Boolsche Vergleiche
-    /// </summary>
-    public abstract bool ToStringPossible { get; }
-
-    /// <summary>
     /// Liefert den Zellwert für die Anzeige (z. B. im Variablen-Editor) bzw.
     /// übernimmt einen Zelltext. Das Format ist bei Get und Set identisch.
     /// Basistypen ohne bearbeitbaren Inhalt (z. B. Bitmap) ignorieren den Set-Aufruf.
@@ -142,8 +136,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     /// </summary>
     public virtual string ValueForReplace {
         get {
-            if (ToStringPossible) { Develop.DebugPrint_RoutineMussUeberschriebenWerden(true); }
-
             return "\"" + MyClassId + ";" + KeyName + "\"";
         }
         set {
@@ -202,8 +194,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public abstract string GetValueFrom(ScriptVariable variable);
 
     public override List<string> ParseableItems() {
-        if (!ToStringPossible) { return []; }
-
         List<string> result = [.. base.ParseableItems()];
 
         result.ParseableAdd("Key", KeyName);
@@ -225,9 +215,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         json.Set("key", KeyName);
         json.Set("comment", Comment);
         json.Set("readonly", ReadOnly);
-        // Objekt-Werte (z. B. Tabellen-Referenzen) haben keine eigene JSON-Darstellung
-        // und laufen wie im Textformat über den Replace-Wert.
-        if (ToStringPossible) { json.Set("replacevalue", ValueForReplace); }
+        json.Set("replacevalue", ValueForReplace);
         return json;
     }
 
@@ -349,13 +337,11 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public bool SerializeCore(Stream stream, int depth) {
         var allok = true;
 
-        if (ToStringPossible) {
-            allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Type, MyClassId);
-            allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.KeyName, KeyName);
-            allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Value, ValueForReplace);
-            allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Comment, Comment);
-            allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.ReadOnly, ReadOnly);
-        }
+        allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Type, MyClassId);
+        allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.KeyName, KeyName);
+        allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Value, ValueForReplace);
+        allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.Comment, Comment);
+        allok &= FragmentRecord.Append(stream, depth, VariableFragmentType.ReadOnly, ReadOnly);
 
         return allok;
     }
@@ -382,7 +368,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
                 break;
 
             case VariableFragmentType.Value:
-                if (!ToStringPossible) { return false; }
                 ValueForReplace = record.StringContent;
                 break;
 
@@ -416,7 +401,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         // erzeugten Instanz stets false und würde den Schutz verschluckt.
         // Nur der transiente Freigabe-Toggle läuft unterdrückt; der Endstand und
         // der Kommentar feuern selbst und nur bei echter Änderung.
-        var oldValue = ValueForReplace;
         string error;
 
         EventSuppressor.Suppress();
@@ -429,14 +413,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         error = GetValueFrom(sourceVariable);
         Comment = sourceVariable.Comment;
         ReadOnly = sourceVariable.ReadOnly;
-
-        // Nur tatsächliche Änderungen melden: Automatische Rückläufe (Skript-Writeback)
-        // laufen häufig mit unverändertem Stand — ein Feuer bei jedem Lauf würde das
-        // Journal und damit die Laufwerkszugriffe fluten.
-        if (error is not { Length: > 0 } && ToStringPossible && !string.Equals(oldValue, ValueForReplace, StringComparison.Ordinal)) {
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
-        }
-
         return error;
     }
 

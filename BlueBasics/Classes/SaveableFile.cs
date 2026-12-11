@@ -29,7 +29,7 @@ namespace BlueBasics.Classes;
 /// jeder Eintrag ein Kopf-Fragment — der gesamte Inhalt wird im Kopf geführt.
 /// </para>
 /// </summary>
-public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
+public sealed class SaveableFile : IDisposableExtended {
 
     #region Layout
 
@@ -658,45 +658,6 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     /// wird; der Besitzer setzt darauf seinen Freeze-Zustand (nur noch Ansicht).
     /// </summary>
     public event EventHandler<SaveableFileFreezeEventArgs>? Freeze;
-
-    #endregion
-
-    #region IFragmentStoreable
-
-    /// <summary>
-    /// Bubbling-Event der Schnittstelle; die Verwaltung löst es nie aus.
-    /// </summary>
-    public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
-
-    /// <summary>
-    /// Zähler der aktiven Event-Unterdrückungen; die Verwaltung feuert nie eigene Blätter.
-    /// </summary>
-    public EventSuppressCounter EventSuppressor { get; } = new();
-
-    /// <summary>
-    /// Eine Verwaltung hat keine übernehmbaren Inhalte; jede Übernahme wird abgelehnt.
-    /// </summary>
-    public string Update(IFragmentStoreable source, string comment) => "Verwaltung hat keine übernehmbaren Inhalte";
-
-    /// <summary>
-    /// Die Verwaltung hat keine eigenen Blatt-Sätze; ihre Identität trägt der
-    /// Typ-Satz des Standard-Kopfes. Kopf-Blöcke bestehen daher nur aus Tags.
-    /// </summary>
-    public bool SerializeCore(Stream stream, int depth) => true;
-
-    /// <summary>
-    /// Verarbeitet den Kopf-Block; die Verwaltung hat keine eigenen Blatt-Sätze,
-    /// unbekannte Blatt-Typen werden übersprungen.
-    /// </summary>
-    public bool DeserializeThis(Stream stream, FragmentRecord record) => true;
-
-    /// <summary>
-    /// Löst das FragmentChanged-Event aus; die Verwaltung ändert sich nie über diesen Weg.
-    /// </summary>
-    public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
-        FragmentChanged?.Invoke(this, e);
-    }
 
     #endregion
 
@@ -1558,15 +1519,20 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
     }
 
     /// <summary>
-    /// Serialisiert die Verwaltung als Fragment-Baum, schreibt die Kopf-Datei
-    /// (bestehender Inhalt wird überschrieben) und liefert den geschriebenen Inhalt.
+    /// Schreibt den Standard-Kopf mit Typ-Satz und EOF als Fragment-Baum in die
+    /// Kopf-Datei (bestehender Inhalt wird überschrieben) und liefert den
+    /// geschriebenen Inhalt.
     /// </summary>
     private byte[]? HeadFileBytes() {
         if (Filename is not { Length: > 0 }) { throw Develop.DebugError("Dateiname für die Kopf-Datei fehlt."); }
 
         using var ms = new MemoryStream();
 
-        if (!this.Serialize(ms, 0)) { throw Develop.DebugError("Kopf-Datei konnte nicht erzeugt werden."); }
+        // Bewusst nur Kopf-Sätze und kein Eigentümer-Content: Die Daten liegen im
+        // Arbeitsunterordner; HasValidHead lehnt Dateien mit Daten-Sätzen ab.
+        var allok = FragmentRecord.AppendStandardHead(ms, nameof(SaveableFile));
+        allok &= FragmentRecord.Append(ms, 0, FragmentTagType.Eof, string.Empty);
+        if (!allok) { throw Develop.DebugError("Kopf-Datei konnte nicht erzeugt werden."); }
 
         var bytes = ms.ToArray();
         var opr = IO.WriteAllBytes(Filename, bytes);
@@ -1794,7 +1760,7 @@ public sealed class SaveableFile : IDisposableExtended, IFragmentStoreable {
         }
 
         try {
-            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere '{Filename.FileNameWithoutSuffix}'");
+            Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Speichere '{Filename.FileNameWithoutSuffix}()'");
 
             lock (_writerLock) {
                 if (_writer is null) { return string.Empty; }

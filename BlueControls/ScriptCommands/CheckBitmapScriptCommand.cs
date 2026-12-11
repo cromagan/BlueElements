@@ -37,7 +37,7 @@ internal class CheckBitmapScriptCommand : ScriptCommand, ICommandBuilder {
         var x = attvar.ValueIntGet(1);
         var y = attvar.ValueIntGet(2);
         using var bmpa = bmp.Crop(x - 10, y - 5, 20, 10);
-        return new DoItFeedback(BitmapToBase64(bmpa, ImageFormat.Bmp).GetMD5Hash() == attvar.ValueStringGet(3));
+        return new DoItFeedback(BitmapToBase64(bmpa, ImageFormat.Png).GetSHA256HashString() == attvar.ValueStringGet(3));
     }
 
     public string GetCode(Form? form) {
@@ -52,7 +52,7 @@ internal class CheckBitmapScriptCommand : ScriptCommand, ICommandBuilder {
         }
 
         using var bmpa = c.Screen.Crop(c.Point1.X - 10, c.Point1.Y - 5, 20, 10);
-        return $"var sc = Screenshot();\r\nvar {n} = CheckBitmap(sc, {c.Point1.X}, {c.Point1.Y}, \"{BitmapToBase64(bmpa, ImageFormat.Bmp).GetSHA256HashString()}\");";
+        return $"var sc = Screenshot();\r\nvar {n} = CheckBitmap(sc, {c.Point1.X}, {c.Point1.Y}, \"{BitmapToBase64(bmpa, ImageFormat.Png).GetSHA256HashString()}\");";
     }
 
     #endregion

@@ -31,22 +31,32 @@ public class FilterScriptVariable : ScriptVariable {
     public static string ClassId => "fil";
     public override int CheckOrder => 99;
 
-    public override bool GetFromStringPossible => false;
-
     public override string InitializationSample => "var Name = <Rückgabewert eines Filter-Befehls>;";
 
     public override bool IsNullOrEmpty => _filter?.IsOk() != true;
 
     public override string ReadableText => _lastText;
 
-    public override bool ToStringPossible => false;
-
     public FilterItem? ValueFilterItem {
         get => _filter;
         private set {
             if (ReadOnly) { return; }
+            var changed = _filter != value;
             _filter = value;
             GetText();
+            if (!changed) { return; }
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
+        }
+    }
+
+    /// <summary>
+    /// Der Filter als selbstenthaltendes Token; seine Serialisierung trägt Tabelle,
+    /// Spalte und Suchwerte, sodass das Journal ihn zurückspielen kann.
+    /// </summary>
+    public override string ValueForReplace {
+        get {
+            if (_filter is null) { return "{FILTER:?}"; }
+            return "{FILTER:" + _filter.ToString() + "}";
         }
     }
 
@@ -66,14 +76,43 @@ public class FilterScriptVariable : ScriptVariable {
     public override string GetValueFrom(ScriptVariable variable) {
         if (variable is not FilterScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
+
+        // ValueFilterItem meldet das Value-Fragment selbst
         ValueFilterItem = v.ValueFilterItem;
         return string.Empty;
     }
 
-    protected override void SetValue(object? x) { }
+    protected override void SetValue(object? x) {
+        switch (x) {
+            case null:
+                _filter = null;
+                break;
+
+            case FilterItem f:
+                _filter = f;
+                break;
+
+            default:
+                Develop.DebugError("Variablenfehler!");
+                break;
+        }
+        GetText();
+    }
 
     protected override bool TryParseValue(string txt, out object? result) {
         result = null;
+
+        if (txt.Length > 9 && txt.StartsWith("{FILTER:", StringComparison.OrdinalIgnoreCase) && txt.EndsWith('}')) {
+            var t = txt[8..^1];
+
+            if (t == "?") { return true; }
+
+            // Der Filter trägt seine Tabelle in der Serialisierung; das Muster ist
+            // FilterCollection.ParseThis (new FilterItem(text, table) parst selbst).
+            result = new FilterItem(t, null);
+            return true;
+        }
+
         return false;
     }
 

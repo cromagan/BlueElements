@@ -28,15 +28,12 @@ public class UnknownScriptVariable : ScriptVariable {
 
     public static string ClassId => "ukn";
     public override int CheckOrder => 100;
-    public override bool GetFromStringPossible => true;
     public override bool IsNullOrEmpty => false;
 
     /// <summary>
     /// Gleichgesetzt mit ValueString
     /// </summary>
     public override string ReadableText => "[unknown]";
-
-    public override bool ToStringPossible => false;
 
     /// <summary>
     /// Der Wert ohne " am Anfang/Ende. Gleichgesetzt mit ReadableText

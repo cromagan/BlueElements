@@ -26,19 +26,27 @@ public class BitmapScriptVariable : ScriptVariable {
 
     public static string ClassId => "bmp";
     public override int CheckOrder => 99;
-    public override bool GetFromStringPossible => false;
-
     public override string InitializationSample => "var Name = <Rückgabewert eines Bild-Befehls>;";
 
     public override bool IsNullOrEmpty => _bmp is null;
-
-    public override bool ToStringPossible => false;
 
     public System.Drawing.Bitmap? ValueBitmap {
         get => _bmp;
         set {
             if (ReadOnly) { return; }
+            if (_bmp == value) { return; }
             _bmp = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
+        }
+    }
+
+    /// <summary>
+    /// Das Bild als Base64-Token (PNG); das Journal kann es dekodieren und zurückspielen.
+    /// </summary>
+    public override string ValueForReplace {
+        get {
+            if (_bmp is not { } bmp) { return "{BMP:?}"; }
+            return "{BMP:" + BitmapToBase64(bmp, System.Drawing.Imaging.ImageFormat.Png) + "}";
         }
     }
 
@@ -53,14 +61,40 @@ public class BitmapScriptVariable : ScriptVariable {
     public override string GetValueFrom(ScriptVariable variable) {
         if (variable is not BitmapScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
+
+        // ValueBitmap meldet das Value-Fragment selbst
         ValueBitmap = v.ValueBitmap;
         return string.Empty;
     }
 
-    protected override void SetValue(object? x) { }
+    protected override void SetValue(object? x) {
+        switch (x) {
+            case null:
+                _bmp = null;
+                break;
+
+            case System.Drawing.Bitmap b:
+                _bmp = b;
+                break;
+
+            default:
+                Develop.DebugError("Variablenfehler!");
+                break;
+        }
+    }
 
     protected override bool TryParseValue(string txt, out object? result) {
         result = null;
+
+        if (txt.Length > 6 && txt.StartsWith("{BMP:", StringComparison.OrdinalIgnoreCase) && txt.EndsWith('}')) {
+            var t = txt[5..^1];
+
+            if (t == "?") { return true; }
+
+            result = Base64ToBitmap(t);
+            return true;
+        }
+
         return false;
     }
 

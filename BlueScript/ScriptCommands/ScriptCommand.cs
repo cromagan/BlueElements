@@ -206,10 +206,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
                     scx.ChangeFailedReason("Allgemeiner Befehls-Berechnungsfehler", true);
                     return scx;
                 }
-                if (!scx.ReturnValue.ToStringPossible) {
-                    scx.ChangeFailedReason(NichtBerechenbarMeldung(scx.ReturnValue, txt[1..pose]), true);
-                    return scx;
-                }
                 return GetVariableByParsing(scx.ReturnValue.ValueForReplace + txt[(pose + 1)..], varCol, scp);
             }
         }
@@ -316,10 +312,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
                     scx.ChangeFailedReason("Allgemeiner Berechnungsfehler in ()", true);
                     return scx;
                 }
-                if (!scx.ReturnValue.ToStringPossible) {
-                    scx.ChangeFailedReason(NichtBerechenbarMeldung(scx.ReturnValue, txt), true);
-                    return scx;
-                }
                 // WICHTIG: Hier muss der neue String wieder von vorne geparsed werden
                 return GetVariableByParsing(txt[..posa] + scx.ReturnValue.ValueForReplace + txt[(pose + 1)..], varCol, scp);
             }
@@ -334,10 +326,8 @@ public abstract class ScriptCommand : IReadableTextWithKey {
         varTypes.Sort();
 
         foreach (var thisVt in varTypes) {
-            if (thisVt.GetFromStringPossible) {
-                if (thisVt.TryParse(txt, out var v) && v is not null) {
-                    return new DoItFeedback(v);
-                }
+            if (thisVt.TryParse(txt, out var v) && v is not null) {
+                return new DoItFeedback(v);
             }
         }
 
@@ -371,7 +361,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
             if (pos == 0 && txt.Length == scx.Position) { return new GetEndFeedback(scx.ReturnValue); }
             if (scx.ReturnValue is null) { return new GetEndFeedback("Variablenfehler", true); }
-            if (!scx.ReturnValue.ToStringPossible) { return new GetEndFeedback("Variable muss als Objekt behandelt werden", true); }
 
             txt = string.Concat(txt.AsSpan(0, pos), scx.ReturnValue.ValueForReplace, txt.AsSpan(scx.Position));
             posc = pos;
@@ -405,7 +394,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             var f = IndexedAccess(thisV, txt[(posb + 1)..pose], varCol, scp);
             if (f.Failed) { return new GetEndFeedback(f.FailedReason, f.NeedsScriptFix); }
             if (f.ReturnValue is null) { return new GetEndFeedback("Interner Fehler bei Index-Zugriff.", true); }
-            if (!f.ReturnValue.ToStringPossible) { return new GetEndFeedback("Variable muss als Objekt behandelt werden", true); }
 
             txt = string.Concat(txt.AsSpan(0, nameStart), f.ReturnValue.ValueForReplace, txt.AsSpan(pose + 1));
             posc = nameStart + f.ReturnValue.ValueForReplace.Length;
@@ -799,25 +787,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     }
 
     /// <summary>
-    /// Baut eine verständliche Meldung, wenn ein Teilausdruck keine textverwendbare Variable liefert.
-    /// </summary>
-    private static string NichtBerechenbarMeldung(ScriptVariable v, string ausdruck) {
-        if (v is not UnknownScriptVariable) { return "Der Wert vom Typ '" + v.MyClassId + "' kann hier nicht als Text verwendet werden: " + ausdruck; }
-
-        foreach (var thisC in AllMethods.Instances) {
-            // Subname/Line werden hier nicht benötigt, das Feedback dient nur der Prüfung auf mögliche Befehle.
-            var f = thisC.CanDo(ausdruck, 0, true, string.Empty, 0);
-
-            // Nur melden, wenn der Befehl den kompletten Ausdruck abdeckt; sonst ist ein Teilausdruck das Problem.
-            if (string.IsNullOrEmpty(f.FailedReason) && f.ContinueOrErrorPosition >= ausdruck.Length) {
-                return "Der Befehl '" + thisC.Syntax + "' ist in diesem Skript nicht erlaubt.";
-            }
-        }
-
-        return "Der Ausdruck '" + ausdruck + "' konnte nicht aufgelöst werden (unbekannte Variable oder unbekannter Befehl).";
-    }
-
-    /// <summary>
     /// Liefert true, wenn das '=' an der Position Teil eines Vergleichsoperators ist (==, !=, >=, <=).
     /// </summary>
     private static bool IstVergleichsGleichzeichen(string txt, int poseq) =>
@@ -866,7 +835,6 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             // V2 braucht nicht peprüft werden, muss ja eh der gleiche TYpe wie V1 sein
             if (v1 is not null) {
                 if (v1.MyClassId != v2?.MyClassId) { return null; }
-                if (!v1.ToStringPossible) { return null; }
             } else {
                 if (v2 is not BoolScriptVariable) { return null; }
             }

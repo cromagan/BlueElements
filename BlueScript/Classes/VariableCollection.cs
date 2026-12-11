@@ -106,7 +106,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         if (_cachedStringableNames is not null) { return _cachedStringableNames; }
 
         _cachedStringableNames = Items()
-            .Where(thisvar => thisvar.ToStringPossible)
             .Select(thisvar => thisvar.KeyName)
             .ToList();
 
@@ -357,21 +356,6 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Gibt alle Variablen, die 'ToStringPossible' sind, sortiert nach KeyName zurück.
-    /// </summary>
-    public List<ScriptVariable> ToStringableListVariable() {
-        var l = new List<ScriptVariable>();
-
-        foreach (var thiss in ToList()) {
-            if (thiss.ToStringPossible) {
-                l.Add(thiss);
-            }
-        }
-
-        return l;
     }
 
     #endregion

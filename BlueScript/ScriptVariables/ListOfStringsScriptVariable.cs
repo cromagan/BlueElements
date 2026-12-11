@@ -36,7 +36,6 @@ public class ListOfStringsScriptVariable : ScriptVariable {
 
     public static string ClassId => "lst";
     public override int CheckOrder => 3;
-    public override bool GetFromStringPossible => true;
 
     public override string InitializationSample => "var Name = [\"A\", \"B\"];";
 
@@ -60,8 +59,6 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         }
     }
 
-    public override bool ToStringPossible => true;
-
     public override string ValueForCell {
         get => string.Join('\r', _list);
         set => ValueList = [.. value.SplitAndCutByCr()];
@@ -73,9 +70,11 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         get => _list;
         set {
             if (ReadOnly) { return; }
+            if (value.IsDifferentTo(_list)) { return; }
 
             _list = value;
             //if (value is not null) { _list.AddRange(value); }
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }
 
@@ -95,8 +94,9 @@ public class ListOfStringsScriptVariable : ScriptVariable {
     public override string GetValueFrom(ScriptVariable variable) {
         if (variable is not ListOfStringsScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
+
+        // ValueList meldet das Value-Fragment selbst
         ValueList = v.ValueList;
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 
@@ -122,6 +122,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         if (ReadOnly) { return Schreibgschützt(); }
         if (value is not StringScriptVariable s) { return VerschiedeneTypen(value); }
 
+        if (_list[i] == s.ValueString) { return string.Empty; }
         _list[i] = s.ValueString;
         OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;

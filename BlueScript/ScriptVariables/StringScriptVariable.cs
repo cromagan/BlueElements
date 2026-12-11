@@ -28,7 +28,6 @@ public class StringScriptVariable : ScriptVariable {
 
     public static string ClassId => "str";
     public override int CheckOrder => 2;
-    public override bool GetFromStringPossible => true;
 
     public override string InitializationSample => "var Name = \"Text\";";
 
@@ -38,8 +37,6 @@ public class StringScriptVariable : ScriptVariable {
     /// Der Wert ohne " am Anfang/Ende. Gleichgesetzt mit ReadableText, ValueString, SearchValue
     /// </summary>
     public override string ReadableText => _valueString;
-
-    public override bool ToStringPossible => true;
 
     public override string ValueForCell {
         get => _valueString;

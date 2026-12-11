@@ -321,6 +321,18 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
     protected override void VariablesToSpecialField(JsonObject? data, bool clearMissing) {
         base.VariablesToSpecialField(data, clearMissing);
 
+        // txbChunk: übernehmen, falls vorhanden. Bei clearMissing sonst leeren, sonst unverändert lassen.
+        // Zuerst Chunk, damit bei Chunk-Tabellen die Zeile des Fehler-Snapshots geladen werden kann.
+        if (data is not null
+            && data.TryGetPropertyValue(KeyChunk.ToUpperInvariant(), out var chNode)
+            && chNode is JsonValue chv
+            && chv.TryGetValue(out string? ch)
+            && ch is { Length: > 0 }) {
+            txbChunk.Text = ch;
+        } else if (clearMissing) {
+            txbChunk.Text = string.Empty;
+        }
+
         // txbTestZeile: übernehmen, wenn ein Wert vorhanden ist UND die Zeile in der
         // aktuellen Tabelle existiert. Bei clearMissing sonst leeren, sonst unverändert lassen.
         var testZeileSet = false;
@@ -331,6 +343,9 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
             }
 
             if (tzNode is JsonValue finalTzv && finalTzv.TryGetValue(out string? finalTz) && !string.IsNullOrEmpty(finalTz)) {
+                // Zeilen des Chunks erst nachladen, sonst schlägt die Prüfung bei Chunk-Tabellen fehl.
+                if (txbChunk.Text is { Length: > 0 } cv && !tb.ChunkIsLoaded(cv)) { _ = tb.BeSureRowIsLoaded(cv, false); }
+
                 var r = tb.Row.ByFirstColumn(finalTz) ?? tb.Row.GetByKey(finalTz);
                 if (r is { IsDisposed: false }) {
                     txbTestZeile.Text = finalTz;
@@ -340,16 +355,6 @@ public sealed partial class TableScriptEditor : ScriptEditor, IHasTable {
         }
         if (!testZeileSet && clearMissing) {
             txbTestZeile.Text = string.Empty;
-        }
-
-        // txbChunk: übernehmen, falls vorhanden. Bei clearMissing sonst leeren, sonst unverändert lassen.
-        if (data is not null
-            && data.TryGetPropertyValue(KeyChunk.ToUpperInvariant(), out var chNode)
-            && chNode is JsonValue chv
-            && chv.TryGetValue(out string? ch)) {
-            txbChunk.Text = ch ?? string.Empty;
-        } else if (clearMissing) {
-            txbChunk.Text = string.Empty;
         }
 
         // chkExtendend: Wert auch bei deaktivierter Checkbox übernehmen,

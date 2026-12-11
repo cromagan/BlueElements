@@ -28,7 +28,6 @@ public class DoubleScriptVariable : ScriptVariable {
 
     public static string ClassId => "num";
     public override int CheckOrder => 1;
-    public override bool GetFromStringPossible => true;
 
     public override string InitializationSample => "var Name = 1.23;";
 
@@ -38,8 +37,6 @@ public class DoubleScriptVariable : ScriptVariable {
     /// Der Zahlenwert mit maximal 5 Kommastellen (0.#####)
     /// </summary>
     public override string ReadableText => _double.ToString1_5();
-
-    public override bool ToStringPossible => true;
 
     public override string ValueForCell {
         get => ReadableText;
@@ -57,7 +54,10 @@ public class DoubleScriptVariable : ScriptVariable {
         get => _double;
         set {
             if (ReadOnly) { return; }
-            _double = Math.Round(value, 5, MidpointRounding.AwayFromZero);
+            value = Math.Round(value, 5, MidpointRounding.AwayFromZero);
+            if (_double == value) { return; }
+            _double = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }
 
@@ -70,8 +70,9 @@ public class DoubleScriptVariable : ScriptVariable {
     public override string GetValueFrom(ScriptVariable variable) {
         if (variable is not DoubleScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
+
+        // ValueNum meldet das Value-Fragment selbst
         ValueNum = v.ValueNum;
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 

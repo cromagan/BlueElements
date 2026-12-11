@@ -452,6 +452,22 @@ public sealed class FragmentRecord {
     }
 
     /// <summary>
+    /// Schreibt den Standard-Kopf eines Fragment-Baums: Format-Stempel, Urheber-Hinweis,
+    /// Typ-Satz, Benutzer, Maschine und Zeitpunkt (jeweils Tiefe 0).
+    /// Liefert false, wenn ein Satz ungültig ist.
+    /// </summary>
+    public static bool AppendStandardHead(Stream stream, string type) {
+        var allok = true;
+        allok &= Append(stream, 0, FragmentTagType.SerializerVersion, SerializerVersionCurrent);
+        allok &= Append(stream, 0, FragmentTagType.CopyrightInfo, "File format specification (c) Christian Peter - see License for details.");
+        allok &= Append(stream, 0, FragmentTagType.Type, type);
+        allok &= Append(stream, 0, FragmentTagType.FileSaveUser, UserName);
+        allok &= Append(stream, 0, FragmentTagType.Machine, Environment.MachineName);
+        allok &= Append(stream, 0, FragmentTagType.FileSaveTimeUtc, DateTime.UtcNow);
+        return allok;
+    }
+
+    /// <summary>
     /// Schreibt einen Steuer-Satz (kein Empfänger-Typ, nie Meta) mit einem
     /// Standard-Tag und Content-Typ String in den Stream; die Tiefe markiert den
     /// Kontext des Satzes. Klasseneigene Steuer-Werte werden per Cast auf
