@@ -21,6 +21,11 @@ public static partial class CsCodeScan {
     /// </summary>
     private static readonly string[] SignatureKeywords = ["public", "private", "protected", "internal", "static", "virtual", "override", "abstract", "sealed", "async", "unsafe", "partial", "extern", "explicit", "implicit", "new", "event", "get", "set", "init", "add", "remove"];
 
+    /// <summary>
+    /// Attribute der gängigen Test-Runner (MSTest, NUnit, xUnit); damit markierte Member startet der Runner per Reflection.
+    /// </summary>
+    private static readonly string[] TestRunnerAttributes = ["TestMethod", "DataTestMethod", "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup", "AssemblyInitialize", "AssemblyCleanup", "DataTestClass", "Theory", "Fact", "SetUp", "TearDown", "OneTimeSetUp", "OneTimeTearDown", "TestCase", "TestCaseSource", "Test"];
+
     #endregion
 
     #region Methods
@@ -243,6 +248,20 @@ public static partial class CsCodeScan {
     }
 
     /// <summary>
+    /// Liefert true, wenn das Member per Test-Runner-Attribut ([TestMethod] &a.) deklariert ist
+    /// und folglich per Reflection ohne Namens-Aufrufstellen gestartet wird.
+    /// </summary>
+    public static bool HasTestRunnerAttribute(CsMemberInfo member, List<string> lines) {
+        for (var j = member.TriviaStart; j <= member.HeaderStart; j++) {
+            foreach (var attr in TestRunnerAttributes) {
+                if (lines[j].Contains("[" + attr, StringComparison.Ordinal)) { return true; }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Liefert je Zeile die Klammer-Tiefe nach Abarbeitung der Zeile.
     /// </summary>
     public static int[] Depths(List<string> clean) {
@@ -301,6 +320,40 @@ public static partial class CsCodeScan {
     /// Liefert den Parameternamen eines Parameterlisten-Segments; Standardwerte werden abgeschnitten.
     /// </summary>
     public static string ParamNameOf(string segment) => LastIdentifier(CutDefaultValue(segment));
+
+    /// <summary>
+    /// Liefert das Wort vor der ersten Klammjergruppe, die eine Parameterliste ist (nicht Teil eines
+    /// Tuple-Rückgabetyps oder einer generischen Angabe); leer bei Operatoren oder ohne Parameterliste.
+    /// </summary>
+    public static string MethodNameOf(string header) {
+        var depth = 0;
+
+        for (var i = 0; i < header.Length; i++) {
+            switch (header[i]) {
+                case '(':
+                    if (depth == 0 && MethodNameWordOf(header, i) is { Length: > 0 } word) { return word; }
+                    depth++;
+                    break;
+                case ')':
+                    if (depth > 0) { depth--; }
+                    break;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static string MethodNameWordOf(string header, int paren) {
+        var end = paren;
+        while (end > 0 && header[end - 1] == ' ') { end--; }
+
+        if (end == 0 || !IsWordChar(header[end - 1])) { return string.Empty; }
+
+        var start = end;
+        while (start > 0 && IsWordChar(header[start - 1])) { start--; }
+        var word = header[start..end];
+        return SignatureKeywords.Contains(word) ? string.Empty : word;
+    }
 
     /// <summary>
     /// Zerlegt die Parameterliste zwischen Öffnungs- und Schlussposition (Dokument-Text-Koordinaten) in Segmente

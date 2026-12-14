@@ -237,13 +237,15 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
 
             // 15. x.Equals(y, StringComparison.X) -> string.Equals(x, y, StringComparison.X)
             prev = content;
-            content = CsSanitizer.ReplaceInCode(content, InstanceEqualsRegex(), FoldInstanceEquals);
+            kinds = new CsSanitizer().SanitizeKinds(content);
+            content = InstanceEqualsRegex().Replace(content, m => CsSanitizer.IsCodeWithLiteral(kinds, m) ? FoldInstanceEquals(m) : m.Value);
             var c15 = content != prev;
 
             // 16. .ToString("format") -> Numeral/Date-Extensions; in den Definitions-Dateien selbst nicht anwenden
             prev = content;
             if (!DefinesFormatExtensions(file)) {
-                content = CsSanitizer.ReplaceInCode(content, ToStringFormatRegex(), FoldToStringFormat);
+                kinds = new CsSanitizer().SanitizeKinds(content);
+                content = ToStringFormatRegex().Replace(content, m => CsSanitizer.IsCodeWithLiteral(kinds, m) ? FoldToStringFormat(m) : m.Value);
             }
             var c16 = content != prev;
 
@@ -261,6 +263,10 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             content = NullAssignBlockRegex().Replace(content, m => CsSanitizer.IsCodeWithLiteral(kinds, m) ? FoldNullAssign(m) : m.Value);
             var c18 = content != prev;
 
+            if (!WriteIfReallyChanged(file, original, content)) { continue; }
+            totalFiles++;
+
+            // Zähler erst beim tatsächlichen Schreiben erhöhen; ein nur an den Zeilenenden erkennbarer Unterschied ist keine echte Änderung
             if (c1) { braces++; }
             if (c3) { ifOneLine++; }
             if (c4) { parenSpace++; }
@@ -280,9 +286,6 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
             if (c16) { fmtExt++; }
             if (c17) { readIo++; }
             if (c18) { nullAssign++; }
-
-            if (!WriteIfReallyChanged(file, original, content)) { continue; }
-            totalFiles++;
         }
 
         var report = new StringBuilder();
@@ -290,8 +293,8 @@ public partial class CodeStylePlugin : CodeOptimizerPlugin {
         report.AppendLine(CultureInfo.InvariantCulture, $"Leere Klammern eingekürzt:  {braces}");
         report.AppendLine(CultureInfo.InvariantCulture, $"If-Rückgaben einzeilig:     {ifOneLine}");
         report.AppendLine(CultureInfo.InvariantCulture, $"Klammer-Leerzeichen:        {parenSpace}");
-        report.AppendLine(CultureInfo.InvariantCulture, $" is not null -> is not null:      {neNull}");
-        report.AppendLine(CultureInfo.InvariantCulture, $" is null -> is null:          {eqNull}");
+        report.AppendLine(CultureInfo.InvariantCulture, $"!= null -> is not null:     {neNull}");
+        report.AppendLine(CultureInfo.InvariantCulture, $"== null -> is null:         {eqNull}");
         report.AppendLine(CultureInfo.InvariantCulture, $"is not {{ }} -> is null:     {isNotBrace}");
         report.AppendLine(CultureInfo.InvariantCulture, $"is {{ }} -> is not null:     {isBrace}");
         report.AppendLine(CultureInfo.InvariantCulture, $"Disposable is not {{ }}:     {dispNot}");

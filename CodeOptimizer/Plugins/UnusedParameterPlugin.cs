@@ -378,6 +378,9 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
         if (CsCodeScan.HasStandaloneInfoAttribute(member, lines)) { return false; }
 
+        // Test-Runner-Attribute ([TestMethod] &a.) ruft der Runner per Reflection; ihre Signatur bleibt fest
+        if (CsCodeScan.HasTestRunnerAttribute(member, lines)) { return false; }
+
         if (member.Category == "Constructors") { return member.HasBody; }
 
         if (member.Category == "Methods") {
@@ -487,7 +490,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
         foreach (var i in indices.OrderBy(i => i)) {
             if (runStart >= 0 && i != previous + 1) {
-                result.Add(RunSpan(runStart, previous, segments, separators));
+                result.Add(RunSpan(content, runStart, previous, segments, separators));
                 runStart = -1;
             }
 
@@ -495,19 +498,33 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
             previous = i;
         }
 
-        if (runStart >= 0) { result.Add(RunSpan(runStart, previous, segments, separators)); }
+        if (runStart >= 0) { result.Add(RunSpan(content, runStart, previous, segments, separators)); }
 
         return result;
     }
 
     /// <summary>
-    /// Liefert den Textbereich eines zusammenhängenden Parameter-Grabens; der erste Graben nimmt den folgenden
-    /// Trenner mit, der letzte den vorangehenden, damit keine Komma-Reste bleiben.
+    /// Liefert den Textbereich eines zusammenhängenden Parameter-Grabens; der Graben nimmt genau einen Trenner
+    /// mit: den vorangehenden, außer beim ersten Parameter, der den folgenden nimmt, damit kein Komma-Rest bleibt.
     /// </summary>
-    private static (int Start, int End) RunSpan(int first, int last, List<(int Start, int End)> segments, List<(int Start, int End)> separators) {
+    private static (int Start, int End) RunSpan(string content, int first, int last, List<(int Start, int End)> segments, List<(int Start, int End)> separators) {
         var lastIx = segments.Count - 1;
         var start = first > 0 ? separators[first - 1].Start : segments[first].Start;
-        var end = last < lastIx ? separators[last].End : segments[last].End;
+
+        if (first == 0) {
+            var withoutIndent = start;
+            while (withoutIndent > 0 && content[withoutIndent - 1] is ' ' or '\t') { withoutIndent--; }
+            if (withoutIndent > 0 && content[withoutIndent - 1] == '(') { start = withoutIndent; }
+        }
+
+        var end = last < lastIx && first == 0 ? separators[last].End : segments[last].End;
+
+        if (first == 0 && last < lastIx) {
+            var withoutGap = end;
+            while (withoutGap < content.Length && content[withoutGap] is ' ' or '\t') { withoutGap++; }
+            end = withoutGap;
+        }
+
         return (start, end);
     }
 
@@ -802,9 +819,22 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
             }
 
             if (index == 0) {
-                // Ohne weitere Argumente endet die Liste an der Klammer, sonst kommt das Komma mit weg
-                var end = args.Count == 1 ? args[0].End : args[0].End + 1;
-                result.Add((args[0].Start, end));
+                // Ohne weitere Argumente endet die Liste an der Klammer, sonst kommt das Komma mit weg;
+                // Leerraum an der Klammer und danach wandert mit, damit keine Leerzeichen-Reste bleiben
+                var removeStart = args[0].Start;
+                var removeEnd = args.Count == 1 ? args[0].End : args[0].End + 1;
+                var withoutIndent = removeStart;
+                while (withoutIndent > 0 && content[withoutIndent - 1] is ' ' or '\t') { withoutIndent--; }
+
+                if (withoutIndent > 0 && content[withoutIndent - 1] == '(') { removeStart = withoutIndent; }
+
+                if (args.Count > 1) {
+                    withoutIndent = removeEnd;
+                    while (withoutIndent < content.Length && content[withoutIndent] is ' ' or '\t') { withoutIndent++; }
+                    removeEnd = withoutIndent;
+                }
+
+                result.Add((removeStart, removeEnd));
                 continue;
             }
 

@@ -89,6 +89,9 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
                 // [StandaloneInfo]-Einstiegspunkte ruft das Framework per Reflection; ihr Name hat keine Code-Aufrufe
                 if (CsCodeScan.HasStandaloneInfoAttribute(member, lines)) { continue; }
 
+                // Test-Runner-Attribute ([TestMethod] &a.) ruft der Runner per Reflection; ihr Name hat keine Code-Aufrufe
+                if (CsCodeScan.HasTestRunnerAttribute(member, lines)) { continue; }
+
                 // Implizite Interface-Implementierungen erben die Verwendung vom Interface-Member
                 if (!member.TypeIsInterface && !member.IsStatic && member.IsPublic && !member.IsVirtual && !member.IsAbstract && interfaceNames.Contains(member.Name)) { continue; }
 

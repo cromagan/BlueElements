@@ -30,8 +30,10 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
 
     /// <summary>
     /// Einfaches interpoliertes Literal; Löcher mit einer Ebene Klammer-Verschachtelung und ohne Anführungszeichen.
+    /// Rohe Zeilenumbrüche sind ausgeschlossen - ein "$" am Ende eines gewöhnlichen Literals bildet sonst
+    /// über die Folgezeilen ein Pseudo-Literal, das echte Ketten beim Scannen verdeckt.
     /// </summary>
-    private const string InterpolatedLiteral = @"(?<![@$])\$""(?:[^""{}\\]|\\.|{(?:[^{}]|{[^{}]*})*})*""";
+    private const string InterpolatedLiteral = @"(?<![@$])\$""(?:[^""{}\\\r\n]|\\.|{(?:[^{}]|{[^{}]*})*})*""";
 
     /// <summary>
     /// Argumentliste mit ausgeglichener Klammerung; verträgt String-Literale und eine weitere Klammer-Ebene.
@@ -140,6 +142,10 @@ public partial class StringInterpolationPlugin : CodeOptimizerPlugin {
             if (c == '"') { continue; }
             if (c == '$') { hasInterpolated = true; } else { hasOperand = true; }
         }
+
+        // Beginnt die Kette nicht mit einem Literal, ist der Ergebnistyp nur gesichert, wenn das zweite
+        // Glied ein String-Glied ist; sonst kann vor dem ersten String-Glied numerisch addiert werden
+        if (!firstIsLiteral && parts.Count > 0 && parts[0].Value[0] is not '"' and not '$') { return m.Value; }
 
         // Beginnt die Kette nicht mit einem Literal, ist der Ergebnistyp nicht gesichert (z. B. numerische Addition);
         // nur ein interpolierter Teil macht die Umwandlung sicher

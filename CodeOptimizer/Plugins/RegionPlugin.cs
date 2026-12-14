@@ -358,7 +358,9 @@ public partial class RegionPlugin : CodeOptimizerPlugin {
         if (category == "Enums") { return WordAfter(header, "enum"); }
         if (category == "Delegates") {
             var p = header.IndexOf('(');
-            return p < 0 ? header : NameBefore(WithoutGenericSuffix(header[..p]));
+            if (p < 0) { return header; }
+            var name = CsCodeScan.MethodNameOf(header);
+            return name.Length > 0 ? name : NameBefore(WithoutGenericSuffix(header[..p]));
         }
         if (category == "Events") {
             var p = header.IndexOfAny(['{', ';', '=']);
@@ -371,7 +373,7 @@ public partial class RegionPlugin : CodeOptimizerPlugin {
         if (category == "Methods") {
             var p = header.IndexOf('(');
             if (p < 0) { return header; }
-            var name = NameBefore(WithoutGenericSuffix(header[..p]));
+            var name = CsCodeScan.MethodNameOf(header);
             return name.Length > 0 ? name : header[..p].Trim();
         }
 
