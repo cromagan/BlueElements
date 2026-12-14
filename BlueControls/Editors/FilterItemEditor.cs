@@ -15,7 +15,7 @@ public partial class FilterItemEditor : EditorEasy, IHasTable {
 
     public FilterItemEditor() {
         InitializeComponent();
-        txtSearchValue.Suggestions = new List<string> { "~USER~", "~USERGROUP~" }.AsReadOnly();
+        txtSearchValue.Suggestions = new List<string> { "~USER~", "~USERGROUP~", "~Heute-7~", "~Heute-30~", "~Heute-90~", "~Heute-365~" }.AsReadOnly();
         txtSearchValue.TextChanged += TxtSearchValue_TextChanged;
         UpdateLogicVisibility();
     }
@@ -51,7 +51,24 @@ public partial class FilterItemEditor : EditorEasy, IHasTable {
             .OfType<ColumnItem>()
             .FirstOrDefault();
 
-        FilterType ft = cmbMethod.Text == "Instr" ? FilterType.Instr : FilterType.Istgleich;
+        FilterType ft;
+        switch (cmbMethod.Text) {
+            case "Instr":
+                ft = FilterType.Instr;
+                break;
+
+            case "GrößerAls":
+                ft = FilterType.GrößerAls;
+                break;
+
+            case "KleinerAls":
+                ft = FilterType.KleinerAls;
+                break;
+
+            default:
+                ft = FilterType.Istgleich;
+                break;
+        }
 
         if (chkIgnoreCase.Checked) { ft |= FilterType.GroßKleinEgal; }
 
@@ -64,6 +81,9 @@ public partial class FilterItemEditor : EditorEasy, IHasTable {
         }
 
         var values = txtSearchValue.Text.SplitByCr().Where(s => s.Length > 0).Select(v => v.FromNonCritical()).ToList();
+
+        // Ohne Suchtexte einen Leer-Filter erzeugen (Zelle muss leer sein); nur mit Istgleich gültig, andere Typen melden den fehlenden Text.
+        if (values.Count == 0) { values = [string.Empty]; }
 
         var origin = InputItem is FilterItem oldFi ? oldFi.Origin : string.Empty;
         return new FilterItem(tb, colItem, ft, values, origin);
@@ -78,6 +98,8 @@ public partial class FilterItemEditor : EditorEasy, IHasTable {
         cmbMethod.ItemClear();
         cmbMethod.ItemAdd(ItemOf("Ist gleich", "Istgleich"));
         cmbMethod.ItemAdd(ItemOf("Beinhaltet (Instr)", "Instr"));
+        cmbMethod.ItemAdd(ItemOf("Größer als (>)", "GrößerAls"));
+        cmbMethod.ItemAdd(ItemOf("Kleiner als (<)", "KleinerAls"));
     }
 
     protected override void SetEnabledState(bool enabled) {
@@ -104,7 +126,15 @@ public partial class FilterItemEditor : EditorEasy, IHasTable {
 
         chkIgnoreCase.SetChecked(() => fi.FilterType.HasFlag(FilterType.GroßKleinEgal));
 
-        cmbMethod.Text = fi.FilterType.HasFlag(FilterType.Instr) ? "Instr" : "Istgleich";
+        if (fi.FilterType.HasFlag(FilterType.Instr)) {
+            cmbMethod.Text = "Instr";
+        } else if (fi.FilterType.HasFlag(FilterType.GrößerAls)) {
+            cmbMethod.Text = "GrößerAls";
+        } else if (fi.FilterType.HasFlag(FilterType.KleinerAls)) {
+            cmbMethod.Text = "KleinerAls";
+        } else {
+            cmbMethod.Text = "Istgleich";
+        }
 
         if (fi.FilterType.HasFlag(FilterType.UND)) {
             cmbLogic.Text = "UND";

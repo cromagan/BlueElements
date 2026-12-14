@@ -369,7 +369,7 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
             f.DisabledReason = "Interner Fehler\r\nEndlosschleife abgefangen.";
             f.Caption = "Interner Fehler";
             f.ControlStrategy = TextControlStrategy.ClassId;
-            FilterOutput.ChangeTo(new FilterItem(FilterSingleColumn?.Table, string.Empty));
+            _ = FilterOutput.Update(new FilterItem(FilterSingleColumn?.Table, string.Empty), string.Empty);
             Invalidate_FilterOutput();
             return;
         }
@@ -425,7 +425,7 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
             fic.RemoveOtherAndAdd(filterSingle);
         }
 
-        FilterOutput.ChangeTo(fic);
+        _ = FilterOutput.Update(fic, fic.Coment);
 
         if (FilterOutput.Table is Table tbo && SavesSettings && tbo.Row.Count > 30) {
             this.LoadSettingsFromDisk(false);

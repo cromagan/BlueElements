@@ -57,7 +57,7 @@ public partial class PadEditorWithFileAccess : PadEditor {
             return;
         }
 
-        Pad.Items = cf.Pages is { Count: > 0 } pages ? pages[0] : null;
+        Pad.Items = cf.Pages is { Count: > 0 } pages && pages[0] is CollectionPadItem { IsDisposed: false } page ? page : null;
 
         btnLastFiles.AddFileName(fileName, fileName.FileNameWithSuffix());
         _lastFileName = fileName;

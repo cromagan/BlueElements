@@ -6,7 +6,7 @@ using static BlueBasics.ClassesStatic.Geometry;
 
 namespace BlueControls.Classes;
 
-public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, ISupportInitialize {
+public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParseable, IFragmentStoreable, ISupportInitialize, IKeyedCollectionItem<PointM> {
 
     #region Fields
 
@@ -21,7 +21,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     private float _distance;
 
     private volatile int _isDisposedFlag;
-    private object? _parent;
     private float _x;
     private float _y;
 
@@ -137,43 +136,32 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     #region Constructors
 
-    public PointM(object? parent, string name, float startX, float startY, float laenge, float alpha) : this(parent) {
-        KeyName = name;
+    public PointM(PointM startPoint, float laenge, float alpha) : this(string.Empty, startPoint.X, startPoint.Y, laenge, alpha) { }
+
+    // TODO: Unused
+    public PointM(PointF startPoint, float laenge, float alpha) : this(string.Empty, startPoint.X, startPoint.Y, laenge, alpha) { }
+
+    public PointM(string name, float startX, float startY, float laenge, float alpha) : this(name, startX, startY) {
         var tempVar = PolarToCartesian(laenge, alpha);
-        _x = startX + tempVar.X;
-        _y = startY + tempVar.Y;
+        _x += tempVar.X;
+        _y += tempVar.Y;
     }
 
-    public PointM(PointM startPoint, float laenge, float alpha) : this(null, string.Empty, startPoint.X, startPoint.Y, laenge, alpha) { }
-
-    public PointM(PointF startPoint, float laenge, float alpha) : this(null, string.Empty, startPoint.X, startPoint.Y, laenge, alpha) { }
-
-    public PointM(object? parent, string toParse) : this(parent) => this.Parse(toParse);
-
-    public PointM(object? parent, string name, float x, float y) {
-        _parent = parent;
+    public PointM(string name, float x, float y) {
         _x = x;
         _y = y;
         KeyName = name;
     }
 
-    public PointM() : this(null, string.Empty, 0f, 0f) { }
+    public PointM() : this(string.Empty, 0f, 0f) { }
 
-    public PointM(object? parent) : this(parent, string.Empty, 0f, 0f) { }
+    public PointM(PointF point) : this(string.Empty, point.X, point.Y) { }
 
-    public PointM(string name, float x, float y) : this(null, name, x, y) { }
+    public PointM(int x, int y) : this(string.Empty, x, y) { }
 
-    public PointM(object? parent, string name, int x, int y) : this(parent, name, x, (float)y) { }
+    public PointM(float x, float y) : this(string.Empty, x, y) { }
 
-    public PointM(PointF point) : this(null, string.Empty, point.X, point.Y) { }
-
-    public PointM(int x, int y) : this(null, string.Empty, x, (float)y) { }
-
-    public PointM(float x, float y) : this(null, string.Empty, x, y) { }
-
-    public PointM(PointM point) : this(null, string.Empty, point.X, point.Y) { }
-
-    public PointM(object parent, PointM template) : this(parent, template.KeyName, template.X, template.Y) { }
+    public PointM(PointM point) : this(string.Empty, point.X, point.Y) { }
 
     #endregion
 
@@ -211,10 +199,23 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public bool IsDisposed => _isDisposedFlag == 1;
 
+    /// <summary>
+    /// Die Ablage, in der der Punkt aktuell abgelegt ist; null, solange er nicht aufgenommen ist.
+    /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
+    /// </summary>
+    public KeyedItemCollection<PointM>? Collection { get; }
+
+
     public string KeyName {
         get;
         set {
             if (field == value) { return; }
+
+            if (Collection is { IsDisposed: false } ablage && ablage.ChangeKey(field, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
+
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Name, value, "Punkt umbenannt"));
         }
@@ -222,14 +223,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public bool MoveXByMouse { get; set; } = true;
     public bool MoveYByMouse { get; set; } = true;
-
-    public object? Parent {
-        get => _parent;
-        set {
-            if (_parent == value) { return; }
-            _parent = value;
-        }
-    }
 
     public float X {
         get => _x;
@@ -270,7 +263,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         OnDisposed();
         Disposed = null;
         FragmentChanged = null;
-        _parent = null;
     }
 
     public float DistanzZuLinie(PointM p1, PointM p2) => DistanzZuLinie(p1.X, p1.Y, p2.X, p2.Y);
@@ -297,22 +289,6 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     public List<string> ParseableItems() {
         List<string> result = [];
 
-        if (_parent is not null) {
-            switch (_parent) {
-                case IHasKeyName item:
-                    result.ParseableAdd("ParentName", item.KeyName);
-                    break;
-
-                //case ItemCollection:
-                //case CreativePad:
-                //    result.ParseableAdd("ParentType", "Main");
-                //    break;
-
-                default:
-                    result.ParseableAdd("ParentType", _parent.GetType().FullName);
-                    break;
-            }
-        }
         result.ParseableAdd("Name", KeyName);
         result.ParseableAdd("X", _x);
         result.ParseableAdd("Y", _y);
@@ -328,11 +304,10 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         switch (key) {
             case "parentname":
                 return true;
-
             case "name":
                 KeyName = value.FromNonCritical();
-                return true;   
-                
+                return true;
+
             case "tag":
                 //_tag = value.FromNonCritical(); // TODO: 13.09.2024
                 return true;
@@ -373,6 +348,13 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         // Bewegungen unter DefaultTolerance sind reine Float-Rundung (z. B. neu gerechnete
         // Mittel-Punkte) und werden ignoriert; sonst würde jeder Ladevorgang die
         // Punkte minimal verschieben und Dateien ohne echte Änderung verändern.
+        // Maus-Bewegungen respektieren die Achsen-Sperren des Punktes; programmatische
+        // SetTo-Aufrufe (Layout, Laden) laufen ungehindert.
+        if (byMouse) {
+            if (!MoveXByMouse) { x = _x; }
+            if (!MoveYByMouse) { y = _y; }
+        }
+
         var moveX = Math.Abs(x - _x) >= DefaultTolerance;
         var moveY = Math.Abs(y - _y) >= DefaultTolerance;
 
@@ -387,7 +369,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public void SetTo(PointM startPoint, float länge, float alpha, bool byMouse) {
         var tempVar = PolarToCartesian(länge, alpha);
-        SetTo(startPoint.X + tempVar.X, Y = startPoint.Y + tempVar.Y, byMouse);
+        SetTo(startPoint.X + tempVar.X, startPoint.Y + tempVar.Y, byMouse);
     }
 
     public void SetTo(PointF point, bool byMouse) => SetTo(point.X, point.Y, byMouse);

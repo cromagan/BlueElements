@@ -874,11 +874,13 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
                 return;
             }
 
-            var f = Table?.RenameColumn(this, value) ?? "Tabelle verworfen";
-            if (!string.IsNullOrEmpty(f)) { return; }
+            if (Table?.Column is { IsDisposed: false } ablage && ablage.ChangeKey(_keyName, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
 
             _keyName = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, _keyName, "Property intern geändert"));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, value, "Property intern geändert"));
             CheckIfIAmAKeyColumn();
         }
     }
@@ -2718,18 +2720,17 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
     public bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((ColumnFragmentType)record.LeafType) {
             case ColumnFragmentType.ColumnKey: {
-                    // Erst die Sammlung umschlüsseln; _keyName erst bei Erfolg ändern -
-                    // sonst hätte das Item bei Fehlschlag einen Key, unter dem es in
-                    // der Sammlung nicht mehr erreichbar ist.
+                    // Argumente vor der Feld-Änderung bauen: SourceKey trägt den bisherigen
+                    // Schlüssel — die Sammlung schlüsselt damit Ablage, Ansichten und Sortierung
+                    // nach; beim stummen Einspielen übernimmt das ihr DeserializeThis-Nachzug.
                     var newKey = record.StringContent.ToUpperInvariant();
-                    var f = Table?.Column.ChangeKey(_keyName, newKey) ?? "Tabelle verworfen";
 
-                    if (!string.IsNullOrEmpty(f)) {
-                        Table?.Freeze($"Schwerer Spaltenkey Umbenennungsfehler, {f}");
-                        return false;
-                    }
+                    if (string.Equals(newKey, _keyName, StringComparison.OrdinalIgnoreCase)) { break; }
+
+                    var e = new FragmentChangedEventArgs(this, ColumnFragmentType.ColumnKey, newKey, "Key beim Einspielen übernommen");
 
                     _keyName = newKey;
+                    OnFragmentChanged(e);
                     break;
                 }
 

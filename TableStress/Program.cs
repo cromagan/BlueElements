@@ -91,14 +91,14 @@ internal static class Program {
         RowCollection.AllowProcessingAborts = false;
         Develop.DiagFlag = true;
 
-        // Debug-Protokoll neu starten, direkt im Verzeichnis des Stresstests.
+        // Debug-Protokoll neu starten, im Stress-Ordner des Temp-Bereichs.
         var traceName = $"Trace-{user}-{DateTime.Now:HH-mm-ss}";
-        var traceFile = Path.Combine(Develop.AppPath(), traceName + ".html");
-        if (File.Exists(traceFile)) { traceFile = Path.Combine(Develop.AppPath(), $"{traceName}-{DateTime.Now:fff}.html"); }
+        var traceFile = Path.Combine(StressOrdner(), traceName + ".html");
+        if (File.Exists(traceFile)) { traceFile = Path.Combine(StressOrdner(), $"{traceName}-{DateTime.Now:fff}.html"); }
         Develop.TraceLogging_Start(traceFile);
 
-        // Protokoll umschreiben und in den Ordner der Tabelle leiten: Benutzer-Uhrzeit.txt.
-        using var prot = StressProtocol.Create(tablePath, user);
+        // Protokoll im Stress-Ordner des Temp-Bereichs anlegen: Benutzer-Uhrzeit.txt.
+        using var prot = StressProtocol.Create(user);
         prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Tabelle={tablePath} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
 
@@ -414,14 +414,14 @@ internal static class Program {
         // Legacy-Dateien (.cfo/.bcr) ohne Rückfrage ins Fragment-Format übernehmen.
         ConnectedFormula.ConvertLegacyAutomatically = true;
 
-        // Debug-Protokoll neu starten, direkt im Verzeichnis des Stresstests.
+        // Debug-Protokoll neu starten, im Stress-Ordner des Temp-Bereichs.
         var traceName = $"Trace-{user}-{DateTime.Now:HH-mm-ss}";
-        var traceFile = Path.Combine(Develop.AppPath(), traceName + ".html");
-        if (File.Exists(traceFile)) { traceFile = Path.Combine(Develop.AppPath(), $"{traceName}-{DateTime.Now:fff}.html"); }
+        var traceFile = Path.Combine(StressOrdner(), traceName + ".html");
+        if (File.Exists(traceFile)) { traceFile = Path.Combine(StressOrdner(), $"{traceName}-{DateTime.Now:fff}.html"); }
         Develop.TraceLogging_Start(traceFile);
 
-        // Protokoll umschreiben und in den Ordner der Formulardatei leiten.
-        using var prot = StressProtocol.Create(path, user);
+        // Protokoll im Stress-Ordner des Temp-Bereichs anlegen.
+        using var prot = StressProtocol.Create(user);
         prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Formular={path} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
 
@@ -454,6 +454,17 @@ internal static class Program {
             prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Liefert den Stress-Ordner im Temp-Bereich und legt ihn an: Alle Lauf-Artefakte
+    /// (Protokoll, Trace, Verify-Bericht) landen dort, damit das Projektverzeichnis
+    /// frei von Test-Ausgaben bleibt.
+    /// </summary>
+    internal static string StressOrdner() {
+        var ordner = Path.Combine(Path.GetTempPath(), "TableStress");
+        _ = Directory.CreateDirectory(ordner);
+        return ordner;
     }
 
     /// <summary>

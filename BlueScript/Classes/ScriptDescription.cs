@@ -2,8 +2,6 @@
 
 using BlueBasics.Enums;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Threading;
 
@@ -15,7 +13,7 @@ namespace BlueScript.Classes;
 /// </summary>
 public delegate ScriptEndedFeedback ExecuteScriptDelegate(string script, bool testmode);
 
-public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableExtended, IErrorCheckable, IComparable, INotifyPropertyChanged {
+public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableExtended, IErrorCheckable, IComparable {
 
     #region Enums
 
@@ -50,7 +48,7 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         /// <summary>
         /// Auslösende Ereignisse; Content = int-Wert von ScriptEventTypes.
         /// </summary>
-        Events = 10,
+        EventTypes = 10,
 
         StoppedTimeCount = 11,
 
@@ -141,10 +139,8 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
 
     public event EventHandler? Disposed;
 
-    public event PropertyChangedEventHandler? PropertyChanged;
-
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
+    /// Bubbling-Event für Fragment-Änderungen; die einzige Meldung für Property- und Inhaltsänderungen.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -162,7 +158,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AdminInfo, value, "Property intern geändert"));
         }
     }
@@ -176,7 +171,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         protected set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UsesGuiCommands, value, "Property intern geändert"));
         }
     }
@@ -199,7 +193,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.FailedReason, value, "Skript mit Fehler beendet"));
         }
     }
@@ -209,7 +202,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Image, value, "Property intern geändert"));
         }
     }
@@ -222,17 +214,27 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             // Eine Namensänderung meldet die Sammlung als Entfernung + Aufnahme;
             // hier bewusst kein Fragment-Blatt, der Nav-Schlüssel muss stabil bleiben.
             if (field == value) { return; }
+
+            if (ChangeKey(field, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
+
             field = value;
-            OnPropertyChanged();
         }
     }
+
+    /// <summary>
+    /// Umschlüsselt den Eintrag in seiner Ablage; die Basis kennt keine Ablage und
+    /// meldet keinen Fehler. Ableitungen mit Ablage überschreiben die Routine.
+    /// </summary>
+    protected virtual string ChangeKey(string oldKey, string newKey) => string.Empty;
 
     public string QuickInfo {
         get;
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.QuickInfo, value, "Property intern geändert"));
         }
     }
@@ -249,7 +251,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Script, value, "Property intern geändert"));
             UsesGuiCommands = BlueScript.Classes.Script.HasGuiCommands(value);
         }
@@ -262,7 +263,6 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
             // (z. B. beim Übernehmen frischer Instanzen) erzeugen kein Fragment-Blatt.
             if (!field.IsDifferentTo(value)) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.UserGroups, value, "Property intern geändert"));
         }
     }
@@ -409,12 +409,9 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
         if (disposing) {
             OnDisposed();
             Disposed = null;
-            PropertyChanged = null;
             FragmentChanged = null;
         }
     }
-
-    protected void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
     /// <summary>
     /// Übernimmt alle Basis-Properties von <paramref name="other"/> in diese Instanz.

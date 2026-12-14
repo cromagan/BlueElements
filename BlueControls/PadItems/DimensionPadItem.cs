@@ -14,28 +14,28 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
 
     #region Fields
 
-    private readonly PointM _bezugslinie1 = new(null, "Bezugslinie 1, Ende der Hilfslinie", 0, 0);
+    private readonly PointM _bezugslinie1 = new("Bezugslinie 1, Ende der Hilfslinie", 0, 0);
 
-    private readonly PointM _bezugslinie2 = new(null, "Bezugslinie 2, Ende der Hilfslinien", 0, 0);
-
-    /// <summary>
-    /// Dieser Punkt ist sichtbar und kann verschoben werden.
-    /// </summary>
-    private readonly PointM _point1 = new(null, "Punkt 1", 0, 0);
+    private readonly PointM _bezugslinie2 = new("Bezugslinie 2, Ende der Hilfslinien", 0, 0);
 
     /// <summary>
     /// Dieser Punkt ist sichtbar und kann verschoben werden.
     /// </summary>
-    private readonly PointM _point2 = new(null, "Punkt 2", 0, 0);
-
-    private readonly PointM _schnittPunkt1 = new(null, "Schnittpunkt 1, Zeigt der Pfeil hin", 0, 0);
-
-    private readonly PointM _schnittPunkt2 = new(null, "Schnittpunkt 2, Zeigt der Pfeil hin", 0, 0);
+    private readonly PointM _point1 = new("Punkt 1", 0, 0);
 
     /// <summary>
     /// Dieser Punkt ist sichtbar und kann verschoben werden.
     /// </summary>
-    private readonly PointM _textPoint = new(null, "Mitte Text", 0, 0);
+    private readonly PointM _point2 = new("Punkt 2", 0, 0);
+
+    private readonly PointM _schnittPunkt1 = new("Schnittpunkt 1, Zeigt der Pfeil hin", 0, 0);
+
+    private readonly PointM _schnittPunkt2 = new("Schnittpunkt 2, Zeigt der Pfeil hin", 0, 0);
+
+    /// <summary>
+    /// Dieser Punkt ist sichtbar und kann verschoben werden.
+    /// </summary>
+    private readonly PointM _textPoint = new("Mitte Text", 0, 0);
 
     private float _länge;
     private float _winkel;
@@ -68,13 +68,6 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
             Nachkommastellen = 1;
 
             Style = PadStyles.Alternative;
-            _point1.Parent = this;
-            _point2.Parent = this;
-            _textPoint.Parent = this;
-            _schnittPunkt1.Parent = this;
-            _schnittPunkt2.Parent = this;
-            _bezugslinie1.Parent = this;
-            _bezugslinie2.Parent = this;
 
             MovablePoint.Add(_point1);
             MovablePoint.Add(_point2);
@@ -95,7 +88,22 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
 
     public static string ClassId => "DIMENSION";
 
-    public BlueFont? Font { get; set; }
+    private string _fontOfSheetStyle = string.Empty;
+
+    /// <summary>
+    /// Schriftart nach (SheetStyle, Style); eine beim Zugriff ungültige Schrift wird neu gebaut.
+    /// </summary>
+    public BlueFont? Font {
+        get {
+            if (field is not { } font || _fontOfSheetStyle != SheetStyle) {
+                font = Skin.GetBlueFont(SheetStyle, Style);
+                _fontOfSheetStyle = SheetStyle;
+                field = font;
+            }
+            return font;
+        }
+        set => field = value;
+    }
 
     /// <summary>
     /// Die gemessene Länge in Millimetern.
@@ -126,7 +134,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         }
     } = string.Empty;
 
-    public string SheetStyle => Parent is IStyleable ist ? ist.SheetStyle : string.Empty;
+    public string SheetStyle => ParentPage is IStyleable ist ? ist.SheetStyle : string.Empty;
 
     /// <summary>
     /// Schriftart für die Beschriftung der Maßlinie.
@@ -351,11 +359,6 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         return x;
     }
 
-    protected override void Dispose(bool disposing) {
-        base.Dispose(disposing);
-        UnRegisterEvents();
-    }
-
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
         if (Style != PadStyles.Undefined) {
             var geszoom = (float)Math.Round(TextScale * ISupportsTextScale.LegacyScale * zoom, 2, MidpointRounding.AwayFromZero);
@@ -406,19 +409,6 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
         }
     }
 
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-        this.InvalidateFont();
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-        }
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
-    }
-
     private void CalculateOtherPoints() {
         var tmppW = -90;
         var mhlAb = MmToPixel(1.5f * TextScale, CollectionPadItem.Dpi); // Den Abstand der Maßhilsfline, in echten MM
@@ -441,14 +431,6 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
     private void ComputeData() {
         _länge = GetLength(_point1, _point2);
         _winkel = GetAngle(_point1, _point2);
-    }
-
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) => this.InvalidateFont();
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
-        }
     }
 
     #endregion

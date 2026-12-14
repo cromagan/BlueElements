@@ -440,8 +440,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
                 if (cf is not { IsDisposed: false } thisCf) { continue; }
 
                 foreach (var icp in thisCf._pages) {
-                    if (icp is { IsDisposed: false }) {
-                        tempResult.AddRange(icp.VisibleFor_AllUsed());
+                    if (icp is CollectionPadItem { IsDisposed: false } page) {
+                        tempResult.AddRange(page.VisibleFor_AllUsed());
                     }
                 }
             }
@@ -472,38 +472,14 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         return p;
     }
 
-    public List<string> AllPages() {
-        var p = new List<string>();
-
-        foreach (var thisp in _pages) {
-            if (thisp is { IsDisposed: false, HasItems: true }) {
-                p.AddIfNotExists(thisp.Caption);
-            }
-        }
-
-        return p;
-    }
-
     /// <summary>
-    /// Liefert die Seite zum Schlüssel oder zur Beschriftung; das Laden erfolgt auf Bedarf.
+    /// Die Seiten des Formulars; beim Zugriff wird die Datei auf Bedarf geladen.
     /// </summary>
-    public CollectionPadItem? GetPage(string keyOrCaption) {
-        EnsureLoaded();
-
-        if (_pages.GetByKey(keyOrCaption) is { } page) { return page; }
-
-        foreach (var icp in _pages) {
-            if (icp is not { IsDisposed: false }) { continue; }
-            if (string.Equals(icp.Caption, keyOrCaption, StringComparison.OrdinalIgnoreCase)) { return icp; }
-        }
-
-        return null;
-    }
-
-    public IReadOnlyList<CollectionPadItem> Pages {
+    public PageCollection Pages {
         get {
             EnsureLoaded();
-            return _pages.ToList();
+
+            return _pages;
         }
     }
 
@@ -590,8 +566,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         }
 
         foreach (var icpi in _pages) {
-            if (icpi is { IsDisposed: false, HasItems: true } && !notAllowedChilds.Contains(icpi.KeyName) && !icpi.IsHead()) {
-                list.Add(ItemOf(icpi));
+            if (icpi is CollectionPadItem { IsDisposed: false, HasItems: true } page && !notAllowedChilds.Contains(page.KeyName) && !page.IsHead()) {
+                list.Add(ItemOf(page));
             }
         }
 
@@ -880,8 +856,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     private void RepairRecivers() {
         foreach (var page in _pages) {
-            if (page is { IsDisposed: false }) {
-                RepairReciver(page);
+            if (page is CollectionPadItem { IsDisposed: false } cpi) {
+                RepairReciver(cpi);
             }
         }
     }

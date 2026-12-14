@@ -29,7 +29,9 @@ public partial class FormWithStatusBar : Form {
     private DateTime _lastMessage = DateTime.UtcNow;
     private string _lastStatusMessage = string.Empty;
 
-    /// <summary>Kennzeichnung in <see cref="_lastStatusMessage"/>, wenn die Statusleiste auf „nix zu berichten" steht.</summary>
+    /// <summary>
+    /// Kennzeichnung in <see cref="_lastStatusMessage"/>, wenn die Statusleiste auf „nix zu berichten" steht.
+    /// </summary>
     private const string ClearStatusKey = "Nix besonderes zu berichten...";
 
     #endregion

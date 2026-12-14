@@ -64,22 +64,6 @@ public class BoolScriptVariable : ScriptVariable {
         return string.Empty;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("value", _valuebool);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            SetValue(json.GetBool("value", _valuebool));
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     protected override void SetValue(object? x) {
         if (x is bool val) {
             _valuebool = val;

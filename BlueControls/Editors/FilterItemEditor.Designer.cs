@@ -25,8 +25,8 @@ namespace BlueTable.Editoren
             lstColumns.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left;
             lstColumns.Appearance = BlueControls.Enums.ListBoxAppearance.Listbox_Boxes;
             lstColumns.AutoSort = true;
-            lstColumns.CheckBehavior = BlueControls.Enums.CheckBehavior.MultiSelection;
-            lstColumns.Location = new Point(8, 24);
+            lstColumns.CheckBehavior = BlueControls.Enums.CheckBehavior.SingleSelection;
+            lstColumns.Location = new Point(8, 28);
             lstColumns.Name = "lstColumns";
             lstColumns.RemoveAllowed = false;
             lstColumns.Size = new Size(150, 208);
@@ -44,7 +44,7 @@ namespace BlueTable.Editoren
             // 
             cmbMethod.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
             cmbMethod.DropDownStyle = DropDownMode.DropDownList;
-            cmbMethod.Location = new Point(168, 24);
+            cmbMethod.Location = new Point(168, 28);
             cmbMethod.Name = "cmbMethod";
             cmbMethod.Size = new Size(176, 21);
             cmbMethod.TabIndex = 1;
@@ -53,7 +53,7 @@ namespace BlueTable.Editoren
             // 
             cmbLogic.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
             cmbLogic.DropDownStyle = DropDownMode.DropDownList;
-            cmbLogic.Location = new Point(168, 55);
+            cmbLogic.Location = new Point(168, 59);
             cmbLogic.Name = "cmbLogic";
             cmbLogic.Size = new Size(176, 21);
             cmbLogic.TabIndex = 2;

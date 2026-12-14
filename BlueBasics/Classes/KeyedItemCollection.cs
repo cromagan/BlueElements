@@ -25,7 +25,8 @@ namespace BlueBasics.Classes;
 /// Kommentar) ein und wird beim Nachspielen aus dem Satz zurückgelesen und
 /// durchgereicht — er übersteht so Journal-Datei, Snapshot und Undo-Historie.
 /// Ableitungen liefern nur Domänen-Wissen: die Fabrik Create(keyName, typeName),
-/// die Item-Verdrahtung RegisterItem/UnregisterItem, den Besitzer-Guard IsUsable,
+/// die Item-Verdrahtung RegisterItem/UnregisterItem,
+/// den Besitzer-Guard IsUsable,
 /// die Eigenreihenfolge Order und die Hooks OnItemRemoving (cancelbar),
 /// OnItemRemoved, OnItemDisposed, OnDisposing, OnUpdateCompleted, NormalizeKey
 /// und DisposeOnRemove.
@@ -119,7 +120,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Schlüssel-Ablage der Items unter ihrem KeyName; Roh-Ablage für Ableitungen,
     /// die ihre Aufnahme/Entfernung selbst journaled.
     /// </summary>
-    protected ConcurrentDictionary<string, TItem> Internal { get; }
+    private ConcurrentDictionary<string, TItem> Internal { get; }
 
     #endregion
 
@@ -132,9 +133,19 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
 
     /// <summary>
     /// Liefert das Item an der Position der eigenen Reihenfolge (Order) oder null;
-    /// ohne eigene Reihenfolge liefert der Indexer null.
+    /// außerhalb des Bereichs null. Ohne eigene Reihenfolge ist der Zugriff ein
+    /// Programmierfehler und wird über Develop gemeldet.
     /// </summary>
-    public virtual TItem? this[int index] => Order is { } order && index >= 0 && index < order.Count ? order[index] : null;
+    public TItem? this[int index] {
+        get {
+            if (Order is not { } order) {
+                Develop.DebugPrint_RoutineMussUeberschriebenWerden(true);
+                return null;
+            }
+
+            return index >= 0 && index < order.Count ? order[index] : null;
+        }
+    }
 
     #endregion
 
@@ -146,9 +157,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     protected List<TItem> Items() => [.. Internal.Values];
 
     /// <summary>
-    /// Liefert eine flache Kopie der Schlüssel.
+    /// Liefert eine flache Kopie der Schlüssel — in Eigenreihenfolge (Order), wenn vorhanden, sonst Ablage-Reihenfolge.
     /// </summary>
-    protected List<string> Keys() => [.. Internal.Keys];
+    protected List<string> Keys() => Order is { } order ? [.. order.Select(thisItem => thisItem.KeyName)] : [.. Internal.Keys];
 
     /// <summary>
     /// True, wenn ein Item unter dem KeyName abgelegt ist.
@@ -402,12 +413,15 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// <summary>
     /// Entfernt das Item zum KeyName; OnItemRemoving läuft vorab (das Item liegt noch
     /// in der Ablage), OnItemRemoved nach der Entfernung; der Kommentar geht in den
-    /// Meta-Stempel des Journal-Satzes ein (WO/WARUM die Entfernung geschah).
+    /// Meta-Stempel des Journal-Satzes ein (WO/WARUM die Entfernung geschah). Ein
+    /// verworfen, aber noch abgelegtes Item wird wie "nicht gefunden" behandelt und
+    /// bei der Gelegenheit aus der Ablage geräumt.
     /// </summary>
     public virtual OperationResult Remove(string keyName, ChangeFlags reason, string comment) {
         if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
         if (!IsUsable) { return OperationResult.Failed("Sammlung ist ungültig"); }
         if (string.IsNullOrEmpty(keyName)) { return OperationResult.Failed("Kein Schlüssel angegeben"); }
+
         if (!Internal.TryGetValue(keyName, out var item)) { return OperationResult.Failed($"Schlüssel '{keyName}' nicht gefunden"); }
 
         if (OnItemRemoving(item, reason) is { Length: > 0 } veto) { return OperationResult.Failed(veto); }
@@ -424,7 +438,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved
     /// und erzeugt den Journal-Satz (Benutzer-Befehl).
     /// </summary>
-    public OperationResult Remove(TItem? item) => item is not null ? Remove(item.KeyName) : OperationResult.Failed("Kein Item angegeben");
+    public virtual OperationResult Remove(TItem? item) => item is not null ? Remove(item.KeyName) : OperationResult.Failed("Kein Item angegeben");
 
     /// <summary>
     /// Entfernt das Item unter seinem KeyName; die Entfernung meldet OnItemRemoved.
@@ -816,7 +830,7 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // Der Aufnahme folgt der serialisierte Item-Block: Der Save flusht nach
         // der Erstanlage nur Journale, daher muss die Aufnahme den Inhalt mitbringen,
         // damit das Nachspielen das Item komplett rekonstruieren kann.
-        var e = new FragmentChangedEventArgs(this, FragmentTagType.ItemAdd, item, comment, ContentBlockOf(item));
+        var e = new FragmentChangedEventArgs(FragmentTagType.ItemAdd, item, comment, ContentBlockOf(item));
 
         OnFragmentChanged(e);
     }
@@ -849,13 +863,15 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Verdrahtet das Item nach der Aufnahme mit dem Besitzer (z. B. Parent, Kind-Events)
-    /// und pflegt eigene Buchhaltung; die Verwerfungs- und Journal-Verdrahtung macht die Basis.
+    /// Verdrahtet das Item nach der Aufnahme mit dem Besitzer (z. B. Parent, Kind-Events);
+    /// die Collection-Rück-Verdrahtung des Items ist über seine get-only Collection
+    /// fest und wird hier nicht angetastet. Überschreibungen rufen die Basis auf.
     /// </summary>
     protected virtual void RegisterItem(TItem item, ChangeFlags reason) { }
 
     /// <summary>
-    /// Löst die Verdrahtung des Items (Gegenstück zu RegisterItem).
+    /// Löst die Verdrahtung des Items (Gegenstück zu RegisterItem); die get-only
+    /// Collection des Items bleibt unverändert.
     /// </summary>
     protected virtual void UnregisterItem(TItem item) { }
 
@@ -930,12 +946,23 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     }
 
     /// <summary>
-    /// Reicht eine Item-Änderung mit eigenem Navigationssatz (ItemPath, Key des
-    /// Kindes je Ereignis frisch gelesen) eine Ebene weiter — das Root erhält ihn
+    /// Zieht eine Selbstumbenennung des Kindes in der Ablage nach und reicht eine
+    /// Item-Änderung mit eigenem Navigationssatz (ItemPath, Key des Kindes je
+    /// Ereignis frisch gelesen) eine Ebene weiter — das Root erhält ihn
     /// unmittelbar vor dem Blatt-Satz.
     /// </summary>
     public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
+
+        // Selbstumbenennung des Kindes nachziehen: Es hat seinen KeyName gesetzt, ohne die
+        // Ablage zu fragen, und steht noch am alten Schlüssel (SourceKey). Nur ein dort
+        // abgelegter, eigener Sender wird per ChangeKey angeglichen — ehe die Änderung
+        // weiterreicht. Kinder, die die Ablage selbst umbenannt haben, sind hier ein No-Op.
+        if (sender is TItem { IsDisposed: false } item
+            && Internal.TryGetValue(NormalizeKey(e.SourceKey), out var abgelegt)
+            && ReferenceEquals(abgelegt, item)) {
+            _ = ChangeKey(e.SourceKey, item.KeyName);
+        }
 
         // Nur das Blatt liefert seinen Blatt-Satz; diese Stufe feuert mit ihrem
         // eigenen Navigationssatz weiter — über OnFragmentChanged, damit die
@@ -967,7 +994,20 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
         // des Übergeordneten: die Folge-Sätze gehören dieser Ebene und werden
         // dort gelesen (Granular-Navs tragen den Item-Schlüssel).
         if (record.TagType == FragmentTagType.ItemPath && record.DataType == FragmentDataType.String) {
-            return Add(stream, record);
+            // Das Einspielen läuft unterdrückt und feuert keine Ereignisse: Das Item
+            // vorab am alten Schlüssel greifen und nach dem Block eine darin
+            // vollzogene Umbenennung über ChangeKey (virtual → Ableitungen) nachziehen.
+            var item = GetByKey(record.StringContent);
+            var altKey = item?.KeyName;
+
+            if (!Add(stream, record)) { return false; }
+
+            if (item is { IsDisposed: false } && altKey is { Length: > 0 } alt
+                && !Internal.Comparer.Equals(NormalizeKey(alt), NormalizeKey(item.KeyName))) {
+                _ = ChangeKey(alt, item.KeyName);
+            }
+
+            return true;
         }
 
         // Die ganze Liste lesen und per Update angleichen: bestehende Instanzen

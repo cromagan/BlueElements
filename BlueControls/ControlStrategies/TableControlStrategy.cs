@@ -289,7 +289,7 @@ public class TableControlStrategy : ControlStrategy {
             view.Clear("CSV-Ansicht neu aufgebaut");
 
             if (!string.Equals(view.KeyName, "CSV-Ansicht", StringComparison.OrdinalIgnoreCase)) {
-                _ = tb.ColumnArrangements.ChangeKey(view.KeyName, "CSV-Ansicht");
+                // Die Ansicht benennt sich über ihren Setter selbst in der Ablage um.
                 view.KeyName = "CSV-Ansicht";
             }
 

@@ -157,7 +157,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
 
         if (parentFormula is null) { return; }
 
-        if (source.Parent is CollectionPadItem { IsDisposed: false } icpi) {
+        if (source.ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
             foreach (var thisKey in source.Parents) {
                 var it = icpi[thisKey];
 
@@ -336,7 +336,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
         }
 
         using var fn = fc.Normalized();
-        _cachedFilterHash = ("F" + fn.ParseableItems().FinishParseable() + Mode).GetSHA256HashString();
+        _cachedFilterHash = ("F" + fn.ToJson().ToJsonString() + Mode).GetSHA256HashString();
         return _cachedFilterHash;
     }
 

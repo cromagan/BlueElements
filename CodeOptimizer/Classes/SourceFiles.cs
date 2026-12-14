@@ -3,9 +3,9 @@
 namespace CodeOptimizer.Classes;
 
 /// <summary>
-/// Liefert alle .cs-Dateien eines Ordners, ohne die obj-Ordner.
+/// Liefert .cs-Dateien: alle eines Ordners oder nur die, die über .sln-Dateien mit Projekten verbunden sind.
 /// </summary>
-public static class SourceFiles {
+public static partial class SourceFiles {
 
     #region Methods
 
@@ -15,12 +15,136 @@ public static class SourceFiles {
         var result = new List<string>();
 
         foreach (var file in Directory.EnumerateFiles(rootPath, "*.cs", SearchOption.AllDirectories)) {
-            if (file.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) || file.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase)) { continue; }
+            if (IsBuildOutput(file)) { continue; }
             result.Add(file);
         }
 
         return result;
     }
+
+    /// <summary>
+    /// Liefert alle .cs-Dateien der Projekte, die über .sln-Dateien (im Verzeichnis und darunter) verbunden sind.
+    /// Ohne gefundene .sln-Datei wird der komplette Ordner enumeriert.
+    /// </summary>
+    public static List<string> EnumerateConnected(string rootPath) {
+        if (!Directory.Exists(rootPath)) { return []; }
+
+        var solutions = new List<string>();
+
+        foreach (var sln in Directory.EnumerateFiles(rootPath, "*.sln", SearchOption.AllDirectories)) {
+            if (sln.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) && !IsBuildOutput(sln)) { solutions.Add(sln); }
+        }
+
+        if (solutions.Count == 0) { return Enumerate(rootPath); }
+
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sln in solutions) {
+            var slnDir = Path.GetDirectoryName(sln) ?? rootPath;
+
+            foreach (var line in File.ReadAllLines(sln)) {
+                var m = ProjectLineRegex().Match(line);
+
+                if (!m.Success) { continue; }
+
+                var rel = m.Groups[1].Value;
+
+                if (!rel.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) { continue; }
+
+                foreach (var file in ProjectSourceFiles(Path.GetFullPath(Path.Combine(slnDir, rel)))) {
+                    result.Add(file);
+                }
+            }
+        }
+
+        return [.. result.OrderBy(f => f, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Liefert true, wenn der Pfad in einem Build-Ausgabeordner (bin oder obj) liegt.
+    /// </summary>
+    private static bool IsBuildOutput(string file) => file.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) || file.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Liefert alle .cs-Dateien, die ein Projekt kompiliert: SDK-Projekte über den Standard-Glob,
+    /// erweitert um explizite Compile-Include- und reduziert um Compile-Remove-Einträge.
+    /// </summary>
+    private static HashSet<string> ProjectSourceFiles(string projectFile) {
+        if (!File.Exists(projectFile)) { return []; }
+
+        var projectDir = Path.GetDirectoryName(projectFile) ?? string.Empty;
+        var content = IO.ReadAllText(projectFile);
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (SdkStyleRegex().IsMatch(content)) {
+            foreach (var file in Directory.EnumerateFiles(projectDir, "*.cs", SearchOption.AllDirectories)) {
+                if (!IsBuildOutput(file)) { files.Add(file); }
+            }
+        }
+
+        foreach (Match m in CompileIncludeRegex().Matches(content)) {
+            foreach (var pattern in CompilePatterns(m.Groups[1].Value)) {
+                foreach (var file in ExpandPattern(projectDir, pattern)) { files.Add(file); }
+            }
+        }
+
+        foreach (Match m in CompileRemoveRegex().Matches(content)) {
+            foreach (var pattern in CompilePatterns(m.Groups[1].Value)) {
+                foreach (var file in ExpandPattern(projectDir, pattern)) { files.Remove(file); }
+            }
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// Zerlegt eine Compile-Auflistung (Semikolon-getrennt) in einzelne Muster.
+    /// </summary>
+    private static List<string> CompilePatterns(string value) {
+        var result = new List<string>();
+
+        foreach (var p in value.Split(';')) {
+            var pattern = p.Trim().Replace('/', '\\');
+            if (pattern.Length > 0) { result.Add(pattern); }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Löst ein MSBuild-Glob-Muster relativ zum Projektordner auf; '**' sucht rekursiv ab dem festen Wurzelordner.
+    /// </summary>
+    private static IEnumerable<string> ExpandPattern(string projectDir, string pattern) {
+        var rooted = Path.Combine(projectDir, pattern);
+
+        if (!rooted.Contains('*', StringComparison.Ordinal)) {
+            if (File.Exists(rooted)) { yield return Path.GetFullPath(rooted); }
+            yield break;
+        }
+
+        var rootDir = rooted[..rooted.IndexOf('*')].TrimEnd('\\');
+        var namePattern = rooted[(rooted.LastIndexOf('\\') + 1)..];
+
+        if (rootDir.Length == 0) { rootDir = projectDir; }
+
+        if (!Directory.Exists(rootDir)) { yield break; }
+
+        foreach (var file in Directory.EnumerateFiles(rootDir, namePattern, SearchOption.AllDirectories)) {
+            if (!IsBuildOutput(file)) { yield return Path.GetFullPath(file); }
+        }
+    }
+
+    [GeneratedRegex(@"^\s*Project\(.*?\) = "".*?"", ""(.*?)"", "".*?""\)?\s*$")]
+    private static partial Regex ProjectLineRegex();
+
+    [GeneratedRegex(@"<Project\b[^>]*\bSdk\s*=\s*""", RegexOptions.IgnoreCase)]
+    private static partial Regex SdkStyleRegex();
+
+    [GeneratedRegex(@"<Compile\b[^>]*\bInclude\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase)]
+    private static partial Regex CompileIncludeRegex();
+
+    [GeneratedRegex(@"<Compile\b[^>]*\bRemove\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase)]
+    private static partial Regex CompileRemoveRegex();
 
     /// <summary>
     /// Liefert true, wenn die Datei gültiges UTF-8 enthält (mit oder ohne BOM).

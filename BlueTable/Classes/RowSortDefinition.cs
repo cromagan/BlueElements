@@ -1,11 +1,10 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.Collections.ObjectModel;
 using System.IO;
 
 namespace BlueTable.Classes;
 
-public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquatable<RowSortDefinition>, IFragmentStoreable {
+public sealed class RowSortDefinition : KeyedItemCollection<ColumnViewItem>, IHasTable, IEditable, IEquatable<RowSortDefinition> {
 
     #region Enums
 
@@ -17,8 +16,9 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
 
         /// <summary>
         /// Key-Name einer Sortier-Spalte (Blatt-Wert; die Spalte wird nur
-        /// aufgelöst, nicht neu angelegt).
+        /// aufgelöst, nicht neu angelegt). Nur noch Alt-Dateien.
         /// </summary>
+        [Obsolete] // 13.12.2026
         ColumnKeyName = 1,
 
         /// <summary>
@@ -27,7 +27,10 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
         Reverse = 2,
 
         /// <summary>
-        /// Komplette Spaltenliste (ListSet; Einträge = ColumnNames).
+        /// Reihenfolge der Sortier-Spalten als komplette Liste (ListSet;
+        /// Einträge = Spalten-Schlüssel in Zielreihenfolge). Nur Journal-Satz —
+        /// die Voll-Speicherung trägt die Reihenfolge über die Schreib-
+        /// Reihenfolge des ItemList-Satzes.
         /// </summary>
         ColumnsList = 3
     }
@@ -36,22 +39,37 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
 
     #region Fields
 
-    private readonly List<ColumnViewItem> _internal = [];
+    /// <summary>
+    /// Reihenfolge-Träger der Sortier-Spalten; Enumeration, IndexOf, Move
+    /// und Swap pflegen die Basis darüber. Alle Zugriffe laufen über
+    /// _orderLock, weil die Spalten-Einträge aus Parallel-Threads heraus
+    /// verworfen werden können (Dispose der Ansichts-Sammlungen).
+    /// </summary>
+    private readonly List<ColumnViewItem> _order = [];
+
+    /// <summary>
+    /// Schützt _order gegen parallele Zugriffe.
+    /// </summary>
+    private readonly object _orderLock = new();
 
     #endregion
 
     #region Constructors
 
-    public RowSortDefinition(Table table, string toParse) {
+    public RowSortDefinition(Table table, JsonObject toParse) {
         Table = table;
-        this.Parse(toParse);
+        Reverse = toParse.GetBool("Reverse");
+
+        foreach (var thisc in toParse.GetStringList("Columns")) {
+            if (SortedColumnByName(thisc) is { } c) { _ = Add(c, ChangeFlags.None, string.Empty); }
+        }
     }
 
     public RowSortDefinition(Table table, ColumnViewItem? colum, bool reverse) {
         Table = table;
         Reverse = reverse;
 
-        if (colum is { IsDisposed: false }) { _internal.Add(colum); }
+        if (colum is { IsDisposed: false }) { _ = Add(colum, ChangeFlags.None, string.Empty); }
     }
 
     public RowSortDefinition(Table table, ColumnItem? colum, bool reverse) : this(table, colum is { IsDisposed: false } ? new ColumnViewItem(colum) : null, reverse) { }
@@ -61,7 +79,7 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
         Reverse = reverse;
 
         foreach (var thisColumn in column) {
-            if (thisColumn is { IsDisposed: false } c) { _internal.Add(new ColumnViewItem(c)); }
+            if (thisColumn is { IsDisposed: false } c) { _ = Add(new ColumnViewItem(c), ChangeFlags.None, string.Empty); }
         }
     }
 
@@ -88,14 +106,49 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     public Table Table { get; }
 
     /// <summary>
-    /// Alle Spalten der Sortierung — echte und virtuelle Spalten einheitlich.
+    /// Die Sammlung ist einsatzbereit, solange die Tabelle lebt.
     /// </summary>
-    public ReadOnlyCollection<ColumnViewItem> SortColumns => _internal.AsReadOnly();
+    protected override bool IsUsable => Table is { IsDisposed: false };
+
 
     /// <summary>
-    /// Die echten Spalten der Sortierung. Virtuelle Spalten sind nicht enthalten.
+    /// Reihenfolge-Träger der Sortier-Spalten; das Schreiben übernimmt die
+    /// übergebene Reihenfolge (bekannte Einträge vorab, Rest hinten) und meldet
+    /// die neue Reihenfolge als Journal-Satz (ColumnsList); Laden, Journal-Nachspiel
+    /// und Reparatur sind über die Ereignis-Guards stumm.
     /// </summary>
-    public ReadOnlyCollection<ColumnItem> UsedColumns => _internal.Select(thisColumn => thisColumn.Column).OfType<ColumnItem>().ToList().AsReadOnly();
+    public override IReadOnlyList<ColumnViewItem>? Order {
+        get {
+            lock (_orderLock) { return [.. _order]; }
+        }
+
+        set {
+            if (value is not { } reihenfolge) { return; }
+
+            List<ColumnViewItem> geordnet = [];
+            var geaendert = false;
+            List<string> neueNamen = [];
+
+            lock (_orderLock) {
+                foreach (var thisViewItem in reihenfolge) {
+                    if (ReferenceEquals(GetByKey(thisViewItem.KeyName), thisViewItem) && !geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
+                }
+
+                foreach (var thisViewItem in _order) {
+                    if (!geordnet.Contains(thisViewItem)) { geordnet.Add(thisViewItem); }
+                }
+
+                if (geordnet.IsDifferentTo(_order)) {
+                    _order.Clear();
+                    _order.AddRange(geordnet);
+                    neueNamen = geordnet.Select(thisColumn => thisColumn.KeyName).ToList();
+                    geaendert = true;
+                }
+            }
+
+            if (geaendert) { OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.ColumnsList, neueNamen, "Sortierreihenfolge geändert")); }
+        }
+    }
 
     #endregion
 
@@ -103,77 +156,67 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
 
     public bool Equals(RowSortDefinition? other) {
         if (other is null) { return false; }
-        return Reverse == other.Reverse &&
-               _internal.Select(x => x.ColumnName).SequenceEqual(other._internal.Select(x => x.ColumnName));
+
+        List<string> eigene;
+        List<string> fremde;
+
+        lock (_orderLock) { eigene = [.. _order.Select(x => x.ColumnName ?? string.Empty)]; }
+        lock (other._orderLock) { fremde = [.. other._order.Select(x => x.ColumnName ?? string.Empty)]; }
+
+        return Reverse == other.Reverse && eigene.SequenceEqual(fremde);
     }
 
     public override bool Equals(object? obj) => Equals(obj as RowSortDefinition);
 
     public override int GetHashCode() {
+        List<string> namen;
+
+        lock (_orderLock) { namen = [.. _order.Select(x => x.ColumnName ?? string.Empty)]; }
+
         var hash = new HashCode();
         hash.Add(Reverse);
-        foreach (var item in _internal) {
-            hash.Add(item.ColumnName);
+        foreach (var item in namen) {
+            hash.Add(item);
         }
         return hash.ToHashCode();
     }
 
-    public string IsNowEditable() => string.Empty;
+    /// <summary>
+    /// Schreibt die Sortierung als JSON-Objekt mit Reverse und Columns.
+    /// </summary>
+    public JsonObject ToJson() {
+        JsonObject result = new();
+        result.Set("Reverse", Reverse);
+
+        lock (_orderLock) { result.Set("Columns", _order.Select(thisColumn => thisColumn.ColumnName ?? string.Empty)); }
+
+        return result;
+    }
 
     public List<string> ParseableItems() {
         List<string> result = [];
         result.ParseableAdd("Reverse", Reverse);
-        result.ParseableAdd("Columns", _internal.Select(thisColumn => thisColumn.ColumnName ?? string.Empty), true);
+
+        lock (_orderLock) { result.ParseableAdd("Columns", _order.Select(thisColumn => thisColumn.ColumnName ?? string.Empty), true); }
+
         return result;
     }
 
-    public bool ParseFinished() => true;
+    public override void Repair() {
+        List<ColumnViewItem> bestand;
 
-    public bool ParseThis(string key, string value) {
-        switch (key) {
-            case "identifier":
-                if (value != "SortDefinition") { Develop.DebugError("Identifier fehlerhaft: " + value); }
-                return true;
-
-            case "direction":
-                Reverse = value == "Z-A";
-                return true;
-
-            case "reverse":
-                Reverse = value.FromPlusMinus();
-                return true;
-
-            case "similarrows": // Obsolet: Ähnlichkeits-Sortierung ist eine normale Spaltensortierung
-                return true;
-
-            case "column":
-            case "columnkey":
-            case "columnname": // ColumnKey wichtig wegen CopyLayout
-                if (SortedColumnByName(value) is { } c) { _internal.Add(c); }
-                return true;
-
-            case "columns":
-                var cols = value.FromNonCritical().SplitBy("|");
-                foreach (var thisc in cols) {
-                    if (SortedColumnByName(thisc) is { } c2) { _internal.Add(c2); }
-                }
-                return true;
-        }
-
-        return false;
-    }
-
-    public void Repair() {
-        if (_internal.Count == 0) { return; }
+        lock (_orderLock) { bestand = [.. _order]; }
+        if (bestand.Count == 0) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
         if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
-        // TODO: ggf. OnPropertyChanged(string propertyname) feuern, wenn Spalten entfernt werden.
-        _internal.RemoveAll(IsSortColumnInvalid);
+        foreach (var thisColumn in bestand) {
+            if (IsSortColumnInvalid(thisColumn)) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
+        }
     }
 
     public List<RowItem> SortedRows(IEnumerable<RowItem> rows) {
-        var sortedList = rows.OrderBy(item => item.CompareKey(UsedColumns)).ToList();
+        var sortedList = rows.OrderBy(item => item.CompareKey(Order)).ToList();
 
         if (Reverse) { sortedList.Reverse(); }
         return sortedList;
@@ -185,12 +228,22 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
     /// True, wenn die Spalte an der Sortierung beteiligt ist. Echte Spalten
     /// werden über ihre ColumnItem-Referenz erkannt, virtuelle über ihren Namen.
     /// </summary>
-    public bool UsedForRowSort(ColumnItem? column) => _internal.Count != 0 && column is not null && _internal.Exists(thisColumn => thisColumn.Column == column);
+    public bool UsedForRowSort(ColumnItem? column) {
+        List<ColumnViewItem> bestand;
+
+        lock (_orderLock) { bestand = [.. _order]; }
+        return bestand.Count != 0 && column is not null && bestand.Exists(thisColumn => thisColumn.Column == column);
+    }
 
     /// <summary>
     /// True, wenn die Spalte an der Sortierung beteiligt ist.
     /// </summary>
-    public bool UsedForRowSort(ColumnViewItem? column) => _internal.Count != 0 && column is not null && _internal.Exists(thisColumn => SameSortColumn(thisColumn, column));
+    public bool UsedForRowSort(ColumnViewItem? column) {
+        List<ColumnViewItem> bestand;
+
+        lock (_orderLock) { bestand = [.. _order]; }
+        return bestand.Count != 0 && column is not null && bestand.Exists(thisColumn => SameSortColumn(thisColumn, column));
+    }
 
     private static bool IsSortColumnInvalid(ColumnViewItem c) =>
         c is not { IsDisposed: false }
@@ -219,117 +272,141 @@ public sealed class RowSortDefinition : IParseable, IEditable, IHasTable, IEquat
 
     #endregion
 
+    #region KeyedItemCollection
+
+    /// <summary>
+    /// Erzeugt den Sortier-Eintrag zum Schlüssel des ItemAdd-Kopfs: virtueller
+    /// Subtyp oder echte Spalte; null, wenn der Schlüssel zu keiner Spalte gehört.
+    /// </summary>
+    protected override ColumnViewItem? Create(string keyName, string typeName) => SortedColumnByName(keyName);
+
+    /// <summary>
+    /// Trägt den Eintrag nach der Aufnahme in die Eigenreihenfolge ein.
+    /// </summary>
+    protected override void RegisterItem(ColumnViewItem item, ChangeFlags reason) {
+        lock (_orderLock) {
+            if (!_order.Contains(item)) { _order.Add(item); }
+        }
+    }
+
+    /// <summary>
+    /// Nimmt den Eintrag aus der Eigenreihenfolge; die Basis meldet den Journal-Block.
+    /// </summary>
+    protected override void UnregisterItem(ColumnViewItem item) {
+        lock (_orderLock) { _ = _order.Remove(item); }
+    }
+
+    /// <summary>
+    /// Verworfene Einträge fallen sofort aus der Eigenreihenfolge.
+    /// </summary>
+    protected override void OnItemDisposed(ColumnViewItem item) {
+        base.OnItemDisposed(item);
+        lock (_orderLock) { _ = _order.Remove(item); }
+    }
+
+    #endregion
+
     #region IFragmentStoreable
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
+    /// Verständlicher Name eines Empfänger-Typs im Sortier-Pfad: Der Listen-,
+    /// Nav- oder Chunk-Satz leitet den Zahlraum des Eintrags ein, sonst eigener
+    /// Raum; unbekannte Werte liefern die Zahl.
     /// </summary>
-    public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) {
+        if (path.Length == 0) { return string.Empty; }
 
-    /// <summary>
-    /// Zähler der aktiven Event-Unterdrückungen; die Register-Verdrahtung kaskadiert Suppress/Resume.
-    /// </summary>
-    public EventSuppressCounter EventSuppressor { get; } = new();
+        if (path.Length == 1 && path[0].TagType == FragmentTagType.None) { return ((SortDefinitionFragmentType)path[0].LeafType).ToString(); }
+
+        return path[0].TagType is FragmentTagType.ItemPath or FragmentTagType.ItemList or FragmentTagType.ItemListChunk
+            ? ColumnViewItem.GetNameOf(path[1..])
+            : ((SortDefinitionFragmentType)path[^1].LeafType).ToString();
+    }
 
     /// <summary>
     /// Schreibt die Sortier-Definition: Reverse-Blatt, danach die Sortier-Spalten
-    /// als ein ColumnsList-Satz. Das List-Blatt leert beim Einlesen vorab — der
-    /// komplette Block ist damit auch beim mehrfachen Einlesen (Chunk-Format)
-    /// akkumulationsfrei.
+    /// als ItemList-Satz in Eigenreihenfolge (Gerüst der Basis).
     /// </summary>
-    public bool SerializeCore(Stream stream, int depth) {
+    public override bool SerializeCore(Stream stream, int depth) {
+        if (IsDisposed) { return true; }
+
         var allok = FragmentRecord.Append(stream, depth, SortDefinitionFragmentType.Reverse, Reverse);
 
-        List<string> cols = [];
-
-        foreach (var thisColumn in _internal) { cols.Add(thisColumn.ColumnName ?? string.Empty); }
-
-        allok &= FragmentRecord.Append(stream, depth, SortDefinitionFragmentType.ColumnsList, cols);
+        allok &= base.SerializeCore(stream, depth);
 
         return allok;
     }
 
     /// <summary>
-    /// Verständlicher Name eines Empfänger-Typs im eigenen Zahlraum; unbekannte
-    /// Werte liefern die Zahl.
+    /// Verarbeitet die eigenen Blätter im Switch; Nav-, Listen- und Journal-Sätze
+    /// übernimmt das Gerüst der Basis. Reverse wird stumm angewendet — das
+    /// Bubbling wäre beim Laden/Replay ein Echo ins Journal.
     /// </summary>
-    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => ((SortDefinitionFragmentType)path[^1].LeafType).ToString();
-
-    /// <summary>
-    /// Verarbeitet den Sortier-Definitions-Block: Reverse stumm anwenden (das
-    /// Bubbling wäre beim Laden/Replay ein Echo ins Journal), Sortier-Spalten
-    /// als ColumnsList komplett neu setzen — fehlende Spalten werden
-    /// übersprungen, nicht neu angelegt. Der Block bleibt damit beim mehrfachen
-    /// Einlesen deterministisch; ColumnKeyName dient nur dem Alt-Format.
-    /// </summary>
-    public bool DeserializeThis(Stream stream, FragmentRecord record) {
+    public override bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((SortDefinitionFragmentType)record.LeafType) {
             case SortDefinitionFragmentType.Reverse:
-                // Stumm anwenden: Das Bubbling wäre beim Laden/Replay ein Echo ins Journal.
                 _reverse = record.BoolContent;
-                break;
+                return true;
 
             case SortDefinitionFragmentType.ColumnKeyName:
                 // Nur noch Alt-Dateien (vor dem ColumnsList-Blatt). Dopplungen
                 // übersprungen, damit das mehrfache Einlesen eines kompletten
                 // Blocks (Chunk-Format) nicht akkumuliert.
-                if (SortedColumnByName(record.StringContent) is { } target && !_internal.Exists(c => SameSortColumn(c, target))) { _internal.Add(target); }
+                if (SortedColumnByName(record.StringContent) is { } target && GetByKey(target.KeyName) is null) { _ = Add(target, ChangeFlags.None, string.Empty); }
 
-                break;
+                return true;
 
             case SortDefinitionFragmentType.ColumnsList:
-                _internal.Clear();
-                foreach (var thisColumn in record.ListContent) {
-                    if (SortedColumnByName(thisColumn) is { } newTarget) { _internal.Add(newTarget); }
+                // Vorab leeren, dann die Namen still aufnehmen — akkumulationsfrei
+                // beim mehrfachen Einlesen (Chunk-Format) und im Journal-Nachspiel.
+                List<ColumnViewItem> bestand;
+
+                lock (_orderLock) { bestand = [.. _order]; }
+
+                foreach (var thisColumn in bestand) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
+
+                foreach (var thisName in record.ListContent) {
+                    if (SortedColumnByName(thisName) is { } newTarget) { _ = Add(newTarget, ChangeFlags.None, string.Empty); }
                 }
-                break;
+
+                return true;
 
             default:
-                // Unbekannter Blatt-Typ — Satz überspringen
-                break;
+                // Nav-, Listen- und übrige Sätze: das Gerüst der Basis
+                return base.DeserializeThis(stream, record);
         }
-
-        return true;
     }
 
     /// <summary>
-    /// Übernimmt Richtung und Sortier-Spalten; Reverse meldet der Setter selbst, die
-    /// Spaltenliste als ColumnsList-Satz. Die Spalten werden in der eigenen Tabelle
-    /// aufgelöst — fehlende werden übersprungen, nicht neu angelegt.
+    /// Übernimmt Richtung und Sortier-Spalten aus der Quelle; die Spalten werden
+    /// in der eigenen Tabelle aufgelöst — fehlende werden übersprungen, nicht neu
+    /// angelegt. Der Umbau läuft ereignisstumm; die komplette Änderung meldet ein
+    /// einziges ColumnsList-Blatt, Reverse ihr eigenes.
     /// </summary>
-    public string Update(IFragmentStoreable source, string comment) {
+    public override string Update(IFragmentStoreable source, string comment) {
         if (source is not RowSortDefinition sourceDefinition) { return "Quelltyp ungültig"; }
         if (Equals(sourceDefinition)) { return string.Empty; } // Kein Journal-Echo bei identischer Definition
 
         Reverse = sourceDefinition.Reverse;
 
-        List<string> columnNames = [];
-        _internal.Clear();
+        List<string> zielNamen = (sourceDefinition.Order ?? []).Select(thisColumn => thisColumn.ColumnName ?? string.Empty).ToList();
 
-        foreach (var thisColumn in sourceDefinition.SortColumns) {
-            var name = thisColumn.ColumnName ?? string.Empty;
+        if (!zielNamen.IsDifferentTo(Keys())) { return string.Empty; }
 
-            if (SortedColumnByName(name) is { } target) {
-                _internal.Add(target);
-                columnNames.Add(name);
-            }
+        List<ColumnViewItem> bestand;
+
+        lock (_orderLock) { bestand = [.. _order]; }
+
+        foreach (var thisColumn in bestand) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
+
+        foreach (var thisName in zielNamen) {
+            if (SortedColumnByName(thisName) is { } target) { _ = Add(target, ChangeFlags.None, string.Empty); }
         }
 
-        OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.ColumnsList, columnNames, comment));
+        OnFragmentChanged(new FragmentChangedEventArgs(this, SortDefinitionFragmentType.ColumnsList, zielNamen, comment));
+
         return string.Empty;
     }
-
-    /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged);
-    /// den Segment-Satz stellt der Empfänger (Table) in deren ChildFragmentChanged voran;
-    /// während einer Unterdrückung ist die Methode eine No-Op.
-    /// </summary>
-    public void OnFragmentChanged(FragmentChangedEventArgs e) {
-        if (EventSuppressor.IsSuppressed) { return; }
-
-        FragmentChanged?.Invoke(this, e);
-    }
-
 
     #endregion
 }

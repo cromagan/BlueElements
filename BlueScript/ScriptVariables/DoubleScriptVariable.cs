@@ -76,22 +76,6 @@ public class DoubleScriptVariable : ScriptVariable {
         return string.Empty;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("value", _double);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            SetValue(json.GetDouble("value", _double));
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     protected override void SetValue(object? x) {
         switch (x) {
             case float val:

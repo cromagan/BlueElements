@@ -138,12 +138,12 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         // Filter-Pipeline: Filter + FilterFix → FilterCombined
         Filter.RowsChanged += FilterAny_RowsChanged;
-        Filter.PropertyChanged += Filter_PropertyChanged;
+        Filter.FragmentChanged += Filter_FragmentChanged;
         // FilterCombined ist das Ergebnis, dessen Rows die angezeigten Zeilen bestimmen
         FilterCombined.RowsChanged += FilterAny_RowsChanged;
-        FilterCombined.PropertyChanged += FilterCombined_PropertyChanged;
+        FilterCombined.FragmentChanged += FilterCombined_FragmentChanged;
         // FilterFix-Änderungen lösen eine Neuberechnung von FilterCombined aus
-        FilterFix.PropertyChanged += FilterFix_PropertyChanged;
+        FilterFix.FragmentChanged += FilterFix_FragmentChanged;
     }
 
     #endregion
@@ -401,13 +401,18 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             field = value;
             InvalidateCurrentArrangement();
             Invalidate_AllViewItems(true);
-            Filter.PropertyChanged -= Filter_PropertyChanged;
-            FilterFix.PropertyChanged -= FilterFix_PropertyChanged;
-            Filter.Table = value;
-            FilterFix.Table = value;
-            FilterCombined.Table = value;
-            FilterFix.PropertyChanged += FilterFix_PropertyChanged;
-            Filter.PropertyChanged += Filter_PropertyChanged;
+            // Unterdrückung statt Abmeldung: Die Verdrahtung bleibt bestehen,
+            // die Kaskade (inkl. FilterItems) ist während des Tabellenwechsels stumm.
+            Filter.SuppressEvents();
+            FilterFix.SuppressEvents();
+            try {
+                Filter.Table = value;
+                FilterFix.Table = value;
+                FilterCombined.Table = value;
+            } finally {
+                FilterFix.ResumeEvents();
+                Filter.ResumeEvents();
+            }
             DoFilterCombined();
 
             _tableDrawError = null;
@@ -1502,7 +1507,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         CancelSmoothScroll();
         _pendingSmoothScroll = false;
         Filter.Clear();
-        // FilterCombined wird automatisch durch Filter.Clear() → PropertyChanged → DoFilterCombined() neu berechnet.
+        // FilterCombined wird automatisch durch Filter.Clear() → FragmentChanged → DoFilterCombined() neu berechnet.
 
         PinnedRows.Clear();
         _collapsedBlockFirstRowKeys.Clear();
@@ -1534,44 +1539,35 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         Arrangement = view.GetString("Arrangement");
 
-        if (view.GetJson("Filters") is not null) {
-            Filter.PropertyChanged -= Filter_PropertyChanged;
+        Filter.SuppressEvents();
+        try {
             Filter.Table = Table;
             Filter.Clear();
-            Filter.Parse(view.GetString("Filters"));
-            Filter.PropertyChanged += Filter_PropertyChanged;
-            DoFilterCombined();
+            Filter.Parse(view.GetJson("Filters"));
+        } finally {
+            Filter.ResumeEvents();
+        }
+        DoFilterCombined();
+
+        tb.Cell.DataOfCellKey(view.GetString("CursorPos"), out var column, out var row);
+        CursorPos_Set(CurrentArrangement?[column], GetRow(row, null), false);
+
+
+        _sortDefinitionTemporary = view.GetJson("TempSort") is JsonObject tempSort ? new RowSortDefinition(Table, tempSort) : null;
+
+
+        foreach (var thisk in view.GetStringList("Pin")) {
+            var r = tb.Row.GetByKey(thisk);
+            if (r is { IsDisposed: false }) { PinnedRows.Add(r); }
         }
 
-        if (view.GetJson("CursorPos") is not null) {
-            tb.Cell.DataOfCellKey(view.GetString("CursorPos"), out var column, out var row);
-            CursorPos_Set(CurrentArrangement?[column], GetRow(row, null), false);
+        CollapseThis([.. view.GetStringList("Collapsed")]);
+
+        foreach (var thisk in view.GetStringList("CollapsedBlocks")) {
+            _collapsedBlockFirstRowKeys.Add(thisk);
         }
 
-        if (view.GetJson("TempSort") is not null) {
-            _sortDefinitionTemporary = new RowSortDefinition(Table, view.GetString("TempSort"));
-        }
-
-        if (view.GetJson("Pin") is not null) {
-            foreach (var thisk in view.GetString("Pin").SplitBy("|")) {
-                var r = tb.Row.GetByKey(thisk);
-                if (r is { IsDisposed: false }) { PinnedRows.Add(r); }
-            }
-        }
-
-        if (view.GetJson("Collapsed") is not null) {
-            CollapseThis(view.GetString("Collapsed").SplitAndCutBy("|"));
-        }
-
-        if (view.GetJson("CollapsedBlocks") is not null) {
-            foreach (var thisk in view.GetString("CollapsedBlocks").SplitBy("|")) {
-                _collapsedBlockFirstRowKeys.Add(thisk);
-            }
-        }
-
-        if (view.GetJson("Reduced") is not null) {
-            CurrentArrangement?.Reduce(view.GetString("Reduced").SplitBy("|"));
-        }
+        CurrentArrangement?.Reduce([.. view.GetStringList("Reduced")]);
 
         base.ParseView(view);
 
@@ -1680,40 +1676,14 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     public override JsonObject ViewToJson() {
         var result = base.ViewToJson();
 
-        if (!string.IsNullOrEmpty(_arrangement)) {
-            result.Add("Arrangement", _arrangement);
-        }
-
-        if (Filter is { IsDisposed: false } filter && !filter.IsDisposed) {
-            result.Add("Filters", filter.ParseableItems().FinishParseable());
-        }
-
-        var pin = PinnedRows.ToListOfString();
-        if (pin.Count > 0) {
-            result.Add("Pin", string.Join("|", pin));
-        }
-
-        if (_collapsed.Count > 0) {
-            result.Add("Collapsed", string.Join("|", _collapsed));
-        }
-
-        if (_collapsedBlockFirstRowKeys.Count > 0) {
-            result.Add("CollapsedBlocks", string.Join("|", _collapsedBlockFirstRowKeys));
-        }
-
-        var reduced = CurrentArrangement?.ReducedColumns().ToListOfString();
-        if (reduced is { Count: > 0 }) {
-            result.Add("Reduced", string.Join("|", reduced));
-        }
-
-        if (_sortDefinitionTemporary is not null) {
-            result.Add("TempSort", _sortDefinitionTemporary.ParseableItems().FinishParseable());
-        }
-
-        var cursorPos = CellCollection.KeyOfCell(CursorPosColumn?.Column, CursorPosRow?.Row);
-        if (!string.IsNullOrEmpty(cursorPos)) {
-            result.Add("CursorPos", cursorPos);
-        }
+        result.Set("Arrangement", _arrangement);
+        result.Set("Filters", Filter.ToJson());
+        result.Set("Pin", PinnedRows.ToListOfString());
+        result.Set("Collapsed", _collapsed);
+        result.Set("CollapsedBlocks", _collapsedBlockFirstRowKeys);
+        result.Set("Reduced", CurrentArrangement?.ReducedColumns().ToListOfString() ?? []);
+        result.Set("TempSort", _sortDefinitionTemporary?.ToJson());
+        result.Set("CursorPos", CellCollection.KeyOfCell(CursorPosColumn?.Column, CursorPosRow?.Row));
 
         OnViewSaving(new JsonEventArgs(string.Empty, result));
 
@@ -2834,12 +2804,12 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
                 // Sortierschlüssel über die Spalten der SortDefinition —
                 // virtuelle Spalten liefern ihren Zellwert generisch über CellGetString.
-                var rowKey = rowListItem.Row.CompareKey(sortused.SortColumns);
+                var rowKey = rowListItem.Row.CompareKey(sortused.Order);
 
                 // Kapitel-Gruppierung entfällt bei wiederholten Kapiteln und wenn die
                 // Sortierung virtuelle Spalten enthält — deren Werte sind nicht
                 // kapitelgebunden, der Sortierwert muss dominieren.
-                var chapterPrefix = chaptersUnique && sortused.SortColumns.All(thisColumn => thisColumn.Column is not null);
+                var chapterPrefix = chaptersUnique && sortused.Order.All(thisColumn => thisColumn.Column is not null);
                 rowListItem.UserDefCompareKey = chapterPrefix
                     ? thisCap.ChapterPathSortKey() + FirstSortChar + rowKey
                     : rowKey;
@@ -3968,7 +3938,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         if (filterEmpty && fixEmpty) {
             if (FilterCombined.Table != Filter.Table) {
-                FilterCombined.ChangeTo(new FilterCollection(Filter.Table, "EmptyCombined"));
+                _ = FilterCombined.Update(new FilterCollection(Filter.Table, "EmptyCombined"), string.Empty);
             } else {
                 FilterCombined.Clear();
             }
@@ -3979,7 +3949,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             nfc.RemoveOtherAndAdd(Filter, null);
             nfc.RemoveOtherAndAdd(FilterFix, "Filter aus übergeordneten Element");
 
-            FilterCombined.ChangeTo(nfc);
+            _ = FilterCombined.Update(nfc, nfc.Coment);
         }
 
         Invalidate_AllViewItems(false);
@@ -4169,7 +4139,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         return true;
     }
 
-    private void Filter_PropertyChanged(object? sender, PropertyChangedEventArgs e) => DoFilterCombined();
+    private void Filter_FragmentChanged(object? sender, FragmentChangedEventArgs e) => DoFilterCombined();
 
     private void FilterAny_RowsChanged(object? sender, System.EventArgs e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
@@ -4182,9 +4152,9 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         Invalidate_AllViewItems(false);
     }
 
-    private void FilterCombined_PropertyChanged(object? sender, PropertyChangedEventArgs e) => OnFilterCombinedChanged();
+    private void FilterCombined_FragmentChanged(object? sender, FragmentChangedEventArgs e) => OnFilterCombinedChanged();
 
-    private void FilterFix_PropertyChanged(object? sender, PropertyChangedEventArgs e) => DoFilterCombined();
+    private void FilterFix_FragmentChanged(object? sender, FragmentChangedEventArgs e) => DoFilterCombined();
 
     /// <summary>
     /// Erstes sichtbares RowListItem ab startIndex mit der Schrittweite step.

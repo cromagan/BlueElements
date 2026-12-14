@@ -43,11 +43,11 @@ namespace BlueControls.BlueTableDialogs {
             capInfo = new Caption();
             GlobalTab = new TabControl();
             tabAllgemein = new TabPage();
+            cbxChunkSpalte = new ComboBox();
             txbZeilenQuickInfo = new TextBoxSuggestions();
             txbSymbolFolder = new TextBox();
             capZeilenQuickInfo = new Caption();
             capChunkSpalte = new Caption();
-            cbxChunkSpalte = new ComboBox();
             txbAssetFolder = new TextBox();
             capSymbolFolder = new Caption();
             txbStandardFormulaFile = new TextBox();
@@ -73,6 +73,9 @@ namespace BlueControls.BlueTableDialogs {
             uniqueValueDefinitionEditor = new UniqueValueDefinitionEditor();
             lstUniqueValues = new EditorForIEnumerable();
             btnUniqueAufräumen = new Button();
+            tabRowAutoDelete = new TabPage();
+            capRowAutoDeleteInfo = new Caption();
+            rowAutoDeleteEditor = new BlueTable.Editoren.FilterCollectionEditor();
             tabVariablen = new TabPage();
             variableEditor = new VariableEditor();
             tabDictionary = new TabPage();
@@ -90,6 +93,7 @@ namespace BlueControls.BlueTableDialogs {
             grpCLI.SuspendLayout();
             tabSortierung.SuspendLayout();
             tabUniqueValues.SuspendLayout();
+            tabRowAutoDelete.SuspendLayout();
             tabVariablen.SuspendLayout();
             tabDictionary.SuspendLayout();
             tabUndo.SuspendLayout();
@@ -117,7 +121,7 @@ namespace BlueControls.BlueTableDialogs {
             grpBenutzergruppen.Controls.Add(capNeueZeilen);
             grpBenutzergruppen.Location = new Point(8, 8);
             grpBenutzergruppen.Name = "grpBenutzergruppen";
-            grpBenutzergruppen.Size = new Size(408, 656);
+            grpBenutzergruppen.Size = new Size(408, 652);
             grpBenutzergruppen.TabIndex = 2;
             grpBenutzergruppen.TabStop = false;
             grpBenutzergruppen.Text = "Benutzergruppen:";
@@ -143,7 +147,7 @@ namespace BlueControls.BlueTableDialogs {
             PermissionGroups_NewRow.Location = new Point(192, 64);
             PermissionGroups_NewRow.Name = "PermissionGroups_NewRow";
             PermissionGroups_NewRow.RemoveAllowed = true;
-            PermissionGroups_NewRow.Size = new Size(208, 544);
+            PermissionGroups_NewRow.Size = new Size(208, 540);
             PermissionGroups_NewRow.TabIndex = 4;
             PermissionGroups_NewRow.Translate = false;
             // 
@@ -151,7 +155,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             capNeueZeilenInfo.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             capNeueZeilenInfo.CausesValidation = false;
-            capNeueZeilenInfo.Location = new Point(192, 608);
+            capNeueZeilenInfo.Location = new Point(192, 604);
             capNeueZeilenInfo.Name = "capNeueZeilenInfo";
             capNeueZeilenInfo.Size = new Size(208, 40);
             capNeueZeilenInfo.Text = "<i>Die erste Spalte muss eine Bearbeitung zulassen";
@@ -172,7 +176,7 @@ namespace BlueControls.BlueTableDialogs {
             lbxTableAdmin.FilterText = null;
             lbxTableAdmin.Location = new Point(8, 46);
             lbxTableAdmin.Name = "lbxTableAdmin";
-            lbxTableAdmin.Size = new Size(176, 602);
+            lbxTableAdmin.Size = new Size(176, 598);
             lbxTableAdmin.TabIndex = 4;
             lbxTableAdmin.Translate = false;
             // 
@@ -234,7 +238,7 @@ namespace BlueControls.BlueTableDialogs {
             txbTags.Location = new Point(632, 24);
             txbTags.MultiLine = true;
             txbTags.Name = "txbTags";
-            txbTags.Size = new Size(536, 643);
+            txbTags.Size = new Size(536, 639);
             txbTags.TabIndex = 26;
             txbTags.Verhalten = SteuerelementVerhalten.Scrollen_mit_Textumbruch;
             // 
@@ -277,6 +281,7 @@ namespace BlueControls.BlueTableDialogs {
             GlobalTab.Controls.Add(tabRechte);
             GlobalTab.Controls.Add(tabSortierung);
             GlobalTab.Controls.Add(tabUniqueValues);
+            GlobalTab.Controls.Add(tabRowAutoDelete);
             GlobalTab.Controls.Add(tabVariablen);
             GlobalTab.Controls.Add(tabDictionary);
             GlobalTab.Controls.Add(tabUndo);
@@ -315,29 +320,39 @@ namespace BlueControls.BlueTableDialogs {
             tabAllgemein.Controls.Add(capTags);
             tabAllgemein.Controls.Add(txbCaption);
             tabAllgemein.Controls.Add(capCaption);
-            tabAllgemein.Location = new Point(4, 25);
+            tabAllgemein.Location = new Point(4, 29);
             tabAllgemein.Name = "tabAllgemein";
             tabAllgemein.Padding = new Padding(3);
-            tabAllgemein.Size = new Size(1178, 678);
+            tabAllgemein.Size = new Size(1178, 674);
             tabAllgemein.TabIndex = 1;
             tabAllgemein.Text = "Allgemein";
+            // 
+            // cbxChunkSpalte
+            // 
+            cbxChunkSpalte.Cursor = Cursors.IBeam;
+            cbxChunkSpalte.DropDownStyle = DropDownMode.DropDownList;
+            cbxChunkSpalte.Enabled = false;
+            cbxChunkSpalte.Location = new Point(8, 344);
+            cbxChunkSpalte.Name = "cbxChunkSpalte";
+            cbxChunkSpalte.Size = new Size(616, 24);
+            cbxChunkSpalte.TabIndex = 59;
+            cbxChunkSpalte.TextChanged += cbxChunkSpalte_TextChanged;
             // 
             // txbZeilenQuickInfo
             // 
             txbZeilenQuickInfo.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             txbZeilenQuickInfo.Cursor = Cursors.IBeam;
             txbZeilenQuickInfo.Location = new Point(8, 216);
-            txbZeilenQuickInfo.MaxTextLength = 4000;
             txbZeilenQuickInfo.MultiLine = true;
             txbZeilenQuickInfo.Name = "txbZeilenQuickInfo";
-            txbZeilenQuickInfo.Size = new Size(616, 104);
+            txbZeilenQuickInfo.Size = new Size(616, 100);
             txbZeilenQuickInfo.Verhalten = SteuerelementVerhalten.Scrollen_mit_Textumbruch;
             // 
             // txbSymbolFolder
             // 
             txbSymbolFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             txbSymbolFolder.Cursor = Cursors.IBeam;
-            txbSymbolFolder.Location = new Point(8, 392);
+            txbSymbolFolder.Location = new Point(8, 388);
             txbSymbolFolder.Name = "txbSymbolFolder";
             txbSymbolFolder.Size = new Size(616, 24);
             txbSymbolFolder.TabIndex = 46;
@@ -360,22 +375,11 @@ namespace BlueControls.BlueTableDialogs {
             capChunkSpalte.Size = new Size(152, 18);
             capChunkSpalte.Text = "Chunk-Spalte:";
             // 
-            // cbxChunkSpalte
-            // 
-            cbxChunkSpalte.Cursor = Cursors.IBeam;
-            cbxChunkSpalte.DropDownStyle = DropDownMode.DropDownList;
-            cbxChunkSpalte.Enabled = false;
-            cbxChunkSpalte.Location = new Point(8, 344);
-            cbxChunkSpalte.Name = "cbxChunkSpalte";
-            cbxChunkSpalte.Size = new Size(616, 24);
-            cbxChunkSpalte.TabIndex = 59;
-            cbxChunkSpalte.TextChanged += cbxChunkSpalte_TextChanged;
-            // 
             // txbAssetFolder
             // 
             txbAssetFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             txbAssetFolder.Cursor = Cursors.IBeam;
-            txbAssetFolder.Location = new Point(8, 440);
+            txbAssetFolder.Location = new Point(8, 436);
             txbAssetFolder.Name = "txbAssetFolder";
             txbAssetFolder.Size = new Size(616, 24);
             txbAssetFolder.TabIndex = 45;
@@ -385,7 +389,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             capSymbolFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             capSymbolFolder.CausesValidation = false;
-            capSymbolFolder.Location = new Point(8, 376);
+            capSymbolFolder.Location = new Point(8, 372);
             capSymbolFolder.Name = "capSymbolFolder";
             capSymbolFolder.Size = new Size(152, 18);
             capSymbolFolder.Text = "Symbol-Ordner:";
@@ -394,7 +398,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             txbStandardFormulaFile.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             txbStandardFormulaFile.Cursor = Cursors.IBeam;
-            txbStandardFormulaFile.Location = new Point(8, 488);
+            txbStandardFormulaFile.Location = new Point(8, 484);
             txbStandardFormulaFile.Name = "txbStandardFormulaFile";
             txbStandardFormulaFile.Size = new Size(520, 24);
             txbStandardFormulaFile.TabIndex = 47;
@@ -404,7 +408,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnFormularBearbeiten.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnFormularBearbeiten.ImageCode = "Anwendung|16|||||||||Stift";
-            btnFormularBearbeiten.Location = new Point(536, 488);
+            btnFormularBearbeiten.Location = new Point(536, 484);
             btnFormularBearbeiten.Name = "btnFormularBearbeiten";
             btnFormularBearbeiten.QuickInfo = "Öffnet die Standard-Formular-Datei im Formular-Editor.";
             btnFormularBearbeiten.Size = new Size(88, 24);
@@ -416,7 +420,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnLoadAll.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnLoadAll.ImageCode = "Ordner|16";
-            btnLoadAll.Location = new Point(424, 632);
+            btnLoadAll.Location = new Point(424, 628);
             btnLoadAll.Name = "btnLoadAll";
             btnLoadAll.QuickInfo = "Lädt alle Zeilen der Tabelle vollständig nach.";
             btnLoadAll.Size = new Size(200, 32);
@@ -428,7 +432,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnMasterMe.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnMasterMe.ImageCode = "Stern|16|";
-            btnMasterMe.Location = new Point(424, 552);
+            btnMasterMe.Location = new Point(424, 548);
             btnMasterMe.Name = "btnMasterMe";
             btnMasterMe.QuickInfo = "Übernimmt die temporäre Master-Rolle für diese Tabelle.";
             btnMasterMe.Size = new Size(200, 32);
@@ -440,7 +444,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnUnMaster.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnUnMaster.ImageCode = "Stern|16|||||||||Kreuz";
-            btnUnMaster.Location = new Point(424, 592);
+            btnUnMaster.Location = new Point(424, 588);
             btnUnMaster.Name = "btnUnMaster";
             btnUnMaster.QuickInfo = "Gibt die temporäre Master-Rolle dieser Tabelle wieder ab.";
             btnUnMaster.Size = new Size(200, 32);
@@ -452,7 +456,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnTabellenAnsicht.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnTabellenAnsicht.ImageCode = "Tabelle|16";
-            btnTabellenAnsicht.Location = new Point(216, 552);
+            btnTabellenAnsicht.Location = new Point(216, 548);
             btnTabellenAnsicht.Name = "btnTabellenAnsicht";
             btnTabellenAnsicht.QuickInfo = "Zeigt die Tabelle im Ansichtsfenster an.";
             btnTabellenAnsicht.Size = new Size(200, 32);
@@ -464,7 +468,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnSkripte.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnSkripte.ImageCode = "Skript|16";
-            btnSkripte.Location = new Point(216, 632);
+            btnSkripte.Location = new Point(216, 628);
             btnSkripte.Name = "btnSkripte";
             btnSkripte.QuickInfo = "Öffnet den Skript-Editor dieser Tabelle.";
             btnSkripte.Size = new Size(200, 32);
@@ -476,7 +480,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             butSystemspaltenErstellen.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             butSystemspaltenErstellen.ImageCode = "Spalte|16";
-            butSystemspaltenErstellen.Location = new Point(8, 632);
+            butSystemspaltenErstellen.Location = new Point(8, 628);
             butSystemspaltenErstellen.Name = "butSystemspaltenErstellen";
             butSystemspaltenErstellen.QuickInfo = "Erstellt alle noch fehlenden Systemspalten.";
             butSystemspaltenErstellen.Size = new Size(200, 32);
@@ -488,7 +492,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnOptimize.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnOptimize.ImageCode = "Blitz|16";
-            btnOptimize.Location = new Point(8, 592);
+            btnOptimize.Location = new Point(8, 588);
             btnOptimize.Name = "btnOptimize";
             btnOptimize.QuickInfo = "Passt die Zellen-Kapazitäten an den tatsächlichen Bedarf an,\r\nentfernt unnötige Skript-Typen und leere Spalten.";
             btnOptimize.Size = new Size(200, 32);
@@ -500,7 +504,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             capStandardFormulaFile.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             capStandardFormulaFile.CausesValidation = false;
-            capStandardFormulaFile.Location = new Point(8, 472);
+            capStandardFormulaFile.Location = new Point(8, 468);
             capStandardFormulaFile.Name = "capStandardFormulaFile";
             capStandardFormulaFile.Size = new Size(152, 18);
             capStandardFormulaFile.Text = "Standard-Formular-Datei:";
@@ -509,7 +513,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             capAdditional.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             capAdditional.CausesValidation = false;
-            capAdditional.Location = new Point(8, 424);
+            capAdditional.Location = new Point(8, 420);
             capAdditional.Name = "capAdditional";
             capAdditional.Size = new Size(152, 18);
             capAdditional.Text = "Zugehörige-Dateien-Pfad:";
@@ -518,7 +522,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnSpaltenuebersicht.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnSpaltenuebersicht.ImageCode = "Spalte|16";
-            btnSpaltenuebersicht.Location = new Point(8, 552);
+            btnSpaltenuebersicht.Location = new Point(8, 548);
             btnSpaltenuebersicht.Name = "btnSpaltenuebersicht";
             btnSpaltenuebersicht.QuickInfo = "Erzeugt eine Übersicht aller Spalten mit deren Einstellungen.";
             btnSpaltenuebersicht.Size = new Size(200, 32);
@@ -532,10 +536,10 @@ namespace BlueControls.BlueTableDialogs {
             tabRechte.Controls.Add(grpCLI);
             tabRechte.Controls.Add(grpKennwort);
             tabRechte.Controls.Add(grpBenutzergruppen);
-            tabRechte.Location = new Point(4, 25);
+            tabRechte.Location = new Point(4, 29);
             tabRechte.Name = "tabRechte";
             tabRechte.Padding = new Padding(3);
-            tabRechte.Size = new Size(1178, 678);
+            tabRechte.Size = new Size(1178, 674);
             tabRechte.TabIndex = 4;
             tabRechte.Text = "Rechte";
             // 
@@ -579,10 +583,10 @@ namespace BlueControls.BlueTableDialogs {
             // 
             tabSortierung.BackColor = Color.FromArgb(255, 255, 255);
             tabSortierung.Controls.Add(rowSortDefinitionEditor);
-            tabSortierung.Location = new Point(4, 25);
+            tabSortierung.Location = new Point(4, 29);
             tabSortierung.Name = "tabSortierung";
             tabSortierung.Padding = new Padding(3);
-            tabSortierung.Size = new Size(1178, 678);
+            tabSortierung.Size = new Size(1178, 674);
             tabSortierung.TabIndex = 2;
             tabSortierung.Text = "Sortierung";
             // 
@@ -601,10 +605,10 @@ namespace BlueControls.BlueTableDialogs {
             tabUniqueValues.Controls.Add(uniqueValueDefinitionEditor);
             tabUniqueValues.Controls.Add(lstUniqueValues);
             tabUniqueValues.Controls.Add(btnUniqueAufräumen);
-            tabUniqueValues.Location = new Point(4, 25);
+            tabUniqueValues.Location = new Point(4, 29);
             tabUniqueValues.Name = "tabUniqueValues";
             tabUniqueValues.Padding = new Padding(3);
-            tabUniqueValues.Size = new Size(1178, 678);
+            tabUniqueValues.Size = new Size(1178, 674);
             tabUniqueValues.TabIndex = 8;
             tabUniqueValues.Text = "Einzigartig";
             // 
@@ -623,7 +627,7 @@ namespace BlueControls.BlueTableDialogs {
             uniqueValueDefinitionEditor.Location = new Point(720, 8);
             uniqueValueDefinitionEditor.Mode = EditorMode.EditCopy;
             uniqueValueDefinitionEditor.Name = "uniqueValueDefinitionEditor";
-            uniqueValueDefinitionEditor.Size = new Size(452, 624);
+            uniqueValueDefinitionEditor.Size = new Size(452, 620);
             uniqueValueDefinitionEditor.TabIndex = 1;
             // 
             // lstUniqueValues
@@ -632,7 +636,7 @@ namespace BlueControls.BlueTableDialogs {
             lstUniqueValues.FilterText = null;
             lstUniqueValues.Location = new Point(8, 80);
             lstUniqueValues.Name = "lstUniqueValues";
-            lstUniqueValues.Size = new Size(696, 592);
+            lstUniqueValues.Size = new Size(696, 588);
             lstUniqueValues.TabIndex = 0;
             lstUniqueValues.AddClicked += lstUniqueValues_AddClicked;
             // 
@@ -640,7 +644,7 @@ namespace BlueControls.BlueTableDialogs {
             // 
             btnUniqueAufräumen.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             btnUniqueAufräumen.ImageCode = "Zeile||||||||||Pinsel";
-            btnUniqueAufräumen.Location = new Point(720, 640);
+            btnUniqueAufräumen.Location = new Point(720, 636);
             btnUniqueAufräumen.Name = "btnUniqueAufräumen";
             btnUniqueAufräumen.QuickInfo = "Bereinigt Zeilen-Duplikate gemäß den Unique-Definitionen.\r\nLeere Zellen werden gefüllt, von jeder Gruppe bleibt die älteste Zeile übrig.\r\nBei mehr als 3 gleichen Zeilen wird nachgefragt.";
             btnUniqueAufräumen.Size = new Size(452, 32);
@@ -648,14 +652,44 @@ namespace BlueControls.BlueTableDialogs {
             btnUniqueAufräumen.Text = "Duplikate aufräumen";
             btnUniqueAufräumen.Click += btnUniqueAufräumen_Click;
             // 
+            // tabRowAutoDelete
+            // 
+            tabRowAutoDelete.BackColor = Color.FromArgb(255, 255, 255);
+            tabRowAutoDelete.Controls.Add(rowAutoDeleteEditor);
+            tabRowAutoDelete.Controls.Add(capRowAutoDeleteInfo);
+            tabRowAutoDelete.Location = new Point(4, 29);
+            tabRowAutoDelete.Name = "tabRowAutoDelete";
+            tabRowAutoDelete.Padding = new Padding(3);
+            tabRowAutoDelete.Size = new Size(1178, 674);
+            tabRowAutoDelete.TabIndex = 10;
+            tabRowAutoDelete.Text = "Auto-Löschen";
+            // 
+            // capRowAutoDeleteInfo
+            // 
+            capRowAutoDeleteInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            capRowAutoDeleteInfo.CausesValidation = false;
+            capRowAutoDeleteInfo.Location = new Point(8, 8);
+            capRowAutoDeleteInfo.Name = "capRowAutoDeleteInfo";
+            capRowAutoDeleteInfo.Size = new Size(1162, 28);
+            capRowAutoDeleteInfo.Text = "<b>Zeilen automatisch löschen:</b> Eine geladene Zeile wird entfernt, wenn alle Filter dieser Sammlung zutreffen. Geprüft wird nach dem Laden der Tabelle oder eines Chunks, ohne Rückfrage.";
+            // 
+            // rowAutoDeleteEditor
+            // 
+            rowAutoDeleteEditor.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            rowAutoDeleteEditor.Location = new Point(8, 44);
+            rowAutoDeleteEditor.Mode = EditorMode.EditItem;
+            rowAutoDeleteEditor.Name = "rowAutoDeleteEditor";
+            rowAutoDeleteEditor.Size = new Size(1162, 622);
+            rowAutoDeleteEditor.TabIndex = 0;
+            // 
             // tabVariablen
             // 
             tabVariablen.BackColor = Color.FromArgb(255, 255, 255);
             tabVariablen.Controls.Add(variableEditor);
-            tabVariablen.Location = new Point(4, 25);
+            tabVariablen.Location = new Point(4, 29);
             tabVariablen.Name = "tabVariablen";
             tabVariablen.Padding = new Padding(3);
-            tabVariablen.Size = new Size(1178, 678);
+            tabVariablen.Size = new Size(1178, 674);
             tabVariablen.TabIndex = 7;
             tabVariablen.Text = "Variablen";
             // 
@@ -665,7 +699,7 @@ namespace BlueControls.BlueTableDialogs {
             variableEditor.Location = new Point(3, 3);
             variableEditor.Mode = EditorMode.EditCopy;
             variableEditor.Name = "variableEditor";
-            variableEditor.Size = new Size(1172, 672);
+            variableEditor.Size = new Size(1172, 668);
             variableEditor.TabIndex = 1;
             // 
             // tabDictionary
@@ -674,10 +708,10 @@ namespace BlueControls.BlueTableDialogs {
             tabDictionary.Controls.Add(btnExtractWords);
             tabDictionary.Controls.Add(txbDictionary);
             tabDictionary.Controls.Add(capDictionary);
-            tabDictionary.Location = new Point(4, 25);
+            tabDictionary.Location = new Point(4, 29);
             tabDictionary.Name = "tabDictionary";
             tabDictionary.Padding = new Padding(3);
-            tabDictionary.Size = new Size(1178, 678);
+            tabDictionary.Size = new Size(1178, 674);
             tabDictionary.TabIndex = 9;
             tabDictionary.Text = "Wörterbuch";
             // 
@@ -698,7 +732,7 @@ namespace BlueControls.BlueTableDialogs {
             txbDictionary.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             txbDictionary.Location = new Point(8, 72);
             txbDictionary.Name = "txbDictionary";
-            txbDictionary.Size = new Size(1162, 598);
+            txbDictionary.Size = new Size(1162, 594);
             txbDictionary.TabIndex = 1;
             // 
             // capDictionary
@@ -714,9 +748,9 @@ namespace BlueControls.BlueTableDialogs {
             // 
             tabUndo.BackColor = Color.FromArgb(255, 255, 255);
             tabUndo.Controls.Add(fragmentUndo);
-            tabUndo.Location = new Point(4, 25);
+            tabUndo.Location = new Point(4, 29);
             tabUndo.Name = "tabUndo";
-            tabUndo.Size = new Size(1178, 678);
+            tabUndo.Size = new Size(1178, 674);
             tabUndo.TabIndex = 6;
             tabUndo.Text = "Undo";
             // 
@@ -725,7 +759,7 @@ namespace BlueControls.BlueTableDialogs {
             fragmentUndo.Dock = DockStyle.Fill;
             fragmentUndo.Location = new Point(0, 0);
             fragmentUndo.Name = "fragmentUndo";
-            fragmentUndo.Size = new Size(1178, 678);
+            fragmentUndo.Size = new Size(1178, 674);
             fragmentUndo.TabIndex = 0;
             // 
             // TableHeadEditor
@@ -751,6 +785,7 @@ namespace BlueControls.BlueTableDialogs {
             grpCLI.ResumeLayout(false);
             tabSortierung.ResumeLayout(false);
             tabUniqueValues.ResumeLayout(false);
+            tabRowAutoDelete.ResumeLayout(false);
             tabVariablen.ResumeLayout(false);
             tabDictionary.ResumeLayout(false);
             tabUndo.ResumeLayout(false);
@@ -813,5 +848,8 @@ namespace BlueControls.BlueTableDialogs {
         private Button btnExtractWords;
         private Button btnFormularBearbeiten;
         private GroupBox grpCLI;
+        private TabPage tabRowAutoDelete;
+        private Caption capRowAutoDeleteInfo;
+        private BlueTable.Editoren.FilterCollectionEditor rowAutoDeleteEditor;
     }
 }

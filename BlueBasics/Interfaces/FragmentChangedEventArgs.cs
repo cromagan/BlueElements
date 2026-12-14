@@ -56,15 +56,16 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// <summary>
     /// Schlüssel-Objekt (z. B. Aufnahme in eine Sammlung); Content als
     /// „KeyName|TypeName“ (FragmentDataType.KeyNameType), damit der Empfänger
-    /// beim Einlesen sofort den richtigen Typ erzeugen kann.
+    /// beim Einlesen sofort den richtigen Typ erzeugen kann. SourceKey trägt
+    /// den KeyName des aufgenommenen Objekts — es ist der ursprüngliche Auslöser.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.KeyNameType, Encoding.UTF8.GetBytes(((content as IHasKeyName)?.KeyName ?? string.Empty) + "|" + content.TypeName), comment) { }
+    public FragmentChangedEventArgs(Enum typeSelector, IFragmentStoreable content, string comment) : this(content, FragmentRecord.EnumByte(typeSelector), FragmentDataType.KeyNameType, Encoding.UTF8.GetBytes(((content as IHasKeyName)?.KeyName ?? string.Empty) + "|" + content.TypeName), comment) { }
 
     /// <summary>
     /// Schlüssel-Objekt mit mitgeliefertem Item-Block (Aufnahme in eine Sammlung);
     /// UndoRecords hängt den Block eine Ebene unter das ItemAdd-Blatt.
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, IFragmentStoreable content, string comment, IReadOnlyList<FragmentRecord> contentBlock) : this(sender, typeSelector, content, comment) {
+    public FragmentChangedEventArgs(Enum typeSelector, IFragmentStoreable content, string comment, IReadOnlyList<FragmentRecord> contentBlock) : this(typeSelector, content, comment) {
         if (contentBlock is { Count: > 0 }) { _contentRecords = [.. contentBlock]; }
     }
 

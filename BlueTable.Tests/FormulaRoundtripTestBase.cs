@@ -191,7 +191,7 @@ public abstract class FormulaRoundtripTestBase {
 
         if (cf is null) { return; }
 
-        var page = cf.GetPage("Seite_Eins");
+        var page = cf.Pages.GetByCaption("Seite_Eins");
 
         if (page is not { IsDisposed: false }) {
             problems.Add("Item neu: Seite 'Seite_Eins' nicht gefunden.");
@@ -351,9 +351,9 @@ public abstract class FormulaRoundtripTestBase {
     /// </summary>
     internal static EasyTextPadItem? FindeTextfeld(ConnectedFormula cf, string keyName) {
         foreach (var page in cf.Pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            foreach (var item in page.ToList()) {
+            foreach (var item in cpage.ToList()) {
                 if (item is EasyTextPadItem { IsDisposed: false } eti && string.Equals(eti.KeyName, keyName, StringComparison.OrdinalIgnoreCase)) { return eti; }
             }
         }
@@ -366,10 +366,10 @@ public abstract class FormulaRoundtripTestBase {
     /// </summary>
     internal static CollectionPadItem? SeiteVonItem(ConnectedFormula cf, PadItem item) {
         foreach (var page in cf.Pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            foreach (var i in page.ToList()) {
-                if (ReferenceEquals(i, item)) { return page; }
+            foreach (var i in cpage.ToList()) {
+                if (ReferenceEquals(i, item)) { return cpage; }
             }
         }
 
@@ -385,7 +385,7 @@ public abstract class FormulaRoundtripTestBase {
         var sb = new StringBuilder();
 
         foreach (var page in cf.Pages) {
-            if (page is not { IsDisposed: false } p) { _ = sb.Append("Seite=verworfen#"); continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } p) { _ = sb.Append("Seite=verworfen#"); continue; }
 
             _ = sb.Append("Seite=").Append(p.Caption)
                   .Append("|Grid=").Append(p.GridShow.ToString1_5()).Append('/').Append(p.GridSnap.ToString1_5())

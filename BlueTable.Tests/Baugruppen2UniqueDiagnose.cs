@@ -80,7 +80,7 @@ public class Baugruppen2UniqueDiagnose {
                 if (problems is { Count: > 0 }) { Assert.Fail((mitChunk ? "MIT" : "OHNE") + " Chunk-Spalte: " + string.Join(" | ", problems) + "\r\nOrdner: " + dir); }
             } finally {
                 // Ordner bei Fehlschlag behalten (Fehleranalyse), sonst räumen.
-                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { try { Directory.Delete(dir, true); } catch { } }
+                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { TestDirs.TryDeleteFolder(dir); }
             }
         }
     }
@@ -158,7 +158,7 @@ public class Baugruppen2UniqueDiagnose {
                 if (problems is { Count: > 0 }) { Assert.Fail((mitChunk ? "MIT" : "OHNE") + " Chunk-Spalte: " + string.Join(" | ", problems) + "\r\nOrdner: " + dir); }
             } finally {
                 // Ordner bei Fehlschlag behalten (Fehleranalyse), sonst räumen.
-                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { try { Directory.Delete(dir, true); } catch { } }
+                if (problems is { Count: > 0 }) { Console.WriteLine("ORDNER BEHALTEN: " + dir); } else { TestDirs.TryDeleteFolder(dir); }
             }
         }
     }
@@ -172,13 +172,13 @@ public class Baugruppen2UniqueDiagnose {
         var problems = new List<string>();
         var prot = new List<string>();
 
-        var quelle = QuelleFinden(problems);
+        var quelle = TestDirs.HauptDateiFinden(problems);
         if (quelle.Length == 0) {
             Assert.Fail("Simulation kann nicht starten: " + string.Join(" | ", problems));
             return;
         }
 
-        var arbeitsKopie = ArbeitsKopieErstellen(quelle, prot, problems);
+        var arbeitsKopie = TestDirs.ArbeitsKopieErstellen(quelle, prot, problems);
         if (arbeitsKopie.Length == 0) {
             Assert.Fail("Simulation kann nicht starten: " + string.Join(" | ", problems));
             return;
@@ -250,9 +250,7 @@ public class Baugruppen2UniqueDiagnose {
         } finally {
             var arbeitsOrdner = Path.GetDirectoryName(arbeitsKopie);
 
-            if (arbeitsOrdner is { Length: > 0 }) {
-                try { Directory.Delete(arbeitsOrdner, true); } catch { }
-            }
+            if (arbeitsOrdner is { Length: > 0 }) { TestDirs.TryDeleteFolder(arbeitsOrdner); }
         }
     }
 
@@ -265,13 +263,13 @@ public class Baugruppen2UniqueDiagnose {
         var problems = new List<string>();
         var prot = new List<string>();
 
-        var quelle = QuelleFinden(problems);
+        var quelle = TestDirs.HauptDateiFinden(problems);
         if (quelle.Length == 0) {
             Assert.Fail("Simulation kann nicht starten: " + string.Join(" | ", problems));
             return;
         }
 
-        var arbeitsKopie = ArbeitsKopieErstellen(quelle, prot, problems);
+        var arbeitsKopie = TestDirs.ArbeitsKopieErstellen(quelle, prot, problems);
         if (arbeitsKopie.Length == 0) {
             Assert.Fail("Simulation kann nicht starten: " + string.Join(" | ", problems));
             return;
@@ -321,133 +319,13 @@ public class Baugruppen2UniqueDiagnose {
         } finally {
             var arbeitsOrdner = Path.GetDirectoryName(arbeitsKopie);
 
-            if (arbeitsOrdner is { Length: > 0 }) {
-                try { Directory.Delete(arbeitsOrdner, true); } catch { }
-            }
+            if (arbeitsOrdner is { Length: > 0 }) { TestDirs.TryDeleteFolder(arbeitsOrdner); }
         }
     }
 
     #endregion
 
-    /// <summary>
-    /// Lädt eine Kopie der Desktop-Testdaten und protokolliert den Unique-Bestand
-    /// nach Snapshot + Journal-Replay (nur lesend am Original).
-    /// </summary>
-    [TestMethod]
-    public void DesktopKopieNachstellen() {
-        var problems = new List<string>();
-        var prot = new List<string>();
-
-        const string quelle = @"D:\01_Data\Desktop\Test - Kopie\test_baugruppen2.btb";
-
-        if (!File.Exists(quelle)) {
-            Assert.Fail("Desktop-Daten nicht gefunden: " + quelle);
-            return;
-        }
-
-        var arbeitsKopie = ArbeitsKopieErstellen(quelle, prot, problems);
-        if (arbeitsKopie.Length == 0) {
-            Assert.Fail("Kopie fehlgeschlagen: " + string.Join(" | ", problems));
-            return;
-        }
-
-        try {
-            var tbl = TableAccess.LoadExisting(arbeitsKopie, problems);
-            if (tbl is not { } tfn) {
-                problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
-            } else {
-                BestandProtokollieren("Desktop-Kopie nach Laden", tfn, prot);
-                tbl.Dispose();
-            }
-
-            Console.WriteLine("==== Desktop-Kopie ====");
-            foreach (var zeile in prot) { Console.WriteLine(zeile); }
-            foreach (var problem in problems) { Console.WriteLine("PROBLEM: " + problem); }
-            Assert.IsEmpty(problems, "Probleme: " + string.Join(" | ", problems));
-        } finally {
-            var arbeitsOrdner = Path.GetDirectoryName(arbeitsKopie);
-
-            if (arbeitsOrdner is { Length: > 0 }) {
-                try { Directory.Delete(arbeitsOrdner, true); } catch { }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Dumpet Snapshots und Journale einer Tabellen-Arbeitskopie (nur lesend).
-    /// </summary>
-    [TestMethod]
-    public void FremdBestandDumpen() {
-        var prot = new List<string>();
-
-        var ordner = @"D:\01_Data\Desktop\Test - Kopie\test_baugruppen2\_Head";
-        if (Directory.Exists(ordner)) {
-            foreach (var datei in Directory.GetFiles(ordner, "*.frg", SearchOption.TopDirectoryOnly).Order()) {
-                SätzeDumpen(datei, "Desktop-Journal", prot);
-            }
-        }
-
-        Console.WriteLine("==== Desktop-Dump ====");
-        foreach (var zeile in prot) { Console.WriteLine(zeile); }
-    }
-
     #region Protokoll-Helfer
-
-    /// <summary>
-    /// Sucht die Testdaten-Hauptdatei über die Repo-Wurzel; der Umgebungspfad TESTXXX_KONV geht vor.
-    /// Fehlen die lokalen Testdaten, wird der Diagnose-Test als inkonklusiv gemeldet statt als Fehler.
-    /// </summary>
-    private static string QuelleFinden(List<string> problems) {
-        var umgebungsPfad = Environment.GetEnvironmentVariable("TESTXXX_KONV");
-
-        if (umgebungsPfad is { Length: > 0 } && File.Exists(umgebungsPfad)) { return umgebungsPfad; }
-
-        var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-
-        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "Testxxx_Konv"))) { dir = dir.Parent; }
-
-        if (dir is null) {
-            Assert.Inconclusive("Lokale Testdaten fehlen: Repo-Wurzel mit Testxxx_Konv nicht gefunden (Start: " + AppDomain.CurrentDomain.BaseDirectory + "). Umgebungsvariable TESTXXX_KONV setzt einen direkten Pfad.");
-            return string.Empty;
-        }
-
-        var pfad = Path.Combine(dir.FullName, "Testxxx_Konv", "test_baugruppen2.btb");
-        if (!File.Exists(pfad)) {
-            problems.Add("Hauptdatei fehlt: " + pfad);
-            return string.Empty;
-        }
-
-        return pfad;
-    }
-
-    /// <summary>
-    /// Kopiert Hauptdatei und Chunk-Ordner in eine frische Arbeitskopie im Temp-Ordner.
-    /// </summary>
-    private static string ArbeitsKopieErstellen(string quelle, List<string> prot, List<string> problems) {
-        var zielOrdner = Path.Combine(Path.GetTempPath(), "BlueTableTests", "Baugruppen2_" + DateTime.UtcNow.Ticks);
-        var zielDatei = Path.Combine(zielOrdner, Path.GetFileName(quelle));
-
-        try {
-            Directory.CreateDirectory(zielOrdner);
-            File.Copy(quelle, zielDatei);
-
-            var quellOrdner = Path.Combine(Path.GetDirectoryName(quelle)!, Path.GetFileNameWithoutExtension(quelle));
-            if (Directory.Exists(quellOrdner)) {
-                foreach (var datei in Directory.GetFiles(quellOrdner, "*", SearchOption.AllDirectories)) {
-                    var relativ = datei[quellOrdner.Length..].TrimStart(Path.DirectorySeparatorChar);
-                    var ziel = Path.Combine(zielOrdner, Path.GetFileNameWithoutExtension(quelle), relativ);
-                    Directory.CreateDirectory(Path.GetDirectoryName(ziel)!);
-                    File.Copy(datei, ziel);
-                }
-            }
-        } catch (Exception ex) {
-            problems.Add("Arbeitskopie fehlgeschlagen: " + ex.Message);
-            return string.Empty;
-        }
-
-        prot.Add("Arbeitskopie: " + zielOrdner);
-        return zielDatei;
-    }
 
     /// <summary>
     /// Protokolliert den Unique-Bestand samt Ablage-Konsistenz (GetByKey je KeyName).

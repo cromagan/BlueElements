@@ -70,7 +70,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         get => _list;
         set {
             if (ReadOnly) { return; }
-            if (value.IsDifferentTo(_list)) { return; }
+            if (!value.IsDifferentTo(_list)) { return; }
 
             _list = value;
             //if (value is not null) { _list.AddRange(value); }
@@ -98,22 +98,6 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         // ValueList meldet das Value-Fragment selbst
         ValueList = v.ValueList;
         return string.Empty;
-    }
-
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.SetArrayIfNotEmpty("value", _list);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            SetValue(json.GetStringList("value"));
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
     }
 
     public override string SetValueByIndex(ScriptVariable index, ScriptVariable value) {

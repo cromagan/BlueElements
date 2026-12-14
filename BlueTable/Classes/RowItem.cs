@@ -4,6 +4,7 @@ using BlueScript.Classes;
 using BlueTable.EventArgs;
 using System.Collections.ObjectModel;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -425,26 +426,18 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         return _lastCheckedEventArgs;
     }
 
-    public string CompareKey(ICollection<ColumnItem> columns) {
-        var key = new StringBuilder();
-
-        foreach (var thisColumn in columns) {
-            key.Append(CellGetCompareKey(thisColumn) + FirstSortChar);
-        }
-
-        key.Append(SecondSortChar + KeyName);
-        return key.ToString();
-    }
-
+ 
     /// <summary>
     /// Sortierschlüssel über die angegebenen Spalten. Echte und virtuelle
     /// Spalten liefern ihren Zellwert einheitlich über CellGetString.
     /// </summary>
-    public string CompareKey(ICollection<ColumnViewItem> columns) {
+    public string CompareKey(IEnumerable<ColumnViewItem>? columns) {
         var key = new StringBuilder();
 
-        foreach (var thisColumn in columns) {
-            key.Append(thisColumn.CellGetString(this, false).CompareKey(thisColumn.SortType) + FirstSortChar);
+        if (columns is { } cols) {
+            foreach (var thisColumn in cols) {
+                key.Append(thisColumn.CellGetString(this, false).CompareKey(thisColumn.SortType) + FirstSortChar);
+            }
         }
 
         key.Append(SecondSortChar + KeyName);
@@ -668,7 +661,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         if (fi.Column is null) { return fi.SearchValue.All(RowFilterMatch); }
 
-        return MatchesTo(fi.Column, fi.FilterType, fi.SearchValue);
+        return MatchesTo(fi.Column, fi.FilterType, FilterItem.ResolveVariables(fi.SearchValue));
     }
 
     public bool MatchesTo(params FilterItem[]? filter) {
@@ -946,8 +939,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         var comparisonType = typ.HasFlag(FilterType.GroßKleinEgal) ? StringComparison.OrdinalIgnoreCase
                                                                    : StringComparison.Ordinal;
 
-        // Entfernen des GroßKleinEgal-Flags, da es nicht mehr benötigt wird
-        typ &= ~FilterType.GroßKleinEgal;
+        // Steuer-Flags sind für den eigentlichen Vergleich bedeutungslos; das Strippen
+        // hier macht den Vergleich robust, auch wenn der Aufrufer sie noch enthält.
+        typ &= ~(FilterType.GroßKleinEgal | FilterType.UND | FilterType.ODER | FilterType.MultiRowIgnorieren);
 
         switch (typ) {
             case FilterType.Istgleich:
@@ -963,22 +957,18 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 var rangeParts = filterValue.Split(['|'], StringSplitOptions.RemoveEmptyEntries);
                 if (rangeParts.Length != 2) { return false; }
 
-                // Wenn kein Datum, dann als numerischen Wert behandeln
-                if (DoubleTryParse(istValue, out var numericValue)) {
-                    if (!DoubleTryParse(rangeParts[0], out var minNumeric) || !DoubleTryParse(rangeParts[1], out var maxNumeric)) {
-                        return false; // Mindestens einer der Werte ist keine gültige Zahl
-                    }
-                    return numericValue >= minNumeric && numericValue <= maxNumeric;
-                }
+                // Der Typ (Zahl, Uhrzeit, Datum) ergibt sich aus den Grenzen; die Zeile muss in beiden liegen.
+                if (CompareComparable(istValue, rangeParts[0]) is not { } untergrenze) { return false; }
+                if (CompareComparable(istValue, rangeParts[1]) is not { } obergrenze) { return false; }
 
-                if (DateTimeTryParse(istValue, out var dateValue)) {
-                    if (!DateTimeTryParse(rangeParts[0], out var minDate) || !DateTimeTryParse(rangeParts[1], out var maxDate)) {
-                        return false; // Mindestens einer der Bereichswerte ist kein gültiges Datum
-                    }
-                    return dateValue >= minDate && dateValue <= maxDate;
-                }
+                return untergrenze >= 0 && obergrenze <= 0;
 
-                return false; // Weder Datum noch numerischer Wert
+            case FilterType.GrößerAls:
+
+            case FilterType.KleinerAls:
+                if (CompareComparable(istValue, filterValue) is not { } vergleich) { return false; }
+
+                return typ == FilterType.GrößerAls ? vergleich > 0 : vergleich < 0;
 
             case FilterType.BeginntMit:
                 return istValue.StartsWith(filterValue, comparisonType);
@@ -991,6 +981,55 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return false;
         }
     }
+
+    /// <summary>
+    /// True, wenn der Text als Zahl, Uhrzeit oder Datum interpretiert werden kann — also als Vergleichswert taugt.
+    /// </summary>
+    internal static bool IstVergleichbarerWert(string value) => TryParseTimeOfDay(value, out _) || DoubleTryParse(value, out _) || DateTimeTryParse(value, out _);
+
+    /// <summary>
+    /// Vergleicht zwei Werte mit automatisch erkanntem Typ: reine Uhrzeiten als Tageszeit,
+    /// sonst als Zahl oder Datum. Liefert null, wenn die Werte nicht vergleichbar sind.
+    /// </summary>
+    private static int? CompareComparable(string istValue, string filterValue) {
+        // Reine Uhrzeit-Angaben (z. B. 8:15) vergleichen die Tageszeit; bei Datum/Uhrzeit-Kombinationen zählt die Uhrzeit des Datums.
+        if (TryParseTimeOfDay(filterValue, out var filterUhrzeit)) {
+            if (TryParseTimeOfDay(istValue, out var istUhrzeit)) { return istUhrzeit.CompareTo(filterUhrzeit); }
+            return DateTimeTryParse(istValue, out var istDatum) ? istDatum.TimeOfDay.CompareTo(filterUhrzeit) : null;
+        }
+
+        if (DoubleTryParse(istValue, out var istZahl) && DoubleTryParse(filterValue, out var filterZahl)) { return istZahl.CompareTo(filterZahl); }
+
+        if (DateTimeTryParse(istValue, out var istDatumZeit) && DateTimeTryParse(filterValue, out var filterDatumZeit)) { return istDatumZeit.CompareTo(filterDatumZeit); }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Erkennt reine Uhrzeit-Angaben wie 8:15, 14:05:30 oder 9:00 Uhr und liefert die Tageszeit.
+    /// </summary>
+    private static bool TryParseTimeOfDay(string value, out TimeSpan result) {
+        result = default;
+        if (string.IsNullOrEmpty(value)) { return false; }
+
+        var teile = value.TrimEnd(" Uhr").Trim().Split(':');
+        if (teile.Length is not (2 or 3)) { return false; }
+
+        // Stunden 1–2 Ziffern, Minuten exakt 2 Ziffern, Sekunden 1–2 Ziffern — Datums- und Zahlenangaben fallen so durch.
+        if (!IstZiffernfolge(teile[0], 1, 2) || !IstZiffernfolge(teile[1], 2, 2)) { return false; }
+        if (teile.Length == 3 && !IstZiffernfolge(teile[2], 1, 2)) { return false; }
+
+        var stunde = int.Parse(teile[0], CultureInfo.InvariantCulture);
+        var minute = int.Parse(teile[1], CultureInfo.InvariantCulture);
+        var sekunde = teile.Length == 3 ? int.Parse(teile[2], CultureInfo.InvariantCulture) : 0;
+
+        if (stunde > 23 || minute > 59 || sekunde > 59) { return false; }
+
+        result = new TimeSpan(0, stunde, minute, sekunde);
+        return true;
+    }
+
+    private static bool IstZiffernfolge(string txt, int minLänge, int maxLänge) => txt.Length >= minLänge && txt.Length <= maxLänge && txt.All(char.IsDigit);
 
     internal string CellSet(ColumnItem column, DateTime value, string comment, ChangeFlags reason) => CellSet(column, value.ToString5(), comment, reason);
 
@@ -1344,8 +1383,6 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
         }
     }
-
-    private string CellGetCompareKey(ColumnItem column) => CellCollection.CompareKey(column, this) ?? string.Empty;
 
     private string ChangeTextFromRowId(string completeRelationText) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return completeRelationText; }

@@ -30,7 +30,7 @@ dotnet build BeCreative\BeCreative.csproj # Nur die Haupt-App bauen
 
 Es gibt keine CI/CD-Pipeline. Alle Prüfungen erfolgen manuell.
 
-Tests (`dotnet test BlueTable.Tests`) nur nach ausdrücklicher Aufforderung ausführen — niemals eigenständig.
+Tests (`dotnet test …`) ausschließlich nach ausdrücklicher Aufforderung ausführen — niemals eigenständig. Auch allgemeine Aufforderungen wie „verifiziere“, „prüfe das“ oder „setze um und verifiziere“ autorisieren KEINE Testläufe. Verifikation ohne klaren Test-Auftrag = Build + statische Prüfung des Codes. Nur Formulierungen wie „Laufe die Tests“ oder der Trigger „Teste die Tabelle komplett durch“ (siehe unten) erlauben Tests.
 
 ## Komplett-Test der Tabelle (Trigger: „Teste die Tabelle komplett durch")
 
@@ -165,7 +165,7 @@ Diese Klassen sind die bevorzugten Einstiegspunkte für gängige Aufgaben. Niema
 | **`AssemblyAwareCache<T>`** | Thread-sicherer Cache, der über alle geladenen Assemblies hinweg konkrete `T`-kompatible Typen mit parameterlosem Konstruktor sammelt, Instanzen lazy erzeugt (Key = `IHasKeyName.KeyName` oder voller Typname) und sich bei neu geladenen Assemblies automatisch erneuert. |
 | **`ConcurrentCache<TKey, TValue>`** | Thread-sicherer Cache auf `ConcurrentDictionary`-Basis mit konfigurierbarem Eintragsmaximum; `IDisposable`-Werte werden beim Entfernen/`Trim` automatisch disposed, jede Instanz registriert sich bei `Generic.RegisterCacheTrim` (Reaktion auf Memory-Pressure). |
 | **`LiveInstanceCache<T>`** | Abstrakte CRTP-Basis für Typen mit eigenem Live-Register (z. B. `ConnectedFormula`, `Table`); liefert statische `LiveInstances`/`AllInstances()`, ein `Added`-Event, das Sync-Root `AllFilesLocker` und eine race-safe `GetOrCreate`-Factory. |
-| **`ParseableItem`** | Abstrakte Basis für serialisierbare Objekte (`IParseable`/`ICloneable`/`INotifyPropertyChanged`/`IDisposableExtended`) mit `ParseableItems()`/`ParseThis()`/`Parse()` sowie statischen Factories `NewByParsing`/`NewByParsingJson`/`NewByTypeName` anhand der statischen `ClassId`-Property. |
+| **`ParseableItem`** | Abstrakte Basis für serialisierbare Objekte (`IParseable`/`ICloneable`/`INotifyPropertyChanged`/`IDisposableExtended`) mit `ParseableItems()`/`ParseThis()`/`Parse()` sowie statischen Factories `NewByParsing`/`NewByTypeName` anhand der statischen `ClassId`-Property. |
 
 
 ## GIT

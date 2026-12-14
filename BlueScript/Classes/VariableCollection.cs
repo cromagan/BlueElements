@@ -375,8 +375,7 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
         return newVar;
 
-    } 
-
+    }
 
     /// <summary>
     /// Verständlicher Name eines Empfänger-Typs im Variablen-Pfad: Der Listen-,

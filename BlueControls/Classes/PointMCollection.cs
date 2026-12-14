@@ -3,8 +3,7 @@
 namespace BlueControls.Classes;
 
 /// <summary>
-/// Schlüsselbasierte Ablage von Punkten (Key = KeyName). Die Punkte kennen ihren
-/// Besitzer über ihren Parent; Position- und Wert-Änderungen der Punkte bubble
+/// Schlüsselbasierte Ablage von Punkten (Key = KeyName). Position- und Wert-Änderungen der Punkte bubble
 /// über ChildFragmentChanged mit ItemPath-Navigation zum Root.
 /// </summary>
 public sealed class PointMCollection : KeyedItemCollection<PointM> {

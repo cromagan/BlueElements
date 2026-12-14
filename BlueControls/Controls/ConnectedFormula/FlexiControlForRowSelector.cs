@@ -154,7 +154,7 @@ public partial class FlexiControlForRowSelector : GenericControlReciverSender, I
         }
         using var nfc = new FilterCollection(row, "FlexiControlRowSelector");
 
-        FilterOutput.ChangeTo(nfc);
+        _ = FilterOutput.Update(nfc, nfc.Coment);
     }
 
     #endregion

@@ -304,9 +304,13 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Benennt eine Spalte um und zieht Ansichten und Sortierdefinition nach; eine belegte
+    /// Zielspalte macht die Umbenennung idempotent (Wiedereinspiel-Artefakt wird entfernt).
+    /// </summary>
     public override string ChangeKey(string oldKey, string newKey) {
         if (NormalizeKey(oldKey) == NormalizeKey(newKey)) { return string.Empty; }
-        if (IsDisposed || Table is not { IsDisposed: false }) { return "Tabelle verworfen"; }
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
 
         // Zielspalte existiert bereits: Beim Nachspielen von Fragmenten möglich, wenn
         // der Hauptfile-Stand die Umbenennung schon enthält, das Fragment die Kette
@@ -316,10 +320,18 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         // Spalte) und wird entfernt. Damit ist die Umbenennung idempotent.
         if (this[newKey] is { IsDisposed: false }) {
             _ = Remove(oldKey);
-            return string.Empty;
+        } else if (base.ChangeKey(oldKey, newKey) is { Length: > 0 } fehler) {
+            return fehler;
         }
 
-        return base.ChangeKey(oldKey, newKey);
+        // Ansichten und Sortierdefinition auf den neuen Schlüssel nachziehen.
+        foreach (var view in tb.ColumnArrangements.ToList()) {
+            if (view.GetByKey(oldKey) is { IsDisposed: false }) { _ = view.ChangeKey(oldKey, newKey); }
+        }
+
+        _ = tb.SortDefinition.ChangeKey(oldKey, newKey);
+
+        return string.Empty;
     }
 
     /// <summary>

@@ -281,6 +281,12 @@ public static class Converter {
             var integerPart = input[..decimalIdx];
             var fractionalPart = input[(decimalIdx + 1)..];
 
+            // Tausender-Gruppierung: alle Gruppen nach der ersten müssen exakt 3 Ziffern haben.
+            // Sonst ist der Text kein sauberer Zahlenwert (z. B. „15.06.2026“), sondern
+            // vermutlich Datum/Text — null, damit die Aufrufer die Datums-Logik versuchen.
+            var gruppen = integerPart.Split('.', ',');
+            if (gruppen.Length > 1 && (gruppen[0].Length is 0 or > 3 || gruppen.Skip(1).Any(g => g.Length != 3))) { return null; }
+
             // Vorkommateil: Ziffern behalten, Punkte/Kommas ignorieren (Tausendertrenner)
             foreach (var c in integerPart) {
                 if (char.IsDigit(c))

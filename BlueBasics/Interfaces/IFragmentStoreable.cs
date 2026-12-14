@@ -6,7 +6,7 @@ using System.IO;
 namespace BlueBasics.Interfaces;
 
 /// <summary>
-/// Pendant zu IJsonParseable für das binäre Fragment-Format „Typ + Key“.
+/// Interface für das binäre Fragment-Format „Typ + Key“.
 /// Implementierer schreiben ihren Zustand als tiefenbasierte Fragment-Sätze
 /// (Serialize) und lesen ihn blockweise zurück (Deserialize): Skalar-Sätze setzt
 /// der klasseneigene Switch, Sub*-Sätze (Content = Key) eröffnen den Block des

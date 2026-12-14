@@ -15,7 +15,6 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
     private Table? _tableOutput;
     private string _tableOutputHintPath = string.Empty;
-    private string _tableOutputName = string.Empty;
     private bool _tableOutputTried;
 
     #endregion
@@ -58,7 +57,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             if (_tableOutputTried) { return _tableOutput; }
 
             _tableOutputTried = true;
-            _tableOutput = Table.Get(_tableOutputName);
+            _tableOutput = Table.Get(TableOutputName);
 
             // Fallback: Wenn die Tabelle namentlich nicht gefunden wurde
             // (z. B. weil noch keine andere Tabelle geladen ist und der
@@ -84,11 +83,11 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             if (value == TableOutput) { return; }
 
             _tableOutput = value;
-            _tableOutputName = value?.KeyName ?? string.Empty;
+            TableOutputName = value?.KeyName ?? string.Empty;
             _tableOutputHintPath = value?.Filename ?? string.Empty;
             _tableOutputTried = true;
             OnDoUpdateSideOptionMenu();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName, "Property intern geändert"));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTable, TableOutputName, "Property intern geändert"));
             OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath, "Property intern geändert"));
         }
     }
@@ -115,7 +114,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     /// Der gespeicherte Name der Ausgangs-Tabelle; leer, wenn keine angegeben ist.
     /// Für Diagnosen ohne Ladezugriff.
     /// </summary>
-    public string TableOutputName => _tableOutputName;
+    public string TableOutputName { get; private set; } = string.Empty;
 
     #endregion
 
@@ -130,26 +129,25 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
     #region Methods
 
-    public override void AddedToCollection(CollectionPadItem parent) {
+    /// <summary>
+    /// Weist beim Aufnehmen in eine Seite die freie Ausgangs-Farbe neu zu.
+    /// Befindet sich die Seite im Parse-/Initialisierungs-Modus (IsEventsSuppressed),
+    /// wird dieses Item gerade aus einem Speicherstand geladen. Die Neuzuweisung
+    /// darf dann keine Versionserhoehung ausloesen - sonst wuerde das die Version
+    /// bei jedem Roundtrip (altes Format <-> JSON) kuenstlich hochzaehlen.
+    /// Im interaktiven Fall (Drag & Drop im Editor) ist die Seite nicht
+    /// suppressed und das Verhalten bleibt wie bisher.
+    /// </summary>
+    internal void UpdateOutputColorId() {
         if (IsDisposed) { return; }
 
-        // Befindet sich die umgebende Page im Parse-/Initialisierungs-Modus
-        // (IsEventsSuppressed), wird dieses Item gerade aus einem Speicherstand
-        // geladen. Der unten folgende Initialisierungs-Aufruf (OutputColorId)
-        // darf dann keine Versionserhoehung ausloesen -
-        // sonst wuerde das die Version bei jedem Roundtrip (altes Format <->
-        // JSON) kuenstlich hochzaehlen. Siehe IHasVersion.RaiseVersion.
-        // Im interaktiven Fall (Drag & Drop im Editor) ist die Page nicht
-        // suppressed und das Verhalten bleibt wie bisher.
+        if (ParentPage is not { } parent) { return; }
+
         var suppress = parent.IsEventsSuppressed;
         if (suppress) { BeginInit(); }
         try {
-            base.AddedToCollection(parent);
-
-            if (Parent is not null) {
-                OutputColorId = -1;
-                OutputColorId = GetFreeColorId();
-            }
+            OutputColorId = -1;
+            OutputColorId = GetFreeColorId();
         } finally {
             if (suppress) { EndInit(); }
         }
@@ -204,7 +202,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         if (TableInputMustMatchOutputTable && TableOutput_WhenLoaded is { IsDisposed: false } tb) {
             result.ParseableAdd("OutputTable", tb.KeyName);
         } else {
-            result.ParseableAdd("OutputTable", _tableOutputName);
+            result.ParseableAdd("OutputTable", TableOutputName);
         }
 
         // Der HintPath geht immer mit: Er ist der einzige Weg, eine Tabelle zu
@@ -221,7 +219,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             case "table":
             case "outputdatabase":
             case "outputtable":
-                _tableOutputName = value.FromNonCritical();
+                TableOutputName = value.FromNonCritical();
                 _tableOutputTried = false;
                 return true;
 
@@ -250,7 +248,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         }
 
         var allok = base.SerializeCore(stream, depth);
-        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTable, _tableOutputName);
+        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTable, TableOutputName);
         allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath);
         return allok;
     }
@@ -261,7 +259,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((ReciverSenderPadItemFragmentType)record.LeafType) {
             case ReciverSenderPadItemFragmentType.OutputTable:
-                _tableOutputName = record.StringContent;
+                TableOutputName = record.StringContent;
                 _tableOutputTried = false;
                 break;
 
@@ -285,7 +283,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
         if (source is not ReciverSenderPadItem src) { return "Quelltyp ungültig"; }
 
-        _tableOutputName = src._tableOutputName;
+        TableOutputName = src.TableOutputName;
         _tableOutputHintPath = src._tableOutputHintPath;
         _tableOutputTried = false;
 
@@ -295,7 +293,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     #endregion
 
     internal int GetFreeColorId() {
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return -1; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return -1; }
 
         var usedids = new List<int>();
 
@@ -330,7 +328,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         if (_tableOutputTried && _tableOutput is not null) { return; }
         var tb = e.Instance;
 
-        var matches = string.Equals(tb.KeyName, _tableOutputName, StringComparison.OrdinalIgnoreCase);
+        var matches = string.Equals(tb.KeyName, TableOutputName, StringComparison.OrdinalIgnoreCase);
         if (!matches && tb is { Filename: { Length: > 0 } fn }) {
             matches = string.Equals(fn, _tableOutputHintPath, StringComparison.OrdinalIgnoreCase);
         }

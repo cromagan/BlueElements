@@ -112,42 +112,6 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     }
 
     /// <summary>
-    /// JSON-Pendant zu NewByParsing{T}. Erzeugt anhand des
-    /// <c>type</c>- bzw. <c>classid</c>-Feldes im JSON-Objekt über die
-    /// <c>ClassId</c>-Registry die passende Instanz und parst anschließend das Objekt.
-    /// Gibt <c>null</c> zurück, wenn der Typ nicht ermittelt werden konnte.
-    /// Es werden sowohl <c>ParseJson</c> als auch abschließend
-    /// <c>ParseFinishedJson</c> aufgerufen - analog zum NewByParsing{T}-Pendant,
-    /// das über die <c>Parse</c>-Erweiterung ebenfalls <c>ParseFinished</c> auslöst.
-    /// </summary>
-    public static T? NewByParsingJson<T>(JsonObject element, params object[] args) where T : ParseableItem, IJsonParseable {
-        var typeName = string.Empty;
-
-        foreach (var prop in element) {
-            switch (prop.Key.ToLowerInvariant()) {
-                case "type":
-                case "classid":
-                    if (prop.Value is JsonValue v && v.TryGetValue(out string? s)) {
-                        typeName = s ?? string.Empty;
-                    }
-                    break;
-            }
-        }
-
-        if (string.IsNullOrEmpty(typeName)) { return null; }
-
-        if (NewByTypeName<T>(typeName, args) is not { } ni) { return null; }
-        ni.BeginInit();
-        try {
-            ni.ParseJson(element);
-            ni.ParseFinishedJson();
-        } finally {
-            ni.EndInit();
-        }
-        return ni;
-    }
-
-    /// <summary>
     /// Erstellt eine neue Instanz anhand des Typnamens. Gesucht wird über
     /// die statische <c>ClassId</c>-Property des Zieltyps; <typeparamref name="T" />
     /// muss daher nur ein Referenztyp mit einer solchen Property sein (ein

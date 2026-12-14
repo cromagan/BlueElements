@@ -6,7 +6,7 @@ using System.Threading;
 namespace TableStress;
 
 /// <summary>
-/// Text-Protokoll als Datei "Benutzer-Uhrzeit.txt" im Ordner der Tabelle.
+/// Text-Protokoll als Datei "Benutzer-Uhrzeit.txt" im Stress-Ordner des Temp-Bereichs.
 /// Jede Zeile beginnt mit dem Protokoll-Dateinamen; Develop-Meldungen ab Warning laufen mit ein.
 /// </summary>
 public sealed class StressProtocol : IDisposable {
@@ -73,11 +73,10 @@ public sealed class StressProtocol : IDisposable {
     }
 
     /// <summary>
-    /// Erstellt das Protokoll im Ordner der Tabelle und leitet die Develop-Meldungen dorthin um.
+    /// Erstellt das Protokoll im Stress-Ordner des Temp-Bereichs und leitet die Develop-Meldungen dorthin um.
     /// </summary>
-    public static StressProtocol Create(string tablePath, string user) {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(tablePath)) ?? AppContext.BaseDirectory;
-        _ = Directory.CreateDirectory(dir);
+    public static StressProtocol Create(string user) {
+        var dir = Program.StressOrdner();
         var name = $"{user}-{DateTime.Now:HH-mm-ss}";
         var fullPath = Path.Combine(dir, name + ".txt");
 

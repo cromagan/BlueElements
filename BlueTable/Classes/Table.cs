@@ -168,6 +168,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             this.Register(SortDefinition);
 
+            // RowAutoDelete als Fragment-Kind verdrahten: Filter-Änderungen
+            // journalen granular als ItemAdd/ItemRemove bis zur Tabelle.
+            RowAutoDelete = new FilterCollection(this, "RowAutoDelete");
+
+            this.Register(RowAutoDelete);
+
             // Änderungen im Spalten-Bestand (Entfernen, Verwerfen über die
             // Standard-Entfernung) erkennt die Tabelle über FragmentChanged;
             // ist die Chunk-Spalte betroffen, wird sofort reorganisiert.
@@ -604,6 +610,13 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// True, wenn die Zeilen je Chunk-Wert verteilt werden (Chunk-Spalte gesetzt).
     /// </summary>
     public bool IsChunked => Saveable is { } saveable && saveable.ChunkPath is { Count: > 0 };
+
+    /// <summary>
+    /// Filter-Sammlung zum automatischen Zeilen-Löschen: Geladene Zeilen, auf die
+    /// alle Filter zutreffen, werden nach dem Laden der Tabelle oder eines Chunks
+    /// ohne Rückfrage entfernt. Als Fragment-Kind journalt die Sammlung granular.
+    /// </summary>
+    public FilterCollection RowAutoDelete { get; }
 
     /// <summary>
     /// Vorlage für die Schnellinfo einer Zeile; Platzhalter wie ~Spaltenname~ werden ersetzt.
@@ -1139,7 +1152,36 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             return string.IsNullOrEmpty(f) ? OperationResult.Success : OperationResult.Failed(f);
         }
 
-        return saveable.EnsureLoaded(chunkValue, trustProcessedFile);
+        var result = saveable.EnsureLoaded(chunkValue, trustProcessedFile);
+
+        // Frisch geladene Chunk-Daten prüfen: Zeilen, auf die die
+        // RowAutoDelete-Filter zutreffen, werden entfernt.
+        if (result.Value is true) { RowAutoDeleteCleanup(); }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Ermittelt die geladenen Zeilen, auf die alle RowAutoDelete-Filter zutreffen,
+    /// und löscht sie ohne Rückfrage. Ohne allgemeine Schreibrechte bleibt der
+    /// Stand unangetastet, denn ein Löschen ohne Journal-Satz wäre unsicher.
+    /// </summary>
+    private void RowAutoDeleteCleanup() {
+        if (IsDisposed || IsInitializing) { return; }
+        if (RowAutoDelete.Count == 0) { return; }
+        if (IsGenericEditable(false) is { Length: > 0 }) { return; }
+
+        if(!RowAutoDelete.IsOk()) { return; }
+
+        var filter = RowAutoDelete.Where(f => f is { IsDisposed: false } && f.IsOk()).ToArray();
+
+        if (filter.Length == 0) { return; }
+
+        var rows = RowAutoDelete.Rows;
+
+        if (rows.Count == 0) { return; }
+
+        _ = Row.RemoveRange(rows, "RowAutoDelete");
     }
 
     /// <summary>
@@ -1273,6 +1315,17 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         // Granularer Schreibweg: je Definition granular in die Fragmente.
         _ = UniqueValues.Update(uniqueCopies, ChangeFlags.None, comment);
+
+        // RowAutoDelete als Kopien mit den Spalten dieser Tabelle übernehmen;
+        // die Übernahme läuft ereignisstumm (ChangeFlags.None).
+        List<FilterItem> filterCopies = [];
+
+        foreach (var sourceFilter in sourceTable.RowAutoDelete) {
+            if (sourceFilter is not { IsDisposed: false }) { continue; }
+            filterCopies.Add(new FilterItem(this, sourceFilter.Column is { IsDisposed: false } sc ? Column[sc.KeyName] : null, sourceFilter.FilterType, sourceFilter.SearchValue, sourceFilter.Origin));
+        }
+
+        _ = RowAutoDelete.Update(filterCopies, ChangeFlags.None, comment);
 
         // Tief kopiert und per Update übernehmen: Bestehende Ansichten
         // behalten ihre Instanz, damit Referenzen gültig bleiben. Der
@@ -1824,6 +1877,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             case TableFragmentType.UniqueDefinitions:
                 return UniqueValueCollection.GetNameOf(path[1..]);
+
+            case TableFragmentType.RowAutoDelete:
+                return FilterCollection.GetNameOf(path[1..]);
 
             case TableFragmentType.Scripts:
                 return TableScriptCollection.GetNameOf(path[1..]);
@@ -2522,7 +2578,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         OnSortParameterChanged();
     }
 
-    internal  void OnCellValueChanged(ColumnItem column, RowItem rowItem, string previewsValue, string currentValue) {
+    internal void OnCellValueChanged(ColumnItem column, RowItem rowItem, string previewsValue, string currentValue) {
+        if (IsDisposed) { return; }
         if (column.Relationship_to_First) { rowItem.RepairRelationText(column, previewsValue); }
 
         if (column.Am_A_Key_For.Count > 0) {
@@ -2619,6 +2676,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             this.Unregister(Variables);
             this.Unregister(EventScript);
             this.Unregister(UniqueValues);
+            this.Unregister(RowAutoDelete);
             this.Unregister(Column);
             this.Unregister(Row);
             this.Unregister(SortDefinition);
@@ -2665,6 +2723,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         // läuft alles im Kopf-Fragment. Beim Laden wird bewusst nicht
         // reorganisiert — die Chunk-Ordner sind gerade die Datenquelle.
         SyncChunkPath(false);
+
+        // Geladene Zeilen prüfen: Zeilen, auf die die RowAutoDelete-Filter
+        // zutreffen, werden nach dem Laden entfernt.
+        RowAutoDeleteCleanup();
 
         if (e.IsFirst) { CreateWatcher(); }
     }
@@ -2874,24 +2936,6 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
     }
 
-    /// <summary>
-    /// Umschlüsselt eine Spalte in der Sammlung; bei hartem Fehler Freeze.
-    /// Liefert leer bei Erfolg, sonst den Fehlergrund. Die Ansichten halten das
-    /// Spalten-Objekt und übernehmen den neuen Schlüssel beim Schreiben; den
-    /// Speicher-Bedarf setzt der Umbenennungs-Journal-Eintrag der Spalte.
-    /// </summary>
-    internal string RenameColumn(ColumnItem column, string newKeyName) {
-        // Erst die Sammlung umschlüsseln; den Key der Spalte ändert der Aufrufer bei Erfolg.
-        var f2 = Column.ChangeKey(column.KeyName, newKeyName);
-        if (!string.IsNullOrEmpty(f2)) {
-            var reason = $"Schwerer Spaltenkey Umbenennungsfehler, {f2}";
-            Freeze(reason);
-            return reason;
-        }
-
-        return string.Empty;
-    }
-
     #endregion
 
     #region IFragmentStoreable
@@ -2969,7 +3013,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         StandardFormulaFile = 27,
 
-        EventScriptVersion = 28
+        EventScriptVersion = 28,
+
+        /// <summary>
+        /// Segmenteintritt in die Filter-Sammlung zum automatischen Zeilen-Löschen.
+        /// </summary>
+        RowAutoDelete = 29
     }
 
     /// <summary>
@@ -3045,6 +3094,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             case UniqueValueCollection:
                 navigationType = TableFragmentType.UniqueDefinitions;
+                break;
+
+            case FilterCollection:
+                navigationType = TableFragmentType.RowAutoDelete;
                 break;
 
             case TableScriptCollection:
@@ -3124,6 +3177,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.UniqueDefinitions, UniqueValues);
 
+        allok &= FragmentRecord.Append(stream, depth, TableFragmentType.RowAutoDelete, RowAutoDelete);
+
         allok &= FragmentRecord.Append(stream, depth, TableFragmentType.Scripts, EventScript);
 
         // Kopf-Variablen (Classic: Variables-Chunk)
@@ -3162,6 +3217,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             case TableFragmentType.UniqueDefinitions:
                 return UniqueValues.Deserialize(stream, record.Depth + 1);
+
+            case TableFragmentType.RowAutoDelete:
+                return RowAutoDelete.Deserialize(stream, record.Depth + 1);
 
             case TableFragmentType.Scripts:
                 return EventScript.Deserialize(stream, record.Depth + 1);

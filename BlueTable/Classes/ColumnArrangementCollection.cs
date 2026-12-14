@@ -84,7 +84,7 @@ public sealed class ColumnArrangementCollection : KeyedItemCollection<ColumnView
             }
 
             // Fehlende Ansichten der Ablage rücken hinten nach — die Mitgliedschaft führt die Ablage.
-            foreach (var view in Internal.Values) {
+            foreach (var view in Items()) {
                 if (view is { IsDisposed: false } && !neu.Contains(view)) { neu.Add(view); }
             }
 

@@ -1065,7 +1065,7 @@ public class TableFullFieldRoundtripTests {
     /// </summary>
     private static void SortierungSnapshot(Table tbl, Dictionary<string, string> result) {
         result["Sortierung|Reverse"] = tbl.SortDefinition.Reverse.ToString();
-        result["Sortierung|Spalten"] = Join(tbl.SortDefinition.UsedColumns.Select(c => c.KeyName));
+        result["Sortierung|Spalten"] = Join(tbl.SortDefinition.Select(c => c.KeyName));
     }
 
     /// <summary>

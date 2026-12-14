@@ -20,6 +20,11 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     private CollectionPadItem? _items;
     private bool _repairPrinterDataPrepaired;
 
+    /// <summary>
+    /// Besitzer des in OnMouseDown einzeln aufgenommenen Punktes; OnMouseUp wählt ihn wieder komplett aus.
+    /// </summary>
+    private PadItem? _singlePointOwner;
+
     #endregion
 
     #region Constructors
@@ -402,11 +407,11 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         #region Dann die selektierten Punkte
 
         foreach (var thisItem in _itemsToMove) {
-            // Eltern-Item bestimmen: beim PadItem das Item selbst, bei einem PointM sein Parent.
+            // Eltern-Item bestimmen: beim PadItem das Item selbst, bei einem Punkt den in OnMouseDown gemerkten Besitzer.
             // So muss GetEffectiveViewForItem nur einmal berechnet werden.
             var bpi = thisItem switch {
                 PadItem api => api,
-                PointM { Parent: PadItem p } => p,
+                PointM when _singlePointOwner is { } owner => owner,
                 _ => null
             };
             if (bpi is null) { continue; }
@@ -471,7 +476,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
                     var itemsDoDelete = _itemsToMove.OfType<PadItem>().ToList();
                     Unselect();
                     foreach (var bi in itemsDoDelete) {
-                        if (bi.Parent is CollectionPadItem { IsDisposed: false } p) {
+                        if (bi.ParentPage is CollectionPadItem { IsDisposed: false } p) {
                             p.Remove(bi);
                         }
                     }
@@ -504,6 +509,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         QuickInfo = string.Empty;
 
         if (e.Button == System.Windows.Forms.MouseButtons.Left) {
+            _singlePointOwner = null;
             var hotitem = GetHotItem(e, false, true);
             //var p = CoordinatesUnscaled(e, Zoom, OffsetX, OffsetY);
             if (_itemsToMove.Count > 0) {
@@ -515,6 +521,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
                     var hit = jointPoints.Concat(bpi.MovablePoint)
                                               .FirstOrDefault(p => GetLength(e.ControlPoint, p.CanvasToControl(ez, ex, ey)) < 5f);
                     if (hit is not null) {
+                        _singlePointOwner = bpi;
                         SelectItem(hit, false);
                         return;
                     }
@@ -522,7 +529,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
             }
 
             if (hotitem is { } imv) {
-                if (imv is not PadItem { Parent: CollectionPadItem { IsDisposed: false, EditMode: not EditMode.Editable } }) {
+                if (imv is not PadItem { ParentPage: CollectionPadItem { IsDisposed: false, EditMode: not EditMode.Editable } }) {
                     SelectItem(imv, ModifierKeys.HasFlag(System.Windows.Forms.Keys.Control));
                 }
             } else {
@@ -565,10 +572,11 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
             case System.Windows.Forms.MouseButtons.Left:
                 // Da ja evtl. nur ein Punkt verschoben wird, das Ursprüngliche Element wieder komplett auswählen.
                 PadItem? select = null;
-                if (_itemsToMove.Count == 1 && _itemsToMove[0] is PointM thispoint) {
-                    if (thispoint.Parent is PadItem item) {
+                if (_itemsToMove.Count == 1 && _itemsToMove[0] is PointM) {
+                    if (_singlePointOwner is { } item) {
                         select = item;
                     }
+                    _singlePointOwner = null;
                 } else {
                     break; // sollen ja Items ein. Ansonsten wäre es immer ein Punkt
                 }
@@ -628,7 +636,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         var cloned = item.Clone();
         if (cloned is PadItem clonedapi) {
             clonedapi.GetNewIdsForEverything();
-            if (item.Parent is CollectionPadItem { IsDisposed: false } icpi) {
+            if (item.ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
                 icpi.Add(clonedapi);
             } else {
                 _items?.Add(clonedapi);
@@ -644,13 +652,13 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     private void ContextMenu_Hinten(object? sender, ContextMenuEventArgs e) {
         if (e.HotItem is not PadItem item) { return; }
-        if (item.Parent is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
         icpi.EineEbeneNachHinten(item);
     }
 
     private void ContextMenu_Hintergrund(object? sender, ContextMenuEventArgs e) {
         if (e.HotItem is not PadItem item) { return; }
-        if (item.Parent is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
         icpi.SendToBack(item);
     }
 
@@ -684,13 +692,13 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     private void ContextMenu_Vordergrund(object? sender, ContextMenuEventArgs e) {
         if (e.HotItem is not PadItem item) { return; }
-        if (item.Parent is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
         icpi.BringToFront(item);
     }
 
     private void ContextMenu_Vorne(object? sender, ContextMenuEventArgs e) {
         if (e.HotItem is not PadItem item) { return; }
-        if (item.Parent is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
         icpi.EineEbeneNachVorne(item);
     }
 
@@ -705,7 +713,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     private (float zoom, float offsetX, float offsetY) GetEffectiveViewForItem(PadItem item) {
-        if (item.Parent is not CollectionPadItem parentIcpi ||
+        if (item.ParentPage is not CollectionPadItem parentIcpi ||
             parentIcpi == _items) {
             return (Zoom, OffsetX, OffsetY);
         }
@@ -772,10 +780,10 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         CollectionPadItem? first = null;
 
         foreach (var thisIt in _itemsToMove) {
-            // Parent-Collection bestimmen: direkt beim PadItem oder zwei Ebenen höher bei PointM
+            // Parent-Collection bestimmen: direkt beim PadItem, bei einem Punkt über den gemerkten Besitzer
             var parent = thisIt switch {
-                PadItem { Parent: CollectionPadItem { IsDisposed: false } icpi } => icpi,
-                PointM { Parent: PadItem { Parent: CollectionPadItem { IsDisposed: false } icpi2 } } => icpi2,
+                PadItem { ParentPage: CollectionPadItem { IsDisposed: false } icpi } => icpi,
+                PointM when _singlePointOwner?.ParentPage is CollectionPadItem { IsDisposed: false } icpi2 => icpi2,
                 _ => null
             };
 

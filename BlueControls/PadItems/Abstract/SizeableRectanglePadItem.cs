@@ -16,14 +16,14 @@ public abstract class SizeableRectanglePadItem : PadItem {
         BeginInit();
 
         try {
-            Plo = new PointM(this, "LO", 0, 0);
-            Pro = new PointM(this, "RO", 0, 0);
-            Pru = new PointM(this, "RU", 0, 0);
-            Plu = new PointM(this, "LU", 0, 0);
-            Pl = new PointM(this, "L", 0, 0);
-            Pr = new PointM(this, "R", 0, 0);
-            Po = new PointM(this, "O", 0, 0);
-            Pu = new PointM(this, "U", 0, 0);
+            Plo = new PointM("LO", 0, 0);
+            Pro = new PointM("RO", 0, 0);
+            Pru = new PointM("RU", 0, 0);
+            Plu = new PointM("LU", 0, 0);
+            Pl = new PointM("L", 0, 0);
+            Pr = new PointM("R", 0, 0);
+            Po = new PointM("O", 0, 0);
+            Pu = new PointM("U", 0, 0);
 
             Po.MoveXByMouse = false;
             Pu.MoveXByMouse = false;

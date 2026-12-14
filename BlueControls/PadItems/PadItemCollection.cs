@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.PadItems.Abstract;
+using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 
 namespace BlueControls.PadItems;
 
@@ -11,28 +12,23 @@ namespace BlueControls.PadItems;
 /// </summary>
 public sealed class PadItemCollection : KeyedItemCollection<PadItem> {
 
-    #region Fields
-
-    /// <summary>
-    /// Die Seite, der die Elemente gehören; sie adoptiert jedes aufgenommene Element.
-    /// </summary>
-    private readonly CollectionPadItem _owner;
-
-    #endregion
-
     #region Constructors
 
     /// <summary>
-    /// Erstellt eine leere Element-Sammlung für die angegebene Seite; aufgenommene
-    /// Elemente werden über die Basis-Events ItemAdded/ItemRemoved bei der Seite adoptiert.
+    /// Erstellt eine leere Element-Sammlung für die angegebene Seite.
     /// </summary>
     public PadItemCollection(CollectionPadItem owner) {
-        _owner = owner;
+        Owner = owner;
     }
 
     #endregion
 
     #region Properties
+
+    /// <summary>
+    /// Die Seite, der die Elemente gehören; sie adoptiert jedes aufgenommene Element.
+    /// </summary>
+    public CollectionPadItem Owner { get; }
 
     /// <summary>
     /// Reihenfolge der Elemente: sortiert nach ZOrder; Gleichstand entscheidet der KeyName.
@@ -61,14 +57,14 @@ public sealed class PadItemCollection : KeyedItemCollection<PadItem> {
     }
 
     /// <summary>
-    /// Adoptiert das Element per AddedToCollection; die Journal-Meldung macht die Basis.
+    /// Verdrahtet das Item nach der Aufnahme; die Basis bindet die Ablage,
+    /// Formular-Elemente erhalten zusätzlich eine freie Ausgangs-Farbe.
     /// </summary>
-    protected override void RegisterItem(PadItem item, ChangeFlags reason) => item.AddedToCollection(_owner);
+    protected override void RegisterItem(PadItem item, ChangeFlags reason) {
+        base.RegisterItem(item, reason);
 
-    /// <summary>
-    /// Löst die Adoption des Elements.
-    /// </summary>
-    protected override void UnregisterItem(PadItem item) => item.Parent = null;
+        if (item is ReciverSenderPadItem rspi) { rspi.UpdateOutputColorId(); }
+    }
 
     private static int ByZOrder(PadItem x, PadItem y) {
         var c = x.ZOrder.CompareTo(y.ZOrder);

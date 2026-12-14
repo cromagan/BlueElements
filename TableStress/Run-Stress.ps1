@@ -1,14 +1,20 @@
 ﻿# Stresstest-Lauf für BlueTable: Kopiert die Test-Tabelle in einen frischen Ordner
 # und startet 10 TableStress-Instanzen (B0..B9) im 3-Sekunden-Abstand.
-# Aufruf: powershell -ExecutionPolicy Bypass -File Run-Stress.ps1 <exe-pfad> <quelle-btb> <ziel-ordner>
+# Aufruf: powershell -ExecutionPolicy Bypass -File Run-Stress.ps1 <exe-pfad> <quelle-btb> [ziel-ordner]
 param(
     [Parameter(Mandatory = $true)][string]$ExePath,
     [Parameter(Mandatory = $true)][string]$SourceTable,
-    [Parameter(Mandatory = $true)][string]$TargetDir,
+    [string]$TargetDir = "",
     [string]$Mode = "--chunk"
 )
 
 $ErrorActionPreference = "Stop"
+
+# Ziel-Ordner: standardmäßig im Temp-Bereich, damit das Projektverzeichnis frei von
+# Test-Artefakten bleibt (Protokolle, Traces und Verify-Berichte landen dort ebenfalls).
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    $TargetDir = Join-Path ([System.IO.Path]::GetTempPath()) ("TableStress\Run-" + (Get-Date -Format "yyyy-MM-dd-HH-mm-ss"))
+}
 
 # Alle Pfade absolut auflösen: Die Instanzen starten mit dem Ziel-Ordner als
 # Arbeitsverzeichnis — relative Pfade würden dort falsch zusammengesetzt.

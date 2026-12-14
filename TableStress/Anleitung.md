@@ -3,8 +3,9 @@
 Stresstest-Console für BlueTable-Tabellen: Probiert in kurzen Abständen alle üblichen Änderungen durch und schreibt dabei ein Protokoll, anhand dessen eine KI Fehlerursachen und Reparaturen ableiten kann.
 
 ## Wenn diese Datei "Ausgeführt" werden soll:
-Öffne die angeforderte Datei. Die Dateien sind im Unterordner Test-Tabellen. Starte das Programm 10 mal mit der gleichen Datei - im Versatz von 3 Sekunden. Jeweils mit der Usernummer 0 bis 9.
-Nachdem alle 10 Programme fertig sind, prüfe die erste Zeile des Protokolls - dort findest du, welche Protokoll- und Debug-Protokolldatei dazugehört.
+Öffne die angeforderte Datei. Die Dateien sind im Unterordner Test-Tabellen. Lasse den Stresstest **nie im Projektverzeichnis laufen**: Kopien der Test-Tabellen gehören in den Temp-Bereich (Run-Stress.ps1 macht das automatisch, Standard: `%TEMP%\TableStress`). Alle Lauf-Artefakte (Protokoll, Trace, Verify-Bericht) liegen dort ebenfalls.
+Starte das Programm 10 mal mit der gleichen Datei - im Versatz von 3 Sekunden. Jeweils mit der Usernummer 0 bis 9.
+Nachdem alle 10 Programme fertig sind, prüfe die erste Zeile des Protokolls - dort findest du, welche Protokoll- und Debug-Protokolldatei dazugehören.
 Alle Fehler, alle Warnungen, alle Infos reparieren. Dann so lange neu starten, bis keine Fehler mehr auftreten.
 Das gilt ausdrücklich auch für das Stresstest-Programm selbst: Es ist **gewollt und Teil der Aufgabe**, TableStress laufend zu verbessern — etwa wenn Protokollzeilen fehlen (zu wenige Meldungen), das Protokoll flutet (zu viele Meldungen), Kontexte zur Fehlerursache fehlen oder neue Testszenarien und bessere Auswertbarkeit helfen würden.
 Wenn das Programm nicht funktioniert wie es soll oder du nicht weiterkommst, baue in TableStress neue Tests, neue Ausgaben oder was auch immer ein, dass es klappt.
@@ -23,6 +24,8 @@ TableStress.exe --formula <pfad-zur-formulardatei> <usernummer>
 - Ohne Schalter: die Tabelle bleibt, wie sie ist (keine automatische Erstellung mehr).
 - `TableStress.exe --resetscripts <pfad-zur-tabelle>`: gibt gespeicherte Skript-Fehler aller Skripte ausdrücklich frei (Admin-Freigabe). Nur als Setup-Schritt auf einer Testkopie vor einer Runde, nie während eines Laufs.
 
+TableStress schreibt nichts ins Projektverzeichnis: Protokoll (`Benutzer-Uhrzeit.txt`), Debug-Protokoll (`Trace-<Benutzer>-<Uhrzeit>.html`) und Verify-Bericht (`VERIFY-<Uhrzeit>.txt`) liegen im Stress-Ordner `%TEMP%\TableStress`.
+
 ### Formular-Modus (--formula)
 
 ```
@@ -31,7 +34,7 @@ TableStress.exe --formula <pfad-zur-formulardatei> <usernummer>
 
 Stresstest für Formular- und Layout-Dateien (.cfo/.bcr) im Fragment-Format: dieselbe
 Mechanik wie der Tabellen-Test (10 Minuten, 2-Sekunden-Timer, Watchdog, Protokoll
-im Ordner der Datei), aber auf Seiten und Textfeldern. Fehlt die Datei, wird sie
+im Stress-Ordner `%TEMP%\TableStress`), aber auf Seiten und Textfeldern. Fehlt die Datei, wird sie
 neu angelegt; Legacy-Dateien werden ohne Rückfrage konvertiert (Kopie als
 `.stressbak`, Daten-Dateien des Arbeitsordners bleiben write-once). Änderungen
 betreffen nur eigene `STRESS_B<n>_`-Artefakte (Stress-Seiten und Stress-Textfelder);
@@ -44,7 +47,7 @@ Beim Start startet sich dieselbe exe zusätzlich als **Watchdog-Prozess** (`--wa
 
 ## Ablauf
 
-1. Protokoll anlegen: Dateiname `Benutzer-Uhrzeit.txt` (z. B. `B7-14-05-09.txt`) im **Ordner der Tabelle**; Develop-Meldungen ab Warning laufen dorthin um. Die erste Protokollzeile (`DEBUGLOG`) nennt das Debug-Protokoll; es wird von Anfang an im **Verzeichnis des Stresstests** als `Trace-<Benutzer>-<Uhrzeit>.html` geführt.
+1. Protokoll anlegen: Dateiname `Benutzer-Uhrzeit.txt` (z. B. `B7-14-05-09.txt`) im **Stress-Ordner** (`%TEMP%\TableStress`); Develop-Meldungen ab Warning laufen dorthin um. Die erste Protokollzeile (`DEBUGLOG`) nennt das Debug-Protokoll; es wird von Anfang an im selben Ordner als `Trace-<Benutzer>-<Uhrzeit>.html` geführt.
 2. Tabelle laden (`Table.Get` + `BeSureToBeUpToDate`).
 3. 2-Sekunden-Timer: pro Tick eine Zufalls-Aktion (Wert 0-49). Master setzen und Komplettierung anstoßen sind nur in den **ersten 2 Minuten** erlaubt — danach laufen diese Ticks als Idle (wird protokolliert, ohne die Tabelle zu ändern).
 4. Alle 15 Ticks: invalidierte Zeilen abarbeiten und speichern — so bleiben Änderungen auch bei einem Kill erhalten.
@@ -91,7 +94,7 @@ Alle neuen Werte tragen den Benutzernamen (`B<n>-Zeit-Zufall`); Zeilen-Ersteller
 
 Jede Zeile: `Protokolldateiname|Uhrzeit|AKTION|Detail`
 
-Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Verzeichnis des Stresstests), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `SCHLUSSDRITTEL` (Sammelzeile der im Schlussdrittel übersprungenen Aktionen, vor `ENDE`), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei dateibasierten Tabellen — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
+Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Stress-Ordner), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `SCHLUSSDRITTEL` (Sammelzeile der im Schlussdrittel übersprungenen Aktionen, vor `ENDE`), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei dateibasierten Tabellen — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
 
 `FEHLER`-Zeilen enthalten Aktion, Exception-Typ, Meldung und `Develop.DiagStack()` — genug Kontext zur Reparatur, aber bewusst keine kompletten Stacktraces oder Zellinhalte.
 
@@ -99,19 +102,20 @@ Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Verzeichnis des 
 
 - Zeilen mit `FEHLER` zuerst prüfen; dazu die umliegenden `SPEICHERN`/`ZELLE`/`NEUEZEILE`-Zeilen (Key + Spalte sind immer mitgeloggt).
 - `SPEICHERN … FEHLER:` deutet auf Fragment-/Dateiprobleme hin; betroffene Zeilen-Keys stehen in den vorherigen Aktions-Zeilen.
-- ExitCodes: `0` reguläres Ende, `1` Fehler beim Laden/Lauf, `2` falsche Argumente, Watchdog-Kill → Protokoll endet ohne `ENDE`; das Debug-Protokoll liegt trotzdem im Verzeichnis des Stresstests.
+- ExitCodes: `0` reguläres Ende, `1` Fehler beim Laden/Lauf, `2` falsche Argumente, Watchdog-Kill → Protokoll endet ohne `ENDE`; das Debug-Protokoll liegt trotzdem im Stress-Ordner.
 - Der Test **verändert die Tabelle** — immer nur gegen Kopien laufen lassen.
 
 ## Projektstruktur
 
-- `Program.cs` — Einstieg, Argumente, Watchdog-Start; Chunk-Modus per `--chunk` (Chunk-Spalte sicherstellen) oder `--nochunk` (FEHLER bei vorhandener Chunk-Spalte); ohne Schalter keine automatische Spalten-Erstellung; Formular-Modus per `--formula`
+- `Program.cs` — Einstieg, Argumente, Watchdog-Start; Chunk-Modus per `--chunk` (Chunk-Spalte sicherstellen) oder `--nochunk` (FEHLER bei vorhandener Chunk-Spalte); ohne Schalter keine automatische Spalten-Erstellung; Formular-Modus per `--formula`; Stress-Ordner im Temp-Bereich
 - `StressRunner.cs` — Timer, Zufalls-Aktionen, Speichern
 - `FormulaStressRunner.cs` — Formular-Stresstest (.cfo/.bcr) mit denselben Mechaniken
 - `FormulaAction.cs` — Enum der Formular-Aktionen
-- `StressProtocol.cs` — Protokolldatei, Develop-Umleitung, Watchdog-Anhang
+- `StressProtocol.cs` — Protokolldatei im Stress-Ordner, Develop-Umleitung, Watchdog-Anhang
 - `Watchdog.cs` — eigener Prozess derselben exe
 - `StressAction.cs` — Enum der Aktionen
 - `Verify.cs` — Prüf-Lauf ohne Änderungen: Verzeichnis-, Chunk-, Undo-, Speicher-/Lade-Rundtrip- und Reload-Prüfung
+- `Run-Stress.ps1` — kopiert die Test-Tabelle in einen frischen Ordner im Temp-Bereich (Standard `%TEMP%\TableStress\Run-<Zeit>`, Ziel-Ordner optional überschreibbar) und startet 10 Instanzen (B0..B9) im Versatz
 - `FragmentDump.ps1` — parst eine Fragment-Datei (.chk/.snp/.frg oder Legacy .tblc/.tbls/.tblf) und listet die Sätze
 - `ProtokollAuswertung.ps1` — fasst Stress-Protokolle zusammen (FEHLER, Warnungen, Aktionen, FRAGMENTE)
 
@@ -127,7 +131,7 @@ listet je Chunk-Id die Zeilen- und Datei-Zahl) und die
 Änderungs-Historie gegen die Festplatte (je Eintrag der Ziel-Chunk; Fragment-Layout:
 Snapshots und Journale zusammen). Danach Speichern-Neuladen-Rundtrip: Datenstand
 und Historie müssen unverändert bleiben. Schreibt einen Bericht `VERIFY-*.txt`
-im Ordner der Tabelle. ExitCodes: 0 = keine FEHLER, 1 = FEHLER, 2 = Argumente,
+im Stress-Ordner (`%TEMP%\TableStress`). ExitCodes: 0 = keine FEHLER, 1 = FEHLER, 2 = Argumente,
 3 = abgebrochen.
 
 

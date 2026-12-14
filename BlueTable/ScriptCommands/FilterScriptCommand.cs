@@ -6,9 +6,10 @@ namespace BlueScript.ScriptCommands;
 
 /// <summary>
 /// Erstellt einen Filter, der für andere Befehle (z.B. LookupFilter) verwendet werden kann.
-/// Aktuell werden nur die FilterTypen 'is', 'isnot', 'startswith', 'instr' und 'between' unterstützt.
+/// Aktuell werden die FilterTypen 'is', 'isnot', 'instr', 'startswith', 'between', 'greater' und 'less' unterstützt.
 /// Bei diesem Filter wird die Groß/Kleinschreibung ignoriert.
 /// Bei Between müssen die Werte so Angegeben werden: 50|100
+/// Greater und less vergleichen Zahl, Uhrzeit und Datum; der Typ wird automatisch erkannt (Uhrzeit = '8:15').
 /// </summary>
 public class FilterScriptCommand : TableGenericScriptCommand {
 
@@ -17,7 +18,7 @@ public class FilterScriptCommand : TableGenericScriptCommand {
     public override List<List<string>> Args => [[TableScriptVariable.ClassId], [StringScriptVariable.ClassId], [StringScriptVariable.ClassId], [StringScriptVariable.ClassId]];
     public override string Command => "filter";
 
-    public override List<string> Constants => ["IS", "ISNOT", "INSTR", "STARTSWITH", "BETWEEN"];
+    public override List<string> Constants => ["IS", "ISNOT", "INSTR", "STARTSWITH", "BETWEEN", "GREATER", "LESS"];
 
     public override LastArgMinCountTypeScriptCommand LastArgMinCount => LastArgMinCountTypeScriptCommand.MinOnce;
     public override bool MustUseReturnValue => true;
@@ -82,6 +83,12 @@ public class FilterScriptCommand : TableGenericScriptCommand {
 
             case "between":
                 return FilterType.Between;
+
+            case "greater":
+                return FilterType.GrößerAls;
+
+            case "less":
+                return FilterType.KleinerAls;
 
             default:
                 return FilterType.AlwaysFalse;

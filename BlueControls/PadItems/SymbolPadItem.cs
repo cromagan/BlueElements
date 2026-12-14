@@ -33,7 +33,22 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
 
     public static string ClassId => "Symbol";
 
-    public BlueFont? Font { get; set; }
+    private string _fontOfSheetStyle = string.Empty;
+
+    /// <summary>
+    /// Schriftart nach (SheetStyle, Style); eine beim Zugriff ungültige Schrift wird neu gebaut.
+    /// </summary>
+    public BlueFont? Font {
+        get {
+            if (field is not { } font || _fontOfSheetStyle != SheetStyle) {
+                font = Skin.GetBlueFont(SheetStyle, Style);
+                _fontOfSheetStyle = SheetStyle;
+                field = font;
+            }
+            return font;
+        }
+        set => field = value;
+    }
 
     /// <summary>
     /// Farbe der Fläche hinter dem Symbol.
@@ -71,7 +86,7 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         }
     }
 
-    public string SheetStyle => Parent is IStyleable ist ? ist.SheetStyle : string.Empty;
+    public string SheetStyle => ParentPage is IStyleable ist ? ist.SheetStyle : string.Empty;
 
     /// <summary>
     /// Aussehen des Rahmens um das Symbol.
@@ -162,11 +177,6 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
 
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Stern, 16);
 
-    protected override void Dispose(bool disposing) {
-        base.Dispose(disposing);
-        UnRegisterEvents();
-    }
-
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
         if (Symbol is Contour.None or Contour.Undefined) { return; }
 
@@ -175,34 +185,13 @@ public class SymbolPadItem : SizeableRectanglePadItem, IStyleableOne {
         var h = (int)positionControl.Height;
         var p = GraphicsPaths.GetContour(Symbol, w, h);
 
-        if (p is not null && Parent is not null) {
+        if (p is not null && ParentPage is not null) {
             gr.TranslateTransform(trp.X, trp.Y);
             gr.RotateTransform(-Drehwinkel);
             gr.TranslateTransform(-w / 2f, -h / 2f);
             gr.FillPath(new SolidBrush(Hintergrundfarbe), p);
             gr.DrawPath(new Pen(Randfarbe, Randdicke.CanvasToControl(zoom)), p);
             gr.ResetTransform();
-        }
-    }
-
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-        this.InvalidateFont();
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-        }
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
-    }
-
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) => this.InvalidateFont();
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
         }
     }
 

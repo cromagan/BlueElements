@@ -166,7 +166,7 @@ public class FormulaAlleItemsTests {
 
         try {
             foreach (var page in cf.Pages) {
-                if (page is { IsDisposed: false }) { SeiteAendern(page); }
+                if (page is CollectionPadItem { IsDisposed: false } p) { SeiteAendern(p); }
             }
 
             gemerkt = InhaltsFingerabdruck(cf);
@@ -200,7 +200,7 @@ public class FormulaAlleItemsTests {
     /// Füllt die Formular-Datei: zwei Seiten, auf denen je ein Element jeder Formular-Art liegt.
     /// </summary>
     private static void BefuelleCfo(ConnectedFormula cf) {
-        var head = cf.GetPage("Head");
+        var head = cf.Pages.GetByCaption("Head");
 
         if (head is not { IsDisposed: false }) { throw new InvalidOperationException("Head-Seite fehlt."); }
 
@@ -349,7 +349,7 @@ public class FormulaAlleItemsTests {
     /// Füllt die Layout-Datei: eine Kopf-Seite mit je einem Element jeder Layout-Art.
     /// </summary>
     private static void BefuelleBcr(ConnectedFormula cf) {
-        var head = cf.GetPage("Head");
+        var head = cf.Pages.GetByCaption("Head");
 
         if (head is not { IsDisposed: false }) { throw new InvalidOperationException("Head-Seite fehlt."); }
 
@@ -607,7 +607,7 @@ public class FormulaAlleItemsTests {
         var sb = new StringBuilder();
 
         foreach (var page in cf.Pages) {
-            if (page is not { IsDisposed: false } p) { _ = sb.Append("Seite=verworfen#"); continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } p) { _ = sb.Append("Seite=verworfen#"); continue; }
 
             _ = sb.Append("Seite=").Append(p.Caption)
                   .Append("|Grid=").Append(p.GridShow.ToString1_5()).Append('/').Append(p.GridSnap.ToString1_5())
@@ -819,7 +819,7 @@ public class FormulaAlleItemsTests {
         var count = 0;
 
         foreach (var page in cf.Pages) {
-            if (page is { IsDisposed: false }) { count += ZaehleItems(page); }
+            if (page is CollectionPadItem { IsDisposed: false } p) { count += ZaehleItems(p); }
         }
 
         return count;

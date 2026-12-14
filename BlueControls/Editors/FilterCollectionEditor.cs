@@ -27,6 +27,14 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
 
     #region Methods
 
+    protected override void OnLeave(System.EventArgs e) {
+        base.OnLeave(e);
+
+        // Beim Verlassen (z. B. Klick auf OK des Host-Dialogs) die noch nicht
+        // übernommene Bearbeitung des Detail-Editors zurückschreiben.
+        WriteCurrentFilterBack();
+    }
+
     public override void Clear() {
         lstFilterItems.ItemClear();
         filterItemEditor.InputItem = null;
@@ -51,7 +59,6 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         if (toEdit is not FilterCollection fc) { return false; }
 
         Table = fc.Table;
-        filterItemEditor.Mode = EditorMode.EditCopy;
         UpdateFilterList();
         return true;
     }
@@ -61,13 +68,12 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         if (InputItem is not FilterCollection fc) { return; }
         if (Table is not { IsDisposed: false } tb) { return; }
 
-        var col = tb.Column.FirstOrDefault(c => !c.IsSystemColumn());
-        if (col is null) { return; }
+        // Immer-falsch-Platzhalter: trifft auf keine Zeile zu, bis der Detail-Editor einen echten Filter daraus macht.
+        var newFi = new FilterItem(tb, "Neuer Filter");
+        if (!fc.Add(newFi).IsSuccessful) { return; }
 
-        var newFi = new FilterItem(col, FilterType.Istgleich, string.Empty);
-        fc.Add(newFi);
-
-        lstFilterItems.AddAndCheck(ItemOf(newFi, string.Empty));
+        lstFilterItems.AddAndCheck(ItemOf(newFi, newFi.KeyName));
+        filterItemEditor.InputItem = newFi;
         e.Cancel = true;
     }
 
@@ -79,17 +85,18 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
     private void lstFilterItems_ItemClicked(object sender, ListItemEventArgs e) {
         WriteCurrentFilterBack();
 
-        filterItemEditor.Mode = EditorMode.EditCopy;
         filterItemEditor.InputItem = GetSelectedFilter();
     }
 
     private void lstFilterItems_RemoveClicked(object sender, ListItemEventArgs e) {
         if (InputItem is not FilterCollection fc) { return; }
-
-        if (lstFilterItems[e.Item.KeyName] is not ReadableListItem rli) { return; }
+        if (e.Item is not ReadableListItem rli) { return; }
         if (rli.Item is not FilterItem fi) { return; }
 
-        fc.Remove(fi);
+        // Den entfernten Filter aus dem Detail-Editor nehmen, sonst schreibt der Write-back ihn zurück.
+        if (ReferenceEquals(filterItemEditor.InputItem, fi)) { filterItemEditor.InputItem = null; }
+
+        _ = fc.Remove(fi);
     }
 
     private void SelectFilter(FilterItem? fi) {
@@ -109,20 +116,20 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         lstFilterItems.ItemClear();
 
         foreach (var fi in fc) {
-            lstFilterItems.ItemAdd(ItemOf(fi, string.Empty));
+            lstFilterItems.ItemAdd(ItemOf(fi, fi.KeyName));
         }
     }
 
     private void WriteCurrentFilterBack() {
         if (InputItem is not FilterCollection fc) { return; }
-        var selectedFilter = GetSelectedFilter();
-        if (selectedFilter is null) { return; }
+        if (filterItemEditor.InputItem is not FilterItem oldFi) { return; }
         if (((IIsEditor)filterItemEditor).OutputItem is not FilterItem editedFi) { return; }
 
-        if (editedFi.Equals(selectedFilter)) { return; }
+        if (editedFi.Equals(oldFi)) { return; }
 
-        fc.Remove(selectedFilter);
-        fc.Add(editedFi);
+        // Erst übernehmen, dann ersetzen: Schlägt das Übernehmen fehl (Duplikat), bleibt der Bestand unverändert.
+        if (!fc.Add(editedFi).IsSuccessful) { return; }
+        fc.Remove(oldFi);
 
         UpdateFilterList();
         SelectFilter(editedFi);

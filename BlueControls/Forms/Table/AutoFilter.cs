@@ -328,6 +328,19 @@ public partial class AutoFilter : FloatingForm //System.Windows.Forms.UserContro
             return;
         }
 
+        // '>' und '<' als Vergleichsfilter: Der Typ des Wertes (Zahl, Uhrzeit, Datum) wird beim Filtern automatisch erkannt.
+        var eingabe = txbEingabe.Text.Trim();
+
+        if (eingabe.StartsWith('>')) {
+            CloseAndDispose("Filter", new FilterItem(_column, FilterType.GrößerAls, eingabe[1..].Trim()));
+            return;
+        }
+
+        if (eingabe.StartsWith('<')) {
+            CloseAndDispose("Filter", new FilterItem(_column, FilterType.KleinerAls, eingabe[1..].Trim()));
+            return;
+        }
+
         if (_column.Value_for_Chunk != ChunkType.None) {
             CloseAndDispose("Filter", new FilterItem(_column, FilterType.Istgleich_GroßKleinEgal, txbEingabe.Text));
             return;

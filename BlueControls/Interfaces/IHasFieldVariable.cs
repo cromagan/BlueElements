@@ -53,7 +53,7 @@ public static class IHasFieldVariableExtension {
 
     public static List<IHasFieldVariable>? GetFieldSources(PadItem item) {
         List<IHasFieldVariable>? fieldSources = null;
-        if (item.Parent is CollectionPadItem { IsDisposed: false } icpi) {
+        if (item.ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
             fieldSources = [];
             foreach (var thisCon in icpi) {
                 if (thisCon is IHasFieldVariable hfv) { fieldSources.Add(hfv); }

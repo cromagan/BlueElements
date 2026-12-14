@@ -24,11 +24,6 @@ public static partial class Extensions {
         return defaultValue;
     }
 
-    public static double GetDouble(this JsonObject json, string key, double defaultValue = 0d) {
-        if (json[key] is JsonValue v && v.TryGetValue(out double d)) { return d; }
-        return defaultValue;
-    }
-
     public static T GetEnum<T>(this JsonElement json, string key) where T : struct, Enum {
         if (json.TryGetProperty(key, out var elem) && elem.ValueKind == JsonValueKind.String && Enum.TryParse<T>(elem.GetString(), out var result)) { return result; }
         return default;
@@ -87,27 +82,6 @@ public static partial class Extensions {
     public static JsonNode? GetJson(this JsonObject json, string key) => json[key];
 
     /// <summary>
-    /// Liest ein JSON-Array von IJsonParseable-Objekten unter dem
-    /// angegebenen <paramref name="key" /> und erzeugt über
-    /// ParseableItem.NewByParsingJson{T} die passenden Instanzen.
-    /// Elemente, die kein JSON-Objekt sind oder nicht geparsed werden konnten,
-    /// werden übersprungen. Fehlt der Key oder ist er kein Array, wird eine leere
-    /// Liste geliefert. Bei <paramref name="sort" /> = <c>true</c> wird die
-    /// Ergebnisliste vor der Rückgabe sortiert.
-    /// </summary>
-    public static List<T> GetList<T>(this JsonObject json, string key, bool sort) where T : ParseableItem, IJsonParseable {
-        List<T> result = [];
-        if (json[key] is JsonArray arr) {
-            foreach (var item in arr) {
-                if (item is not JsonObject jo) { continue; }
-                if (ParseableItem.NewByParsingJson<T>(jo) is { } created) { result.Add(created); }
-            }
-            if (sort) { result.Sort(); }
-        }
-        return result;
-    }
-
-    /// <summary>
     /// Liest ein JSON-Array von Strings unter dem angegebenen Key und gibt es als
     /// Liste zurück. Fehlt der Key oder ist er kein Array, wird
     /// <paramref name="defaultValue" /> geliefert.
@@ -154,15 +128,6 @@ public static partial class Extensions {
 
     public static void Set(this JsonObject json, string key, JsonNode? value) => json[key] = value;
 
-    /// <summary>
-    /// Serialisiert ein Bitmap unter <paramref name="key" /> als
-    /// Base64-kodiertes PNG. Bei <c>null</c> wird der Key nicht gesetzt, sodass
-    /// das Ziel-JSON unverändert bleibt (kein <c>null</c>-Eintrag).
-    /// </summary>
-    public static void Set(this JsonObject json, string key, Bitmap? bmp) {
-        if (bmp is null) { return; }
-        json[key] = BitmapToBase64(bmp, ImageFormat.Png);
-    }
 
     /// <summary>
     /// Serialisiert ein DateTime unter <paramref name="key" /> als
@@ -211,39 +176,12 @@ public static partial class Extensions {
     }
 
     /// <summary>
-    /// Serialisiert eine Liste von Strings als JSON-Array unter dem Key - auch bei
-    /// leerer Liste, damit ein vorhandener Eintrag beim Zurücklesen geleert wird.
+    /// Serialisiert Strings als JSON-Array unter dem Key - auch bei leerer
+    /// Liste, damit ein vorhandener Eintrag beim Zurücklesen geleert wird.
     /// </summary>
-    public static void Set(this JsonObject json, string key, List<string> values) {
+    public static void Set(this JsonObject json, string key, IEnumerable<string> values) {
         JsonArray array = [.. values];
         json[key] = array;
-    }
-
-    /// <summary>
-    /// Erzeugt aus einer Sequenz von IJsonStringable-Objekten ein
-    /// JsonArray (jedes Element via IJsonStringable.ParseableJson)
-    /// und weist es unter <paramref name="key" /> zu. Bei leerer Quelle erfolgt keine
-    /// Zuweisung, das <paramref name="json" />-Objekt bleibt unverändert.
-    /// </summary>
-    public static JsonObject SetArrayIfNotEmpty<T>(this JsonObject json, string key, IEnumerable<T> items) where T : IJsonStringable {
-        if (!items.Any()) { return json; }
-        JsonArray array = [];
-        foreach (var item in items) { array.Add(item.ParseableJson()); }
-        json[key] = array;
-        return json;
-    }
-
-    /// <summary>
-    /// Erzeugt aus einer Sequenz von Strings ein JsonArray und weist
-    /// es unter <paramref name="key" /> zu. Bei leerer Quelle erfolgt keine Zuweisung,
-    /// das <paramref name="json" />-Objekt bleibt unverändert.
-    /// </summary>
-    public static JsonObject SetArrayIfNotEmpty(this JsonObject json, string key, IEnumerable<string> items) {
-        if (!items.Any()) { return json; }
-        JsonArray array = [];
-        foreach (var item in items) { array.Add(item); }
-        json[key] = array;
-        return json;
     }
 
     /// <summary>

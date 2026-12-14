@@ -56,9 +56,9 @@ public partial class RowSortDefinitionEditor : EditorEasy, IHasTable {
 
         btnSortRichtung.SetChecked(() => rsd.Reverse);
 
-        foreach (var thisColumn in rsd.UsedColumns) {
+        foreach (var thisColumn in rsd.Order) {
             if (thisColumn is { IsDisposed: false }) {
-                lbxSortierSpalten.AddAndCheck(ItemOf(thisColumn));
+                lbxSortierSpalten.AddAndCheck(ItemOf(thisColumn.Column));
             }
         }
 

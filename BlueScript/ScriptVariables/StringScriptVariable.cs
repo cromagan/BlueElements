@@ -80,22 +80,6 @@ public class StringScriptVariable : ScriptVariable {
         return string.Empty;
     }
 
-    public override JsonObject ParseableJson() {
-        var json = base.ParseableJson();
-        json.Set("value", _valueString);
-        return json;
-    }
-
-    public override void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            SetValue(json.GetString("value", _valueString));
-            base.ParseJson(json);
-        } finally {
-            EndInit();
-        }
-    }
-
     protected override void SetValue(object? x) {
         if (x is string val) {
             _valueString = val.RestoreCriticalVariableChars();

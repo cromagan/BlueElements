@@ -193,13 +193,13 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
         var eigene = 0;
 
         foreach (var page in pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            var items = page.ToList();
+            var items = cpage.ToList();
             var doppelte = items.GroupBy(i => i.KeyName, StringComparer.OrdinalIgnoreCase).Count(g => g.Count() > 1);
-            if (doppelte > 0) { probleme.Add($"DoppelteItemKeys={doppelte} Seite={Logtext(page.Caption)}"); }
+            if (doppelte > 0) { probleme.Add($"DoppelteItemKeys={doppelte} Seite={Logtext(cpage.Caption)}"); }
 
-            if (IstStressSeite(page) && page.Caption.Length == 0) { probleme.Add("Stress-Seite ohne Caption"); }
+            if (IstStressSeite(cpage) && cpage.Caption.Length == 0) { probleme.Add("Stress-Seite ohne Caption"); }
 
             foreach (var item in items) {
                 if (item is { IsDisposed: false } && IstEigenesItem(item)) { eigene++; }
@@ -264,7 +264,7 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
     private void ActionSeiteAnlegen() {
         WartenAufSpeichern();
 
-        var stressSeiten = formula.Pages.Count(p => p is { IsDisposed: false } && IstStressSeite(p));
+        var stressSeiten = formula.Pages.Count(p => p is CollectionPadItem { IsDisposed: false } c && IstStressSeite(c));
 
         if (stressSeiten >= MaxStressSeiten) {
             prot.Write("SEITE-NEU", $"Idle — Stress-Seiten-Begrenzung erreicht ({stressSeiten})");
@@ -282,7 +282,7 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
     private void ActionSeiteMetadaten() {
         WartenAufSpeichern();
 
-        var stressSeiten = formula.Pages.Where(p => p is { IsDisposed: false } && IstStressSeite(p)).ToList();
+        var stressSeiten = formula.Pages.OfType<CollectionPadItem>().Where(p => p is { IsDisposed: false } && IstStressSeite(p)).ToList();
 
         if (stressSeiten.Count == 0) { prot.Write("SEITE-META", "Keine eigene Stress-Seite vorhanden"); return; }
 
@@ -495,9 +495,9 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
         var n = 0;
 
         foreach (var page in formula.Pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            foreach (var item in page.ToList()) {
+            foreach (var item in cpage.ToList()) {
                 if (item is { IsDisposed: false }) { n++; }
             }
         }
@@ -512,9 +512,9 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
         List<EasyTextPadItem> liste = [];
 
         foreach (var page in formula.Pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            foreach (var item in page.ToList()) {
+            foreach (var item in cpage.ToList()) {
                 if (item is EasyTextPadItem { IsDisposed: false } eti && IstEigenesItem(eti)) { liste.Add(eti); }
             }
         }
@@ -535,10 +535,10 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
     /// </summary>
     private CollectionPadItem? SeiteVonItem(PadItem item) {
         foreach (var page in formula.Pages) {
-            if (page is not { IsDisposed: false }) { continue; }
+            if (page is not CollectionPadItem { IsDisposed: false } cpage) { continue; }
 
-            foreach (var i in page.ToList()) {
-                if (ReferenceEquals(i, item)) { return page; }
+            foreach (var i in cpage.ToList()) {
+                if (ReferenceEquals(i, item)) { return cpage; }
             }
         }
 
@@ -598,7 +598,7 @@ public sealed class FormulaStressRunner(ConnectedFormula formula, StressProtocol
     /// den RowEntry-Empfänger und wird von den Reparaturen gepflegt — sie bleibt außen vor.
     /// </summary>
     private CollectionPadItem? ZufallsNormaleSeite() {
-        var seiten = formula.Pages.Where(p => p is { IsDisposed: false } && !IstHeadSeite(p)).ToList();
+        var seiten = formula.Pages.OfType<CollectionPadItem>().Where(p => p is { IsDisposed: false } && !IstHeadSeite(p)).ToList();
         return seiten.Count == 0 ? null : seiten[random.Next(seiten.Count)];
     }
 

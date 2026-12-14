@@ -1,22 +1,21 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueTable.EventArgs;
-using System.ComponentModel;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace BlueTable.Classes;
 
-public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropertyChanged, IHasKeyName, IHasTable, IErrorCheckable, IFragmentStoreable {
+public class ColumnViewItem : IReadableText, IDisposableExtended, IHasKeyName, IHasTable, IErrorCheckable, IFragmentStoreable {
 
     #region Enums
 
     /// <summary>
     /// Empfänger-Typen des Ansichts-Eintrags im binären Fragment-Format.
-    /// Nur dem Eintrag selbst bekannt.
+    /// Die Werte ab Column tragen keinen Satz: sie melden nur transiente
+    /// Änderungen (Layout-Invalidierung) und werden nicht serialisiert.
     /// </summary>
-    private enum ViewItemFragmentType : byte {
+    internal enum ViewItemFragmentType : byte {
 
         /// <summary>
         /// Eintrag dauerhaft anzeigen.
@@ -32,7 +31,17 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         /// Schlüssel des Eintrags; erster Satz des Blocks, die Empfänger-Fabrik
         /// baut das Objekt daraus.
         /// </summary>
-        KeyName = 3
+        KeyName = 3,
+
+        /// <summary>
+        /// Spaltenzuordnung geändert; Meldung ohne eigenen Satz.
+        /// </summary>
+        Column = 4,
+
+        /// <summary>
+        /// Kapitel aus-/eingeklappt; Meldung ohne eigenen Satz.
+        /// </summary>
+        IsExpanded = 5
     }
 
     #endregion
@@ -59,7 +68,11 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
 
     public event EventHandler? Disposed;
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>
+    /// Meldet, dass die Zeichen-Daten des Eintrags veraltet sind; die Sammlung
+    /// berechnet Layout und Breiten neu.
+    /// </summary>
+    public event EventHandler? LayoutInvalidated;
 
     #endregion
 
@@ -88,7 +101,7 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
             field = value;
             ColumnName = null;
             RegisterEvents();
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.Column, value?.KeyName ?? string.Empty, "Änderung in der Tabellenansicht"));
         }
     }
 
@@ -106,7 +119,6 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
             if (field == value) { return; }
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.FontHorizontal, value, "Änderung in der Tabellenansicht"));
-            OnPropertyChanged();
         }
     }
 
@@ -117,7 +129,7 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.IsExpanded, value, "Änderung in der Tabellenansicht"));
         }
     } = true;
 
@@ -137,7 +149,6 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
             if (field == value) { return; }
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ViewItemFragmentType.Permanent, value, "Änderung in der Tabellenansicht"));
-            OnPropertyChanged();
         }
     }
 
@@ -284,7 +295,13 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         if (Column is { IsDisposed: false }) { host.EditColumn(Column); }
     }
 
-    public void InvalidateLayout() => OnPropertyChanged(nameof(Column));
+    /// <summary>
+    /// Löst das LayoutInvalidated-Event aus; nach dem Verwerfen wird nicht versendet.
+    /// </summary>
+    public void OnLayoutInvalidated() {
+        if (IsDisposed) { return; }
+        LayoutInvalidated?.Invoke(this, System.EventArgs.Empty);
+    }
 
     public string ReadableText() => Column?.ReadableText() ?? Caption;
 
@@ -311,20 +328,19 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
         if (disposing) {
             OnDisposed();
             Disposed = null;
-            PropertyChanged = null;
+            FragmentChanged = null;
+            LayoutInvalidated = null;
             Column = null;
         }
     }
 
-    private void _column_FragmentChanged(object? sender, FragmentChangedEventArgs e) => OnPropertyChanged(nameof(Column));
+    private void _column_FragmentChanged(object? sender, FragmentChangedEventArgs e) => OnLayoutInvalidated();
 
     private void Cell_CellValueChanged(object? sender, CellEventArgs e) {
-        if (e.Column == Column) { InvalidateLayout(); }
+        if (e.Column == Column) { OnLayoutInvalidated(); }
     }
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
-
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
     private void RegisterEvents() {
         if (Column is not null) {
@@ -350,7 +366,8 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
     #region IFragmentStoreable
 
     /// <summary>
-    /// Bubbling-Event für Fragment-Änderungen (Pendant zu PropertyChanged).
+    /// Bubbling-Event für Fragment-Änderungen; die Sammlung reicht sie mit
+    /// Navigationssatz zum Root weiter.
     /// </summary>
     public event EventHandler<FragmentChangedEventArgs>? FragmentChanged;
 
@@ -420,7 +437,8 @@ public class ColumnViewItem : IReadableText, IDisposableExtended, INotifyPropert
     }
 
     /// <summary>
-    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus (Pendant zu PropertyChanged); während einer Unterdrückung ist die Methode eine No-Op.
+    /// Löst das FragmentChanged-Event mit den fertigen Argumenten aus; nach dem
+    /// Verwerfen oder während einer Unterdrückung wird nicht versendet.
     /// </summary>
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed || EventSuppressor.IsSuppressed) { return; }

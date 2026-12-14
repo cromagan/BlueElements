@@ -1357,7 +1357,7 @@ public sealed class SaveableFile : IDisposableExtended {
         foreach (var subDir in IO.GetDirectories(chunkFolder)) {
             var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
-            if (chunkId.Equals(HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
+            if (string.Equals(chunkId, HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             IO.DeleteDir(subDir, false);
             _processedFile.TryRemove(chunkId, out _);
@@ -3590,7 +3590,7 @@ public sealed class SaveableFile : IDisposableExtended {
         foreach (var subDir in IO.GetDirectories(BaseChunkFolder())) {
             var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
-            if (chunkId.Equals(HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
+            if (string.Equals(chunkId, HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             allChunkIds.Add(chunkId);
         }

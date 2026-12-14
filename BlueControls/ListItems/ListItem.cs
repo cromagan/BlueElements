@@ -517,7 +517,10 @@ public abstract class ListItem : IComparable, IHasKeyName, IHasQuickInfo, INotif
 
     public virtual bool IsClickable() => true;
 
-    public void OnCompareKeyChanged() => CompareKeyChanged?.Invoke(this, System.EventArgs.Empty);
+    public void OnCompareKeyChanged() {
+        if (IsDisposed) { return; }
+        CompareKeyChanged?.Invoke(this, System.EventArgs.Empty);
+    }
 
     public Size UntrimmedCanvasSize(Design itemdesign) {
         if (_untrimmedCanvasSize.IsEmpty) {

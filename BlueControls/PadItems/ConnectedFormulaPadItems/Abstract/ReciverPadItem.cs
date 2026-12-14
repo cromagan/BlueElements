@@ -168,7 +168,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     public List<int> CalculateColorIds() {
         var l = new List<int>();
 
-        if (Parent is CollectionPadItem { IsDisposed: false } icpi) {
+        if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
             foreach (var thisId in Parents) {
                 if (icpi[thisId] is ReciverSenderPadItem i) {
                     l.Add(i.OutputColorId);
@@ -192,7 +192,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     }
 
     public virtual string ErrorReason() {
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return "Keiner Ansicht zugeordnet."; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return "Keiner Ansicht zugeordnet."; }
 
         var p = GetFilterFromGet();
 
@@ -232,7 +232,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     }
 
     public ReadOnlyCollection<ReciverSenderPadItem> GetFilterFromGet() {
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) {
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) {
             return new ReadOnlyCollection<ReciverSenderPadItem>([]);
         }
 
@@ -254,7 +254,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     public override List<GenericControl> GetProperties(int widthOfControl) {
         List<GenericControl> result = [];
 
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return result; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return result; }
 
         if (AllowedInputFilter != AllowedInputFilter.None) {
             result.Add(new FlexiControl("Eingang:", widthOfControl, true));
@@ -460,7 +460,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     /// </summary>
     protected override void OnPointChanged(PointM point) {
         if (X_Position == XPosition.frei ||
-            Parent is not CollectionPadItem { IsDisposed: false } icpi) {
+            ParentPage is not CollectionPadItem { IsDisposed: false } icpi) {
             base.OnPointChanged(point);
             return;
         }
@@ -642,17 +642,13 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     protected CollectionPadItem? GetChild(string nameidorfile) {
         if (nameidorfile.EndsWith(".cfo", StringComparison.OrdinalIgnoreCase)) {
             var cf = ConnectedFormula.Get(nameidorfile);
-            return cf?.GetPage("Head");
-        } else {
-            if (Parent is ConnectedFormula cf) {
-                // TODO: Überflüssig???? 29.11.2024
-                return cf.GetPage("Head");
-            }
-
-            if (Parent is CollectionPadItem icpi) {
-                return icpi.GetConnectedFormula()?.GetPage(nameidorfile);
-            }
+            return cf?.Pages.GetByCaption("Head");
         }
+
+        if (ParentPage is CollectionPadItem icpi) {
+            return icpi.GetConnectedFormula()?.Pages.GetByCaption(nameidorfile);
+        }
+
         return null;
     }
 

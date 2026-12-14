@@ -25,6 +25,11 @@ public class LinePadItem : PadItem, IStyleableOne {
 
     private string _calcTempPointsCode = string.Empty;
 
+    /// <summary>
+    /// Die Schrift, die zuletzt für das aktuelle Seiten-Design gebaut wurde; weicht es ab, wird sie neu gebaut.
+    /// </summary>
+    private string _fontOfSheetStyle = string.Empty;
+
     private List<PointF>? _tempPoints;
 
     #endregion
@@ -42,8 +47,8 @@ public class LinePadItem : PadItem, IStyleableOne {
         // lsen keine Change-Events aus. Siehe ParseableItem.ISupportInitialize.
         BeginInit();
         try {
-            _point1 = new PointM(this, "Punkt 1", point1.X, point1.Y);
-            _point2 = new PointM(this, "Punkt 2", point2.X, point2.Y);
+            _point1 = new PointM("Punkt 1", point1.X, point1.Y);
+            _point2 = new PointM("Punkt 2", point2.X, point2.Y);
             MovablePoint.Add(_point1);
             MovablePoint.Add(_point2);
             PointsForSuccessfullyMove.AddRange(MovablePoint);
@@ -62,7 +67,20 @@ public class LinePadItem : PadItem, IStyleableOne {
 
     public static string ClassId => "LINE";
 
-    public BlueFont? Font { get; set; }
+    /// <summary>
+    /// Schriftart nach (SheetStyle, Style); eine beim Zugriff ungültige Schrift wird neu gebaut.
+    /// </summary>
+    public BlueFont? Font {
+        get {
+            if (field is not { } font || _fontOfSheetStyle != SheetStyle) {
+                font = Skin.GetBlueFont(SheetStyle, Style);
+                _fontOfSheetStyle = SheetStyle;
+                field = font;
+            }
+            return font;
+        }
+        set => field = value;
+    }
 
     /// <summary>
     /// Der Verlauf der Linie.
@@ -76,7 +94,7 @@ public class LinePadItem : PadItem, IStyleableOne {
         }
     }
 
-    public string SheetStyle => Parent is IStyleable ist ? ist.SheetStyle : string.Empty;
+    public string SheetStyle => ParentPage is IStyleable ist ? ist.SheetStyle : string.Empty;
 
     /// <summary>
     /// Aussehen der Linie, z. B. Strichstärke und Muster.
@@ -202,18 +220,13 @@ public class LinePadItem : PadItem, IStyleableOne {
         //Return New Rectangle(CInt(Math.Min(Point1.ControlX, Point2.ControlX)), CInt(Math.Min(Point1.Y, Point2.Y)), CInt(Math.Abs(Point2.ControlX - Point1.ControlX)), CInt(Math.Abs(Point2.Y - Point1.Y)))
     }
 
-    protected override void Dispose(bool disposing) {
-        base.Dispose(disposing);
-        UnRegisterEvents();
-    }
-
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
         if (Style != PadStyles.Undefined) {
             CalcTempPoints();
-            if (_tempPoints is not { Count: not 0 } || Parent is null) { return; }
+            if (_tempPoints is not { Count: not 0 } || ParentPage is null) { return; }
 
             var clipState = gr.Save();
-            if (Parent is CollectionPadItem icpi) {
+            if (ParentPage is CollectionPadItem icpi) {
                 gr.SetClip(icpi.CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false));
             }
 
@@ -223,20 +236,6 @@ public class LinePadItem : PadItem, IStyleableOne {
 
             gr.Restore(clipState);
         }
-    }
-
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-        this.InvalidateFont();
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-            icpi.FragmentChanged += Icpi_FragmentChanged;
-        }
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
     }
 
     private static bool SchneidetDas(PadItem? thisBasicItem, PointF p1, PointF p2) {
@@ -284,7 +283,10 @@ public class LinePadItem : PadItem, IStyleableOne {
     }
 
     private void CalcTempPoints() {
-        var newCode = _point1 + _point2.ParseableItems().FinishParseable();
+        // Die Route hängt auch von der Umgebung ab (verdeckende/umbiegende Boxen):
+        // Jede eigene Änderung der Seite erhöht deren Version (RaiseVersion) und verwirft die Route.
+        var parentVersion = (ParentPage as IHasVersion)?.Version ?? -1;
+        var newCode = _point1 + _point2.ParseableItems().FinishParseable() + "/" + parentVersion;
         if (_calcTempPointsCode != newCode) {
             _calcTempPointsCode = newCode;
             _tempPoints = null;
@@ -325,16 +327,8 @@ public class LinePadItem : PadItem, IStyleableOne {
         }
     }
 
-    private void Icpi_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        // Umgebung (z. B. Boxen) hat sich geändert: Route verwerfen, damit sie beim nächsten Zeichnen neu berechnet wird.
-        if (Linien_Verhalten == ConnectorStyle.Direct) { return; }
-        _tempPoints = null;
-    }
-
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) => this.InvalidateFont();
-
     private bool IsVerdeckt(float x, float y) {
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
 
         foreach (var thisBasicItem in icpi) {
             if (thisBasicItem is { IsDisposed: false } and not LinePadItem) {
@@ -359,17 +353,10 @@ public class LinePadItem : PadItem, IStyleableOne {
     }
 
     private bool SchneidetWas(float x1, float y1, float x2, float y2) {
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
         var p1 = new PointF(x1, y1);
         var p2 = new PointF(x2, y2);
         return icpi.Any(thisItemBasic => SchneidetDas(thisItemBasic, p1, p2));
-    }
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
-            icpi.FragmentChanged -= Icpi_FragmentChanged;
-        }
     }
 
     private bool Vereinfache(int p1) {
@@ -424,7 +411,7 @@ public class LinePadItem : PadItem, IStyleableOne {
 
     private bool WeicheAus(int p1) {
         if (_tempPoints is null || p1 >= _tempPoints.Count - 1) { return false; }
-        if (Parent is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
+        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return false; }
         if (_tempPoints.Count > 100) { return false; }
 
         var pA = _tempPoints[p1];

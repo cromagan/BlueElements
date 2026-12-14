@@ -9,7 +9,7 @@ namespace TableStress;
 
 /// <summary>
 /// Prüf-Lauf für eine Tabelle im Fragment-Format: Verzeichnis-, Chunk-, Undo-,
-/// Speicher-/Lade-Rundtrip- und Dump-Prüfung mit Bericht als Datei im Ordner der Tabelle.
+/// Speicher-/Lade-Rundtrip- und Dump-Prüfung mit Bericht als Datei im Stress-Ordner des Temp-Bereichs.
 /// ExitCodes: 0 = keine FEHLER, 1 = FEHLER gefunden, 2 = falsche Argumente, 3 = abgebrochen.
 /// </summary>
 public static class Verify {
@@ -400,8 +400,7 @@ public static class Verify {
         try {
             // Bericht erst im Try öffnen: Ein ungültiger Tabellen-Pfad darf nicht
             // als unbehandelte Exception enden, sondern als FEHLER-Zeile.
-            var dir = Path.GetDirectoryName(Path.GetFullPath(tablePath)) ?? AppContext.BaseDirectory;
-            var reportPath = Path.Combine(dir, $"VERIFY-{DateTime.Now:HH-mm-ss}.txt");
+            var reportPath = Path.Combine(Program.StressOrdner(), $"VERIFY-{DateTime.Now:HH-mm-ss}.txt");
             using var report = new StreamWriter(reportPath, false, Utf8Bom) { AutoFlush = true };
             _report = report;
 

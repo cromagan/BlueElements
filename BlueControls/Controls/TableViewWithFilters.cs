@@ -55,7 +55,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
 
         // Änderungen am eigenen FilterFix müssen die Pipeline triggern,
         // damit HandleChangesNow die Änderung an TableInternal.FilterFix weitergibt.
-        FilterFix.PropertyChanged += FilterFix_PropertyChanged;
+        FilterFix.FragmentChanged += FilterFix_FragmentChanged;
         TableInternal.VisibleRowsChanged += TableInternal_VisibleRowsChanged;
         TableInternal.SelectedRowChanged += TableInternal_SelectedRowChanged;
         TableInternal.ViewChanged += TableInternal_ViewChanged;
@@ -382,7 +382,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         DoInputFilter(FilterOutput.Table, false);
 
         // Eigenen FilterFix und FilterInput zusammenführen → TableInternal.FilterFix
-        // TableView.DoFilterCombined() wird automatisch durch FilterFix.PropertyChanged ausgelöst.
+        // TableView.DoFilterCombined() wird automatisch durch FilterFix.FragmentChanged ausgelöst.
         using var nfc = new FilterCollection(tb, "CombinedFilterFix");
 
         // Erst den eigenen Fixfilter (ohne Origin-Änderung)
@@ -395,7 +395,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
             nfc.RemoveOtherAndAdd(FilterInput, "Filter aus übergeordneten Element");
         }
 
-        TableInternal.FilterFix.ChangeTo(nfc);
+        TableInternal.FilterFix.Update(nfc, nfc.Coment);
     }
 
     protected override void OnEnabledChanged(System.EventArgs e) {
@@ -769,10 +769,10 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
             using var nfc = new FilterCollection(setedrow, "Temp TableOutput");
             nfc.RemoveOtherAndAdd(TableInternal.FilterCombined, null);
             if (!FilterOutput.IsDifferentTo(nfc)) { return; }
-            FilterOutput.ChangeTo(nfc);
+            _ = FilterOutput.Update(nfc, nfc.Coment);
         } else {
             if (!FilterOutput.IsDifferentTo(TableInternal.FilterCombined)) { return; }
-            FilterOutput.ChangeTo(TableInternal.FilterCombined);
+            _ = FilterOutput.Update(TableInternal.FilterCombined, TableInternal.FilterCombined.Coment);
         }
     }
 
@@ -877,7 +877,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     /// Reagiert auf Änderungen am eigenen FilterFix (z.B. externes .Add() oder ViewLoading).
     /// Löst HandleChangesNow aus, damit FilterFix + FilterInput → TableInternal.FilterFix neu berechnet wird.
     /// </summary>
-    private void FilterFix_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
+    private void FilterFix_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
 
         if (Table is not { IsDisposed: false } tb) {
@@ -894,7 +894,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
             nfc.RemoveOtherAndAdd(FilterInput, "Filter aus übergeordneten Element");
         }
 
-        TableInternal.FilterFix.ChangeTo(nfc);
+        TableInternal.FilterFix.Update(nfc, nfc.Coment);
     }
 
     private void FlexSingeFilter_FilterOutputPropertyChanged(object? sender, System.EventArgs e) {
@@ -1135,12 +1135,13 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     private void TableInternal_ViewLoading(object? sender, JsonEventArgs e) {
         // Geladene Fixfilter in das EIGENE FilterFix schreiben (nicht in TableInternal.FilterFix).
         // HandleChangesNow kombiniert FilterFix + FilterInput → TableInternal.FilterFix.
-        // WICHTIG: ChangeTo statt Clear+Parse verwenden, da Parse kein PropertyChanged feuert.
-        // Ohne PropertyChanged bleibt TableInternal.FilterFix leer und der Filter geht verloren.
-        if (e.JsonData is not null && e.JsonData.GetJson("Filter") is not null && FilterFix is { IsDisposed: false }) {
+        // WICHTIG: Update statt Clear+Parse verwenden, da Parse ereignisstumm aufnimmt
+        // (ChangeFlags.None) und kein FragmentChanged-Echo erzeugt.
+        // Ohne das Echo bleibt TableInternal.FilterFix leer und der Filter geht verloren.
+        if (e.JsonData is not null && e.JsonData.GetJson("Filter") is JsonObject && FilterFix is { IsDisposed: false }) {
             using var temp = new FilterCollection(Table, "TempLoad");
-            temp.Parse(e.JsonData.GetString("Filter"));
-            FilterFix.ChangeTo(temp);
+            temp.Parse(e.JsonData.GetJson("Filter"));
+            _ = FilterFix.Update(temp, temp.Coment);
         }
 
         // Gespeicherte Ähnlichkeits-Suche merken; die Wiederherstellung erfolgt
@@ -1152,8 +1153,8 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
 
     private void TableInternal_ViewSaving(object? sender, JsonEventArgs e) {
         // Eigenen Fixfilter speichern (nicht den kombinierten TableInternal.FilterFix).
-        if (FilterFix is { IsDisposed: false } ff && ff.Count > 0) {
-            e.JsonData.Add("Filter", ff.ParseableItems().FinishParseable());
+        if (FilterFix is { IsDisposed: false } ff) {
+            e.JsonData.Set("Filter", ff.ToJson());
         }
 
         // Aktive Ähnlichkeits-Suche inkl. Referenzzeile speichern.

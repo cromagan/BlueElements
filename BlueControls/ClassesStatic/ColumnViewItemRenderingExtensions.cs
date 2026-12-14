@@ -124,7 +124,7 @@ public static class ColumnViewItemRenderingExtensions {
         if (_renderingData.TryGetValue(cvi, out var data)) {
             data.CanvasContentWidth = null;
         }
-        cvi.InvalidateLayout();
+        cvi.OnLayoutInvalidated();
     }
 
     internal static int CalculateCanvasContentWith(ColumnItem? column, Renderer.Renderer renderer) {

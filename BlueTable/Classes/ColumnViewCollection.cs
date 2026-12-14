@@ -13,7 +13,7 @@ namespace BlueTable.Classes;
 /// on-demand virtuellen Spalten liegen separat (_onDemand) und werden nicht
 /// serialisiert.
 /// </summary>
-public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, ICloneable, IHasTable, IReadableTextWithKey, IEditable {
+public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, ICloneable, IHasTable, IReadableTextWithKey, IEditable, IKeyedCollectionItem<ColumnViewCollection> {
 
     #region Enums
 
@@ -231,7 +231,30 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
 
     public bool Invalidated { get; set; } = true;
 
-    public string KeyName { get; set; }
+    /// <summary>
+    /// Die übergeordnete Ansichten-Ablage; null, solange diese Ansicht nicht verschachtelt aufgenommen ist.
+    /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
+    /// </summary>
+    public KeyedItemCollection<ColumnViewCollection>? Collection { get; }
+
+    /// <summary>
+    /// Name der Ansicht; der Setter benennt die Ablage um (ChangeKey) und übernimmt
+    /// den Namen erst bei Erfolg.
+    /// </summary>
+    public string KeyName {
+        get;
+        set {
+            if (field == value) { return; }
+
+            if (Collection is { IsDisposed: false } ablage && ablage.ChangeKey(field, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
+
+            field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ViewFragmentType.ViewName, value, "Ansicht umbenannt"));
+        }
+    }
 
     public ReadOnlyCollection<string> Kontextmenu_Skripte {
         get;
@@ -377,11 +400,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     #region Methods
 
     /// <summary>
-    /// Nimmt einen Ansichts-Eintrag in die Eigenreihenfolge auf und verdrahtet ihn;
-    /// die Journal-Meldung macht die Basis.
+    /// Nimmt einen Ansichts-Eintrag in die Eigenreihenfolge auf; die Ereignis-
+    /// Verdrahtung und die Journal-Meldung macht die Basis.
     /// </summary>
     protected override void RegisterItem(ColumnViewItem columnViewItem, ChangeFlags reason) {
-        columnViewItem.PropertyChanged += ColumnViewItem_PropertyChanged;
+        columnViewItem.LayoutInvalidated += ColumnViewItem_LayoutInvalidated;
         _order.Add(columnViewItem);
     }
 
@@ -497,7 +520,8 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             };
 
             if (!want) {
-                v.PropertyChanged -= ColumnViewItem_PropertyChanged;
+                v.FragmentChanged -= ColumnViewItem_FragmentChanged;
+                v.LayoutInvalidated -= ColumnViewItem_LayoutInvalidated;
                 _onDemand.RemoveAt(z);
                 changed = true;
             }
@@ -516,21 +540,24 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
             var p = new PinColumnItem {
                 Permanent = true
             };
-            p.PropertyChanged += ColumnViewItem_PropertyChanged;
+            p.FragmentChanged += ColumnViewItem_FragmentChanged;
+            p.LayoutInvalidated += ColumnViewItem_LayoutInvalidated;
             _onDemand.Add(p);
             changed = true;
         }
 
         if (needAdd && !_order.OfType<AddColumnItem>().Any() && !_onDemand.OfType<AddColumnItem>().Any()) {
             var a = new AddColumnItem();
-            a.PropertyChanged += ColumnViewItem_PropertyChanged;
+            a.FragmentChanged += ColumnViewItem_FragmentChanged;
+            a.LayoutInvalidated += ColumnViewItem_LayoutInvalidated;
             _onDemand.Add(a);
             changed = true;
         }
 
         if (needSimilarity && !_order.OfType<SimilarityColumnItem>().Any() && !_onDemand.OfType<SimilarityColumnItem>().Any()) {
             var s = new SimilarityColumnItem();
-            s.PropertyChanged += ColumnViewItem_PropertyChanged;
+            s.FragmentChanged += ColumnViewItem_FragmentChanged;
+            s.LayoutInvalidated += ColumnViewItem_LayoutInvalidated;
             _onDemand.Add(s);
             changed = true;
         }
@@ -555,11 +582,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     }
 
     /// <summary>
-    /// Löst die Verdrahtung und nimmt den Eintrag aus der Eigenreihenfolge;
-    /// die Basis meldet den Journal-Block.
+    /// Nimmt den Eintrag aus der Eigenreihenfolge; die Basis löst die Verdrahtung
+    /// und meldet den Journal-Block.
     /// </summary>
     protected override void UnregisterItem(ColumnViewItem columnViewItem) {
-        columnViewItem.PropertyChanged -= ColumnViewItem_PropertyChanged;
+        columnViewItem.LayoutInvalidated -= ColumnViewItem_LayoutInvalidated;
         _ = _order.Remove(columnViewItem);
     }
 
@@ -567,6 +594,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Verworfene Einträge fallen sofort aus der Eigenreihenfolge.
     /// </summary>
     protected override void OnItemDisposed(ColumnViewItem columnViewItem) {
+        columnViewItem.LayoutInvalidated -= ColumnViewItem_LayoutInvalidated;
         base.OnItemDisposed(columnViewItem);
         _ = _order.Remove(columnViewItem);
     }
@@ -578,6 +606,20 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         Invalidated = true;
         base.OnFragmentChanged(e);
+    }
+
+    /// <summary>
+    /// Transiente Meldungen der Ansichts-Einträge (Spaltenzuordnung, Aus-/Einklappen,
+    /// Layout) machen nur die Darstellung veraltet und erzeugen keinen Journal-Satz;
+    /// die übrigen Änderungen verpackt die Basis für das Bubbling.
+    /// </summary>
+    public override void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if ((ColumnViewItem.ViewItemFragmentType)e.TypeSelector is ColumnViewItem.ViewItemFragmentType.Column or ColumnViewItem.ViewItemFragmentType.IsExpanded) {
+            Invalidated = true;
+            return;
+        }
+
+        base.ChildFragmentChanged(sender, e);
     }
 
     /// <summary>
@@ -697,7 +739,16 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     public void TableDisposed(object? sender, System.EventArgs e) => Dispose();
 
-    private void ColumnViewItem_PropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidated = true;
+    /// <summary>
+    /// On-demand Spalten liegen außerhalb der Basis-Verdrahtung; ihre Änderungen
+    /// kommen direkt hier an und machen die Darstellung veraltet.
+    /// </summary>
+    private void ColumnViewItem_FragmentChanged(object? sender, FragmentChangedEventArgs e) => Invalidated = true;
+
+    /// <summary>
+    /// Layout-Invalidierung eines Eintrags; die Darstellung wird bei Gelegenheit neu berechnet.
+    /// </summary>
+    private void ColumnViewItem_LayoutInvalidated(object? sender, System.EventArgs e) => Invalidated = true;
 
     /// <summary>
     /// Erzeugt den Ansichts-Eintrag zum Schlüssel des ItemAdd-Kopfs: on-demand

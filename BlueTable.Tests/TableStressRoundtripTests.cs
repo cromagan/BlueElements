@@ -638,8 +638,8 @@ public class TableStressRoundtripTests {
         }
 
         if (!string.Equals(tbl.SortDefinition.Reverse.ToString(), zustand.SortierungReverse.ToString(), StringComparison.Ordinal) ||
-            !string.Equals(Join(tbl.SortDefinition.UsedColumns.Select(c => c.KeyName)), zustand.SortierungSpalten, StringComparison.Ordinal)) {
-            problems.Add(phase + ": Sortierung abweichend: Reverse=" + tbl.SortDefinition.Reverse + ", Spalten=" + Join(tbl.SortDefinition.UsedColumns.Select(c => c.KeyName)) + ", erwartet Reverse=" + zustand.SortierungReverse + ", Spalten=" + zustand.SortierungSpalten);
+            !string.Equals(Join(tbl.SortDefinition.Select(c => c.KeyName)), zustand.SortierungSpalten, StringComparison.Ordinal)) {
+            problems.Add(phase + ": Sortierung abweichend: Reverse=" + tbl.SortDefinition.Reverse + ", Spalten=" + Join(tbl.SortDefinition.Select(c => c.KeyName)) + ", erwartet Reverse=" + zustand.SortierungReverse + ", Spalten=" + zustand.SortierungSpalten);
         }
 
         foreach (var stressSpalte in zustand.StressSpalten.Keys) {

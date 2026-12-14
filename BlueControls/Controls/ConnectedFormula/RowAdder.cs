@@ -167,7 +167,7 @@ public partial class RowAdder : GenericControlReciverSender // System.Windows.Fo
         _menu = null;
         f.ItemClear();
         f.ItemAdd(ItemOf(txt, symbol));
-        FilterOutput.ChangeTo(new FilterItem(null, "RowCreator"));
+        _ = FilterOutput.Update(new FilterItem(null, "RowCreator"), string.Empty);
         _ignoreCheckedChanged = false;
     }
 
@@ -221,7 +221,7 @@ public partial class RowAdder : GenericControlReciverSender // System.Windows.Fo
             return;
         }
 
-        FilterOutput.ChangeTo(new FilterItem(tmpOriginIDColumn, FilterType.BeginntMit, nowGeneratedId.newid + "\\"));
+        _ = FilterOutput.Update(new FilterItem(tmpOriginIDColumn, FilterType.BeginntMit, nowGeneratedId.newid + "\\"), string.Empty);
 
         var selected = tmpOriginIDColumn.Contents(FilterOutput, null);
         selected = selected.Select(s => s.TrimStart(nowGeneratedId.newid + "\\").Trim("\\")).SortedDistinctList();

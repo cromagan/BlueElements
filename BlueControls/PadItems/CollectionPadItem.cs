@@ -15,7 +15,7 @@ namespace BlueControls.PadItems;
 /// <summary>
 /// Eine Seite, auf der mehrere Elemente gemeinsam angeordnet werden — zum Beispiel ein Formular.
 /// </summary>
-public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<PadItem>, IReadableTextWithKey, IParseable, ICanHaveVariables, IStyleable {
+public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<PadItem>, IReadableTextWithKey, IParseable, ICanHaveVariables, IStyleable, IHasVersion {
 
     #region Fields
 
@@ -150,7 +150,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
     public EditMode EditMode {
         get {
-            if (Parent is CollectionPadItem { IsDisposed: false } icpi) {
+            if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
                 return (EditMode)Math.Min((int)icpi.EditMode, (int)field);
             }
             return field;
@@ -163,9 +163,9 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     } = EditMode.Editable;
 
     public bool Endless {
-        get => Parent is null && field;
+        get => Collection is null && field;
         set {
-            if (Parent is not null) { value = false; }
+            if (Collection is not null) { value = false; }
             if (value == field) { return; }
 
             field = value;
@@ -275,11 +275,11 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public string SheetStyle {
-        get => Parent is IStyleable ist ? ist.SheetStyle : field;
+        get => ParentPage is IStyleable ist ? ist.SheetStyle : field;
         set {
             if (IsDisposed) { return; }
 
-            if (Parent is IStyleable ist) { value = ist.SheetStyle; }
+            if (ParentPage is IStyleable ist) { value = ist.SheetStyle; }
 
             if (field == value) { return; }
             field = value;
@@ -287,6 +287,13 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
             OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.SheetStyle, field, "Property intern geändert"));
         }
     } = string.Empty;
+
+    /// <summary>
+    /// Wird bei jeder eigenen Fragment-Änderung erhöht (RaiseVersion); dient als
+    /// Umgebungs-Schlüssel für Caches abhängiger Elemente (z. B. Linien-Routen).
+    /// Nicht serialisiert.
+    /// </summary>
+    public int Version { get; set; }
 
     [DefaultValue(true)]
     public new bool ShowAlways {
@@ -323,7 +330,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
     public string UniqueId {
         get {
-            if (Parent is CollectionPadItem icpi) {
+            if (ParentPage is CollectionPadItem icpi) {
                 return "C" + (icpi.UniqueId + "|" + KeyName).GetMD5Hash();
             }
 
@@ -841,7 +848,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         List<GenericControl> result = [];
         result.AddRange(base.GetProperties(widthOfControl));
 
-        if (Parent is null) {
+        if (Collection is null) {
             result.Add(new FlexiControl());
             result.Add(new FlexiControl("Referenztabelle:", widthOfControl, true));
 
@@ -1379,27 +1386,22 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     internal ConnectedFormula? GetConnectedFormula() {
-        if (Parent is ConnectedFormula cf) { return cf; }
+        if ((Collection as PageCollection)?.Owner is { } cf) { return cf; }
 
-        if (Parent is CollectionPadItem icpi) { return icpi.GetConnectedFormula(); }
+        if (ParentPage is CollectionPadItem icpi) { return icpi.GetConnectedFormula(); }
         return null;
     }
 
     /// <inheritdoc />
     /// <remarks>
     /// Vergibt für diese Seite und alle enthaltenen Elemente neue eindeutige Bezeichner.
-    /// So entstehen z. B. beim Duplizieren keine doppelten Namen.
+    /// So entstehen z. B. beim Duplizieren keine doppelten Namen. Die Ablage-Überschlüsselung
+    /// übernimmt der KeyName-Setter des Elements.
     /// </remarks>
     internal override void GetNewIdsForEverything() {
         base.GetNewIdsForEverything();
         foreach (var child in _internal) {
-            var oldKey = child.KeyName;
             child.GetNewIdsForEverything();
-
-            if (string.Equals(oldKey, child.KeyName, StringComparison.Ordinal)) { continue; }
-
-            var f = _internal.ChangeKey(oldKey, child.KeyName);
-            if (f is { Length: > 0 }) { Develop.DebugPrint("Umbenennen fehlgeschlagen: " + f); }
         }
     }
 
@@ -1501,7 +1503,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
             this.Unregister(_internal);
             _internal.Dispose();
-            UnRegisterEvents();
 
             ItemAdded = null;
             ItemRemoved = null;
@@ -1513,26 +1514,12 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) => DrawItems(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting, AutoZoomFit);
 
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-        }
-
-        Icpi_StyleChanged(Parent, System.EventArgs.Empty);
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
-    }
-
     public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         // IsSaved = false nur, wenn nicht gerade geparsed/initialisiert wird.
         // Während des Ladens gilt das Item als gespeichert (es kommt ja gerade
         // aus dem Speicher). Cache-Invalidierung passiert in der Basis.
         if (!IsEventsSuppressed) { IsSaved = false; }
+        this.RaiseVersion();
         base.OnFragmentChanged(e);
     }
 
@@ -1623,12 +1610,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         #endregion
     }
 
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) {
-        if (sender is IStyleable ist) {
-            SheetStyle = ist.SheetStyle;
-        }
-    }
-
     /// <summary>
     /// Löst das Seiten-Ereignis für eine Element-Aufnahme aus.
     /// </summary>
@@ -1699,12 +1680,6 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         _referenceTableTried = false;
         OnDoUpdateSideOptionMenu();
-    }
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
-        }
     }
 
     #endregion

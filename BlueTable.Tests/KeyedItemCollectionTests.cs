@@ -253,7 +253,8 @@ public class KeyedItemCollectionTests {
         Assert.IsNull(sammlung[-1]);
         Assert.IsNull(sammlung[3]);
 
-        // Ohne eigene Reihenfolge: Position-Operationen sind No-Ops, der Index-Indexer liefert null
+        // Ohne eigene Reihenfolge: Position-Operationen sind No-Ops;
+        // Index-Zugriff ist ein Programmierfehler (Develop-Meldung, hier nicht testbar)
         var lose = new LoseSammlung();
         var p = new TestEintrag("p");
 
@@ -262,7 +263,6 @@ public class KeyedItemCollectionTests {
         lose.Move(0, 0);
         lose.Swap(0, 0);
         Assert.AreEqual(1, lose.Count);
-        Assert.IsNull(lose[0]);
         Assert.IsTrue(lose.IndexOf(p) >= 0); // die Dictionary-Reihenfolge trägt die Position
     }
 

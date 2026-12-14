@@ -139,7 +139,22 @@ public static class Develop {
 
     public static void DebugPrint(ErrorType art, string message, Exception ex) {
         if (art is not ErrorType.Info and not ErrorType.DevelopInfo && IsHostRunning()) { Debugger.Break(); }
-        DebugPrint(art, message + "\r\nMeldung: " + ex.Message + "\r\n" + ex.StackTrace);
+        DebugPrint(art, message + "\r\nMeldung: " + ExceptionMitInneren(ex));
+    }
+
+    /// <summary>
+    /// Liefert Meldung und Stack der Exception inkl. aller Inner- und Aggregate-Exceptions.
+    /// </summary>
+    private static string ExceptionMitInneren(Exception ex) {
+        var result = ex.Message + "\r\n" + ex.StackTrace;
+
+        if (ex is AggregateException aggregate) {
+            foreach (var inner in aggregate.InnerExceptions) { result += "\r\n--- Innere Exception ---\r\n" + ExceptionMitInneren(inner); }
+        } else if (ex.InnerException is { } inner) {
+            result += "\r\n--- Innere Exception ---\r\n" + ExceptionMitInneren(inner);
+        }
+
+        return result;
     }
 
     public static void DebugPrint(string message, Exception warnung) => DebugPrint(ErrorType.Warning, message, warnung);

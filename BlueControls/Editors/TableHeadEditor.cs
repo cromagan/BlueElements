@@ -154,6 +154,8 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         lstUniqueValues.Editor = uniqueValueDefinitionEditor;
         lstUniqueValues.InputItem = Table?.UniqueValues;
 
+        rowAutoDeleteEditor.InputItem = tb.RowAutoDelete;
+
         txbDictionary.Set(string.Join('\r', tb.DictionaryWords), () => tb.DictionaryWords);
 
         GenerateInfoText();

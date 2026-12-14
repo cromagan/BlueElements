@@ -17,6 +17,10 @@ public enum FilterType {
 
     RowKey = 1 << 6,
 
+    // Vergleichs-Filter -----------------------------------------------------------------
+    GrößerAls = 1 << 11,
+    KleinerAls = 1 << 12,
+
     // Filter - Bits -----------------------------------------------------------------
     GroßKleinEgal = 1 << 7,
 

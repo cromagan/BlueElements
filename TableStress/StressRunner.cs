@@ -1414,7 +1414,7 @@ public sealed class StressRunner(Table tbl, StressProtocol prot, string user) {
             if (dauer < TimeSpan.FromSeconds(60)) { continue; }
 
             var meldung = $"Aktion={bezeichner} läuft seit {dauer.TotalSeconds:0}s";
-            var ersteWarnung = !bezeichner.Equals(letzteAktion, StringComparison.Ordinal);
+            var ersteWarnung = !string.Equals(bezeichner, letzteAktion, StringComparison.Ordinal);
             var zustand = ersteWarnung ? ZustandOf(aktionsThread) : string.Empty;
 
             if (!string.Equals(meldung, letzteMeldung, StringComparison.Ordinal)) {

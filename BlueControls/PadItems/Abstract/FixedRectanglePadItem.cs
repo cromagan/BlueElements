@@ -44,14 +44,14 @@ public abstract class FixedRectanglePadItem : PadItem {
         BeginInit();
 
         try {
-            _pLo = new PointM(this, "LO", 0, 0);
-            _pRo = new PointM(this, "RO", 0, 0);
-            _pRu = new PointM(this, "RU", 0, 0);
-            _pLu = new PointM(this, "LU", 0, 0);
-            _pl = new PointM(this, "L", 0, 0);
-            _pr = new PointM(this, "R", 0, 0);
-            _po = new PointM(this, "O", 0, 0);
-            _pu = new PointM(this, "U", 0, 0);
+            _pLo = new PointM("LO", 0, 0);
+            _pRo = new PointM("RO", 0, 0);
+            _pRu = new PointM("RU", 0, 0);
+            _pLu = new PointM("LU", 0, 0);
+            _pl = new PointM("L", 0, 0);
+            _pr = new PointM("R", 0, 0);
+            _po = new PointM("O", 0, 0);
+            _pu = new PointM("U", 0, 0);
 
             _po.MoveXByMouse = false;
             _pu.MoveXByMouse = false;

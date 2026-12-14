@@ -105,15 +105,8 @@ public class RowLayoutListItem : ListItem {
     }
 
     protected override string GetCompareKey() {
-        if (Row is not { IsDisposed: false } r) { return string.Empty; }
-        if (r.Table is not { IsDisposed: false } tb) { return string.Empty; }
-
-        var columns = new List<ColumnItem>();
-        if (tb.SortDefinition is { } lc) { columns.AddRange(lc.UsedColumns); }
-        //if (arrangemen.ColumnForChapter is { IsDisposed: false } csc) { columns.AddIfNotExists(csc); }
-        if (tb.Column.First is { IsDisposed: false } cf) { columns.AddIfNotExists(cf); }
-
-        return r.CompareKey(columns);
+        if (Row is not { IsDisposed: false } r || r.Table is not { IsDisposed: false } tb) { return string.Empty; }
+        return r.CompareKey(tb.SortDefinition.Order);
     }
 
     private void GeneratePic() {

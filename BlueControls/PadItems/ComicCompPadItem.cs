@@ -48,8 +48,8 @@ public class ComicCompPadItem : PadItem {
             _bitmap = bitmap;
             _width = 100;
             JointPoints = new();
-            P1 = new PointM(this, "Punkt1", 0, 0);
-            P2 = new PointM(this, "Punkt2", 0, 0);
+            P1 = new PointM("Punkt1", 0, 0);
+            P2 = new PointM("Punkt2", 0, 0);
             PointsForSuccessfullyMove.Add(P1);
             PointsForSuccessfullyMove.Add(P2);
             MovablePoint.Add(P1);
@@ -108,7 +108,7 @@ public class ComicCompPadItem : PadItem {
 
     private bool ShowJointPoints {
         get {
-            if (Parent is CollectionPadItem { IsDisposed: false } icpi) { return icpi.ShowJointPoints; }
+            if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) { return icpi.ShowJointPoints; }
             return false;
         }
     }
@@ -127,7 +127,7 @@ public class ComicCompPadItem : PadItem {
             nr++;
         }
 
-        var p = new PointM(this, key, x, y);
+        var p = new PointM(key, x, y);
         p.Distance = GetLength(JointMiddle, p);
         p.Angle = GetAngle(JointMiddle, p) - GetAngle(P1, P2);
         _ = JointPoints.Add(p);

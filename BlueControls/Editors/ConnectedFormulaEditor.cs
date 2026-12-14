@@ -348,10 +348,6 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         try {
             if (IsDisposed) { return; }
 
-            var x = Formula?.AllPages() ?? [];
-
-            if (x.Count == 1 && string.IsNullOrEmpty(x[0])) { x.Clear(); }
-
             var currentPageCaption = Pad?.Items?.Caption;
 
             lstPages.ItemClear();
@@ -359,12 +355,12 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             if (Formula is not { IsDisposed: false }) { return; }
 
             foreach (var icpi in Formula.Pages) {
-                if (icpi is not { IsDisposed: false, HasItems: true }) { continue; }
+                if (icpi is not CollectionPadItem { IsDisposed: false, HasItems: true } page) { continue; }
 
-                var item = new LayoutPreviewListItem(icpi);
+                var item = new LayoutPreviewListItem(page);
                 lstPages.ItemAdd(item);
 
-                if (icpi.Caption == currentPageCaption) {
+                if (page.Caption == currentPageCaption) {
                     lstPages.Check(item);
                 }
             }
@@ -429,11 +425,8 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             return;
         }
 
-        foreach (var icp in Formula.Pages) {
-            if (icp is { IsDisposed: false } && e.Item.KeyName == icp.KeyName) {
-                Pad.Items = icp;
-                break;
-            }
+        if (Formula.Pages.GetByKey(e.Item.KeyName) is CollectionPadItem { IsDisposed: false } page) {
+            Pad.Items = page;
         }
     }
 
@@ -456,20 +449,11 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     /// </summary>
     private void ShowPage(string? preferredCaption) {
         if (Formula is { IsDisposed: false }) {
-            if (!string.IsNullOrEmpty(preferredCaption)) {
-                foreach (var icpi in Formula.Pages) {
-                    if (icpi is { IsDisposed: false } && icpi.Caption == preferredCaption) {
-                        Pad.Items = icpi;
-                        return;
-                    }
-                }
-            }
+            var page = Formula.Pages.GetByCaption(preferredCaption ?? string.Empty) ?? Formula.Pages.GetByCaption("Head");
 
-            foreach (var icpi in Formula.Pages) {
-                if (icpi is { IsDisposed: false } && icpi.IsHead()) {
-                    Pad.Items = icpi;
-                    return;
-                }
+            if (page is not null) {
+                Pad.Items = page;
+                return;
             }
         }
 

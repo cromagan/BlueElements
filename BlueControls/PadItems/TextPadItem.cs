@@ -26,6 +26,16 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
     /// </summary>
     private ExtText? _txt;
 
+    /// <summary>
+    /// Das Seiten-Design, für das _txt zuletzt aufgebaut wurde; weicht es ab, wird der Text neu aufgebaut.
+    /// </summary>
+    private string _txtOfSheetStyle = string.Empty;
+
+    /// <summary>
+    /// Die Schrift, die zuletzt für das aktuelle Seiten-Design gebaut wurde; weicht es ab, wird sie neu gebaut.
+    /// </summary>
+    private string _fontOfSheetStyle = string.Empty;
+
     #endregion
 
     #region Constructors
@@ -67,9 +77,22 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         }
     } = Alignment.Top_Left;
 
-    public BlueFont? Font { get; set; }
+    /// <summary>
+    /// Schriftart nach (SheetStyle, Style); eine beim Zugriff ungültige Schrift wird neu gebaut.
+    /// </summary>
+    public BlueFont? Font {
+        get {
+            if (field is not { } font || _fontOfSheetStyle != SheetStyle) {
+                font = Skin.GetBlueFont(SheetStyle, Style);
+                _fontOfSheetStyle = SheetStyle;
+                field = font;
+            }
+            return font;
+        }
+        set => field = value;
+    }
 
-    public string SheetStyle => Parent is IStyleable ist ? ist.SheetStyle : string.Empty;
+    public string SheetStyle => ParentPage is IStyleable ist ? ist.SheetStyle : string.Empty;
 
     /// <summary>
     /// Aussehen des Rahmens hinter dem Text.
@@ -130,7 +153,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
 
         var textFlex = new FlexiControlForProperty<string>(() => TextValue, 5);
 
-        if (Parent is CollectionPadItem icpi) {
+        if (ParentPage is CollectionPadItem icpi) {
             var vars = icpi.GetExportVariables();
             var applicableVars = vars.ToList();
 
@@ -233,11 +256,6 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
 
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Textfeld2, 16);
 
-    protected override void Dispose(bool disposing) {
-        base.Dispose(disposing);
-        UnRegisterEvents();
-    }
-
     //public override void CalculateSlavePoints() {
     //    base.CalculateSlavePoints();
     //    InvalidateText();
@@ -249,9 +267,9 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
             gr.TranslateTransform(trp.X, trp.Y);
             gr.RotateTransform(-Drehwinkel);
 
-            if (_txt is null) { MakeNewETxt(); }
+            if (_txt is null || _txtOfSheetStyle != SheetStyle) { MakeNewETxt(); }
 
-            if (_txt is not null && Parent is not null) {
+            if (_txt is not null && ParentPage is not null) {
                 var offsetX2 = (int)(positionControl.Left - trp.X);
                 var offsetY2 = (int)(positionControl.Top - trp.Y);
 
@@ -266,21 +284,6 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         }
     }
 
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-        InvalidateText();
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-        }
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
-    }
-
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) => InvalidateText();
-
     private void InvalidateText() {
         this.InvalidateFont();
         _txt = null;
@@ -289,8 +292,8 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
     private void MakeNewETxt() {
         _txt = null;
         if (Style != PadStyles.Undefined) {
-            if (Parent is null) {
-                Develop.DebugError("Parent is Nothing, wurde das Objekt zu einer Collection hinzugefügt?");
+            if (ParentPage is null) {
+                Develop.DebugError("ParentPage is null, wurde das Objekt zu einer Collection hinzugefügt?");
                 return;
             }
 
@@ -303,12 +306,7 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
                 TextDimensions = new Size((int)(CanvasUsedArea.Width / (TextScale * ISupportsTextScale.LegacyScale)), -1),
                 Ausrichtung = Ausrichtung
             };
-        }
-    }
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
+            _txtOfSheetStyle = SheetStyle;
         }
     }
 

@@ -152,7 +152,7 @@ internal sealed partial class ColumnEditor : IIsEditor, IHasTable {
         //var editable = string.IsNullOrEmpty(CellCollection.IsCellEditable(column, tb.Row.First(), "dummy"));
         //t += GenQIText("Admin bearbeitbar", ImageCode.Stift, editable);
 
-        t += GenQIText("Für Sortierung", ImageCode.AZ, tb.SortDefinition?.UsedColumns.Contains(column) ?? false);
+        t += GenQIText("Für Sortierung", ImageCode.AZ, tb.SortDefinition?.UsedForRowSort(column) ?? false);
 
         var cola = new List<string>();
         foreach (var thisView in tb.ColumnArrangements) {

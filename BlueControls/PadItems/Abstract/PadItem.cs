@@ -8,7 +8,7 @@ namespace BlueControls.PadItems.Abstract;
 /// <summary>
 /// Basis für alle Elemente, die auf einer Seite platziert werden können.
 /// </summary>
-public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, IComparable, ISimpleEditor, IFragmentStoreable {
+public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, IComparable, ISimpleEditor, IFragmentStoreable, IKeyedCollectionItem<PadItem> {
 
     #region Fields
 
@@ -53,10 +53,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     #region Events
 
     public event EventHandler? DoUpdateSideOptionMenu;
-
-    public event EventHandler? ParentChanged;
-
-    public event EventHandler? ParentChanging;
 
     /// <summary>
     /// Bubbling-Event für Fragment-Änderungen; Container reichen Änderungen
@@ -116,10 +112,27 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     /// </summary>
     public PointM JointMiddle { get; }
 
+    /// <summary>
+    /// Die Ablage, in der das Element aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
+    /// Der Setter gehört ausschließlich der aufnehmenden Ablage; lesend ist die Eigenschaft frei verfügbar.
+    /// </summary>
+    public KeyedItemCollection<PadItem>? Collection { get; }
+
+    /// <summary>
+    /// Die Seite, in der das Element liegt; null, wenn es nicht in einer Seiten-Sammlung hängt.
+    /// </summary>
+    public CollectionPadItem? ParentPage => (Collection as PadItemCollection)?.Owner;
+
     public string KeyName {
         get;
         set {
             if (field == value) { return; }
+
+            if (Collection is { IsDisposed: false } ablage && ablage.ChangeKey(field, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
+
             field = value;
             OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.KeyName, field, "Objekt umbenannt"));
         }
@@ -142,23 +155,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
         }
     } = string.Empty;
 
-    // // TODO: Finalizer nur überschreiben, wenn "Dispose(bool disposing)" Code für die Freigabe nicht verwalteter Ressourcen enthält
-    // ~PadItem()
-    // {
-    //     // Ändern Sie diesen Code nicht. Fügen Sie Bereinigungscode in der Methode "Dispose(bool disposing)" ein.
-    //     Dispose(disposing: false);
-    // }
-    public object? Parent {
-        get;
-        set {
-            if (value == field) { return; }
-
-            OnParentChanging();
-            field = value;
-            OnParentChanged();
-        }
-    }
-
     /// <summary>
     /// Diese Punkte müssen gleichzeitig bewegt werden,
     /// wenn das ganze Objekt verschoben werden muss.
@@ -176,7 +172,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     public bool ShowAlways {
         get {
-            if (Parent is CollectionPadItem { IsDisposed: false } icpi) { return icpi.ShowAlways; }
+            if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) { return icpi.ShowAlways; }
             return this is CollectionPadItem { IsDisposed: false, ShowAlways: true }; // Wichtig, wegen NEW!
         }
     }
@@ -374,11 +370,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     public static bool IsInDrawingArea(RectangleF drawingKoordinates, Rectangle visibleArea) => visibleArea.IsEmpty || drawingKoordinates.IntersectsWith(visibleArea);
 
-    public virtual void AddedToCollection(CollectionPadItem parent) {
-        if (IsDisposed) { return; }
-        Parent = parent;
-    }
-
     /// <summary>
     /// Prüft, ob sich der angegebene Punkt auf dem Element befindet.
     /// Der Zoomfaktor sorgt dafür, dass auch winzige Objekte wie Punkte oder Linien sicher getroffen werden.
@@ -460,7 +451,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     /// <returns></returns>
     public virtual List<GenericControl> GetProperties(int widthOfControl) {
         List<GenericControl> result = [];
-        if (Parent is not null) {
+        if (Collection is not null) {
             result.Add(new FlexiControl("Allgemein:", widthOfControl, true));
             result.Add(new FlexiControlForProperty<bool>(() => Bei_Export_sichtbar));
         }
@@ -648,8 +639,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
         if (disposing) {
             DoUpdateSideOptionMenu = null;
-            ParentChanged = null;
-            ParentChanging = null;
             FragmentChanged = null;
 
             JointMiddle.Dispose();
@@ -662,16 +651,6 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     protected void OnDoUpdateSideOptionMenu() {
         if (IsDisposed || IsEventsSuppressed) { return; }
         DoUpdateSideOptionMenu?.Invoke(this, System.EventArgs.Empty);
-    }
-
-    protected virtual void OnParentChanged() {
-        if (IsDisposed || IsEventsSuppressed) { return; }
-        ParentChanged?.Invoke(this, System.EventArgs.Empty);
-    }
-
-    protected virtual void OnParentChanging() {
-        if (IsDisposed || IsEventsSuppressed) { return; }
-        ParentChanging?.Invoke(this, System.EventArgs.Empty);
     }
 
     #endregion

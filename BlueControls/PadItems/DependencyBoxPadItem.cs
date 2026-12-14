@@ -28,8 +28,8 @@ public sealed class DependencyBoxPadItem : PadItem {
 
         try {
             Node = node;
-            _punktObenLinks = new PointM(this, "Oben Links", position.Left, position.Top);
-            _punktUntenRechts = new PointM(this, "Unten Rechts", position.Right, position.Bottom);
+            _punktObenLinks = new PointM("Oben Links", position.Left, position.Top);
+            _punktUntenRechts = new PointM("Unten Rechts", position.Right, position.Bottom);
             MovablePoint.Add(_punktObenLinks);
             MovablePoint.Add(_punktUntenRechts);
             PointsForSuccessfullyMove.AddRange(MovablePoint);

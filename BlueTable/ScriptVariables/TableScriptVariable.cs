@@ -69,6 +69,27 @@ public class TableScriptVariable : ScriptVariable, IHasTable {
             }
             return _table;
         }
+        private set {
+            if (_table == value && _pendingTableKey is not { Length: > 0 }) { return; }
+            _pendingTableKey = null;
+            _table = value;
+            GetText();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
+        }
+    }
+
+    /// <summary>
+    /// Tabellen-Schlüssel einer noch nicht aufgelösten Variable; der Setter meldet die Wert-Änderung selbst.
+    /// </summary>
+    private string? PendingTableKey {
+        get => _pendingTableKey;
+        set {
+            if (_pendingTableKey == value && _table is null) { return; }
+            _pendingTableKey = value;
+            _table = null;
+            GetText();
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
+        }
     }
 
     #endregion
@@ -84,13 +105,13 @@ public class TableScriptVariable : ScriptVariable, IHasTable {
         if (variable is not TableScriptVariable v) { return VerschiedeneTypen(variable); }
         if (ReadOnly) { return Schreibgschützt(); }
 
-        var changed = _pendingTableKey != v._pendingTableKey || _table != v._table;
-        _pendingTableKey = v._pendingTableKey;
-        _table = v._table;
-        GetText();
-        if (!changed) { return string.Empty; }
+        // ValueTable und PendingTableKey melden das Value-Fragment selbst
+        if (v.PendingTableKey is { Length: > 0 } key) {
+            PendingTableKey = key;
+        } else {
+            ValueTable = v._table;
+        }
 
-        OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         return string.Empty;
     }
 

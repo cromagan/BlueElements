@@ -22,13 +22,19 @@ public static class TableScriptDescriptionExtension {
     #endregion
 }
 
-public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFragmentStoreable {
+public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFragmentStoreable, IKeyedCollectionItem<TableScriptDescription> {
 
     #region Fields
 
     public const string CellValuesReadOnly = "CellValuesReadOnly";
 
     private bool? _mayAffectUser;
+
+    /// <summary>
+    /// Die Skript-Ablage, in der das Skript aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
+    /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
+    /// </summary>
+    public KeyedItemCollection<TableScriptDescription>? Collection { get; }
 
     #endregion
 
@@ -71,7 +77,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             value = RoundRunTime(value);
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageRunTime, value, "Skriptlauf ausgeführt"));
         }
     }
@@ -88,7 +93,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             value = Math.Round(value, 2);
             if (Math.Abs(field - value) < 0.01) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.AverageInvalidatedRows, value, "Skriptlauf ausgeführt"));
         }
     }
@@ -101,8 +105,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.Events, (int)value, "Property intern geändert"));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.EventTypes, (int)value, "Property intern geändert"));
         }
     }
 
@@ -135,7 +138,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.NeedRow, value, "Property intern geändert"));
         }
     }
@@ -162,7 +164,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             _mayAffectUser = null;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.StoppedTimeCount, value, "Skriptlauf ausgeführt"));
         }
@@ -178,7 +179,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
             field = value;
 
             field?.Disposed += _table_Disposed;
-            OnPropertyChanged();
         }
     }
 
@@ -190,7 +190,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         set {
             if (field == value) { return; }
             field = value;
-            OnPropertyChanged();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.ValuesReadOnly, value, "Property intern geändert"));
         }
     }
@@ -203,6 +202,11 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Verdrahtet die Variable mit ihrer Ablage; außerhalb einer lebenden Ablage ein No-Op.
+    /// </summary>
+    protected override string ChangeKey(string oldKey, string newKey) => Collection is { IsDisposed: false } ablage ? ablage.ChangeKey(oldKey, newKey) : string.Empty;
 
     public static bool MustBeReadonly(ScriptEventTypes type) {
         if (type.HasFlag(ScriptEventTypes.prepare_formula)) { return true; }
@@ -484,7 +488,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.NeedRow, NeedRow);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.ValuesReadOnly, ValuesReadOnly);
-        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.Events, (int)EventTypes);
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.EventTypes, (int)EventTypes);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.StoppedTimeCount, StoppedTimeCount);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AverageRunTime, AverageRunTime);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AverageInvalidatedRows, AverageInvalidatedRows);
@@ -540,7 +544,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
                 if (MustBeReadonly(EventTypes)) { ValuesReadOnly = true; }
                 break;
 
-            case ScriptFragmentType.Events:
+            case ScriptFragmentType.EventTypes:
                 EventTypes = (ScriptEventTypes)record.IntContent;
                 if (MustBeReadonly(EventTypes)) { ValuesReadOnly = true; }
                 break;

@@ -25,7 +25,7 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
 
     public override int Order => 60;
 
-    public override string QuickInfo => "Löscht unbenutzte Methoden und Funktionen in Interfaces, Klassen und Strukturen inklusive Doc-Kommentaren und Attributen. Beachtet Überschreibungen und Interfaces: Diese werden gemeinsam mit ihrer Basis gelöscht. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte erhalten. Der Verwendungscheck zählt reine Code-Vorkommen des Namens im ganzen Projekt (Strings und Kommentare zählen nicht).";
+    public override string QuickInfo => "Löscht unbenutzte Methoden und Funktionen in Interfaces, Klassen und Strukturen inklusive Doc-Kommentaren und Attributen. Beachtet Überschreibungen und Interfaces: Diese werden gemeinsam mit ihrer Basis gelöscht. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte erhalten. Geprüft werden nur Projekte, die über .sln-Dateien (im Ordner und darunter) verbunden sind; der Verwendungscheck zählt reine Code-Vorkommen des Namens in allen diesen Projekten (Strings und Kommentare zählen nicht).";
 
     public override ImageCode Symbol => ImageCode.Papierkorb;
 
@@ -44,7 +44,7 @@ public sealed partial class UnusedMethodPlugin : CodeOptimizerPlugin {
         var newlineByFile = new Dictionary<string, string>(StringComparer.Ordinal);
 
         // Pass 1: Member sammeln und je Datei die reinen Code-Vorkommen aller Bezeichner zählen
-        foreach (var file in SourceFiles.Enumerate(rootPath)) {
+        foreach (var file in SourceFiles.EnumerateConnected(rootPath)) {
             if (!SourceFiles.IsUtf8(file)) {
                 skipped.Add(file);
                 continue;

@@ -1,20 +1,19 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueTable.EventArgs;
-using System.Collections;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
-using System.Threading;
 
 namespace BlueTable.Classes;
 
-public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHasTable, IDisposableExtended, INotifyPropertyChanged, IReadableText, IEditable, IErrorCheckable {
+/// <summary>
+/// Filter-Sammlung als Fragment-Kind: Die Filter liegen schlüsselbasiert in der
+/// KeyedItemCollection, je Aufnahme/Entfernung geht ein granularer Journal-Satz
+/// an das registrierte Fragment-Oberhaupt (z. B. Table.RowAutoDelete) raus.
+/// </summary>
+public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTable, IReadableText, IEditable, IErrorCheckable {
 
     #region Fields
 
-    private readonly List<FilterItem> _internal = [];
-    private volatile int _isDisposedFlag;
     private List<RowItem>? _rows;
     private Table? _table;
 
@@ -24,7 +23,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
 
     public FilterCollection(string coment) : this(null as Table, coment) { }
 
-    public FilterCollection(Table? table, string coment) {
+    public FilterCollection(Table? table, string coment) : base() {
         Table = table;
         Coment = coment;
     }
@@ -32,7 +31,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     /// <summary>
     /// Erstellt einen Filter, der den Zeilenschlüssel sucht. Mit der SplitColumn als zweiten Filter
     /// </summary>
-    public FilterCollection(RowItem r, string coment) {
+    public FilterCollection(RowItem r, string coment) : base() {
         Coment = coment;
         if (r.Table is not { IsDisposed: false } tb) {
             Develop.DebugError("Fehler im Filter");
@@ -42,31 +41,39 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         Table = tb;
 
         if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) {
-            Add(new FilterItem(spc, FilterType.Istgleich, r.CellGetString(spc)));
+            _ = Add(new FilterItem(spc, FilterType.Istgleich, r.CellGetString(spc)));
         }
 
-        Add(new FilterItem(tb, FilterType.RowKey, r.KeyName));
+        _ = Add(new FilterItem(tb, FilterType.RowKey, r.KeyName));
     }
 
     public FilterCollection(FilterItem? fi, string coment) : this(fi?.Table, coment) {
-        if (fi is not null) { Add(fi); }
+        if (fi is not null) { _ = Add(fi); }
     }
 
     #endregion
 
-    #region Destructors
+    #region Fragment-Pfad-Namen
 
-    ~FilterCollection() {
-        Dispose(disposing: false);
-    }
+    /// <summary>
+    /// Verständlicher Name eines Empfänger-Typs im eigenen Zahlraum.
+    /// </summary>
+    public static string GetNameOf(ReadOnlySpan<FragmentRecord> path) => CollectionNameOf(path, FilterItem.GetNameOf);
+
+    #endregion
+
+    #region KeyedItemCollection
+
+    /// <summary>
+    /// Erzeugt den Filter zum Schlüssel des Namens-Satzes; die Filter-Angaben
+    /// kommen aus dem nachfolgenden Block. Ohne Tabelle auch für AlwaysFalse-Filter.
+    /// </summary>
+    protected override FilterItem? Create(string keyName, string typeName) => new(keyName, Table, string.Empty);
 
     #endregion
 
     #region Events
 
-    public event EventHandler? Disposed;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 
     public event EventHandler? RowsChanged;
 
@@ -84,32 +91,29 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     }
 
     public string Coment { get; }
-    public int Count => IsDisposed ? 0 : _internal.Count;
-
-    public bool IsDisposed => _isDisposedFlag == 1;
 
     public string RowFilterText {
         get {
-            var f = this[null];
+            var f = this[null as ColumnItem];
             return f?.SearchValue[0] ?? string.Empty;
         }
         set {
             if (IsDisposed || Table is not { IsDisposed: false }) { return; }
 
-            if (this[null] is { } f) {
+            if (this[null as ColumnItem] is { } f) {
                 if (f.SearchValue.Count == 1 && f.SearchValue[0] == value) { return; }
                 Remove(f);
             }
 
             var fi = new FilterItem(Table, FilterType.Instr_UND_GroßKleinEgal, value);
-            Add(fi);
+            _ = Add(fi);
         }
     }
 
     public ReadOnlyCollection<RowItem> Rows {
         get {
             if (IsDisposed || Table is not { IsDisposed: false }) { return new List<RowItem>().AsReadOnly(); }
-            _rows ??= CalculateFilteredRows(_table, false, [.. _internal]);
+            _rows ??= CalculateFilteredRows(_table, false, [.. this]);
             return _rows.AsReadOnly();
         }
     }
@@ -117,28 +121,24 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     public RowItem? RowSingleOrNull {
         get {
             if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
-            _rows ??= CalculateFilteredRows(_table, false, [.. _internal]);
+            _rows ??= CalculateFilteredRows(_table, false, [.. this]);
             return _rows.Count != 1 ? null : _rows[0];
         }
     }
 
     public Table? Table {
-        get => _table;
+        get => _table; 
         set {
             if (IsDisposed || (value?.IsDisposed ?? true)) { value = null; }
             if (_table == value) { return; }
 
-            lock (_internal) {
-                if (IsDisposed) { return; }
-                UnRegisterTableEvents();
+            UnRegisterTableEvents();
 
-                _table = value;
-                _internal.Clear();
+            _table = value;
+            _ = Clear(ChangeFlags.None, "Tabelle gewechselt");
 
-                RegisterTableEvents();
-                Invalidate_FilteredRows();
-            }
-            OnPropertyChanged();
+            RegisterTableEvents();
+            Invalidate_FilteredRows();
         }
     }
 
@@ -149,14 +149,12 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     public FilterItem? this[ColumnItem? column] {
         get {
             // LINQ ist hübscher, aber foreach performanter
-            foreach (var fi in _internal) {
+            foreach (var fi in this) {
                 if (fi.Column == column && fi.IsOk()) { return fi; }
             }
             return null;
         }
     }
-
-    public FilterItem? this[int no] => no < 0 || no >= _internal.Count ? null : _internal[no];
 
     #endregion
 
@@ -168,7 +166,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     /// <param name="trustProcessedFile">True: bereits verarbeitete Chunk-Dateien werden als aktuell vertraut.</param>
     public void EnsureRowsCalculated(bool trustProcessedFile) {
         if (IsDisposed || _table is not { IsDisposed: false }) { return; }
-        _rows ??= CalculateFilteredRows(_table, trustProcessedFile, [.. _internal]);
+        _rows ??= CalculateFilteredRows(_table, trustProcessedFile, [.. this]);
     }
 
     public static List<RowItem> CalculateFilteredRows(Table? tb, bool trustProcessedFile, params FilterItem[] filter) {
@@ -264,94 +262,100 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         return value;
     }
 
-    public void Add(FilterItem fi) {
-        if (IsDisposed) { return; }
+    public override OperationResult Add(FilterItem? item, ChangeFlags reason, string comment) {
+        if (item is null) { return base.Add(item, reason, comment); }
 
-        AddInternal(fi);
-        Invalidate_FilteredRows();
-        OnPropertyChanged("FilterItems");
+        var fi = FilterForCollection(item);
+
+        // Immer-falsch-Filter nur einmal vorhalten; inhalts gleiche Filter verwerfen.
+        if (fi.FilterType == FilterType.AlwaysFalse && HasAlwaysFalse()) { return OperationResult.SuccessFalse; }
+        if (Exists(fi)) { return OperationResult.SuccessFalse; }
+
+        var result = base.Add(fi, reason, comment);
+
+        if (result.IsSuccessful) {
+            Invalidate_FilteredRows();
+        }
+
+        return result;
     }
 
     public void AddIfNotExists(FilterItem fi) {
         if (Exists(fi)) { return; }
-        Add(fi);
+        _ = Add(fi);
     }
 
     public void AddIfNotExists(IEnumerable<FilterItem> filterItems) {
         if (IsDisposed || !filterItems.Any()) { return; }
 
-        var newItems = filterItems.Where(item => !Exists(item)).ToList();
-
-        if (newItems.Count != 0) {
-            AddInternal(newItems);
-            Invalidate_FilteredRows();
-            OnPropertyChanged("FilterItems");
+        foreach (var item in filterItems.Where(item => !Exists(item))) {
+            _ = Add(item);
         }
-    }
-
-    public void ChangeTo(FilterItem? fi) {
-        if (fi is not null && fi.Table == _table && _internal.Count == 1 && Exists(fi)) { return; }
-        if (fi is null && _table is null && _internal.Count == 0) { return; }
-
-        if (_table != fi?.Table) {
-            UnRegisterTableEvents();
-            _table = fi?.Table;
-            RegisterTableEvents();
-        }
-
-        _internal.Clear();
-
-        if (fi is not null) {
-            AddInternal(fi);
-        }
-        Invalidate_FilteredRows();
-
-        OnPropertyChanged("FilterItems");
     }
 
     /// <summary>
-    /// Effizente Methode um wenige Events auszulösen
+    /// Gleicht die Sammlung ereignisstumm an die Quelle an: Eine Quell-Sammlung wird
+    /// komplett übernommen (die Tabelle folgt der Quelle, vorberechnete Zeilen werden
+    /// weitergegeben), ein einzelner Quell-Filter ersetzt den Bestand. Die Filter
+    /// kommen jeweils als eigene Instanzen herein, nicht geteilt.
     /// </summary>
-    /// <param name="fc"></param>
-    public void ChangeTo(FilterCollection? fc) {
-        if (!IsDifferentTo(fc)) { return; }
+    public override string Update(IFragmentStoreable source, string comment) {
+        if (IsDisposed) { return "Sammlung ist verworfen"; }
+
+        // Einzelner Filter: der Bestand besteht danach nur noch aus ihm
+        if (source is FilterItem fi) {
+            if (fi.Table == _table && Count == 1 && Exists(fi)) { return string.Empty; }
+
+            if (_table != fi.Table) {
+                UnRegisterTableEvents();
+                _table = fi.Table;
+                RegisterTableEvents();
+            }
+
+            var singleFehler = Update([fi], ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
+
+            if (singleFehler is { Length: > 0 }) { return singleFehler; }
+
+            Invalidate_FilteredRows();
+            return string.Empty;
+        }
+
+        if (source is not FilterCollection fc) { return "Quelltyp ungültig"; }
+        if (fc.IsDisposed) { return "Quellsammlung ist verworfen"; }
 
         // Tabellewechsel nur bei Unterschieden durchführen
-        if (_table != fc?.Table) {
+        if (_table != fc.Table) {
             UnRegisterTableEvents();
-            _table = fc?.Table;
+            _table = fc.Table;
             RegisterTableEvents();
         }
 
-        _internal.Clear();
+        var quellRows = fc._rows;
 
-        if (fc is not null) {
-            // Vorhandene Filterliste direkt übernehmen statt einzeln zu prüfen und hinzuzufügen
-            foreach (var thisf in fc.Where(f => f.IsOk())) {
-                AddInternal(thisf);
-            }
+        var fehler = Update(fc.Where(f => f.IsOk()).ToList(), ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
 
-            // Rows-Übernahme optimieren - bei null einfach ungültig machen
-            if (fc._rows is not null) {
-                _rows = [.. fc.Rows];
-                OnRowsChanged();
-            } else {
-                Invalidate_FilteredRows();
-            }
+        if (fehler is { Length: > 0 }) {
+            Invalidate_FilteredRows();
+            return fehler;
+        }
+
+        // Vorberechnete Zeilen direkt übernehmen, statt neu zu rechnen
+        if (quellRows is not null) {
+            _rows = [.. quellRows];
+            OnRowsChanged();
         } else {
             Invalidate_FilteredRows();
         }
 
-        OnPropertyChanged("FilterItems");
+        return string.Empty;
     }
 
     public void Clear() {
         if (IsDisposed) { return; }
-        if (_internal.Count == 0) { return; }
+        if (Count == 0) { return; }
 
-        _internal.Clear();
+        _ = Clear(ChangeFlags.UserCommand, "Filter gelöscht");
         Invalidate_FilteredRows();
-        OnPropertyChanged("FilterItems");
     }
 
     /// <summary>
@@ -361,15 +365,9 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     public object Clone(string c2) {
         var fc = new FilterCollection(Table, "Clone " + c2);
 
-        fc.ChangeTo(this);
+        _ = fc.Update(this, Coment);
 
         return fc;
-    }
-
-    public void Dispose() {
-        // Ändern Sie diesen Code nicht. Fügen Sie Bereinigungscode in der Methode "Dispose(bool disposing)" ein.
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
     }
 
     public string ErrorReason() {
@@ -403,16 +401,12 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     /// <param name="filter"></param>
     /// <returns></returns>
     public bool Exists(FilterItem filter) {
-        foreach (var thisFilter in _internal) {
+        foreach (var thisFilter in this) {
             if (filter.Equals(thisFilter)) { return true; }
         }
 
         return false;
     }
-
-    IEnumerator IEnumerable.GetEnumerator() => _internal.GetEnumerator();
-
-    public IEnumerator<FilterItem> GetEnumerator() => _internal.GetEnumerator();
 
     public bool HasAlwaysFalse() {
         foreach (var thisFi in this) {
@@ -422,7 +416,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     }
 
     public bool HasFilterToLinkedCell() {
-        foreach (var filter in _internal) {
+        foreach (var filter in this) {
             if (filter.Column is { IsDisposed: false } c && c.RelationType == RelationType.CellValues) { return true; }
         }
         return false;
@@ -451,16 +445,16 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         return false;
     }
 
-    public string IsNowEditable() => string.Empty;
+    public override string IsNowEditable() => string.Empty;
 
-    public bool IsRowFilterActiv() => this[null]?.FilterType.HasFlag(FilterType.Instr) ?? false;
+    public bool IsRowFilterActiv() => this[null as ColumnItem]?.FilterType.HasFlag(FilterType.Instr) ?? false;
 
     public bool MayHaveRowFilter(ColumnItem? column) => column is { IsDisposed: false, IgnoreAtRowFilter: false } && IsRowFilterActiv();
 
     public FilterCollection Normalized() {
         var tmp = new List<FilterItem>();
 
-        foreach (var thisf in _internal) {
+        foreach (var thisf in this) {
             tmp.Add(thisf.Normalized());
         }
 
@@ -477,73 +471,77 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         RowsChanged?.Invoke(this, System.EventArgs.Empty);
     }
 
-    public List<string> ParseableItems() {
-        if (IsDisposed) { return []; }
-        List<string> result = [];
+    /// <summary>
+    /// Schreibt alle gültigen Filter als JSON-Objekt mit dem Array 'Filter' —
+    /// auch bei leerer Sammlung, damit ein vorhandener Satz beim Zurücklesen geleert wird.
+    /// </summary>
+    public JsonObject ToJson() {
+        JsonObject result = new();
+        JsonArray filter = [];
 
-        foreach (var thisFilterItem in _internal) {
-            if (thisFilterItem?.IsOk() == true) {
-                result.ParseableAdd("Filter", thisFilterItem);
+        if (!IsDisposed) {
+            foreach (var thisFilterItem in this) {
+                if (thisFilterItem.IsOk()) { filter.Add(thisFilterItem.ToJson()); }
             }
         }
+
+        result.Set("Filter", filter);
         return result;
     }
 
-    public bool ParseFinished() => true;
+    /// <summary>
+    /// Liest einen JSON-Satz gemäß ToJson(); ein fehlender Satz ändert nichts.
+    /// </summary>
+    public void Parse(JsonNode? json) {
+        if (json is not JsonObject jo || jo.GetJson("Filter") is not JsonArray filter) { return; }
 
-    public bool ParseThis(string key, string value) {
-        switch (key) {
-            case "filter":
-
-                var fi = new FilterItem(value.FromNonCritical(), Table);
-                if (!Exists(fi)) { AddInternal(fi); }
-
-                return true;
+        foreach (var thisNode in filter) {
+            if (thisNode is JsonObject thisFilter) { _ = Add(new FilterItem(Table, thisFilter), ChangeFlags.None, Coment); }
         }
-        return false;
     }
 
     public string ReadableText() {
         if (Count <= 0) { return "Kein Filter"; }
 
         var sb = new System.Text.StringBuilder();
-        foreach (var thisf in _internal) {
+        foreach (var thisf in this) {
             sb.AppendLine(thisf.ReadableText());
         }
 
         return sb.ToString().TrimEnd('\r', '\n');
     }
 
-    public void Remove(ColumnItem? column) => RemoveRange(_internal.Where(thisFilter => thisFilter.Column == column));
+    public void Remove(ColumnItem? column) => RemoveRange(this.Where(thisFilter => thisFilter.Column == column));
 
-    public void Remove(FilterType filterType) => RemoveRange(_internal.Where(thisFilter => thisFilter.FilterType.HasFlag(filterType)));
+    public void Remove(FilterType filterType) => RemoveRange(this.Where(thisFilter => thisFilter.FilterType.HasFlag(filterType)));
 
-    public void Remove(FilterItem filter) {
-        if (IsDisposed) { return; }
+    /// <summary>
+    /// Entfernt alle inhalts gleichen Filter; die Entfernung läuft über den
+    /// Schlüssel der gefundenen Instanzen und journalt je Satz.
+    /// </summary>
+    public override OperationResult Remove(FilterItem? filter) {
+        if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
 
-        var existingColumnFilter = _internal.Where(thisFilter => thisFilter.Equals(filter)).ToList();
+        var did = false;
+        OperationResult? lastResult = null;
 
-        if (existingColumnFilter.Count != 0) {
-            foreach (var thisItem in existingColumnFilter) {
-                _internal.Remove(thisItem);
-            }
-            Invalidate_FilteredRows();
-            OnPropertyChanged("FilterItems");
+        foreach (var thisItem in this.Where(thisFilter => thisFilter.Equals(filter)).ToList()) {
+            var result = base.Remove(thisItem.KeyName);
+            lastResult = result;
+            did |= result.ValueTrue;
         }
+
+        if (did) {
+            Invalidate_FilteredRows();
+        }
+
+        return lastResult ?? OperationResult.SuccessFalse;
     }
 
     public void Remove_RowFilter() => Remove(null as ColumnItem);
 
     public void RemoveOtherAndAdd(FilterItem fi, string? newOrigin) {
-        var fin = fi;
-
-        newOrigin ??= fi.Origin;
-
-        if (fi.Origin != newOrigin) {
-            fin = new FilterItem(fi.Table, fi.Column, fi.FilterType, fi.SearchValue, newOrigin);
-        }
-
-        RemoveOtherAndAdd(fin);
+        RemoveOtherAndAdd(new FilterItem(fi.Table, fi.Column, fi.FilterType, fi.SearchValue, newOrigin ?? fi.Origin));
     }
 
     /// <summary>
@@ -557,34 +555,32 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
             return;
         }
 
-        var existingColumnFilter = _internal.Where(thisFilter => IsSameFilterGroup(thisFilter, fi)).ToList();
+        var existingColumnFilter = this.Where(thisFilter => IsSameFilterGroup(thisFilter, fi)).ToList();
 
         if (existingColumnFilter.Count == 1) {
             if (Exists(fi)) { return; }
         }
 
         foreach (var thisItem in existingColumnFilter) {
-            _internal.Remove(thisItem);
+            _ = Remove(thisItem);
         }
-        AddInternal(fi);
+
+        // Eigene Instanz statt geteilter Referenz: Das Verwerfen der Quelle darf den Bestand nicht treffen
+        _ = Add(new FilterItem(fi.Table, fi.Column, fi.FilterType, fi.SearchValue, fi.Origin));
         Invalidate_FilteredRows();
-        OnPropertyChanged("FilterItems");
     }
 
     public void RemoveOtherAndAdd(FilterCollection? fc, string? newOrigin) {
         if (fc is null || IsDisposed || fc.Count == 0) { return; }
 
         // Sammle alle Filter, die hinzugefügt werden sollen
-        var filtersToAdd = new List<FilterItem>();
+        List<FilterItem> filtersToAdd = [];
 
         foreach (var thisFi in fc) {
             if (!thisFi.IsOk()) { continue; }
 
-            var fin = newOrigin is not null && thisFi.Origin != newOrigin
-                ? new FilterItem(thisFi.Table, thisFi.Column, thisFi.FilterType, thisFi.SearchValue, newOrigin)
-                : thisFi;
-
-            filtersToAdd.Add(fin);
+            // Eigene Instanz statt geteilter Referenz: Das Verwerfen der Quelle darf den Bestand nicht treffen
+            filtersToAdd.Add(new FilterItem(thisFi.Table, thisFi.Column, thisFi.FilterType, thisFi.SearchValue, newOrigin ?? thisFi.Origin));
         }
 
         if (filtersToAdd.Count == 0) { return; }
@@ -594,7 +590,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         var toRemove = new List<FilterItem>();
 
         foreach (var filterToAdd in filtersToAdd) {
-            var existingFilters = _internal.Where(f => IsSameFilterGroup(f, filterToAdd)).ToList();
+            var existingFilters = this.Where(f => IsSameFilterGroup(f, filterToAdd)).ToList();
 
             if (existingFilters.Count != 1 || !Exists(filterToAdd)) {
                 needChanges = true;
@@ -606,33 +602,31 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
 
         // Entferne die identifizierten Filter
         foreach (var filter in toRemove) {
-            _internal.Remove(filter);
+            _ = Remove(filter);
         }
 
         // Füge neue Filter hinzu
         foreach (var filter in filtersToAdd) {
-            AddInternal(filter);
+            _ = Add(filter);
         }
 
         Invalidate_FilteredRows();
-        OnPropertyChanged("FilterItems");
     }
 
     public void RemoveRange(IEnumerable<FilterItem> fi) {
         if (IsDisposed) { return; }
 
         var did = false;
-        // Materialisieren, da _internal während der Schleife modifiziert wird
+
         foreach (var thisItem in fi.ToList()) {
             if (Exists(thisItem)) {
+                _ = Remove(thisItem);
                 did = true;
-                _internal.Remove(thisItem);
             }
         }
 
         if (did) {
             Invalidate_FilteredRows();
-            OnPropertyChanged("FilterItems");
         }
     }
 
@@ -656,11 +650,6 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         }
     }
 
-    //public void RemoveRange(string origin) {
-    //    var l = new List<FilterItem>();
-    public List<FilterItem> ToList() => _internal;
-
-    public override string ToString() => ParseableItems().FinishParseable();
 
     /// <summary>
     /// Bestimmt, ob zwei Filter zur gleichen Gruppe gehören und sich gegenseitig
@@ -675,14 +664,13 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
         const FilterType modifiers = FilterType.GroßKleinEgal | FilterType.ODER | FilterType.UND | FilterType.MultiRowIgnorieren;
         return (existing.FilterType & ~modifiers) == (toAdd.FilterType & ~modifiers);
     }
-
     private void _Table_CellValueChanged(object? sender, CellEventArgs e) {
         if (_rows is null) { return; }
         if (e.Row.IsDisposed || e.Column.IsDisposed) { return; }
 
         if (this[e.Column] is null && !MayHaveRowFilter(e.Column)) { return; }
 
-        if (e.Row.MatchesTo([.. _internal]) != _rows.Contains(e.Row)) {
+        if (e.Row.MatchesTo([.. this]) != _rows.Contains(e.Row)) {
             Invalidate_FilteredRows();
         }
     }
@@ -692,66 +680,33 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     private void _table_Loaded(object? sender, System.EventArgs e) => Invalidate_FilteredRows();
 
     /// <summary>
-    /// Löst keine Ereignisse aus, rows werden NICHT invalidiert
+    /// Prüft die Tabellen-Konsistenz eines Filters gegen den Bestand; Filter einer
+    /// anderen Tabelle werden in einen AlwaysFalse-Filter ohne Tabelle umgewandelt.
     /// </summary>
-    /// <param name="fi"></param>
-    private void AddInternal(FilterItem fi) {
-        if (_internal.Count > 0) {
-            foreach (var internalFilter in _internal) {
-                if (fi.FilterType != FilterType.AlwaysFalse && internalFilter.FilterType != FilterType.AlwaysFalse) {
-                    if (internalFilter.Table != fi.Table) {
-                        fi = new FilterItem(null, "AddInternal");
-                        break;
-                    }
-                }
+    private FilterItem FilterForCollection(FilterItem fi) {
+        if (fi.FilterType == FilterType.AlwaysFalse) { return fi; }
+
+        foreach (var internalFilter in this) {
+            if (internalFilter.FilterType != FilterType.AlwaysFalse && internalFilter.Table != fi.Table) {
+                return new FilterItem(null, "AddInternal");
             }
         }
 
-        if (fi.Table != Table && fi.FilterType != FilterType.AlwaysFalse) {
-            fi = new FilterItem(null, "AddInternal");
+        if (fi.Table != Table) {
+            return new FilterItem(null, "AddInternal");
         }
 
-        if (fi.FilterType == FilterType.AlwaysFalse && HasAlwaysFalse()) { return; }
-
-        if (Exists(fi)) { return; }
-
-        _internal.Add(fi);
+        return fi;
     }
-
     /// <summary>
-    /// Es werden keine Events ausgelöst und Zeilen nicht invalidiert
+    /// Vor dem Räumen: die Tabellen-Verdrahtung lösen und die vorkalkulierten Zeilen freigeben.
     /// </summary>
-    /// <param name="fi"></param>
-    private void AddInternal(IEnumerable<FilterItem> fi) {
-        foreach (var thisfio in fi) {
-            AddInternal(thisfio);
-        }
-    }
+    protected override void OnDisposing(bool disposing) {
+        if (!disposing) { return; }
 
-    private void Dispose(bool disposing) {
-        if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
-
-        if (disposing) {
-            lock (_internal) {
-                OnDisposed();
-
-                Disposed = null;
-                PropertyChanged = null;
-                RowsChanged = null;
-
-                UnRegisterTableEvents();
-                _table = null;
-                Invalidate_FilteredRows();
-            }
-        }
-        _internal.Clear();
-    }
-
-    private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
-
-    private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        if (IsDisposed) { return; }
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        UnRegisterTableEvents();
+        _table = null;
+        Invalidate_FilteredRows();
     }
 
     private void RegisterTableEvents() {
@@ -767,7 +722,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
     private void Row_Added(object? sender, RowItem e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
         if (_rows is null) { return; }
-        if (e.MatchesTo([.. _internal])) { Invalidate_FilteredRows(); }
+        if (e.MatchesTo([.. this])) { Invalidate_FilteredRows(); }
     }
 
     private void Row_RowRemoved(object? sender, RowItem e) {
@@ -785,6 +740,7 @@ public sealed class FilterCollection : IEnumerable<FilterItem>, IParseable, IHas
             _table.CellValueChanged -= _Table_CellValueChanged;
         }
     }
+
 
     #endregion
 }

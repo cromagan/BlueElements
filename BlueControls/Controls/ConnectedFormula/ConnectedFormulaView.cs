@@ -271,7 +271,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
             if (table.FormulaFileName() is { } filename) {
                 var tmpFormula = ConnectedFormula.ConnectedFormula.Get(filename);
                 if (tmpFormula is { IsDisposed: false }) {
-                    Page = tmpFormula.GetPage("Head");
+                    Page = tmpFormula.Pages.GetByCaption("Head");
                 }
                 return;
             }
@@ -403,7 +403,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
                     _lastRow = r;
                     using var nfc = new FilterCollection(r, "ConnectedFormulaView");
 
-                    FilterOutput.ChangeTo(nfc);
+                    _ = FilterOutput.Update(nfc, nfc.Coment);
 
                     btnScript.Visible = r.Table is { IsDisposed: false } tb && tb.IsAdministrator() && string.IsNullOrEmpty(tb.IsGenericEditable(false)) && !string.IsNullOrEmpty(tb.CheckScriptError()) && !ParentHasSameTable(tb);
 
@@ -412,7 +412,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
                     btnDetach.Visible = Detachable;
                     if (btnDetach.Visible) { btnDetach.BringToFront(); }
                 } else {
-                    FilterOutput.ChangeTo(new FilterItem(FilterOutput.Table, FilterType.AlwaysFalse, string.Empty));
+                    _ = FilterOutput.Update(new FilterItem(FilterOutput.Table, FilterType.AlwaysFalse, string.Empty), string.Empty);
                 }
             } else {
                 FilterOutput.Clear();

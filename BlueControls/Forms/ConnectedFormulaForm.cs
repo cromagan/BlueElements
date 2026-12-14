@@ -38,7 +38,7 @@ public partial class ConnectedFormulaForm : FormWithStatusBar {
         LoadTab.FileName = filename;
         var tmpFormula = ConnectedFormula.Get(filename);
         if (tmpFormula is null) { return; }
-        FormulaSet(tmpFormula.GetPage("Head"));
+        FormulaSet(tmpFormula.Pages.GetByCaption("Head"));
     }
 
     protected override void OnLoad(System.EventArgs e) {

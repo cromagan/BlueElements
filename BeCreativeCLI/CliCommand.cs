@@ -237,6 +237,7 @@ public abstract class CliCommand : IHasKeyName {
 
     /// <summary>
     /// Liest den Vergleichstyp der Option --filtertype. Standard: equals (Groß-/Kleinschreibung egal).
+    /// Greater und less vergleichen Zahl, Uhrzeit und Datum; der Typ wird automatisch erkannt.
     /// </summary>
     protected static FilterType GetFilterType(CliArgs args) {
         var type = args.Option("filtertype");
@@ -255,6 +256,12 @@ public abstract class CliCommand : IHasKeyName {
 
             case "STARTSWITH":
                 return FilterType.BeginntMit_GroßKleinEgal;
+
+            case "GREATER":
+                return FilterType.GrößerAls;
+
+            case "LESS":
+                return FilterType.KleinerAls;
 
             default:
                 return FilterType.Istgleich_GroßKleinEgal;

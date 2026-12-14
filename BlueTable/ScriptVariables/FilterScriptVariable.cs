@@ -107,9 +107,9 @@ public class FilterScriptVariable : ScriptVariable {
 
             if (t == "?") { return true; }
 
-            // Der Filter trägt seine Tabelle in der Serialisierung; das Muster ist
-            // FilterCollection.ParseThis (new FilterItem(text, table) parst selbst).
-            result = new FilterItem(t, null);
+            // Der Filter wird ohne Tabellen-Bezug wiederhergestellt; die Spalte
+            // löst der Column-Getter beim ersten Zugriff selbst auf.
+            result = new FilterItem(null, t.ParseAsJsonObject());
             return true;
         }
 

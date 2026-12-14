@@ -85,19 +85,19 @@ public class GenericControlReciverSender : GenericControlReciver {
 
     protected override void OnCreateControl() {
         base.OnCreateControl();
-        FilterOutput.PropertyChanged += FilterOutput_PropertyChanged;
+        FilterOutput.FragmentChanged += FilterOutput_FragmentChanged;
         FilterOutput.Disposed += FilterOutput_Disposed;
     }
 
     private void FilterOutput_Disposed(object? sender, System.EventArgs e) {
         if (IsDisposed) { return; }
 
-        FilterOutput.PropertyChanged -= FilterOutput_PropertyChanged;
+        FilterOutput.FragmentChanged -= FilterOutput_FragmentChanged;
         FilterOutput.Disposed -= FilterOutput_Disposed;
         FilterOutput.Table = null;
     }
 
-    private void FilterOutput_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
+    private void FilterOutput_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
 
         if (_recursionDepth >= MaxRecursionDepth) {
@@ -123,7 +123,7 @@ public class GenericControlReciverSender : GenericControlReciver {
 
             OnFilterOutputPropertyChanged();
         } catch (Exception ex) {
-            Develop.DebugError("Fehler in FilterOutput_PropertyChanged: " + ex.Message);
+            Develop.DebugError("Fehler in FilterOutput_FragmentChanged: " + ex.Message);
         } finally {
             _recursionDepth--;
         }

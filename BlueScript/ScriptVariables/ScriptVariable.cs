@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace BlueScript.ScriptVariables;
 
-public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, IHasKeyName, IJsonParseable, IFragmentStoreable {
+public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, IHasKeyName, IFragmentStoreable, IKeyedCollectionItem<ScriptVariable> {
 
     #region Enums
 
@@ -90,12 +90,28 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
     public abstract bool IsNullOrEmpty { get; }
 
+    /// <summary>
+    /// Die Ablage, in der die Variable aktuell abgelegt ist; null, solange sie nicht aufgenommen ist.
+    /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
+    /// </summary>
+    public KeyedItemCollection<ScriptVariable>? Collection { get; }
+
+
+
     public string KeyName {
         get;
         set {
             value = value.ToUpperInvariant();
+
             if (field == value) { return; }
+
+            if (Collection is { IsDisposed: false } ablage && ablage.ChangeKey(field, value) is { Length: > 0 } fehler) {
+                Develop.DebugPrint("Umbenennen fehlgeschlagen: " + fehler);
+                return;
+            }
+
             field = value;
+            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.KeyName, field, "Variable umbenannt"));
         }
     }
 
@@ -201,42 +217,6 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
         result.ParseableAdd("Comment", Comment);
         result.ParseableAdd("ReadOnly", ReadOnly);
         return result;
-    }
-
-    /// <summary>
-    /// JSON-Pendant zu ParseableItems. Schreibt die gemeinsamen
-    /// Metadaten aller Variablen (Typ, Schlüssel, Kommentar, Schreibschutz).
-    /// Subklassen überschreiben diese Methode, rufen <c>base.ParseableJson()</c>
-    /// auf und ergänzen ihren Wert.
-    /// </summary>
-    public virtual JsonObject ParseableJson() {
-        var json = new JsonObject();
-        json.Set("type", MyClassId);
-        json.Set("key", KeyName);
-        json.Set("comment", Comment);
-        json.Set("readonly", ReadOnly);
-        json.Set("replacevalue", ValueForReplace);
-        return json;
-    }
-
-    public virtual void ParseFinishedJson() { }
-
-    /// <summary>
-    /// JSON-Pendant zu ParseThis. Liest die gemeinsamen Metadaten.
-    /// Subklassen überschreiben diese Methode, lesen ihren eigenen Wert aus
-    /// <paramref name="json" /> und rufen am Ende <c>base.ParseJson(json)</c> auf.
-    /// Nicht vorhandene Keys werden übersprungen, sodass auch Partial-Updates funktionieren.
-    /// </summary>
-    public virtual void ParseJson(JsonObject json) {
-        BeginInit();
-        try {
-            KeyName = json.GetString("key", KeyName);
-            Comment = json.GetString("comment", Comment);
-            ReadOnly = json.GetBool("readonly", ReadOnly);
-            if (json.GetString("replacevalue", string.Empty) is { Length: > 0 } replaceValue) { ValueForReplace = replaceValue; }
-        } finally {
-            EndInit();
-        }
     }
 
     public override bool ParseThis(string key, string value) {

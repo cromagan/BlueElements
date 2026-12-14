@@ -88,7 +88,22 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
     /// </summary>
     private Bitmap? AnzeigeBitmap => _runtimeBitmap ?? BitmapValue;
 
-    public BlueFont? Font { get; set; }
+    private string _fontOfSheetStyle = string.Empty;
+
+    /// <summary>
+    /// Schriftart nach (SheetStyle, Style); eine beim Zugriff ungültige Schrift wird neu gebaut.
+    /// </summary>
+    public BlueFont? Font {
+        get {
+            if (field is not { } font || _fontOfSheetStyle != SheetStyle) {
+                font = Skin.GetBlueFont(SheetStyle, Style);
+                _fontOfSheetStyle = SheetStyle;
+                field = font;
+            }
+            return font;
+        }
+        set => field = value;
+    }
 
     /// <summary>
     /// Wenn gewählt, wird der Hintergrund hinter dem Bild mit Weiß gefüllt, z. B. bei durchsichtigen Bildern.
@@ -126,7 +141,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
         }
     } = string.Empty;
 
-    public string SheetStyle => Parent is IStyleable ist ? ist.SheetStyle : string.Empty;
+    public string SheetStyle => ParentPage is IStyleable ist ? ist.SheetStyle : string.Empty;
 
     /// <summary>
     /// Aussehen des Rahmens um das Bild.
@@ -180,7 +195,7 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
 
         var platzhalterFlex = new FlexiControlForProperty<string>(() => Platzhalter_Für_Layout, 2);
 
-        if (Parent is CollectionPadItem icpi) {
+        if (ParentPage is CollectionPadItem icpi) {
             var vars = icpi.GetExportVariables();
             var bitmapVars = vars.Where(v => v is BitmapScriptVariable or StringScriptVariable).ToList();
 
@@ -332,7 +347,6 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
 
     protected override void Dispose(bool disposing) {
         base.Dispose(disposing);
-        UnRegisterEvents();
         if (!IsDisposed) {
             if (disposing) {
                 // TODO: Verwalteten Zustand (verwaltete Objekte) bereinigen
@@ -418,27 +432,6 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
             if (!string.IsNullOrEmpty(Platzhalter_Für_Layout)) {
                 BlueFont.Get("Arial", 8, false, false, false, false, Color.Black, Color.Transparent, Color.Transparent).DrawString(gr, Platzhalter_Für_Layout, positionControl.Left, positionControl.Top);
             }
-        }
-    }
-
-    protected override void OnParentChanged() {
-        base.OnParentChanged();
-        this.InvalidateFont();
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged += Icpi_StyleChanged;
-        }
-    }
-
-    protected override void OnParentChanging() {
-        base.OnParentChanging();
-        UnRegisterEvents();
-    }
-
-    private void Icpi_StyleChanged(object? sender, System.EventArgs e) => this.InvalidateFont();
-
-    private void UnRegisterEvents() {
-        if (Parent is CollectionPadItem icpi) {
-            icpi.StyleChanged -= Icpi_StyleChanged;
         }
     }
 

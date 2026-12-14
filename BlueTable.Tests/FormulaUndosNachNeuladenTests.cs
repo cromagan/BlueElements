@@ -125,7 +125,7 @@ public class FormulaUndosNachNeuladenTests {
 
             item.DefaultValue = "Undo-Test ÄÖÜ ✓ \"Zitat\" " + TestSetup.RunId;
 
-            var page = cf.GetPage("Seite_Eins");
+            var page = cf.Pages.GetByCaption("Seite_Eins");
 
             if (page is not { IsDisposed: false }) { return "Seite 'Seite_Eins' nicht gefunden."; }
 

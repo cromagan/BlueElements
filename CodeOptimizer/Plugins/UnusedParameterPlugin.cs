@@ -44,7 +44,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
 
     public override int Order => 70;
 
-    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte unangetastet. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen. Die Option 'Immer gleiche Argumente markieren' setzt bei Parametern, die an allen Aufrufstellen denselben Wert bekommen, einen '// TODO: Constant'-Marker.";
+    public override string QuickInfo => "Löscht unbenutzte Parameter direkt aus den Signaturen und passt alle Aufrufstellen an. Override-, Interface- und partielle Ketten werden gemeinsam behandelt. Geprüft werden nur Projekte, die über .sln-Dateien (im Ordner und darunter) verbunden sind. [StandaloneInfo]-Methoden bleiben als Reflection-Einstiegspunkte unangetastet. Bei Mehrdeutigkeiten (Überladungen, benannte Argumente, Methodengruppen, params, Konstruktor-Ketten) wird nicht gelöscht. Event-Handler mit sender/e kann die Option ausnehmen. Die Option 'Immer gleiche Argumente markieren' setzt bei Parametern, die an allen Aufrufstellen denselben Wert bekommen, einen '// TODO: Constant'-Marker.";
 
     public override ImageCode Symbol => ImageCode.Trichter;
 
@@ -68,7 +68,7 @@ public sealed partial class UnusedParameterPlugin : CodeOptimizerPlugin {
         var baseByType = new Dictionary<string, string>(StringComparer.Ordinal);
 
         // Pass 1: Dateien und Member sammeln
-        foreach (var file in SourceFiles.Enumerate(rootPath)) {
+        foreach (var file in SourceFiles.EnumerateConnected(rootPath)) {
             // Designer-Dateien sind generiert und werden nicht angetastet
             if (file.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)) { continue; }
 

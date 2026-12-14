@@ -5,11 +5,10 @@ using System.IO;
 namespace BlueTable.Tests;
 
 /// <summary>
-/// Simulation auf echten Testdaten: Ändert einen Wert an einer Zeile von
-/// Testxxx_Konv/test_baugruppen2.btb, speichert und prüft, ob die Änderung
-/// die Chunk-Dateien und das Nachladen überlebt. Die Speicher-Blockade wird
-/// per Develop.Diagnose (DiagFlag) und einem Vorher/Nachher-Datei-Inventar
-/// sichtbar gemacht.
+/// Simulation auf echten Testdaten: Kopiert Testxxx_Konv/test_baugruppen2.btb in eine
+/// Arbeitskopie im Temp-Ordner, ändert einen Wert an einer Zeile, speichert und prüft,
+/// ob die Änderung die Chunk-Dateien und das Nachladen überlebt. Die Speicher-Blockade
+/// wird per Develop.Diagnose (DiagFlag) und einem Vorher/Nachher-Datei-Inventar sichtbar gemacht.
 /// </summary>
 [TestClass]
 public class Baugruppen2ChunkSimulation {
@@ -26,139 +25,136 @@ public class Baugruppen2ChunkSimulation {
         var problems = new List<string>();
         var prot = new List<string>();
 
-        var mainFile = HauptDateiFinden(problems);
-        if (mainFile.Length == 0) {
+        var quelle = TestDirs.HauptDateiFinden(problems);
+
+        if (quelle.Length == 0) {
             ProtokollAusgeben(prot, problems);
             Assert.Fail("Simulation kann nicht starten: " + string.Join(" | ", problems));
             return;
         }
 
+        var mainFile = TestDirs.ArbeitsKopieErstellen(quelle, prot, problems);
+
+        if (mainFile.Length == 0) {
+            ProtokollAusgeben(prot, problems);
+            Assert.Fail("Simulation kann nicht starten: Arbeitskopie fehlgeschlagen: " + string.Join(" | ", problems));
+            return;
+        }
+
         var arbeitsOrdner = ArbeitsOrdnerVon(mainFile);
+        var kopieOrdner = Path.GetDirectoryName(mainFile);
         prot.Add("Hauptdatei: " + mainFile);
 
-        var vorher = Inventar(arbeitsOrdner);
-        prot.Add("Inventar vorher: " + vorher.Count + " Dateien");
+        Table? tbl = null;
+        Table? tblNeu = null;
 
-        var tbl = TableAccess.LoadExisting(mainFile, problems);
-        if (tbl is not { } tfn) {
-            problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
-            ProtokollAusgeben(prot, problems);
-            Assert.Fail("Simulation kann nicht starten: Tabelle nicht geladen");
-            return;
-        }
+        try {
+            var vorher = Inventar(arbeitsOrdner);
+            prot.Add("Inventar vorher: " + vorher.Count + " Dateien");
 
-        ZustandProtokollieren("nach Laden", tfn, arbeitsOrdner, prot);
-
-        // Eigenen Diagnose-Wert an der ersten Zeile setzen — unkritisch für
-        // Unique-Keys und eindeutig nachweisbar.
-        var zeilen = tbl.Row.ToArray();
-        prot.Add("Zeilen geladen: " + zeilen.Length);
-        if (zeilen.Length == 0) {
-            problems.Add("Keine Zeilen geladen — Simulation ohne Änderung beendet");
-            tbl.Dispose();
-            ProtokollAusgeben(prot, problems);
-            Assert.Fail("Simulation kann nicht starten: Keine Zeilen");
-            return;
-        }
-
-        var diagSpalte = DiagSpalteBesorgen(tfn, prot);
-        if (diagSpalte is not { IsDisposed: false } zielSpalte) {
-            problems.Add("Diagnose-Spalte konnte nicht angelegt werden");
-            tbl.Dispose();
-            ProtokollAusgeben(prot, problems);
-            Assert.Fail("Simulation kann nicht starten: Keine Diagnose-Spalte");
-            return;
-        }
-
-        var zeile = zeilen[0];
-        var zeilenKey = zeile.KeyName;
-        var neuerWert = "SIMU-" + DateTime.UtcNow.Ticks.ToString1();
-        var alterWert = zeile.CellGetString(zielSpalte);
-        var setFehler = zeile.CellSet(zielSpalte, neuerWert, "Agent-Simulation: Chunk-Änderung");
-        if (setFehler is { Length: > 0 }) { problems.Add("CellSet fehlgeschlagen: " + setFehler); }
-        prot.Add($"Änderung: Zeile='{zeilenKey}' Spalte='{zielSpalte.KeyName}' alt='{alterWert}' neu='{neuerWert}'");
-
-        ZustandProtokollieren("nach Änderung", tfn, arbeitsOrdner, prot);
-
-        var saveFehler = TableAccess.SaveAndWait(tfn);
-        if (saveFehler is { Length: > 0 }) { problems.Add("Speichern: " + saveFehler); }
-
-        ZustandProtokollieren("nach Speichern", tfn, arbeitsOrdner, prot);
-
-        var nachher = Inventar(arbeitsOrdner);
-        InventarDiff("Speichern", vorher, nachher, prot);
-
-        tbl.Dispose();
-
-        // Nachladen: Überlebt die Änderung einen frischen Ladevorgang?
-        var tblNeu = TableAccess.LoadExisting(mainFile, problems);
-        if (tblNeu is not { } tfnNeu) {
-            problems.Add("Nachladen fehlgeschlagen: " + (tblNeu?.GetType().Name ?? "null"));
-        } else {
-            ZustandProtokollieren("nach Nachladen", tfnNeu, arbeitsOrdner, prot);
-
-            var zeilenNeu = tfnNeu.Row.ToArray();
-            prot.Add("Zeilen nach Nachladen: " + zeilenNeu.Length);
-
-            var spalteNeu = tfnNeu.Column["SIMU_DIAG"];
-            var treffer = 0;
-            var korrekt = 0;
-            foreach (var dieseZeile in zeilenNeu) {
-                if (!string.Equals(dieseZeile.KeyName, zeilenKey, StringComparison.OrdinalIgnoreCase)) { continue; }
-                treffer++;
-                if (spalteNeu is { IsDisposed: false } s2 && string.Equals(dieseZeile.CellGetString(s2), neuerWert, StringComparison.Ordinal)) { korrekt++; }
+            tbl = TableAccess.LoadExisting(mainFile, problems);
+            if (tbl is not { } tfn) {
+                problems.Add("Tabelle konnte nicht geladen werden: " + (tbl?.GetType().Name ?? "null"));
+                ProtokollAusgeben(prot, problems);
+                Assert.Fail("Simulation kann nicht starten: Tabelle nicht geladen");
+                return;
             }
 
-            prot.Add($"Zeile '{zeilenKey}' nach Nachladen: Treffer={treffer} mit korrektem Wert={korrekt}");
+            ZustandProtokollieren("nach Laden", tfn, arbeitsOrdner, prot);
 
-            if (treffer == 0) {
-                problems.Add("ÄNDERUNG VERLOREN: Zeile ist nach dem Nachladen weg (" + zeilenKey + ")");
-            } else if (spalteNeu is not { IsDisposed: false }) {
-                problems.Add("ÄNDERUNG VERLOREN: Spalte SIMU_DIAG ist nach dem Nachladen weg");
-            } else if (korrekt == 0) {
-                problems.Add("ÄNDERUNG VERLOREN: Wert '" + neuerWert + "' ist nach dem Nachladen weg (Treffer=" + treffer + ")");
+            // Eigenen Diagnose-Wert an der ersten Zeile setzen — unkritisch für
+            // Unique-Keys und eindeutig nachweisbar.
+            var zeilen = tbl.Row.ToArray();
+            prot.Add("Zeilen geladen: " + zeilen.Length);
+            if (zeilen.Length == 0) {
+                problems.Add("Keine Zeilen geladen — Simulation ohne Änderung beendet");
+                tbl.Dispose();
+                tbl = null;
+                ProtokollAusgeben(prot, problems);
+                Assert.Fail("Simulation kann nicht starten: Keine Zeilen");
+                return;
             }
-            if (treffer > 1) { prot.Add("HINWEIS: Zeile existiert nach Nachladen " + treffer + "× (mögliche Doppel aus Chunk- und Kopf-Bestand)"); }
 
-            tblNeu.Dispose();
+            var diagSpalte = DiagSpalteBesorgen(tfn, prot);
+            if (diagSpalte is not { IsDisposed: false } zielSpalte) {
+                problems.Add("Diagnose-Spalte konnte nicht angelegt werden");
+                tbl.Dispose();
+                tbl = null;
+                ProtokollAusgeben(prot, problems);
+                Assert.Fail("Simulation kann nicht starten: Keine Diagnose-Spalte");
+                return;
+            }
+
+            var zeile = zeilen[0];
+            var zeilenKey = zeile.KeyName;
+            var neuerWert = "SIMU-" + DateTime.UtcNow.Ticks.ToString1();
+            var alterWert = zeile.CellGetString(zielSpalte);
+            var setFehler = zeile.CellSet(zielSpalte, neuerWert, "Agent-Simulation: Chunk-Änderung");
+            if (setFehler is { Length: > 0 }) { problems.Add("CellSet fehlgeschlagen: " + setFehler); }
+            prot.Add($"Änderung: Zeile='{zeilenKey}' Spalte='{zielSpalte.KeyName}' alt='{alterWert}' neu='{neuerWert}'");
+
+            ZustandProtokollieren("nach Änderung", tfn, arbeitsOrdner, prot);
+
+            var saveFehler = TableAccess.SaveAndWait(tfn);
+            if (saveFehler is { Length: > 0 }) { problems.Add("Speichern: " + saveFehler); }
+
+            ZustandProtokollieren("nach Speichern", tfn, arbeitsOrdner, prot);
+
+            var nachher = Inventar(arbeitsOrdner);
+            InventarDiff("Speichern", vorher, nachher, prot);
+
+            tbl.Dispose();
+            tbl = null;
+
+            // Nachladen: Überlebt die Änderung einen frischen Ladevorgang?
+            tblNeu = TableAccess.LoadExisting(mainFile, problems);
+            if (tblNeu is not { } tfnNeu) {
+                problems.Add("Nachladen fehlgeschlagen: " + (tblNeu?.GetType().Name ?? "null"));
+            } else {
+                ZustandProtokollieren("nach Nachladen", tfnNeu, arbeitsOrdner, prot);
+
+                var zeilenNeu = tfnNeu.Row.ToArray();
+                prot.Add("Zeilen nach Nachladen: " + zeilenNeu.Length);
+
+                var spalteNeu = tfnNeu.Column["SIMU_DIAG"];
+                var treffer = 0;
+                var korrekt = 0;
+                foreach (var dieseZeile in zeilenNeu) {
+                    if (!string.Equals(dieseZeile.KeyName, zeilenKey, StringComparison.OrdinalIgnoreCase)) { continue; }
+                    treffer++;
+                    if (spalteNeu is { IsDisposed: false } s2 && string.Equals(dieseZeile.CellGetString(s2), neuerWert, StringComparison.Ordinal)) { korrekt++; }
+                }
+
+                prot.Add($"Zeile '{zeilenKey}' nach Nachladen: Treffer={treffer} mit korrektem Wert={korrekt}");
+
+                if (treffer == 0) {
+                    problems.Add("ÄNDERUNG VERLOREN: Zeile ist nach dem Nachladen weg (" + zeilenKey + ")");
+                } else if (spalteNeu is not { IsDisposed: false }) {
+                    problems.Add("ÄNDERUNG VERLOREN: Spalte SIMU_DIAG ist nach dem Nachladen weg");
+                } else if (korrekt == 0) {
+                    problems.Add("ÄNDERUNG VERLOREN: Wert '" + neuerWert + "' ist nach dem Nachladen weg (Treffer=" + treffer + ")");
+                }
+                if (treffer > 1) { prot.Add("HINWEIS: Zeile existiert nach Nachladen " + treffer + "× (mögliche Doppel aus Chunk- und Kopf-Bestand)"); }
+
+                tblNeu.Dispose();
+                tblNeu = null;
+            }
+
+            InventarDiff("Nachladen", nachher, Inventar(arbeitsOrdner), prot);
+
+            ProtokollAusgeben(prot, problems);
+            Assert.IsEmpty(problems, "Simulation fand Probleme: " + string.Join(" | ", problems));
+        } finally {
+            tbl?.Dispose();
+            tblNeu?.Dispose();
+
+            if (kopieOrdner is { Length: > 0 }) { TestDirs.TryDeleteFolder(kopieOrdner); }
         }
-
-        InventarDiff("Nachladen", nachher, Inventar(arbeitsOrdner), prot);
-
-        ProtokollAusgeben(prot, problems);
-        Assert.IsTrue(problems.Count == 0, "Simulation fand Probleme: " + string.Join(" | ", problems));
     }
 
     #endregion
 
     #region Protokoll-Helfer
-
-    /// <summary>
-    /// Sucht die Testdaten-Hauptdatei über die Repo-Wurzel; der Umgebungspfad TESTXXX_KONV geht vor.
-    /// Fehlen die lokalen Testdaten, wird der Diagnose-Test als inkonklusiv gemeldet statt als Fehler.
-    /// </summary>
-    private static string HauptDateiFinden(List<string> problems) {
-        var umgebungsPfad = Environment.GetEnvironmentVariable("TESTXXX_KONV");
-
-        if (umgebungsPfad is { Length: > 0 } && File.Exists(umgebungsPfad)) { return umgebungsPfad; }
-
-        var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
-
-        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "Testxxx_Konv"))) { dir = dir.Parent; }
-
-        if (dir is null) {
-            Assert.Inconclusive("Lokale Testdaten fehlen: Repo-Wurzel mit Testxxx_Konv nicht gefunden (Start: " + AppDomain.CurrentDomain.BaseDirectory + "). Umgebungsvariable TESTXXX_KONV setzt einen direkten Pfad.");
-            return string.Empty;
-        }
-
-        var pfad = Path.Combine(dir.FullName, "Testxxx_Konv", "test_baugruppen2.btb");
-        if (!File.Exists(pfad)) {
-            problems.Add("Hauptdatei fehlt: " + pfad);
-            return string.Empty;
-        }
-
-        return pfad;
-    }
 
     /// <summary>
     /// Ermittelt den Arbeitsordner (Chunk-Ordner) zur Hauptdatei.

@@ -107,7 +107,7 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
 
         if (_outputcolumn is null) {
             //if (_standard_bei_keiner_Eingabe == FlexiFilterDefaultOutput.Nichts_Anzeigen) {
-            FilterOutput.ChangeTo(new FilterItem(FilterInput?.Table, "IO"));
+            _ = FilterOutput.Update(new FilterItem(FilterInput?.Table, "IO"), string.Empty);
             //} else {
             //    this.Invalidate_FilterOutput();
             //}
@@ -119,19 +119,19 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
             va = lastInputRow.ReplaceVariables(_filterwert, true, lastInputRow.CheckRow()?.PrepareFormulaFeedback.Variables);
         } else {
             if (FilterInput is not null) {
-                FilterOutput.ChangeTo(new FilterItem(_outputcolumn.Table, "IO"));
+                _ = FilterOutput.Update(new FilterItem(_outputcolumn.Table, "IO"), string.Empty);
                 return;
             }
             va = _filterwert;
         }
 
         if (va.Contains('~')) {
-            FilterOutput.ChangeTo(new FilterItem(_outputcolumn.Table, "IO2"));
+            _ = FilterOutput.Update(new FilterItem(_outputcolumn.Table, "IO2"), string.Empty);
             return;
         }
 
         //if (string.IsNullOrEmpty(va) && _standard_bei_keiner_Eingabe == FlexiFilterDefaultOutput.Nichts_Anzeigen) {
-        //    FilterOutput.ChangeTo(new FilterItem(_outputcolumn?.Table, "IO2"));
+        //    _ = FilterOutput.Update(new FilterItem(_outputcolumn?.Table, "IO2"), string.Empty);
         //    return;
         //}
 
@@ -160,7 +160,7 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
                 break;
         }
 
-        FilterOutput.ChangeTo(f);
+        _ = FilterOutput.Update(f, string.Empty);
 
         if (!_doppelteReparieren) { return; }
 
@@ -181,7 +181,7 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
         // Zeilen haben sich geändert: Filterinhalt neu melden, damit die
         // Kind-Controls ihre Eingangs-Zeile neu auflösen.
         Invalidate_FilterOutput();
-        FilterOutput.ChangeTo(f);
+        _ = FilterOutput.Update(f, string.Empty);
     }
 
     protected override void OnCreateControl() {
