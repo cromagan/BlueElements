@@ -97,7 +97,6 @@ public static class Develop {
         Exited = true;
         // http://geekswithblogs.net/mtreadwell/archive/2004/06/06/6123.aspx
         Environment.Exit(1);
-        System.Windows.Forms.Application.Exit();
     }
 
     public static string AppExe() => $"{AppPath()}{AppName()}.exe";
@@ -327,7 +326,34 @@ public static class Develop {
         return string.Join(" <- ", names);
     }
 
-    public static void DoEvents() => System.Windows.Forms.Application.DoEvents();
+    [ThreadStatic]
+    private static bool _processingMessages;
+
+    /// <summary>
+    /// Verarbeitet pro Aufruf bis zu 64 Windows-Nachrichten auf dem aktuellen Thread.
+    /// Verschachtelte Aufrufe und andere Plattformen überspringen die Verarbeitung.
+    /// </summary>
+    public static void DoEvents() {
+        const uint wmQuit = 0x0012;
+        if (!OperatingSystem.IsWindows() || _processingMessages) { return; }
+
+        _processingMessages = true;
+        try {
+            var start = Stopwatch.GetTimestamp();
+            for (var i = 0; i < 64 && Stopwatch.GetElapsedTime(start).TotalMilliseconds < 10; i++) {
+                if (!PeekMessage(out var msg, IntPtr.Zero, 0, 0, PM_REMOVE)) { break; }
+                if (msg.message == wmQuit) {
+                    // Die äußere Nachrichtenschleife benötigt den Exitcode.
+                    PostQuitMessage(unchecked((int)msg.wParam.ToInt64()));
+                    break;
+                }
+                _ = TranslateMessage(ref msg);
+                _ = DispatchMessage(ref msg);
+            }
+        } finally {
+            _processingMessages = false;
+        }
+    }
 
     /// <summary>
     /// Schreibt eine detaillierte Log-Meldung in das Trace-Log, ABER nur wenn
@@ -348,7 +374,7 @@ public static class Develop {
             var context = SynchronizationContext.Current;
 
             // Wenn wir bereits auf dem UI-Thread sind, direkt ausführen
-            if (context is System.Windows.Forms.WindowsFormsSynchronizationContext) { return propertyFunc(); }
+            if (IsUiSynchronizationContext(context)) { return propertyFunc(); }
 
             // Nicht auf UI-Thread - zum UI-Thread marshallen
             if (context is not null) {
@@ -374,11 +400,39 @@ public static class Develop {
         }
     }
 
+    /// <summary>
+    /// Sekunden seit der letzten Benutzereingabe; ohne user32 (headless) gilt der Benutzer als aktiv.
+    /// </summary>
     public static int GetUserIdleSeconds() {
+        if (!OperatingSystem.IsWindows()) { return 0; }
+
         var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
         if (!GetLastInputInfo(ref info)) { return 0; }
-        return (int)((uint)Environment.TickCount - info.dwTime) / 1000;
+        return (int)(unchecked((uint)Environment.TickCount - info.dwTime) / 1000u);
     }
+
+    private const uint PM_REMOVE = 0x0001;
+
+    [DllImport("user32.dll")]
+    private static extern void PostQuitMessage(int exitCode);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PeekMessage(out MSG msg, IntPtr hWnd, uint messageFilterMin, uint messageFilterMax, uint removeMsg);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref MSG msg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr DispatchMessage(ref MSG msg);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    /// <summary>
+    /// True, wenn der SynchronizationContext der WinForms-UI-Kontext ist (Typ-Prüfung per Name, plattformneutral kompilierbar).
+    /// </summary>
+    private static bool IsUiSynchronizationContext(SynchronizationContext? context) =>
+        context?.GetType().Name == "WindowsFormsSynchronizationContext";
 
     public static async Task InvokeAsync(Action action) {
         if (action is null) {
@@ -390,7 +444,7 @@ public static class Develop {
             var context = SynchronizationContext.Current;
 
             // Wenn wir bereits auf dem UI-Thread sind, direkt ausführen
-            if (context is System.Windows.Forms.WindowsFormsSynchronizationContext) {
+            if (IsUiSynchronizationContext(context)) {
                 action();
                 return;
             }
@@ -438,15 +492,9 @@ public static class Develop {
         ci.NumberFormat.NumberGroupSeparator = string.Empty;
         ci.NumberFormat.PercentGroupSeparator = string.Empty;
         ci.NumberFormat.NumberDecimalSeparator = ",";
-        System.Windows.Forms.Application.CurrentCulture = ci;
+        Thread.CurrentThread.CurrentCulture = ci;
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.DefaultThreadCurrentUICulture = ci;
-        System.Windows.Forms.Application.EnableVisualStyles();
-
-        try {
-            // Try Block erforderlich, weil im der Designmode ab und zu abstürzt
-            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-        } catch { /* SetCompatibleTextRenderingDefault kann im Designmode fehlschlagen */ }
 
         TraceLogging_Start(TempFile(string.Empty, AppName() + "-Trace.html"));
 
@@ -488,7 +536,7 @@ public static class Develop {
         Trace.Listeners.Add(_traceListener);
         try {
             Trace.AutoFlush = true;
-            Trace.WriteLine("<!DOctypex HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"");
+            Trace.WriteLine("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"");
             Trace.WriteLine("\"http://www.w3.org/TR/html4/strict.dtd\">");
             Trace.WriteLine("<html>");
             Trace.WriteLine("  <head>");
@@ -522,16 +570,13 @@ public static class Develop {
         }
     }
 
-    [DllImport("user32.dll")]
-    private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
-
     private static void HTML_AddFoot(List<string> l) {
         l.Add("  </body>");
         l.Add("</html>");
     }
 
     private static void HTML_AddHead(List<string> l, string title) {
-        l.Add("<!DOctypex HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"");
+        l.Add("<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"");
         l.Add("\"http://www.w3.org/TR/html4/strict.dtd\">");
         l.Add("<html>");
         l.Add("  <head>");
@@ -543,6 +588,18 @@ public static class Develop {
     #endregion
 
     #region Structs
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public int ptX;
+        public int ptY;
+        public uint lPrivate;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct LASTINPUTINFO {

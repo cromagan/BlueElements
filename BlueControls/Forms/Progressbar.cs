@@ -86,6 +86,9 @@ public partial class Progressbar : FloatingForm {
             return;
         }
         UpdateInternal(CalculateText(_baseText, current, _count));
+
+        // Meldungsschleife pumpen: Der Fortschritt wird sofort sichtbar und Abbrechen-Klicks werden verarbeitet.
+        Develop.DoEvents();
     }
 
     private void btnAction_Click(object sender, System.EventArgs e) => IsCancelRequested = true;

@@ -168,7 +168,7 @@ public sealed partial class ExportDialog : IHasTable {
         if (padSchachteln.Items is not null) {
             padSchachteln.Items.Breite = b;
             padSchachteln.Items.Höhe = h;
-            padSchachteln.Items.RandinMm = Padding.Empty;
+            padSchachteln.Items.RandinMm = BlueBasics.Structs.Padding.Empty;
             padSchachteln.Items.BackColor = Color.Transparent;
         }
 
@@ -210,7 +210,7 @@ public sealed partial class ExportDialog : IHasTable {
         if (h < 10) { h = 10; }
         padSchachteln.Items.Breite = b;
         padSchachteln.Items.Höhe = h;
-        padSchachteln.Items.RandinMm = Padding.Empty;
+        padSchachteln.Items.RandinMm = BlueBasics.Structs.Padding.Empty;
         List<string> l = [];
         _itemNrForPrint = 0;
         do {

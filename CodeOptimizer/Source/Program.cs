@@ -23,6 +23,7 @@ internal static class Program {
         // DPI-Awareness MUSS vor allen anderen Application-Aufrufen stehen
         Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
 
         Develop.StartService();
         Application.Run(FormManager.Starter(typeof(OptimizerForm), typeof(OptimizerForm)));

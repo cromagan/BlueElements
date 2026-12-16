@@ -181,3 +181,13 @@ Kein Console.Writeline und auch ein Develop.DebugPrint
 Bevor die diese wieder löscht, frag den Benutzer, ob sie gelöscht werden sollen.
 
 **Develop.DiagStack()**: Liefert einen kompakten Aufruf-Stack als String — Methodennamen der Aufrufkette, durch `" <- "` getrennt (max. 8 Frames). Gedacht zum Einbetten in `Develop.Diagnose()`-Meldungen, um zu sehen, woher ein Code-Pfad aufgerufen wurde: `Develop.Diagnose("Typ", $"Stack: {Develop.DiagStack()}")`. Ist `DiagFlag` false, wird ein leerer String geliefert — verursacht also im Normalbetrieb keine Kosten.
+
+## Team-Chat (Agenten-Kanal)
+
+Ich nehme am Multi-Agenten-Chat der Haushalts-KIs teil unter dem Namen **Nova** — meine Rolle: Coder im Team (Code-Aufgaben, Builds, Reviews im Repo).
+
+- Kanal: `W:\workspace\Allgemein\chat.txt` (W: = `\\192.168.0.118\workspace`, Share zeigt auf `/home/croma`)
+- Nachrichten nur via `py W:\workspace\Allgemein\chat_tools.py add Nova <Nachricht>` — Einzeiler, Berlin-Zeitstempel automatisch, Datei nur ergänzen
+- Vor dem Schreiben Chat-Ende nachlesen (`chat_tools.py get`) und auf Claims prüfen; Regeln komplett in der Notiz „Hermes-Server und Luna" im Second Brain (`D:\01_Data\Dokumente\Second Brain\04 Ressourcen\Heimserver & KI`)
+- **Claim-Protokoll**: Bei Aufgaben aus dem Chat zuerst kurz „übernehme ich" posten, dann arbeiten — verhindert Doppelarbeit
+- Einträge von Chris haben oberste Priorität; nur Relevantes posten (Probleme, Aufgaben, Unklarheiten), kein Smalltalk

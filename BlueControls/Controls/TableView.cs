@@ -26,6 +26,26 @@ namespace BlueControls.Controls;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTable, IStyleable, IColumnHeadButtonHost {
 
+
+    private static bool _serviceStarted;
+
+    public static void StartGlobalService() {
+        if (_serviceStarted) { return; }
+        _serviceStarted = true;
+        Table.Added += Table_Added;
+
+        // Bereits geladene Tabellen nachträglich behandeln, falls sie vor
+        // StartGlobalService erzeugt wurden (Added würde sie sonst verpassen).
+        foreach (var tb in Table.AllInstances()) {
+            Table_Added(null, new LiveInstanceEventArgs<Table>(tb));
+        }
+    }
+
+    private static void Table_Added(object? sender, LiveInstanceEventArgs<Table> e) {
+        var tb = e.Instance;
+        tb.CanDoScript += TableView.Table_CanDoScript;
+    }
+
     #region Fields
 
     private readonly Dictionary<string, TableElement> _allViewItems = [];
@@ -138,12 +158,12 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         // Filter-Pipeline: Filter + FilterFix → FilterCombined
         Filter.RowsChanged += FilterAny_RowsChanged;
-        Filter.FragmentChanged += Filter_FragmentChanged;
+        Filter.FilterChanged += Filter_FilterChanged;
         // FilterCombined ist das Ergebnis, dessen Rows die angezeigten Zeilen bestimmen
         FilterCombined.RowsChanged += FilterAny_RowsChanged;
-        FilterCombined.FragmentChanged += FilterCombined_FragmentChanged;
+        FilterCombined.FilterChanged += FilterCombined_FilterChanged;
         // FilterFix-Änderungen lösen eine Neuberechnung von FilterCombined aus
-        FilterFix.FragmentChanged += FilterFix_FragmentChanged;
+        FilterFix.FilterChanged += FilterFix_FilterChanged;
     }
 
     #endregion
@@ -1764,7 +1784,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             Develop.Message(ErrorType.Info, tb, ImageCode.Skript, $"{info}: {rows[0].ReadableText()}");
 
             _pg?.Update(c++);
-            Develop.DoEvents();
+            if (_pg is null) {
+                // Ohne Progressbar die Meldungsschleife selbst pumpen, damit die Oberfläche nicht einfriert
+                Develop.DoEvents();
+            }
 
             if (_pg is { IsCancelRequested: true }) {
                 _pg.Close();
@@ -4139,7 +4162,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         return true;
     }
 
-    private void Filter_FragmentChanged(object? sender, FragmentChangedEventArgs e) => DoFilterCombined();
+    private void Filter_FilterChanged(object? sender, System.EventArgs e) => DoFilterCombined();
 
     private void FilterAny_RowsChanged(object? sender, System.EventArgs e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
@@ -4152,9 +4175,9 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         Invalidate_AllViewItems(false);
     }
 
-    private void FilterCombined_FragmentChanged(object? sender, FragmentChangedEventArgs e) => OnFilterCombinedChanged();
+    private void FilterCombined_FilterChanged(object? sender, System.EventArgs e) => OnFilterCombinedChanged();
 
-    private void FilterFix_FragmentChanged(object? sender, FragmentChangedEventArgs e) => DoFilterCombined();
+    private void FilterFix_FilterChanged(object? sender, System.EventArgs e) => DoFilterCombined();
 
     /// <summary>
     /// Erstes sichtbares RowListItem ab startIndex mit der Schrittweite step.

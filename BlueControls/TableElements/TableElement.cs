@@ -551,7 +551,7 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
                 }
                 Brush? backcolor = null;
                 if (this is RowTableElement rli && rli.Row is { IsDisposed: false } r && r.Table is { ChangesRowColor: true }) {
-                    backcolor = r.CheckRow().RowColor;
+                    if (r.CheckRow().RowColor is { } rowColor) { backcolor = new SolidBrush(rowColor); }
                 }
 
                 gr.SmoothingMode = SmoothingMode.None;

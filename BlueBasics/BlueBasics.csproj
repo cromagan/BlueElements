@@ -2,7 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
-	<TargetFramework>net10.0-windows</TargetFramework>
+	<!-- Plattformneutral: GDI-Typen kommen aus System.Drawing.Common (nur unter Windows lauffähig), WinForms nicht verwendet -->
+	<TargetFramework>net10.0</TargetFramework>
 	<GenerateDocumentationFile>true</GenerateDocumentationFile>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
@@ -27,20 +28,8 @@
 
      <!-- Plattformen -->
 	 <Platforms>AnyCPU;x86;x64</Platforms>
-    <UseWindowsForms>true</UseWindowsForms>
     <RepositoryUrl>https://github.com/cromagan/BlueElements</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-
-		<!-- Self-contained (Debug und Release) -->
-		<SelfContained>true</SelfContained>
-	</PropertyGroup>
-
-	<PropertyGroup Condition="'$(Platform)' != 'x86'">
-		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
-	</PropertyGroup>
-
-	<PropertyGroup Condition="'$(Platform)' == 'x86'">
-		<RuntimeIdentifier>win-x86</RuntimeIdentifier>
 	</PropertyGroup>
 
 <ItemGroup>
@@ -55,7 +44,8 @@
     <PrivateAssets>all</PrivateAssets>
     <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
   </PackageReference>
-  
+
+  <PackageReference Include="System.Drawing.Common" Version="10.0.14" />
   <PackageReference Include="System.Text.Json" Version="10.0.14" />
 
 </ItemGroup>

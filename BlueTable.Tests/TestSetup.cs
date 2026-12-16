@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 
 [assembly: DoNotParallelize]
 
@@ -32,6 +33,15 @@ public static class TestSetup {
         Develop.TraceLogging_End();
         Generic.UserName = "RTTEST";
         RowCollection.AllowProcessingAborts = false;
+        // Tiefe Diagnose nur auf Bedarf: Die SaveableFile-Diagnose (MarkChanged,
+        // Chunk-Skip, Folgetask) schreibt sonst bei jedem Lauf Diagnose.txt.
+        Develop.DiagFlag = Environment.GetEnvironmentVariable("BTTEST_DIAG") is not null;
+
+        // Prozess-Tode laut machen: Unbehandelte Exception oder Task-Fehler
+        // landen vor dem Ende in der Lauf-Datei, statt den Testhost stumm
+        // sterben zu lassen (Absturz-Ort sonst nicht rekonstruierbar).
+        AppDomain.CurrentDomain.UnhandledException += UnhandledExceptionEmpfangen;
+        TaskScheduler.UnobservedTaskException += UnobservedTaskEmpfangen;
 
         // Alle Develop-Meldungen in eine Datei führen: Ein Error-Level beendet den
         // Testhost (Debugger.Break/AbortExe), bevor vstest etwas melden kann — die
@@ -60,6 +70,35 @@ public static class TestSetup {
             }
 
             File.AppendAllText(Path.Combine(Path.GetTempPath(), "Develop-Meldungen-" + RunId + ".log"), zeile);
+        } catch {
+            // Die Protokollierung darf niemals selbst stören.
+        }
+    }
+
+    /// <summary>
+    /// Protokolliert unbehandelte Exceptions vor dem Prozess-Ende in die Lauf-Datei.
+    /// </summary>
+    private static void UnhandledExceptionEmpfangen(object? sender, UnhandledExceptionEventArgs e) {
+        var ex = e.ExceptionObject as Exception;
+
+        try {
+            var zeile = DateTime.UtcNow.ToString1() + " UTC FEHLTOD: Unhandled-Exception (IsTerminating=" + e.IsTerminating + "): " + (ex is null ? e.ExceptionObject.ToString() : ex.GetType().Name + " " + ex.Message + " Stack=" + ex.StackTrace) + Environment.NewLine;
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "Develop-Meldungen-" + RunId + ".log"), zeile);
+        } catch {
+            // Die Protokollierung darf niemals selbst stören.
+        }
+    }
+
+    /// <summary>
+    /// Protokolliert unbeobachtete Task-Exception in die Lauf-Datei.
+    /// </summary>
+    private static void UnobservedTaskEmpfangen(object? sender, UnobservedTaskExceptionEventArgs e) {
+        var ex = e.Exception.GetBaseException();
+
+        try {
+            var zeile = DateTime.UtcNow.ToString1() + " UTC FEHLTOD: UnobservedTaskException: " + ex.GetType().Name + " " + ex.Message + Environment.NewLine;
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "Develop-Meldungen-" + RunId + ".log"), zeile);
+            e.SetObserved();
         } catch {
             // Die Protokollierung darf niemals selbst stören.
         }

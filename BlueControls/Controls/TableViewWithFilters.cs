@@ -55,7 +55,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
 
         // Änderungen am eigenen FilterFix müssen die Pipeline triggern,
         // damit HandleChangesNow die Änderung an TableInternal.FilterFix weitergibt.
-        FilterFix.FragmentChanged += FilterFix_FragmentChanged;
+        FilterFix.FilterChanged += FilterFix_FilterChanged;
         TableInternal.VisibleRowsChanged += TableInternal_VisibleRowsChanged;
         TableInternal.SelectedRowChanged += TableInternal_SelectedRowChanged;
         TableInternal.ViewChanged += TableInternal_ViewChanged;
@@ -382,7 +382,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         DoInputFilter(FilterOutput.Table, false);
 
         // Eigenen FilterFix und FilterInput zusammenführen → TableInternal.FilterFix
-        // TableView.DoFilterCombined() wird automatisch durch FilterFix.FragmentChanged ausgelöst.
+        // TableView.DoFilterCombined() wird automatisch durch FilterFix.FilterChanged ausgelöst.
         using var nfc = new FilterCollection(tb, "CombinedFilterFix");
 
         // Erst den eigenen Fixfilter (ohne Origin-Änderung)
@@ -877,7 +877,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
     /// Reagiert auf Änderungen am eigenen FilterFix (z.B. externes .Add() oder ViewLoading).
     /// Löst HandleChangesNow aus, damit FilterFix + FilterInput → TableInternal.FilterFix neu berechnet wird.
     /// </summary>
-    private void FilterFix_FragmentChanged(object? sender, FragmentChangedEventArgs e) {
+    private void FilterFix_FilterChanged(object? sender, System.EventArgs e) {
         if (IsDisposed) { return; }
 
         if (Table is not { IsDisposed: false } tb) {
@@ -1136,7 +1136,7 @@ public partial class TableViewWithFilters : GenericControlReciverSender, ITransl
         // Geladene Fixfilter in das EIGENE FilterFix schreiben (nicht in TableInternal.FilterFix).
         // HandleChangesNow kombiniert FilterFix + FilterInput → TableInternal.FilterFix.
         // WICHTIG: Update statt Clear+Parse verwenden, da Parse ereignisstumm aufnimmt
-        // (ChangeFlags.None) und kein FragmentChanged-Echo erzeugt.
+        // (ChangeFlags.None) und kein FilterChanged-Echo erzeugt.
         // Ohne das Echo bleibt TableInternal.FilterFix leer und der Filter geht verloren.
         if (e.JsonData is not null && e.JsonData.GetJson("Filter") is JsonObject && FilterFix is { IsDisposed: false }) {
             using var temp = new FilterCollection(Table, "TempLoad");

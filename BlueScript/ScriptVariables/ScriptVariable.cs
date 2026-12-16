@@ -94,7 +94,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     /// Die Ablage, in der die Variable aktuell abgelegt ist; null, solange sie nicht aufgenommen ist.
     /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
     /// </summary>
-    public KeyedItemCollection<ScriptVariable>? Collection { get; }
+    public KeyedItemCollection<ScriptVariable>? Collection { get; set; }
 
 
 

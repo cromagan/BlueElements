@@ -78,8 +78,6 @@ public static partial class Constants {
     // Used: NextText-Hot-Loop. O(1)-Lookup statt O(n) bei string.Contains und foreach über Klammerpaare.
     public static readonly HashSet<char> NextTextSeparators = new("&.,;\\?!\" ~|=<>+-(){}[]/*`´^\r\n\t¶");
 
-    public static readonly Pen PenRed1 = new(Color.Red, 1);
-
     public static readonly HashSet<char> PossibleLineBreaks = InitializePossibleLineBreaks();
 
     // public static readonly string[] Umrechnungen = { "1000 μm = 1 mm", "10 mm = 1 cm", "10 cm = 1 dm", "10 dm = 1 m", "1000 m = 1 km", "1000 μg = 1 mg", "1000 mg = 1 g", "1000 g = 1 kg", "1000 kg = 1 t", "1 d = 24 h", "1 h = 60 min", "1 min = 60 s", "1000 ms = 1 s", "1000 μl = 1 ml", "10 ml = 1 cl", "10 cl = 1 dl", "10 dl = 1 l", "100 l = 1 hl", "1 kcal = 4,187 kJ", "1000 cal = 1 kcal", "1000 J = 1 kJ", "1 mph = 1,609344 km/h", "1 m/s = 3600 m/h", "1 m/s = 3,6 km/h", "1 € = 100 ct", "1 byte = 8 bit", "1 MB = 1024 byte", "1 GB = 1024 MB", "1 TB = 1024 GB" }

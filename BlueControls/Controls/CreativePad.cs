@@ -3,6 +3,7 @@
 using BlueControls.Designer_Support;
 using BlueControls.EventArgs;
 using BlueControls.PadItems.Abstract;
+using BlueBasics.Structs;
 using System.Collections.ObjectModel;
 using System.Drawing.Printing;
 using System.Runtime.CompilerServices;
@@ -226,12 +227,12 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         if (DruckerDokument.DefaultPageSettings.Landscape) {
             _items.Breite = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Height, 100);
             _items.Höhe = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Width, 100);
-            _items.RandinMm = new System.Windows.Forms.Padding((int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Left, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Top, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Right, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Bottom, 100)));
+            _items.RandinMm = new Padding((int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Left, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Top, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Right, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Bottom, 100)));
         } else {
             // Hochformat
             _items.Breite = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Width, 100);
             _items.Höhe = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Height, 100);
-            _items.RandinMm = new System.Windows.Forms.Padding((int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Left, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Top, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Right, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Bottom, 100)));
+            _items.RandinMm = new Padding((int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Left, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Top, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Right, 100)), (int)Math.Round(PixelToMm(DruckerDokument.DefaultPageSettings.Margins.Bottom, 100)));
         }
     }
 
@@ -320,7 +321,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
         _items.Breite = oriD.BreiteMm;
         _items.Höhe = oriD.HöheMm;
-        _items.RandinMm = new System.Windows.Forms.Padding(
+        _items.RandinMm = new Padding(
             (int)Math.Round(oriD.RandLinksMm),
             (int)Math.Round(oriD.RandObenMm),
             (int)Math.Round(oriD.RandRechtsMm),

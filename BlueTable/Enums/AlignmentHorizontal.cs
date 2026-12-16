@@ -1,15 +1,17 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.Windows.Forms;
-
 namespace BlueTable.Enums;
 
+/// <summary>
+/// Horizontale Ausrichtung. Werte wie TextFormatFlags (WinForms), damit die
+/// Persistierung zu bestehenden Tabellen identisch bleibt.
+/// </summary>
 [Flags]
 public enum AlignmentHorizontal {
 
     //Keine_Präferenz = -1,
-    Links = TextFormatFlags.Left,
+    Links = 0, // TextFormatFlags.Left
 
-    Rechts = TextFormatFlags.Right,
-    Zentriert = TextFormatFlags.HorizontalCenter
+    Rechts = 2, // TextFormatFlags.Right
+    Zentriert = 1 // TextFormatFlags.HorizontalCenter
 }

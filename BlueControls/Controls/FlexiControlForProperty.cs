@@ -5,6 +5,7 @@ using System.Collections.ObjectModel;
 using System.Linq.Expressions;
 using System.Windows.Forms;
 using Formats = BlueBasics.Classes.Formats;
+using Padding = BlueBasics.Structs.Padding;
 
 namespace BlueControls.Controls;
 
@@ -258,7 +259,7 @@ public class FlexiControlForProperty<T> : FlexiControl {
                     break;
 
                 case Accessor<Padding> ap:
-                    var np = Value.PaddingParse();
+                    var np = BlueBasics.Structs.Padding.Parse(Value);
                     if (!ap.Get().Equals(np)) { ap.Set(np); }
                     break;
 

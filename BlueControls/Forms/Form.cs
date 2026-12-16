@@ -33,7 +33,7 @@ public partial class Form : System.Windows.Forms.Form {
 
     public Form(Design design) : base() {
         AutoScaleMode = AutoScaleMode.None;
-        Allgemein.CheckMemory();
+        CheckMemory();
         Design = design;
         if (!Skin.Inited) { Skin.LoadSkin(); }
         BackColor = Skin.Color_Back(Design, States.Standard);
@@ -109,7 +109,7 @@ public partial class Form : System.Windows.Forms.Form {
 
     protected override void OnCreateControl() {
         Develop.StartService();
-        Allgemein.StartGlobalService();
+        BlueControls.Controls.TableView.StartGlobalService();
         base.OnCreateControl();
     }
 

@@ -196,8 +196,6 @@ internal sealed partial class SearchAndReplaceInCells : Form, IUniqueWindow, IHa
                 // verloren. Die Ansichten bauen am Ende einmalig über ReloadViews auf.
 
                 for (var i = 0; i < targetRows.Count; i++) {
-                    Develop.DoEvents();
-
                     // Auch ein zwischenzeitlich geschlossenes Fenster beendet den Lauf.
                     if (IsDisposed || progress.IsCancelRequested) {
                         QuickNote.Show(NoteSymbols.Critical, "Abbruch durch Benutzer");

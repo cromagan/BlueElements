@@ -88,14 +88,14 @@ public static partial class Extensions {
 
     public static void ParseableAdd(this ICollection<string> col, string tagname, Color value) => col.Add($"{tagname}={value.ToHtmlCode()}");
 
+    public static void ParseableAdd(this ICollection<string> col, string tagname, Structs.Padding value) => col.Add($"{tagname}={value.ToParseable()}");
+
     public static void ParseableAdd(this ICollection<string> col, string tagname, Bitmap? value) {
         if (value is null) { return; }
         col.Add($"{tagname}={BitmapToBase64(value, ImageFormat.Png)}");
     }
 
     public static void ParseableAdd(this ICollection<string> col, string tagname, SizeF value) => col.Add($"{tagname}={value.ToString().ToNonCritical()}");
-
-    public static void ParseableAdd(this ICollection<string> col, string tagname, System.Windows.Forms.Padding value) => col.Add($"{tagname}={value.ToParseable()}");
 
     public static void ParseableAdd(this ICollection<string> col, string tagname, float value) => col.Add($"{tagname}={value.ToString1_5().ToNonCritical()}");
 

@@ -139,19 +139,6 @@ public static partial class Extensions {
     public static void Set(this JsonObject json, string key, DateTime value) => json[key] = value.ToString("o", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Serialisiert ein System.Windows.Forms.Padding unter <paramref name="key" /> als
-    /// verschachteltes Objekt mit den Feldern <c>left</c>, <c>top</c>, <c>right</c>, <c>bottom</c>.
-    /// </summary>
-    public static void Set(this JsonObject json, string key, System.Windows.Forms.Padding padding) {
-        JsonObject jo = new();
-        jo.Set("left", padding.Left);
-        jo.Set("top", padding.Top);
-        jo.Set("right", padding.Right);
-        jo.Set("bottom", padding.Bottom);
-        json.Set(key, jo);
-    }
-
-    /// <summary>
     /// Serialisiert ein Rectangle unter <paramref name="key" /> als
     /// verschachteltes Objekt mit den Feldern <c>left</c>, <c>top</c>, <c>width</c>, <c>height</c>.
     /// </summary>

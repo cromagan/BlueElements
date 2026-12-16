@@ -3,6 +3,7 @@
 using BlueBasics.ImageFilters;
 using System.Drawing.Drawing2D;
 using static BlueBasics.ClassesStatic.IO;
+using BlueBasics.Structs;
 
 namespace BlueBasics;
 
@@ -95,8 +96,8 @@ public static partial class Extensions {
         }
     }
 
-    public static System.Windows.Forms.Padding GetAutoValuesForCrop(this Bitmap sourceBmp, double minBrightness) {
-        var pa = new System.Windows.Forms.Padding(0, 0, 0, 0);
+    public static Padding GetAutoValuesForCrop(this Bitmap sourceBmp, double minBrightness) {
+        var pa = new Padding(0, 0, 0, 0);
         var x = 0;
         var exitNow = false;
         int y;

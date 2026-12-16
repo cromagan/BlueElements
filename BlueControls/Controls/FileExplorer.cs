@@ -456,7 +456,7 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         if (FileExists(e.Item.KeyName)) {
             switch (e.Item.KeyName.FileType()) {
                 case FileFormat.Link:
-                    LaunchBrowser(e.Item.KeyName);
+                    Process.Start(new ProcessStartInfo(e.Item.KeyName) { UseShellExecute = true });
                     return;
 
                 case FileFormat.Image:

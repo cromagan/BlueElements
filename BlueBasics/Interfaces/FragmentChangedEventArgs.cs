@@ -1,5 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Structs;
+
 namespace BlueBasics.Interfaces;
 
 /// <summary>
@@ -113,8 +115,8 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// <summary>
     /// Padding-Wert; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
     /// </summary>
-    public FragmentChangedEventArgs(object sender, Enum typeSelector, System.Windows.Forms.Padding content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Padding, [.. FragmentRecord.IntBytes(content.Left), .. FragmentRecord.IntBytes(content.Top), .. FragmentRecord.IntBytes(content.Right), .. FragmentRecord.IntBytes(content.Bottom)], comment) { }
-
+    public FragmentChangedEventArgs(object sender, Enum typeSelector, Padding content, string comment) : this(sender, FragmentRecord.EnumByte(typeSelector), FragmentDataType.Padding, [.. FragmentRecord.IntBytes(content.Left), .. FragmentRecord.IntBytes(content.Top), .. FragmentRecord.IntBytes(content.Right), .. FragmentRecord.IntBytes(content.Bottom)], comment) { }
+    
     /// <summary>
     /// Bild-Wert; Content als PNG-Bytes, null als leerer Content.
     /// </summary>

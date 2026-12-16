@@ -203,7 +203,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
     /// Die Ablage, in der der Punkt aktuell abgelegt ist; null, solange er nicht aufgenommen ist.
     /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
     /// </summary>
-    public KeyedItemCollection<PointM>? Collection { get; }
+    public KeyedItemCollection<PointM>? Collection { get; set; }
 
 
     public string KeyName {

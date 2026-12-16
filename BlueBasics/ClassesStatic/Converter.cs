@@ -201,7 +201,7 @@ public static class Converter {
     public static float PixelToMm(float pixel, int dPi) => pixel * 25.4f / dPi;
 
     public static string StringtoUtf8(this string s) => Encoding.Default.GetString(Encoding.UTF8.GetBytes(s));
-
+  
     /// <summary>
     /// Wandelt das Bild in ein Format32bppArgb um.
     /// </summary>

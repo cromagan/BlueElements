@@ -34,7 +34,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     /// Die Skript-Ablage, in der das Skript aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
     /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
     /// </summary>
-    public KeyedItemCollection<TableScriptDescription>? Collection { get; }
+    public KeyedItemCollection<TableScriptDescription>? Collection { get; set; }
 
     #endregion
 

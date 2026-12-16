@@ -1,7 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
-using Padding = System.Windows.Forms.Padding;
+using Padding = BlueBasics.Structs.Padding;
 
 namespace BlueControls.Renderer;
 
@@ -208,7 +208,7 @@ public class ButtonRenderer : Renderer {
                 return true;
 
             case "padding":
-                _padding = value.PaddingParse();
+                _padding = Padding.Parse(value);
                 return true;
         }
         return base.ParseThis(key, value);

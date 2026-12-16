@@ -817,6 +817,10 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// OnFragmentChanged-Override (vor dem base-Aufruf) bzw. OnUpdateCompleted.
     /// </summary>
     protected virtual void OnItemAdded(TItem item, ChangeFlags reason, string comment) {
+        // Rück-Verdrahtung vor RegisterItem: Ableitungen (z. B. die Farbvergabe der
+        // Formular-Elemente) lesen ParentPage und brauchen die Ablage bereits.
+        if (item is IKeyedCollectionItem<TItem> keyed) { keyed.Collection = this; }
+
         RegisterItem(item, reason);
 
         item.Disposed += Item_Disposed;
@@ -900,6 +904,9 @@ public abstract class KeyedItemCollection<TItem> : IEnumerable<TItem>, IFragment
     /// Mit DisposeOnRemove verwirft die Basis das Item abschließend.
     /// </summary>
     protected virtual void OnItemRemoved(TItem item, ChangeFlags reason, string comment) {
+        // Gegenstück zur Rück-Verdrahtung der Aufnahme.
+        if (item is IKeyedCollectionItem<TItem> keyed) { keyed.Collection = null; }
+
         UnregisterItem(item);
 
         item.Disposed -= Item_Disposed;

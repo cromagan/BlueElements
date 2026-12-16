@@ -254,7 +254,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
 
             if (column is not { IsDisposed: false }) {
-                Table?.DevelopWarnung("Spalte ungültig!");
+                Table?.DevelopWarnung("Spalte ungültig! (" + (column?.KeyName ?? "?") + ")");
                 return string.Empty;
             }
 
@@ -377,11 +377,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         }
 
         // RowColor setzt das prepare_formula-Skript als Hex-Code (RGB/ARGB, mit oder ohne #).
-        Brush? b = null;
-        if (sef.Variables?.GetByKey("RowColor") is StringScriptVariable vs && vs.ValueString is { Length: > 0 } hex && ColorTryParse(hex, out var c)) {
-            b = new SolidBrush(c);
-        }
-
+        Color? b =null;
+        if (sef.Variables?.GetByKey("RowColor") is StringScriptVariable vs && vs.ValueString is { Length: > 0 } hex && ColorTryParse(hex, out var c)) {b = c; }
         if (RowCollection.TryGetFailedReason(this, out var reason)) {
             _lastCheckedEventArgs = new RowPrepareFormulaEventArgs(this, null, sef, reason, b);
             return _lastCheckedEventArgs;

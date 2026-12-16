@@ -68,7 +68,7 @@ public sealed class ColumnHeaderBarTableElement : TableElement {
         // Button-Renderer verwenden für die Optik
         var renderer = new ButtonRenderer {
             ShowCellValue = true,
-            Padding = new System.Windows.Forms.Padding(0)
+            Padding = new()
         };
         renderer.Draw(gr, text, null, positionControl.ToRect(), translate, Alignment.Horizontal_Vertical_Center, scale, Design.Item_ListBox, state);
     }

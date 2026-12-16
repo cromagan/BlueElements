@@ -31,6 +31,7 @@ public partial class ScriptEditor : EditorEasy, IContextMenu, INotifyPropertyCha
     private static Befehlsreferenz? _befehlsReferenz;
     private readonly List<string> _debugOutputLines = [];
     private bool _assistantDone;
+    private bool _isExecuting;
 
     private string _lastVariableContent = string.Empty;
     private string? _lastWord = string.Empty;
@@ -186,6 +187,8 @@ public partial class ScriptEditor : EditorEasy, IContextMenu, INotifyPropertyCha
     }
 
     public void TesteScript(bool testmode) {
+        if (_isExecuting) { return; }
+
         UpdateState("Starte Skript", null, false);
 
         // Dem Host die Möglichkeit geben, die Arbeitskopie ins Backend zu
@@ -212,12 +215,14 @@ public partial class ScriptEditor : EditorEasy, IContextMenu, INotifyPropertyCha
         }
 
         _debugOutputLines.Clear();
+        _isExecuting = true;
         DebugPrintScriptCommand.LineAdded += DebugPrint_LineAdded;
         ScriptEndedFeedback f;
         try {
             f = exec(Script, testmode);
         } finally {
             DebugPrintScriptCommand.LineAdded -= DebugPrint_LineAdded;
+            _isExecuting = false;
         }
 
         WriteCommandsToList();

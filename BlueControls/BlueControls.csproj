@@ -106,6 +106,7 @@
   <Using Include="BlueControls.PadItems" />
   <Using Include="BlueControls.PadItems.FunktionsItems_Formular" />
   <Using Include="BlueControls.MarkRenderer.MarkRenderer" Static="true" />
+  <Using Include="BlueControls.ClassesStatic.WindowsRemoteControl" Static="true" />
   <Using Include="BlueScript.ScriptCommands.TableGenericScriptCommand" Static="true" />
 </ItemGroup>
 

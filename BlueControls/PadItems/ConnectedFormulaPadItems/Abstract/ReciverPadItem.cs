@@ -641,12 +641,17 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
 
     protected CollectionPadItem? GetChild(string nameidorfile) {
         if (nameidorfile.EndsWith(".cfo", StringComparison.OrdinalIgnoreCase)) {
-            var cf = ConnectedFormula.Get(nameidorfile);
-            return cf?.Pages.GetByCaption("Head");
+            return ConnectedFormula.Get(nameidorfile)?.Pages.GetByCaption("Head");
         }
 
         if (ParentPage is CollectionPadItem icpi) {
-            return icpi.GetConnectedFormula()?.Pages.GetByCaption(nameidorfile);
+            var childPage = icpi.GetConnectedFormula()?.Pages.GetByCaption(nameidorfile);
+
+            // Gespeicherte Verweise enthalten je nach Element-Typ die Seiten-Caption
+            // oder den Seiten-Schlüssel - daher mit beiden auflösen.
+            childPage ??= icpi.GetConnectedFormula()?.Pages.GetByKey(nameidorfile) as CollectionPadItem;
+
+            return childPage;
         }
 
         return null;

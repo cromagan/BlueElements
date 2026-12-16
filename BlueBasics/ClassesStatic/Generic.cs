@@ -1,6 +1,5 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using Microsoft.Win32;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
@@ -8,7 +7,6 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
-using System.Windows.Forms;
 using LoxSmoke.DocXml;
 
 namespace BlueBasics.ClassesStatic;
@@ -37,6 +35,7 @@ public static class Generic {
 
     private static bool _allTypesLoading;
 
+    private static readonly object _uniqueKeyLock = new();
     private static int _getUniqueKeyCount;
 
     private static string _getUniqueKeyLastTime = "InitialDummy";
@@ -95,7 +94,8 @@ public static class Generic {
     public static string UserName {
         get {
             if (!string.IsNullOrEmpty(field)) { return field; }
-            field = WindowsIdentity.GetCurrent().Name;
+            // Windows: Windows-Konto (DOMÄNE\Benutzer → nur Benutzer); sonst der Benutzername des Systems
+            field = OperatingSystem.IsWindows() ? WindowsIdentity.GetCurrent().Name : Environment.UserName;
             if (field.Contains('\\')) { field = field.FileNameWithSuffix(); }
             return field;
         }
@@ -112,19 +112,6 @@ public static class Generic {
         //GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced);
         GC.WaitForFullGCComplete(1000);
     }
-
-    public static bool CopytoClipboard(string text) {
-        //https://stackoverflow.com/questions/68666/clipbrd-e-cant-open-error-when-setting-the-clipboard-from-net
-
-        for (var i = 0; i < 10; i++) {
-            try {
-                Clipboard.SetText(text);
-                return true;
-            } catch { /* Clipboard-Zugriff kann fehlschlagen, wird erneut versucht */ }
-        }
-        return false;
-    }
-
 
     public static Stream? GetEmmbedResource(Assembly? assembly, string name) {
         if (assembly is null) { return null; }
@@ -246,39 +233,19 @@ public static class Generic {
 
     public static string GetUniqueKey() {
         // Hashtag: UniqueInternal
-        var neueZeit = DateTime.UtcNow.ToString7().ReduceToChars(Char_Numerals);
-        if (neueZeit == _getUniqueKeyLastTime) {
-            _getUniqueKeyCount++;
-        } else {
-            _getUniqueKeyCount = 0;
-            _getUniqueKeyLastTime = neueZeit;
+        lock (_uniqueKeyLock) {
+            var neueZeit = DateTime.UtcNow.ToString7().ReduceToChars(Char_Numerals);
+            if (neueZeit == _getUniqueKeyLastTime) {
+                _getUniqueKeyCount++;
+            } else {
+                _getUniqueKeyCount = 0;
+                _getUniqueKeyLastTime = neueZeit;
+            }
+            return $"ID_{neueZeit}_{_getUniqueKeyCount.ToString3()}";
         }
-        return $"ID_{neueZeit}_{_getUniqueKeyCount.ToString3()}";
     }
 
     public static bool IsAdministrator() => string.Equals(UserGroup, Administrator, StringComparison.OrdinalIgnoreCase);
-
-    public static void LaunchBrowser(string url) {
-        var browserName = "iexplore.exe";
-        var adds = string.Empty;
-        using var userChoiceKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice");
-        var progIdValue = userChoiceKey?.GetValue("Progid")?.ToString();
-        if (!string.IsNullOrEmpty(progIdValue)) {
-            if (progIdValue.Contains("chrome", StringComparison.OrdinalIgnoreCase)) {
-                browserName = "chrome.exe";
-            } else if (progIdValue.Contains("firefox", StringComparison.OrdinalIgnoreCase)) {
-                browserName = "firefox.exe";
-                // adds = "-private-window -url";
-            } else if (progIdValue.Contains("safari", StringComparison.OrdinalIgnoreCase)) {
-                browserName = "safari.exe";
-            } else if (progIdValue.Contains("opera", StringComparison.OrdinalIgnoreCase)) {
-                browserName = "opera.exe";
-            }
-        }
-        // browserName = "edge.exe";
-        Process.Start(new ProcessStartInfo(browserName, adds + " " + url));
-    }
-
     public static int LevenshteinDistance(string txt1, string txt2) {
         var l1 = txt1.Length;
         var l2 = txt2.Length;
@@ -351,19 +318,9 @@ public static class Generic {
         while (Environment.TickCount < endTicks) {
             if (allowEvents) {
                 Develop.DoEvents();
-            } else {
-                Thread.Sleep(1);
             }
+            Thread.Sleep(1);
         }
-    }
-
-    public static int PointOnScreenNr(Point pointToCheck) {
-        for (var zSc = 0; zSc <= Screen.AllScreens.GetUpperBound(0); zSc++) {
-            if (pointToCheck.X >= Screen.AllScreens[zSc].Bounds.Left && pointToCheck.Y >= Screen.AllScreens[zSc].Bounds.Top && pointToCheck.X < Screen.AllScreens[zSc].Bounds.Right && pointToCheck.Y < Screen.AllScreens[zSc].Bounds.Bottom) {
-                return zSc;
-            }
-        }
-        return 0;
     }
 
     /// <summary>
@@ -383,10 +340,12 @@ public static class Generic {
     public static void Swap<T>(ref T w1, ref T w2) => (w1, w2) = (w2, w1);
 
     public static void TrimAllCaches() {
+        Action[] actions;
         lock (_trimActions) {
-            foreach (var trim in _trimActions) {
-                trim();
-            }
+            actions = [.. _trimActions];
+        }
+        foreach (var trim in actions) {
+            trim();
         }
     }
 

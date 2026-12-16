@@ -116,7 +116,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     /// Die Ablage, in der das Element aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
     /// Der Setter gehört ausschließlich der aufnehmenden Ablage; lesend ist die Eigenschaft frei verfügbar.
     /// </summary>
-    public KeyedItemCollection<PadItem>? Collection { get; }
+    public KeyedItemCollection<PadItem>? Collection { get; set; }
 
     /// <summary>
     /// Die Seite, in der das Element liegt; null, wenn es nicht in einer Seiten-Sammlung hängt.

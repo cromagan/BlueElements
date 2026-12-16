@@ -19,6 +19,7 @@ namespace BeCreative {
             // DPI-Awareness MUSS vor allen anderen Application-Aufrufen stehen
             Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
             Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
 
             if (!Debugger.IsAttached && Array.IndexOf(Environment.GetCommandLineArgs(), "--attach") >= 0) {
                 Debugger.Launch();

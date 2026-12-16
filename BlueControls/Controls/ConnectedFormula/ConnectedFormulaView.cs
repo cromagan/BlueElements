@@ -143,7 +143,9 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
             return;
         }
 
-        if (Page.GetConnectedFormula()?.IsEditing() ?? true) { return; }
+        // Nur ein tatsächlich in Bearbeitung befindliches Formular blockiert;
+        // eine Seite ohne Formular-Anbindung (z. B. eigenständige Kopie) darf aufbauen.
+        if (Page.GetConnectedFormula() is { } pageFormula && pageFormula.IsEditing()) { return; }
 
         if (_generating) { return; }
         _generating = true;
@@ -399,7 +401,11 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
             _lastRow = null;
 
             if (RowSingleOrNull() is { IsDisposed: false } r) {
-                if (Parents.Count == 0 || Page?.GetRowEntryItem()?.TableOutput == r.Table) {
+                var rowEntryTable = Page?.GetRowEntryItem()?.TableOutput;
+
+                // Ohne konfigurierte Ausgangs-Tabelle am RowEntry wird nicht eingeschränkt
+                // (die Zeile kommt über die Eltern-Kette); mit Tabelle muss sie passen.
+                if (Parents.Count == 0 || rowEntryTable is null || rowEntryTable == r.Table) {
                     _lastRow = r;
                     using var nfc = new FilterCollection(r, "ConnectedFormulaView");
 

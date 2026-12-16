@@ -235,7 +235,7 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// Die übergeordnete Ansichten-Ablage; null, solange diese Ansicht nicht verschachtelt aufgenommen ist.
     /// Der Setter gehört ausschließlich der aufnehmenden Ablage.
     /// </summary>
-    public KeyedItemCollection<ColumnViewCollection>? Collection { get; }
+    public KeyedItemCollection<ColumnViewCollection>? Collection { get; set; }
 
     /// <summary>
     /// Name der Ansicht; der Setter benennt die Ablage um (ChangeKey) und übernimmt

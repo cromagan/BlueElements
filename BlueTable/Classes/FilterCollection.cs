@@ -74,6 +74,11 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     #region Events
 
+    /// <summary>
+    /// Wird bei jeder Filter-Änderung ausgelöst — auch bei der ereignisstummen
+    /// Übernahme per Update; dient der Invalidierung abhängiger Ansichten.
+    /// </summary>
+    public event EventHandler? FilterChanged;
 
     public event EventHandler? RowsChanged;
 
@@ -297,7 +302,8 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     /// Gleicht die Sammlung ereignisstumm an die Quelle an: Eine Quell-Sammlung wird
     /// komplett übernommen (die Tabelle folgt der Quelle, vorberechnete Zeilen werden
     /// weitergegeben), ein einzelner Quell-Filter ersetzt den Bestand. Die Filter
-    /// kommen jeweils als eigene Instanzen herein, nicht geteilt.
+    /// kommen jeweils als eigene Instanzen herein, nicht geteilt. Die Übernahme wird
+    /// abschließend über FilterChanged gemeldet, nicht über FragmentChanged.
     /// </summary>
     public override string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
@@ -317,6 +323,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
             if (singleFehler is { Length: > 0 }) { return singleFehler; }
 
             Invalidate_FilteredRows();
+            OnFilterChanged();
             return string.Empty;
         }
 
@@ -332,7 +339,10 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
         var quellRows = fc._rows;
 
-        var fehler = Update(fc.Where(f => f.IsOk()).ToList(), ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
+        // Die Filter kommen als eigene Instanzen herein, nicht geteilt: Typische
+        // Quellen sind temporäre Sammlungen, die sich nach dem Update mitsamt
+        // ihren Filtern verwerfen.
+        var fehler = Update(fc.Where(f => f.IsOk()).Select(f => new FilterItem(fc.Table, f.ToJson())).ToList(), ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
 
         if (fehler is { Length: > 0 }) {
             Invalidate_FilteredRows();
@@ -347,7 +357,28 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
             Invalidate_FilteredRows();
         }
 
+        OnFilterChanged();
+
         return string.Empty;
+    }
+
+    /// <summary>
+    /// Löst FilterChanged aus; nach dem Verwerfen oder während einer Event-Unterdrückung stumm.
+    /// </summary>
+    private void OnFilterChanged() {
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
+
+        FilterChanged?.Invoke(this, System.EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Reicht Fragment-Änderungen an das Journal weiter und meldet sie zusätzlich als FilterChanged.
+    /// </summary>
+    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
+        if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
+
+        base.OnFragmentChanged(e);
+        OnFilterChanged();
     }
 
     public void Clear() {

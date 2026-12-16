@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Structs;
 using System.IO;
 
 namespace BlueBasics.Classes;
@@ -273,12 +274,12 @@ public sealed class FragmentRecord {
     /// <summary>
     /// Content als Padding (Pendant zur Append-Überladung).
     /// </summary>
-    public System.Windows.Forms.Padding PaddingContent {
+    public Padding PaddingContent {
         get {
             CheckDataType(FragmentDataType.Padding);
             return ByteContent is { Length: 16 } bytes
-                ? new System.Windows.Forms.Padding(ToInt(bytes), ToInt(bytes[4..]), ToInt(bytes[8..]), ToInt(bytes[12..]))
-                : System.Windows.Forms.Padding.Empty;
+                ? new Padding(ToInt(bytes), ToInt(bytes[4..]), ToInt(bytes[8..]), ToInt(bytes[12..]))
+                : default;
         }
     }
 
@@ -544,8 +545,8 @@ public sealed class FragmentRecord {
     /// <summary>
     /// Padding; Content als 16 Little-Endian-Bytes (Left, Top, Right, Bottom).
     /// </summary>
-    public static bool Append(Stream stream, int depth, Enum leafType, System.Windows.Forms.Padding content) =>
-        AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Padding, [.. IntBytes(content.Left), .. IntBytes(content.Top), .. IntBytes(content.Right), .. IntBytes(content.Bottom)], null);
+    public static bool Append(Stream stream, int depth, Enum leafType, Padding padding) =>
+        AppendData(stream, depth, EnumByte(leafType), FragmentDataType.Padding, [.. IntBytes(padding.Left), .. IntBytes(padding.Top), .. IntBytes(padding.Right), .. IntBytes(padding.Bottom)], null);
 
     /// <summary>
     /// SizeF; Content als 8 Little-Endian-Bytes (Width, Height).

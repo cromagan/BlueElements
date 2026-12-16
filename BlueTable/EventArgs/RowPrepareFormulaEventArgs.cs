@@ -9,7 +9,7 @@ public class RowPrepareFormulaEventArgs : RowEventArgs {
 
     #region Constructors
 
-    public RowPrepareFormulaEventArgs(RowItem row, List<string>? columnsWithErrors, ScriptEndedFeedback prepareFormulaFeedback, string message, Brush? rowcolor) : base(row) {
+    public RowPrepareFormulaEventArgs(RowItem row, List<string>? columnsWithErrors, ScriptEndedFeedback prepareFormulaFeedback, string message, Color? rowcolor) : base(row) {
         ColumnsWithErrors = columnsWithErrors;
         PrepareFormulaFeedback = prepareFormulaFeedback;
         RowColor = rowcolor;
@@ -24,7 +24,7 @@ public class RowPrepareFormulaEventArgs : RowEventArgs {
     public List<string>? ColumnsWithErrors { get; }
     public string Message { get; }
     public ScriptEndedFeedback PrepareFormulaFeedback { get; }
-    public Brush? RowColor { get; }
+    public Color? RowColor { get; }
 
     #endregion
 }

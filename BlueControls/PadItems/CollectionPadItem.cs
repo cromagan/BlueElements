@@ -8,7 +8,6 @@ using BlueScript.Classes;
 using BlueScript.ScriptVariables;
 using System.Collections;
 using System.IO;
-using System.Windows.Forms;
 
 namespace BlueControls.PadItems;
 
@@ -224,15 +223,15 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     [DefaultValue(true)]
     public bool IsSaved { get; set; }
 
-    public Padding RandinMm {
+    public BlueBasics.Structs.Padding RandinMm {
         get;
         set {
-            var v = new Padding(Math.Max(0, value.Left), Math.Max(0, value.Top), Math.Max(0, value.Right), Math.Max(0, value.Bottom));
+            var v = new BlueBasics.Structs.Padding(Math.Max(0, value.Left), Math.Max(0, value.Top), Math.Max(0, value.Right), Math.Max(0, value.Bottom));
             if (field == v) { return; }
             field = v;
             OnFragmentChanged(new FragmentChangedEventArgs(this, CollectionPadItemFragmentType.PrintArea, field, "Property intern geändert"));
         }
-    } = Padding.Empty;
+    } = BlueBasics.Structs.Padding.Empty;
 
     /// <summary>
     /// Die Tabelle, deren Werte in den Formularelementen zur Verfügung stehen.
@@ -1183,7 +1182,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
                 return true;
 
             case "printarea":
-                RandinMm = value.PaddingParse();
+                RandinMm = BlueBasics.Structs.Padding.Parse(value);
                 return true;
 
             case "caption":

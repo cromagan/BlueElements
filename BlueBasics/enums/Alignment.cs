@@ -2,17 +2,21 @@
 
 namespace BlueBasics.Enums;
 
+/// <summary>
+/// Horizontale/vertikale Ausrichtung. Werte wie TextFormatFlags (WinForms), damit die
+/// Persistierung zu bestehenden Tabellen identisch bleibt.
+/// </summary>
 [Flags]
 public enum Alignment {
 
     // Undefiniert = CByte(TextFormatFlags.none)
-    Left = System.Windows.Forms.TextFormatFlags.Left,
+    Left = 0, // TextFormatFlags.Left
 
-    Right = System.Windows.Forms.TextFormatFlags.Right,
-    HorizontalCenter = System.Windows.Forms.TextFormatFlags.HorizontalCenter,
-    Top = System.Windows.Forms.TextFormatFlags.Top,
-    Bottom = System.Windows.Forms.TextFormatFlags.Bottom,
-    VerticalCenter = System.Windows.Forms.TextFormatFlags.VerticalCenter,
+    Right = 2, // TextFormatFlags.Right
+    HorizontalCenter = 1, // TextFormatFlags.HorizontalCenter
+    Top = 0, // TextFormatFlags.Top
+    Bottom = 8, // TextFormatFlags.Bottom
+    VerticalCenter = 4, // TextFormatFlags.VerticalCenter
 
     // DehnenLR = 64
     // DehnenOU = 128

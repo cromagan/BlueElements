@@ -27,7 +27,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     private bool _writeAccessLost;
 
     /// <summary>
-    /// Schutz gegen Re-Entrancy: Der Aufräumen-Lauf nutzt DoEvents und könnte
+    /// Schutz gegen Re-Entrancy: Der Aufräumen-Lauf pumpt die Meldungsschleife und könnte
     /// sonst verschachtelt ein zweites Mal gestartet werden.
     /// </summary>
     private bool _uniqueCleanupRunning;
@@ -324,7 +324,6 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     private static bool UniqueRepairProgress(object? state, int processed, int total) {
         if (state is not Progressbar { IsDisposed: false } pg) { return false; }
         pg.Update(processed);
-        Develop.DoEvents();
         return pg.IsCancelRequested;
     }
 

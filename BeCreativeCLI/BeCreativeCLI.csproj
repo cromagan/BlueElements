@@ -3,7 +3,8 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>bcr</AssemblyName>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- Plattformneutral: Standard-Build = self-contained win-x64 (Windows), Linux per 'dotnet publish -r linux-x64' (framework-dependent) -->
+    <TargetFramework>net10.0</TargetFramework>
 	<GenerateDocumentationFile>true</GenerateDocumentationFile>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
@@ -27,7 +28,6 @@
 
     <!-- Plattformen -->
     <Platforms>AnyCPU;x86</Platforms>
-    <UseWindowsForms>true</UseWindowsForms>
     <RepositoryUrl>https://github.com/cromagan/BlueElements</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
 
@@ -41,6 +41,11 @@
 
 	<PropertyGroup Condition="'$(Platform)' == 'x86'">
 		<RuntimeIdentifier>win-x86</RuntimeIdentifier>
+	</PropertyGroup>
+
+	<!-- Linux-Build: framework-dependent, Runtime kommt vom System -->
+	<PropertyGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
+		<SelfContained>false</SelfContained>
 	</PropertyGroup>
 
   <ItemGroup>
@@ -58,7 +63,6 @@
   
   <ItemGroup>
 	<!-- Projekt-Referenzen -->
-    <ProjectReference Include="..\BlueControls\BlueControls.csproj" />
     <ProjectReference Include="..\BlueTable\BlueTable.csproj" />
   </ItemGroup>
 
@@ -68,7 +72,6 @@
     <Using Include="System.Linq" />
     <Using Include="System.Text" />
     <Using Include="BlueBasics.Classes" />
-    <Using Include="BlueControls.ClassesStatic" />
     <Using Include="BlueBasics.Enums" />
     <Using Include="BlueTable.Enums" />
     <Using Include="BlueBasics.Interfaces" />

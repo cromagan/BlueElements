@@ -1587,9 +1587,9 @@ public sealed class SaveableFile : IDisposableExtended {
 
     /// <summary>
     /// Stößt das Speichern als Fire-and-Forget-Hintergrund-Task an und kehrt
-    /// sofort zurück. Läuft bereits ein Speichervorgang, wird der Aufruf
-    /// verworfen — SaveRequired bleibt aktiv und der nächste Tick holt nach.
-    /// Fehler werden gemeldet, nicht an den Aufrufer zurückgegeben.
+    /// sofort zurück. Läuft bereits ein Speichervorgang, wird ein Folge-Task
+    /// angehängt, der den dann aktuellen Stand nachzieht. Fehler werden
+    /// gemeldet, nicht an den Aufrufer zurückgegeben.
     /// </summary>
     public OperationResult Save() {
         if (Develop.AllReadOnly) { return OperationResult.Success; }
@@ -1658,7 +1658,22 @@ public sealed class SaveableFile : IDisposableExtended {
     private OperationResult SaveCore() {
         if (IsDisposed) { return OperationResult.Failed("Objekt ist bereits freigegeben"); }
 
-        if (!_saveSemaphore.Wait(0)) { return OperationResult.FailedRetryable("Anderer Speichervorgang läuft"); }
+        // Mit Reserve-Semaphore gegen Reorganize und Komplettierung serialisiert:
+        // Ein angestoßenes Speichern wartet begrenzt auf die Freigabe, statt den
+        // Vorgang still ausfallen zu lassen — der Nachhol-Tick kommt unter Last
+        // zu unzuverlässig, und bei Programmende blieben Chunk-Schreiben stehen.
+        if (!_saveSemaphore.Wait(5000)) {
+            return OperationResult.FailedRetryable("Anderer Speichervorgang läuft");
+        }
+
+        // Ein Basis-Snapshot mitten im Journal-Einspielen würde den halben
+        // Stand als neuen Basis-Stempel schreiben und ältere Journale zur
+        // Löschung freigeben — der Speicherbedarf bleibt aktiv und der nächste
+        // Versuch nach dem Einspielen holt den vollen Stand nach.
+        if (_doingChanges != 0) {
+            _ = _saveSemaphore.Release();
+            return OperationResult.FailedRetryable("Fragments-Einspielung läuft");
+        }
 
         // Checker-Tick (Skripte) stoppen und fremde Threads über EditableError blockieren.
         PauseTimer();

@@ -15,7 +15,7 @@ public interface IKeyedCollectionItem<TItem> where TItem : class, IHasKeyName, I
     /// Die Ablage, in der das Item aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
     /// Der Setter gehört ausschließlich der Ablage selbst.
     /// </summary>
-    KeyedItemCollection<TItem>? Collection { get; }
+    KeyedItemCollection<TItem>? Collection { get; set; }
 
     #endregion
 }
