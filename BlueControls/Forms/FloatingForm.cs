@@ -11,6 +11,7 @@ public partial class FloatingForm : Form {
 
     private static readonly List<FloatingForm> AllBoxes = [];
     private static MessageFilter? _messageFilter;
+    private bool _topMost = true;
 
     #endregion
 
@@ -63,14 +64,19 @@ public partial class FloatingForm : Form {
     public DismissMode DismissMode { get; protected set; } = DismissMode.OnOutsideClick;
 
     /// <summary>
-    /// Floating Forms sind immer Topmost, darf aber hier nicht gesetzt werden und wird über
-    /// CreateParams gesteuert. Wenn TopMost true wäre, würde das Form den Focus bekommen.
+    /// Steuert, ob die FloatingForm über anderen Fenstern bleibt. Der Zustand wird
+    /// über CreateParams (EX_TOPMOST) und SetWindowPos ohne Aktivierung angewendet.
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public new bool TopMost {
-        get => false;
-
-        set { _ = value; base.TopMost = false; }
+        get => _topMost;
+        set {
+            if (_topMost == value) { return; }
+            _topMost = value;
+            if (IsHandleCreated) {
+                WindowsRemoteControl.SetWindowTopMost(Handle, value);
+            }
+        }
     }
 
     protected Control? ConnectedControl { get; }
@@ -78,7 +84,10 @@ public partial class FloatingForm : Form {
     protected override CreateParams CreateParams {
         get {
             var oParam = base.CreateParams;
-            oParam.ExStyle |= (int)ExStyle.EX_NOACTIVATE | (int)ExStyle.EX_TOOLWINDOW | (int)ExStyle.EX_TOPMOST;
+            oParam.ExStyle |= (int)ExStyle.EX_NOACTIVATE | (int)ExStyle.EX_TOOLWINDOW;
+            if (_topMost) {
+                oParam.ExStyle |= (int)ExStyle.EX_TOPMOST;
+            }
             oParam.Parent = IntPtr.Zero;
             return oParam;
         }

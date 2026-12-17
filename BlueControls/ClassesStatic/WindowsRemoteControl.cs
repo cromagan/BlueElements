@@ -55,9 +55,14 @@ public static class WindowsRemoteControl {
     #region Fields
 
 
+    private const int HwndInsertAfterTopMost = -1;
+    private const int HwndInsertAfterNoTopMost = -2;
     private const int KeyeventfKeydown = 0x0;
 
     private const int KeyeventfKeyup = 0x2;
+    private const int SwpNoMove = 0x0002;
+    private const int SwpNoSize = 0x0001;
+    private const int SwpNoActivate = 0x0010;
 
 
     #endregion
@@ -126,6 +131,15 @@ public static class WindowsRemoteControl {
 
 
     public static void ShowWindowNoActivate(IntPtr handle) => _ = ShowWindow(handle, (int)Sw.ShowNoActivate);
+
+    /// <summary>
+    /// Schaltet den Topmost-Zustand eines Fensters um, ohne es zu aktivieren.
+    /// </summary>
+    public static void SetWindowTopMost(IntPtr handle, bool topMost) {
+        if (handle == IntPtr.Zero) { return; }
+        var insertAfter = topMost ? HwndInsertAfterTopMost : HwndInsertAfterNoTopMost;
+        _ = SetWindowPos(handle, insertAfter, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
 
 
 

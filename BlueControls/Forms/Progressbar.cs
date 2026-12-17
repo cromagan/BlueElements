@@ -20,6 +20,7 @@ public partial class Progressbar : FloatingForm {
     private Progressbar() : base(Design.Form_Progressbar) {
         InitializeComponent();
         DismissMode = DismissMode.ManualOnly;
+        TopMost = btnTopMost.Checked;
     }
 
     private Progressbar(string text) : this() => UpdateInternal(text);
@@ -93,6 +94,8 @@ public partial class Progressbar : FloatingForm {
 
     private void btnAction_Click(object sender, System.EventArgs e) => IsCancelRequested = true;
 
+    private void btnTopMost_CheckedChanged(object sender, System.EventArgs e) => TopMost = btnTopMost.Checked;
+
     private string CalculateText(string baseText, int current, int count) {
         if (current < _eProgressbarLastCurrent) {
             _eProgressbarTimeDic.Clear();
@@ -160,7 +163,7 @@ public partial class Progressbar : FloatingForm {
     }
 
     private void LayoutForm() {
-        var wi = Math.Max(Size.Width, capText.Right + Skin.Padding);
+        var wi = Math.Max(Size.Width, capText.Right + Skin.PaddingMedium + btnTopMost.Width + Skin.PaddingSmal);
         var he = Math.Max(Size.Height, capText.Bottom + Skin.Padding);
 
         if (btnAction.Visible) {
@@ -170,6 +173,7 @@ public partial class Progressbar : FloatingForm {
         }
 
         Size = new Size(wi, he);
+        btnTopMost.Location = new Point(wi - btnTopMost.Width - Skin.PaddingSmal, Skin.PaddingSmal);
         Refresh();
     }
 

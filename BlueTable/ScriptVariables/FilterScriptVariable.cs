@@ -107,8 +107,7 @@ public class FilterScriptVariable : ScriptVariable {
 
             if (t == "?") { return true; }
 
-            // Der Filter wird ohne Tabellen-Bezug wiederhergestellt; die Spalte
-            // löst der Column-Getter beim ersten Zugriff selbst auf.
+            // Tabelle und Spalte werden beim ersten Zugriff über ihre Namen aufgelöst.
             result = new FilterItem(null, t.ParseAsJsonObject());
             return true;
         }

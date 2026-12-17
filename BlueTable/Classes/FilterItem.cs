@@ -44,8 +44,8 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     }
 
     /// <summary>
-    /// Erzeugt den Filter aus einem JSON-Satz gemäß ToJson(); die Spalte wird
-    /// beim ersten Zugriff über die Tabelle aufgelöst.
+    /// Erzeugt den Filter aus einem JSON-Satz gemäß ToJson(); Tabelle und Spalte werden
+    /// beim ersten Zugriff über ihre Namen aufgelöst.
     /// </summary>
     public FilterItem(Table? table, JsonObject toParse) {
         KeyName = GetUniqueKey();
@@ -56,6 +56,7 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
         SearchValue = values is { Count: > 0 } ? values.AsReadOnly() : EmptyReadOnly;
 
         FilterType = toParse.GetEnum<FilterType>("Type");
+        if (toParse.GetString("Table") is { Length: > 0 } tableName) { _pendingTableName = tableName; }
         _pendingColumnName = toParse.GetString("Column");
     }
 
@@ -325,11 +326,12 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     public bool IsNullOrEmpty() => !this.IsOk();
 
     /// <summary>
-    /// Schreibt den Filter als JSON-Objekt mit Type, Column, Values und Origin.
+    /// Schreibt den Filter als JSON-Objekt mit Type, Table, Column, Values und Origin.
     /// </summary>
     public JsonObject ToJson() {
         JsonObject result = new();
         result.Set("Type", (int)FilterType);
+        result.Set("Table", Table?.KeyName ?? string.Empty);
         result.Set("Column", Column?.KeyName ?? string.Empty);
         result.Set("Values", SearchValue);
         result.Set("Origin", Origin);

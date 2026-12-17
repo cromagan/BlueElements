@@ -45,13 +45,14 @@ public class FilterScriptCommand : TableGenericScriptCommand {
                 //if (tb != sourcetable && !tb.AreScriptsExecutable()) { return (null, $"In der Tabelle '{tb.Caption}' sind die Skripte defekt", false); }
             }
 
-            if (!fii.IsOk()) { return (null, $"Der Filter des Attributes {z + 1} ist fehlerhaft.", true); }
+            if (!fii.IsOk()) { return (null, $"Der Filter des Attributes {z + 1} ist fehlerhaft: {fii.ErrorReason()}", true); }
 
             if (z > ab) {
                 if (fii.Table != allFi[0].Table) { return (null, "Filter über verschiedene Tabellen wird nicht unterstützt.", true); }
             }
 
-            allFi.Add(fii);
+            // Eigene Instanz: Das Verwerfen der temporären FilterCollection darf die Variable nicht treffen.
+            allFi.Add(new FilterItem(fii.Table, fii.Column, fii.FilterType, fii.SearchValue, fii.Origin));
         }
 
         if (allFi.Count < 1) {
