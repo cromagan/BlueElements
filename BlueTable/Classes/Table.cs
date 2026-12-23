@@ -1215,13 +1215,20 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Reparatur, damit auch der erste Speicherstand bereits im reparierten
     /// Zustand vorliegt und Laden/Speichern denselben Inhalt erzeugen.
     /// Dummy-Instanzen melden Erfolg, weil es nichts zu speichern gibt.
+    /// Bei CLI-Aufrufen auch für neu angelegte Kopien das Ende des Schreibvorgangs abwarten.
     /// </summary>
     public OperationResult Save() {
         if (Saveable is not { } saveable) { return OperationResult.Success; }
 
         Repair();
 
-        return saveable.Save();
+        var result = saveable.Save();
+        if (result.IsFailed || !IsCli() || Develop.AllReadOnly) { return result; }
+
+        saveable.WaitDiskOperationFinished();
+        if (IsFreezed) { return OperationResult.Failed(FreezedReason); }
+        if (ReadOnly || SaveRequired) { return OperationResult.Failed("Speichern nicht abgeschlossen: " + Filename); }
+        return result;
     }
 
     /// <summary>
@@ -1899,7 +1906,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     public bool IsAdministrator() {
-        if (string.Equals(UserGroup, Cli, StringComparison.OrdinalIgnoreCase)) { return false; } // Die CLI ist nie Tabellen-Administrator
+        if (IsCli()) { return false; } // Die CLI ist nie Tabellen-Administrator
         if (string.Equals(UserGroup, Administrator, StringComparison.OrdinalIgnoreCase)) { return true; }
         if (_tableAdmin.Count == 0) { return false; }
         if (_tableAdmin.Contains(Everybody, StringComparer.OrdinalIgnoreCase)) { return true; }
@@ -2186,7 +2193,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
     public bool PermissionCheck(IList<string>? allowed, RowItem? row, bool adminValue) {
         try {
-            if (IsAdministrator() || PowerEdit) { return adminValue; }
+            // Die CLI braucht PowerEdit für Chunk-Filter. Die Spaltenfreigaben gelten weiterhin.
+            if (IsAdministrator() || (PowerEdit && !IsCli())) { return adminValue; }
             if (allowed is not { Count: not 0 }) { return false; }
 
             foreach (var thisString in allowed) {
@@ -2608,7 +2616,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private  void Checker_Tick(object? state) {
         // Eine unbehandelte Exception im Timer-Callback würde den Prozess beenden.
         try {
-            if (Ending) { return; }
+            if (Ending || (Develop.AllReadOnly && IsCli())) { return; }
 
             // Script-Läufe pausieren, solange eine Tabelle lädt/speichert und 30 Sekunden danach.
             if (SaveableFile.AnyLoadSaveActiveOrRecent()) { return; }

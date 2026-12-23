@@ -35,8 +35,14 @@ public class CellGetRowScriptCommand : TableGenericScriptCommand {
 
         if (tb.Column[attvar.ValueStringGet(0)] is not { IsDisposed: false } c) { return new DoItFeedback("Spalte nicht gefunden: " + attvar.ValueStringGet(0), true); }
 
+        // Eine indizierte Spalte liefert nur ihre eigene Zelle, ohne Leerzeilen für frühere Listenpositionen.
+        if (c.ScriptType == BlueTable.Enums.ScriptType.ListElement && c.SaveContent &&
+            ColumnItem.TrySplitListElementName(c.KeyName, out _, out _)) {
+            return new DoItFeedback(row.CellGetString(c));
+        }
+
         var v = RowItem.CellToVariable([], c, row, true, false);
-        if (v is null) { return new DoItFeedback($"Wert der Variable konnte nicht gelesen werden - ist die Spalte '{c.KeyName} 'im Skript vorhanden'?", true); }
+        if (v is null) { return new DoItFeedback($"Wert der Variable konnte nicht gelesen werden - ist die Spalte '{c.KeyName}' im Skript vorhanden?", true); }
 
         var l = new List<string>();
 

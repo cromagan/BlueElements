@@ -926,9 +926,9 @@ public sealed class SaveableFile : IDisposableExtended {
 
     /// <summary>
     /// True, wenn diese Instanz temporärer Master werden darf: Datenstand frisch,
-    /// nicht eingefroren und kein fremder Meister-Anspruch aktiv.
+    /// kein CLI-Aufruf, nicht schreibgeschützt und kein fremder Meister-Anspruch aktiv.
     /// </summary>
-    public bool AmITemporaryMaster() => DataFreshEnough && !ReadOnly && ForeignMasterAllowsUs();
+    public bool AmITemporaryMaster() => !Generic.IsCli() && DataFreshEnough && !ReadOnly && ForeignMasterAllowsUs();
 
     /// <summary>
     /// Setzt den Master-Stempel dieser Instanz und trägt den Anspruch als
@@ -1405,7 +1405,8 @@ public sealed class SaveableFile : IDisposableExtended {
             _chunkFolderCheckUtc = DateTime.UtcNow;
         }
 
-        if (!_chunkFolderExisted) { return string.Empty; }
+        // CanWriteInDirectory legt eine Prüfdatei an. Eine CLI-Vorschau darf auch auf Lesemedien laufen.
+        if (!_chunkFolderExisted || (Develop.AllReadOnly && Generic.IsCli())) { return string.Empty; }
 
         var opr = IO.CanWriteInDirectory(BaseChunkFolder());
 
@@ -2172,6 +2173,12 @@ public sealed class SaveableFile : IDisposableExtended {
         // damit der Refresh-Zyklus insgesamt nur ein Listing kostet.
         var snapshots = GetSnapshotFilesNewestFirst(allFiles);
         RefreshNewestSnapshotUtc(snapshots);
+
+        // Kurzlebige CLI-Aufrufe dürfen bei Teilabfragen keine Vollstände ersetzen oder Journale aufräumen.
+        if (Generic.IsCli()) {
+            MasterNeeded = false;
+            return;
+        }
 
         MasterNeeded = DateTime.UtcNow.Subtract(LastSaveMainFileUtcDate).TotalMinutes > DoComplete;
 
@@ -3967,6 +3974,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Dateiberechtigte Prüfung nach dem gelungenen Einlesen: Das Chunk-Arbeitsverzeichnis muss schreibbar sein.
     /// </summary>
     private void CheckWritePermissionAfterLoad() {
+        if (Develop.AllReadOnly && Generic.IsCli()) { return; }
         var opr = IO.CanWriteInDirectory(BaseChunkFolder());
 
         if (opr.IsFailed) { SetReadOnly(); }

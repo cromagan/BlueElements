@@ -15,7 +15,7 @@ internal static class Program {
             // Ohne nutzbare Konsole (z. B. geerbte Handles) die Standardausgabe belassen.
         }
 
-        // stdin wird nicht umgestellt: Die Befehle lesen keine Standardeingabe.
+        // Befehle mit Standardeingabe lesen UTF-8 direkt aus dem Eingabestrom.
 
         StartService();
         // Diagnose bei Bedarf per Umgebungsvariable zuschalten (Set BCR_DIAG=1);
@@ -64,11 +64,13 @@ internal static class Program {
             return 2;
         }
 
-        var ergebnis = cmd.DoIt(cliArgs);
-
-        ReleaseTables();
-
-        return ergebnis;
+        // Der Prozess führt genau einen Befehl aus. Auch automatische Nacharbeiten beachten den Schreibschutz.
+        if (cmd.IsReadOnly(cliArgs)) { AllReadOnly = true; }
+        try {
+            return cmd.DoIt(cliArgs);
+        } finally {
+            ReleaseTables();
+        }
     }
 
     private static void ReleaseTables() {
@@ -76,10 +78,12 @@ internal static class Program {
         // EOF-Marker. Ohne diesen Schritt bleiben Fragment-Dateien ohne Abschluss
         // liegen (z. B. nach gescheitertem table-script execute), werden nie
         // fortgeführt und verhindern das Bündeln folgender Änderungen.
-        RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
+        if (!AllReadOnly) { RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null); }
 
         foreach (var tbl in Table.AllInstances()) {
-            if (tbl is { IsDisposed: false }) { tbl.Dispose(); }
+            if (tbl is not { IsDisposed: false }) { continue; }
+            tbl.WaitDiskOperationFinished();
+            tbl.Dispose();
         }
     }
 

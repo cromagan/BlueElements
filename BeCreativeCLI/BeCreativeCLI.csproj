@@ -85,4 +85,7 @@
     <Using Include="BlueBasics.Extensions" Static="true" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\BlueControls\ScriptCommands\ExportScriptCommandsScriptCommand.cs" Link="ScriptCommands\ExportScriptCommandsScriptCommand.cs" />
+  </ItemGroup>
 </Project>

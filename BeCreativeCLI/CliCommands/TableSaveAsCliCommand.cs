@@ -5,7 +5,7 @@ using System.IO;
 namespace BeCreativeCLI.CliCommands;
 
 /// <summary>
-/// Tabellen: Speichert eine Tabelle im durch die Ziel-Endung bestimmten Format als neue Datei (z. B. .mbdb -> .bdb).
+/// Speichert die vollständige Tabelle als neue .btb-Datei mit eigenem Datenordner.
 /// </summary>
 public class TableSaveAsCliCommand : CliCommand {
 
@@ -14,9 +14,9 @@ public class TableSaveAsCliCommand : CliCommand {
     public override string Command => "table-saveas";
 
     public override string? HelpDetails =>
-            "Legt eine neue, vollständige Tabellendatei an und übernimmt die kompletten Daten der Quelltabelle — " +
-            "ohne deren Fragment-Historie. Das Zielformat folgt der Endung: .bdb, .btb, .mbdb, .tblh oder .tblt. " +
-            "Beispiel: bcr table-saveas Test.mbdb Test2.bdb";
+            "Zieldatei und zugehöriger Datenordner müssen neu sein. Die Kopie braucht einen anderen Tabellennamen. " +
+            "Die Kopie lässt sich anschließend mit table-batch bearbeiten. " +
+            "Beispiel: bcr table-saveas Lager.btb LagerNeu.btb";
 
     public override List<string> Options => ["password"];
     public override string Syntax => "bcr table-saveas <tabelle> <zieldatei> [--password <kennwort>]";
@@ -30,24 +30,28 @@ public class TableSaveAsCliCommand : CliCommand {
             return UsageError($"Erwartet werden 2 Positionsargumente (<tabelle> <zieldatei>), erhalten: {args.PositionalCount}.");
         }
 
-        var tbl = LoadTable(args);
-
-        if (tbl is null) { return 1; }
-
         var targetPath = args[1] ?? string.Empty;
-
-        // Relative Ziele auflösen: Die Datei-Routinen arbeiten mit absoluten Pfaden.
-        if (targetPath is { Length: > 0 } && !Path.IsPathRooted(targetPath)) {
-            try {
-                targetPath = Path.GetFullPath(targetPath);
-            } catch {
-                Console.Error.WriteLine("Zieldatei ungültig: " + targetPath);
-                return 2;
-            }
+        if (!targetPath.FileSuffix().Equals(Table.SuffixMainFile, StringComparison.OrdinalIgnoreCase) ||
+            !Table.IsValidTableName(targetPath.FileNameWithoutSuffix())) {
+            return UsageError("Als Ziel einen gültigen Tabellennamen mit der Endung ." + Table.SuffixMainFile + " angeben.");
         }
 
-        // Über Table.Create: .btb-Ziele landen im Fragment-Layout,
-        // alle übrigen Endungen im klassischen Format.
+        // Relative Ziele vor der Prüfung von Datei und Datenordner auflösen.
+        try {
+            targetPath = Path.GetFullPath(targetPath);
+        } catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException) {
+            return UsageError("Zieldatei ungültig: " + ex.Message);
+        }
+
+        var tbl = LoadTable(args);
+        if (tbl is null) { return 1; }
+
+        var folder = Path.ChangeExtension(targetPath, null);
+        if (FileExists(targetPath) || DirectoryExists(targetPath) || FileExists(folder) || DirectoryExists(folder)) {
+            Console.Error.WriteLine("Zieldatei oder Datenordner bereits vorhanden: " + targetPath);
+            return 1;
+        }
+
         var opr = Table.Create(targetPath, tbl);
 
         if (opr.IsFailed) {

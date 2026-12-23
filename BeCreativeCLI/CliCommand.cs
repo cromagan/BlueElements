@@ -70,6 +70,9 @@ public abstract class CliCommand : IHasKeyName {
 
     public abstract int DoIt(CliArgs args);
 
+    /// <summary>Schützt reine Abfragen und Vorschauen auch vor Schreibzugriffen beim Laden und Freigeben.</summary>
+    public virtual bool IsReadOnly(CliArgs args) => args.Flag("dry-run");
+
     /// <summary>
     /// Liefert den Zelltext für Tab-/CSV-Ausgaben: optional dekodiert. Ohne Escape
     /// werden Zeilentrenner zu CRLF normiert (RFC-4180-Quoting), mit Escape als
@@ -188,6 +191,9 @@ public abstract class CliCommand : IHasKeyName {
     /// Liefert null, wenn die Bearbeitung erlaubt ist, ansonsten die Fehlermeldung.
     /// </summary>
     protected static string? FragmentEditProblem(Table tbl) {
+        if (AllReadOnly || tbl.ReadOnly) { return "Die Tabelle ist schreibgeschützt."; }
+        if (tbl.IsGenericEditable(false) is { Length: > 0 } problem) { return problem; }
+
         // Geeignete Fragment-Datei automatisch erkennen (EOF am Ende, eigener Benutzer,
         // jünger als 5 Minuten); ohne Fund startet der Writer eine neue Datei.
         var fragmentFile = NewestFragmentOf(tbl);
@@ -407,6 +413,26 @@ public abstract class CliCommand : IHasKeyName {
         }
 
         return newest;
+    }
+
+    /// <summary>Liest UTF-8 aus einer Datei oder bei "-" aus der umgeleiteten Standardeingabe.</summary>
+    protected static (string Text, string? Error) ReadInputText(string source) {
+        try {
+            var encoding = new UTF8Encoding(true, true);
+            if (source == "-") {
+                if (!Console.IsInputRedirected) { return (string.Empty, "Eingabe über eine Pipe oder Datei umleiten."); }
+                using var input = new StreamReader(Console.OpenStandardInput(), encoding, false);
+                return (input.ReadToEnd(), null);
+            }
+
+            var path = Path.GetFullPath(source);
+            if (!FileExists(path)) { return (string.Empty, "Eingabedatei nicht gefunden: " + path); }
+            return (ReadAllText(path, encoding), null);
+        } catch (DecoderFallbackException) {
+            return (string.Empty, "Die Eingabe enthält ungültiges UTF-8.");
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+            return (string.Empty, "Eingabe konnte nicht gelesen werden: " + ex.Message);
+        }
     }
 
     /// <summary>

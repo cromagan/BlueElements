@@ -246,6 +246,9 @@ public static class Generic {
     }
 
     public static bool IsAdministrator() => string.Equals(UserGroup, Administrator, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsCli() => string.Equals(UserGroup, Cli, StringComparison.OrdinalIgnoreCase);
+
     public static int LevenshteinDistance(string txt1, string txt2) {
         var l1 = txt1.Length;
         var l2 = txt2.Length;
