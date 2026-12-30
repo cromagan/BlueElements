@@ -7,8 +7,7 @@ using System.Globalization;
 namespace BlueControls.Controls;
 
 [Designer(typeof(BasicDesigner))]
-public sealed partial class Monitor : GenericControlReciver //UserControl
-    {
+public sealed partial class Monitor : GenericControlReciver {
     #region Fields
 
     private int _n = 99999;
@@ -48,7 +47,7 @@ public sealed partial class Monitor : GenericControlReciver //UserControl
             if (field is not null) {
                 capInfo.Text = "Überwache: " + field.ReadableText();
                 // Simuliere eine Start-Meldung
-                _lastRow_DropMessage(ErrorType.Info, ImageCode.Monitor, "Überwachung gestartet");
+                _lastRow_DropMessage(field, ImageCode.Monitor, "Überwachung gestartet");
             }
         }
     }
@@ -66,26 +65,25 @@ public sealed partial class Monitor : GenericControlReciver //UserControl
     }
 
     protected override void HandleChangesNow() {
-        base.HandleChangesNow();
-        if (IsDisposed) { return; }
-        if (RowsInputChangedHandled && FilterInputChangedHandled) { return; }
+        if (IsDisposed || Disposing || RowsInputChangedHandled && FilterInputChangedHandled) { return; }
 
         DoInputFilter(null, false);
+        base.HandleChangesNow();
         RowsInputChangedHandled = true;
 
         LastRow = RowSingleOrNull();
     }
 
     /// <summary>
-    /// Ursprüngliche Methode, angepasst für das neue Message-System
+    /// Zeigt eine Meldung nur für die weiterhin ausgewählte Zeile an.
     /// </summary>
-    private void _lastRow_DropMessage(ErrorType type, ImageCode symbol, string message) {
-        if (Disposing || IsDisposed) { return; }
+    private void _lastRow_DropMessage(object? reference, ImageCode symbol, string message) {
+        if (Disposing || IsDisposed || reference is not InvalidatedRowsManager && reference != LastRow) { return; }
 
         if (InvokeRequired) {
             try {
-                Invoke(new Action(() => _lastRow_DropMessage(type, symbol, message)));
-            } catch { }
+                BeginInvoke(new Action<object?, ImageCode, string>(_lastRow_DropMessage), reference, symbol, message);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
             return;
         }
 
@@ -94,27 +92,18 @@ public sealed partial class Monitor : GenericControlReciver //UserControl
 
         lstDone.ItemAdd(ItemOf(message, GetUniqueKey(), symbol, false, _n.ToString7()));
 
-        lstDone.Refresh();
+        lstDone.Invalidate();
         //capInfo.Text = message;
     }
 
     /// <summary>
-    /// Handler für Develop.Message - prüft ob die Referenz der überwachten Row entspricht
+    /// Berücksichtigt Meldungen zur überwachten Zeile und zur Zeilenberechnung.
     /// </summary>
     private void OnDevelopMessage(ErrorType type, object? reference, ImageCode symbol, string message) {
+        if (!IsHandleCreated || reference is null || reference is not InvalidatedRowsManager && reference != LastRow) { return; }
+
         message = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + message;
-
-        // Nur Meldungen verarbeiten, die sich auf die überwachte Row beziehen
-        if (reference == LastRow && LastRow is not null) {
-            _lastRow_DropMessage(type, symbol, message);
-            return;
-        }
-
-        if (reference is InvalidatedRowsManager) {
-            _lastRow_DropMessage(type, symbol, message);
-            return;
-        }
-
+        _lastRow_DropMessage(reference, symbol, message);
     }
 
     #endregion

@@ -18,7 +18,7 @@ public static class Extensions {
     #region Methods
 
     public static string RemoveCriticalVariableChars(this string txt) {
-        if (string.IsNullOrEmpty(txt)) { return txt; }
+        if (string.IsNullOrEmpty(txt) || !txt.AsSpan().ContainsAny("\\\"\r\n")) { return txt; }
         var sb = new System.Text.StringBuilder(txt.Length);
         foreach (var c in txt) {
             switch (c) {
@@ -43,7 +43,7 @@ public static class Extensions {
     }
 
     public static string RemoveEscape(this string txt) {
-        if (string.IsNullOrEmpty(txt)) { return txt; }
+        if (string.IsNullOrEmpty(txt) || !txt.Contains('\\')) { return txt; }
         var sb = new System.Text.StringBuilder(txt.Length);
         var i = 0;
         while (i < txt.Length) {
@@ -61,7 +61,7 @@ public static class Extensions {
     }
 
     public static string RestoreCriticalVariableChars(this string txt) {
-        if (string.IsNullOrEmpty(txt)) { return txt; }
+        if (string.IsNullOrEmpty(txt) || !txt.AsSpan().ContainsAnyInRange((char)9000, (char)9005)) { return txt; }
         return txt.Replace(ReplacerForBackSlash, "\\")
                   .Replace(ReplacerForQuotes, "\"")
                   .Replace(ReplacerForR, "\r")

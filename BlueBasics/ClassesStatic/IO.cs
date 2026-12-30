@@ -11,23 +11,10 @@ public static class IO {
 
     #region Fields
 
-    /// <summary>
-    /// Maximale Dateigröße in Bytes, die in den Read-Cache aufgenommen wird.
-    /// Dateien oberhalb dieser Grenze werden immer direkt gelesen.
-    /// </summary>
-    private const long MaxCacheableFileSize = 1024 * 1024;
+    public const string FileMissing = "Datei existiert nicht";
+    internal const string DirectoryMissing = "Ordner der Datei existiert nicht";
 
     private static readonly ConcurrentCache<string, (DateTime CheckTime, OperationResult Result)> _canWriteCache = new(StringComparer.OrdinalIgnoreCase, 500);
-
-    private static readonly object _fileOperationLock = new();
-
-    /// <summary>
-    /// Read-Cache für kleine Dateien. Key = normalisierter Dateipfad.
-    /// Value = (Dateilänge, UTC-LastWriteTime, rohe Bytes).
-    /// Treffer-Prüfung: Länge UND LastWriteTime müssen übereinstimmen.
-    /// Automatisches Trimmen läuft global über ConcurrentCache{TKey, TValue}.
-    /// </summary>
-    private static readonly ConcurrentCache<string, (long Length, DateTime LastWriteTimeUtc, byte[] Content)> _readCache = new(StringComparer.OrdinalIgnoreCase, 500);
 
     private static readonly int _retryCount = 20;
 
@@ -53,7 +40,18 @@ public static class IO {
     #region Methods
 
     /// <summary>
-    /// Prüft, ob eine Datei gespeichert werden kann, basierend auf Dateizugriff und zeitlichen Beschränkungen
+    /// Prüft den Namen, die Schreibrechte und ob der Zielname frei ist.
+    /// </summary>
+    public static OperationResult CanCreateFile(string filename) {
+        if (Develop.AllReadOnly) { return OperationResult.Failed("Schreibschutz aktiv."); }
+        if (!filename.IsValidFilepathAndName()) { return OperationResult.Failed("Dateinamen-Fehler!"); }
+        var result = CanWriteInDirectory(filename.FilePath());
+        if (result.IsFailed) { return result; }
+        return FileExists(filename) ? OperationResult.Failed("Datei existiert bereits.") : OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Prüft die Schreibrechte und das Alter der Datei.
     /// </summary>
     /// <param name="filename">Der Pfad zur zu prüfenden Datei</param>
     /// <param name="recentWriteThresholdSeconds">Schwellwert in Sekunden für kürzliche Schreibvorgänge</param>
@@ -65,25 +63,20 @@ public static class IO {
 
         directory = directory.NormalizePath();
 
-        if (!directory.IsValidFilePath()) { return OperationResult.Failed($"'{directory}' ist kein gültiger Verzeichnissname"); }
+        if (!directory.IsValidFilePath()) { return OperationResult.Failed($"'{directory}' ist kein gültiger Verzeichnisname"); }
 
-        lock (_fileOperationLock) {
-            if (_canWriteCache.TryGetValue(directory, out var cacheEntry) &&
-                DateTime.UtcNow.Subtract(cacheEntry.CheckTime).TotalSeconds <= 300) {
-                return cacheEntry.Result;
-            }
+        if (_canWriteCache.TryGetValue(directory, out var cacheEntry) &&
+            DateTime.UtcNow.Subtract(cacheEntry.CheckTime).TotalSeconds <= 300) {
+            return cacheEntry.Result;
+        }
 
-            try {
-                var randomFileName = Path.Combine(directory, Path.GetRandomFileName());
-                File.Create(randomFileName, 1, FileOptions.DeleteOnClose).Dispose();
-
-                _canWriteCache[directory] = (DateTime.UtcNow, OperationResult.Success);
-                return OperationResult.Success;
-            } catch (Exception ex) {
-                var result = OperationResult.Failed($"Keine Schreibrechte im Verzeichniss '{directory}'.\r\n{ex.Message}");
-                _canWriteCache[directory] = (DateTime.UtcNow, result);
-                return result;
-            }
+        try {
+            var randomFileName = Path.Combine(directory, Path.GetRandomFileName());
+            using (new FileStream(randomFileName, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            _canWriteCache[directory] = (DateTime.UtcNow, OperationResult.Success);
+            return OperationResult.Success;
+        } catch (Exception ex) {
+            return OperationResult.Failed($"Keine Schreibrechte im Verzeichnis '{directory}'.\r\n{ex.Message}");
         }
     }
 
@@ -93,6 +86,8 @@ public static class IO {
     /// <param name="directory">Das zu erstellende Verzeichnis</param>
     /// <returns>True, wenn das Verzeichnis (dann) existiert</returns>
     public static OperationResult CreateDirectory(string directory) => ProcessFile(TryCreateDirectory, [directory], false, 5);
+
+    public static bool DeleteEmptyDir(string directory) => ProcessFile(TryDeleteDir, [directory], false, 0, false).IsSuccessful;
 
     public static bool DeleteDir(string directory, bool abortIfFailed) => ProcessFile(TryDeleteDir, [directory], abortIfFailed, abortIfFailed ? 60 : 5).IsSuccessful;
 
@@ -117,34 +112,19 @@ public static class IO {
     /// <param name="filename"></param>
     /// <param name="tryForSeconds"></param>
     /// <returns></returns>
-    public static bool DeleteFile(string filename, float tryForSeconds) {
-        var result = ProcessFile(TryDeleteFile, [filename], false, tryForSeconds, true);
-        if (result.IsSuccessful) {
-            _readCache.TryRemove(filename.NormalizeFile(), out _);
-        }
-        return result.IsSuccessful;
-    }
+    public static bool DeleteFile(string filename, float tryForSeconds) =>
+        ProcessFile(TryDeleteFile, [filename], false, tryForSeconds, true).IsSuccessful;
 
-    public static bool DeleteFile(string filename, bool abortIfFailed) {
-        var result = ProcessFile(TryDeleteFile, [filename], abortIfFailed, abortIfFailed ? 60 : 5, true);
-        if (result.IsSuccessful) {
-            _readCache.TryRemove(filename.NormalizeFile(), out _);
-        }
-        return result.IsSuccessful;
-    }
+    public static bool DeleteFile(string filename, bool abortIfFailed) =>
+        ProcessFile(TryDeleteFile, [filename], abortIfFailed, abortIfFailed ? 60 : 5, true).IsSuccessful;
 
     /// <summary>
     /// Versucht die Datei zu löschen. Bei <paramref name="confirmResult"/> = false
     /// wird nach File.Delete nicht auf die tatsächliche Löschung gewartet
     /// — geeignet für nicht-kritische Aufräumarbeiten ohne Wartezeit.
     /// </summary>
-    public static bool DeleteFile(string filename, float tryForSeconds, bool confirmResult) {
-        var result = ProcessFile(TryDeleteFile, [filename], false, tryForSeconds, confirmResult);
-        if (result.IsSuccessful || !confirmResult) {
-            _readCache.TryRemove(filename.NormalizeFile(), out _);
-        }
-        return result.IsSuccessful;
-    }
+    public static bool DeleteFile(string filename, float tryForSeconds, bool confirmResult) =>
+        ProcessFile(TryDeleteFile, [filename], false, tryForSeconds, confirmResult).IsSuccessful;
 
     /// <summary>
     /// Prüft, ob ein Verzeichnis existiert, mit zusätzlichen Prüfungen und Fehlerbehandlung
@@ -278,6 +258,20 @@ public static class IO {
 
     public static FileInfo? GetFileInfo(string filename, bool abortIfFailed, float time) => ProcessFile(TryGetFileInfo, [filename], abortIfFailed, time).Value as FileInfo;
 
+    public static FileInfo[]? GetFileInfos(string directory, string pattern) =>
+        ProcessFile(TryGetFiles, [directory], false, 5, pattern, SearchOption.TopDirectoryOnly, true).Value as FileInfo[];
+
+    /// <summary>
+    /// Liefert einen einzelnen Datei- oder Ordnereintrag, bei fehlendem Pfad null.
+    /// </summary>
+    public static FileSystemInfo? GetFileSystemInfo(string path) {
+        var file = new FileInfo(path);
+        var attributes = file.Attributes;
+        // Im Rückgabewert -1 für fehlende Pfade ist auch das Verzeichnisbit gesetzt.
+        if (attributes == (FileAttributes)(-1)) { return null; }
+        return attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(path) : file;
+    }
+
     public static string[] GetFiles(string directory, string pattern, SearchOption suchOption)
                                             => ProcessFile(TryGetFiles, [directory], false, 5, pattern, suchOption).Value as string[] ?? [];
 
@@ -305,14 +299,8 @@ public static class IO {
     /// <param name="newName">Zielpfad</param>
     /// <param name="abortIfFailed">True für garantierte Ausführung (sonst Programmabbruch)</param>
     /// <returns>True bei Erfolg</returns>
-    public static bool MoveFile(string oldName, string newName, bool abortIfFailed) {
-        var success = ProcessFile(TryMoveFile, [oldName, newName], abortIfFailed, abortIfFailed ? 60 : 5).IsSuccessful;
-        if (success) {
-            _readCache.TryRemove(oldName.NormalizeFile(), out _);
-            _readCache.TryRemove(newName.NormalizeFile(), out _);
-        }
-        return success;
-    }
+    public static bool MoveFile(string oldName, string newName, bool abortIfFailed) =>
+        ProcessFile(TryMoveFile, [oldName, newName], abortIfFailed, abortIfFailed ? 60 : 5).IsSuccessful;
 
     public static string NormalizeFile(this string pfad) => pfad.FilePath().NormalizePath() + pfad.FileNameWithSuffix();
 
@@ -412,9 +400,8 @@ public static class IO {
     /// <param name="trySeconds"></param>
     /// <param name="args">Variable Parameter</param>
     public static OperationResult ProcessFile(DoThis processMethod, List<string> affectingFiles, bool abortIfFailed, float trySeconds, params object?[] args) {
-        var startTime = Stopwatch.StartNew();
-        var stopw = Stopwatch.StartNew();
-        var retries = 0;
+        var startTime = Stopwatch.GetTimestamp();
+        var lastMessage = startTime;
 
         while (true) {
             var result = processMethod(affectingFiles, args);
@@ -422,10 +409,8 @@ public static class IO {
                 return result;
             }
 
-            retries++;
-
-            // Bei abortIfFailed=true weiter versuchen, aber nach 60 Sekunden eine Fehlermeldung ausgeben
-            if (startTime.ElapsedMilliseconds > trySeconds * 1000) {
+            // Nach Ablauf der Wartezeit den ursprünglichen Fehler melden.
+            if ((long)Stopwatch.GetElapsedTime(startTime).TotalMilliseconds > trySeconds * 1000) {
                 var filesStr = affectingFiles.Count > 0 ? string.Join(", ", affectingFiles) : "<keine>";
 
                 if (abortIfFailed) {
@@ -435,11 +420,11 @@ public static class IO {
                 return OperationResult.Failed(result.FailedReason); // nun als failed, mit dem Original-Grund
             }
 
-            if (stopw.ElapsedMilliseconds > 3000) {
+            if (Stopwatch.GetElapsedTime(lastMessage).TotalMilliseconds > 3000) {
                 var operation = OperationNameOf(processMethod);
                 var fileName = affectingFiles.Count > 0 ? affectingFiles[0].FileNameWithSuffix() ?? "unbekannt" : "unbekannt";
                 Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Warte auf Abschluss einer Dateioperation ({operation}) von {fileName}... {result.FailedReason}");
-                stopw = Stopwatch.StartNew();
+                lastMessage = Stopwatch.GetTimestamp();
             }
 
             if (trySeconds < 0.15) { return OperationResult.Failed(result.FailedReason); }
@@ -454,21 +439,10 @@ public static class IO {
     private static string OperationNameOf(DoThis processMethod) => processMethod.Method.Name.Replace("Try", string.Empty).Replace("File", string.Empty).Replace("Dir", string.Empty);
 
     /// <summary>
-    /// Lädt alle Bytes aus einer Datei mit automatischer Retry-Logik.
-    /// Kleine Dateien werden transparent im Read-Cache gehalten: beim erneuten
-    /// Aufruf wird — sofern Dateigröße und LastWriteTime unverändert sind —
-    /// der gecachte Inhalt zurückgegeben, ohne Festplatte zu berühren.
+    /// Liest alle Bytes mit Wiederholungsversuchen. Größe und Zeitstempel allein belegen keinen unveränderten Inhalt.
     /// </summary>
-    /// <param name="filename">Der Pfad zur zu ladenden Datei</param>
-    /// <param name="time"></param>
-    /// <returns>Die geladenen Bytes oder ein leeres Array bei Fehler</returns>
-    public static OperationResult ReadAllBytes(string filename, float time) {
-        if (TryGetFromReadCache(filename, out var cached)) { return new OperationResult(cached); }
-
-        var result = ProcessFile(TryReadAllBytes, [filename], false, time);
-        if (result.IsSuccessful && result.Value is byte[] bytes) { AddToReadCache(filename, bytes); }
-        return result;
-    }
+    public static OperationResult ReadAllBytes(string filename, float time) =>
+        ProcessFile(TryReadAllBytes, [filename], false, time);
 
     /// <summary>
     /// Liest den gesamten Text aus einer Datei. Das Encoding wird automatisch
@@ -514,8 +488,10 @@ public static class IO {
     /// <returns>Der gesamte Inhalt der Datei als String</returns>
     public static string ReadAllText(string filename, Encoding encoding) {
         var result = ReadAllBytes(filename, 10);
-        var b = result.Value as byte[] ?? [];
+        return result.Value is byte[] b ? DecodeText(b, encoding) : string.Empty;
+    }
 
+    public static string DecodeText(byte[] b, Encoding encoding) {
         // BOM dient nur als Offset, das Encoding ist verbindlich.
         // Reihenfolge wichtig: 4-Byte-BOMs (UTF-32) VOR 2-Byte-BOMs (UTF-16) prüfen,
         // da UTF-32 LE (FF FE 00 00) mit UTF-16 LE (FF FE) beginnt.
@@ -720,27 +696,17 @@ public static class IO {
     }
 
     /// <summary>
-    /// Speichert alle Bytes in eine Datei (Overload ohne abortIfFailed)
+    /// Speichert die Bytes in einer Datei.
     /// </summary>
-    /// <param name="filename">Zieldatei</param>
-    /// <param name="bytes">Zu speichernde Bytes</param>
-    /// <returns>True bei Erfolg</returns>
-    public static OperationResult WriteAllBytes(string filename, byte[] bytes) => WriteAllBytes(filename, bytes, false);
+    public static OperationResult WriteAllBytes(string filename, byte[] bytes) => WriteAllBytes(filename, bytes, false, true);
+
+    public static OperationResult WriteAllBytes(string filename, byte[] bytes, bool abortIfFailed) => WriteAllBytes(filename, bytes, abortIfFailed, true);
 
     /// <summary>
-    /// Speichert alle Bytes in eine Datei mit automatischer Retry-Logik und Verzeichnisserstellung
+    /// Veröffentlicht die vollständige Datei erst nach erfolgreichem Schreiben und Flush.
     /// </summary>
-    /// <param name="filename">Zieldatei</param>
-    /// <param name="bytes">Zu speichernde Bytes</param>
-    /// <param name="abortIfFailed">True für garantierte Ausführung (sonst Programmabbruch)</param>
-    /// <returns>True bei Erfolg</returns>
-    public static OperationResult WriteAllBytes(string filename, byte[] bytes, bool abortIfFailed) {
-        var result = ProcessFile(TryWriteAllBytes, [filename], abortIfFailed, abortIfFailed ? 60 : 5, bytes);
-        if (result.IsSuccessful) {
-            _readCache.TryRemove(filename.NormalizeFile(), out _);
-        }
-        return result;
-    }
+    public static OperationResult WriteAllBytes(string filename, byte[] bytes, bool abortIfFailed, bool overwrite) =>
+        ProcessFile(TryWriteAllBytes, [filename], abortIfFailed, abortIfFailed ? 60 : 5, bytes, overwrite);
 
     /// <summary>
     /// Speichert den Text in einer Datei.
@@ -751,67 +717,31 @@ public static class IO {
     /// <param name="executeAfter">Datei nach dem Speichern ausführen</param>
     /// <returns>True bei Erfolg</returns>
     public static OperationResult WriteAllText(string filename, string contents, Encoding encoding, bool executeAfter) {
-        try {
-            if (Develop.AllReadOnly) { return OperationResult.Success; }
-            filename = filename.NormalizeFile();
+        if (Develop.AllReadOnly) { return OperationResult.Success; }
 
-            var pfad = filename.FilePath();
-            var dirResult = CreateDirectory(pfad);
-            if (dirResult.IsFailed) { return dirResult; }
-
-            File.WriteAllText(filename, contents, encoding);
-            _readCache.TryRemove(filename, out _);
-            if (executeAfter) { ExecuteFile(filename); }
-            return OperationResult.Success;
-        } catch (Exception ex) {
-            return OperationResult.Failed($"Fehler beim Speichern der Datei: {filename}\r\n{ex.Message}");
-        }
+        var result = ProcessFile(TryWriteAllBytes, [filename], false, 5, contents, true, encoding);
+        if (result.IsSuccessful && executeAfter) { ExecuteFile(filename.NormalizeFile()); }
+        return result;
     }
 
+    public static OperationResult WriteNewFile(string filename, string contents, Encoding encoding) =>
+        ProcessFile(TryWriteAllBytes, [filename], false, 5, contents, false, encoding);
+
     /// <summary>
-    /// Nimmt eine Datei in den Read-Cache auf, sofern sie klein genug ist.
-    /// Dateigröße und LastWriteTimeUtc werden aus dem Dateisystem ermittelt,
-    /// damit nachfolgende Lesezugriffe per TryGetFromReadCache
-    /// auf Aktualität geprüft werden können.
+    /// Schreibt eine neue Datei ohne Überschreiben. Bei einem Wiederholungsversuch beginnt der Stream von vorn.
     /// </summary>
-    private static void AddToReadCache(string filename, byte[] content) {
-        if (string.IsNullOrEmpty(filename)) { return; }
-        if (content is null || content.LongLength > MaxCacheableFileSize) { return; }
-
-        var normFile = filename.NormalizeFile();
-        try {
-            var fi = new FileInfo(normFile);
-            if (!fi.Exists) { return; }
-
-            // Defensiv kopieren: der Aufrufer hält evtl. noch eine Referenz auf das
-            // Original-Array und könnte es verändern. Der Cache braucht einen eigenen Stand.
-            _readCache[normFile] = (fi.Length, fi.LastWriteTimeUtc, (byte[])content.Clone());
-        } catch {
-            // Cache-Fehler sind nicht kritisch
-        }
-    }
+    public static OperationResult WriteNewFile(string filename, Action<Stream> write) =>
+        ProcessFile(TryWriteAllBytes, [filename], false, 5, write, false);
 
     /// <summary>
-    /// Entfernt Einträge aus dem _canWriteCache basierend auf einer Datei oder einem Verzeichnis
+    /// Entfernt die gespeicherten Schreibrechte eines Verzeichnisses einschließlich seiner Unterordner.
     /// </summary>
     private static void RemoveFromCanWriteCache(string fileOrDirectory) {
         if (string.IsNullOrEmpty(fileOrDirectory)) { return; }
 
-        lock (_fileOperationLock) {
-            try {
-                var pathUpper = fileOrDirectory.ToUpperInvariant();
-
-                // Alle Cache-Einträge entfernen, die mit diesem Verzeichnispfad beginnen
-                var keysToRemove = _canWriteCache.Keys
-                    .Where(key => key.StartsWith(pathUpper, StringComparison.Ordinal))
-                    .ToList();
-
-                foreach (var key in keysToRemove) {
-                    _canWriteCache.TryRemove(key, out _);
-                }
-            } catch {
-                // Fehler ignorieren - Cache-Bereinigung ist nicht kritisch
-            }
+        // Der Verzeichnispfad enthält den abschließenden Trenner.
+        foreach (var key in _canWriteCache.Keys) {
+            if (key.StartsWith(fileOrDirectory, StringComparison.OrdinalIgnoreCase)) { _canWriteCache.TryRemove(key, out _); }
         }
     }
 
@@ -821,46 +751,24 @@ public static class IO {
 
         filename = filename.NormalizeFile();
 
-        lock (_fileOperationLock) {
-            var t = CanWriteInDirectory(filename.FilePath());
-            if (t.IsFailed) { return t; }
+        var t = CanWriteInDirectory(filename.FilePath());
+        if (t.IsFailed) { return t; }
 
-            // Prüfen, ob wir für diese Datei bereits ein Ergebnis haben und ob es noch gültig ist
-            if (_canWriteCache.TryGetValue(filename, out var cacheEntry) &&
-                DateTime.UtcNow.Subtract(cacheEntry.CheckTime).TotalSeconds <= 2) {
-                return cacheEntry.Result;
+        try {
+            // Die aktuelle Schreibsperre und das Alter am selben geöffneten Stand prüfen.
+            using var obFi = new FileStream(filename, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            if (recentWriteThresholdSeconds > 0 &&
+                DateTime.UtcNow.Subtract(File.GetLastWriteTimeUtc(obFi.SafeFileHandle)).TotalSeconds < recentWriteThresholdSeconds) {
+                return OperationResult.FailedRetryable("Anderer Speichervorgang noch nicht abgeschlossen.");
             }
-
-            // Wenn kein gültiges Ergebnis vorliegt, führe die Prüfung durch
-            if (TryFileExists([filename]).Value is true) {
-                // Prüfen ob kürzlich geschrieben wurde
-                if (recentWriteThresholdSeconds > 0) {
-                    try {
-                        var fileInfo = new FileInfo(filename);
-                        var ageSeconds = DateTime.UtcNow.Subtract(fileInfo.LastWriteTimeUtc).TotalSeconds;
-
-                        if (ageSeconds < recentWriteThresholdSeconds) {
-                            return OperationResult.FailedRetryable("Anderer Speichervorgang noch nicht abgeschlossen.");
-                        }
-                    } catch (Exception ex) {
-                        return OperationResult.FailedRetryable(ex);
-                    }
-                }
-
-                try {
-                    // Versuch, Datei EXKLUSIV zu öffnen
-                    using var obFi = new FileStream(filename, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
-                    // Datei erfolgreich geöffnet, wird am Ende des using-Blocks geschlossen
-                } catch {
-                    // Bei Fehler ist die Datei in Benutzung.
-                    // Nicht cachen und retryable zurückgeben, damit ProcessFile die Datei erneut probieren kann.
-                    return OperationResult.FailedRetryable("Die Datei wird von einem anderen Prozess verwendet.");
-                }
-            }
-
-            // Erfolgsfall im Cache speichern
-            _canWriteCache[filename] = (DateTime.UtcNow, OperationResult.Success);
             return OperationResult.Success;
+        } catch (FileNotFoundException) {
+            return OperationResult.Success;
+        } catch (IOException ex) {
+            // Sperren können sich während eines Wiederholungsversuchs lösen.
+            return OperationResult.FailedRetryable(ex);
+        } catch (Exception ex) {
+            return OperationResult.Failed(ex);
         }
     }
 
@@ -891,7 +799,7 @@ public static class IO {
 
         try {
             if (Develop.AllReadOnly) { return OperationResult.Success; }
-            Directory.Delete(directory, true);
+            Directory.Delete(directory, args is not [false]);
             RemoveFromCanWriteCache(directory);
 
             // Warten, bis das Verzeichnis wirklich gelöscht ist
@@ -912,30 +820,35 @@ public static class IO {
         var confirmResult = true;
         if (args is { Length: > 0 } && args[0] is bool c) { confirmResult = c; }
 
-        if (TryFileExists(affectingFiles).Value is not true) { return OperationResult.Success; }
-
         filename = filename.NormalizeFile();
 
         if (Develop.AllReadOnly) { return OperationResult.Success; }
 
-        // Komisch, manche Dateien können zwar gelöscht werden, die Attribute aber nicht geändert (Berechtigungen?)
+        // Löschen und Ändern der Attribute können unterschiedliche Rechte erfordern.
         try {
             if (File.GetAttributes(filename).HasFlag(FileAttributes.ReadOnly)) {
                 File.SetAttributes(filename, FileAttributes.Normal);
             }
+        } catch (FileNotFoundException) {
+            return OperationResult.Success;
         } catch {
             // Fehler ignorieren - wir probieren trotzdem zu löschen
         }
 
         try {
-            RemoveFromCanWriteCache(filename);
             File.Delete(filename);
 
             if (confirmResult) {
                 // Warten, bis die Datei wirklich gelöscht ist
                 var count = 0;
                 do {
-                    if (TryFileExists(affectingFiles).Value is not true) { return OperationResult.Success; }
+                    try {
+                        _ = File.GetAttributes(filename);
+                    } catch (FileNotFoundException) {
+                        return OperationResult.Success;
+                    } catch (Exception ex) {
+                        return OperationResult.Failed(ex);
+                    }
                     if (count++ > _retryCount) {
                         return OperationResult.Failed("Datei konnte nicht gelöscht werden");
                     }
@@ -1045,6 +958,9 @@ public static class IO {
         pattern = string.IsNullOrWhiteSpace(pattern) ? "*" : pattern;
 
         try {
+            if (args is [_, _, true]) {
+                return new OperationResult(new DirectoryInfo(directory).GetFiles(pattern, new EnumerationOptions { AttributesToSkip = FileAttributes.None, IgnoreInaccessible = false }));
+            }
             var files = new List<string>();
             var failedDirs = new List<string>();
             var pending = new Stack<string>();
@@ -1095,34 +1011,54 @@ public static class IO {
     }
 
     /// <summary>
-    /// Prüft, ob die Datei im Read-Cache vorliegt und aktuell ist.
-    /// Aktualitätskriterium: Dateigröße und LastWriteTimeUtc müssen mit dem
-    /// Dateisystem übereinstimmen. Bei Abweichung wird der Eintrag verworfen.
+    /// Entfernt nur die unverändert gebliebene Datei. Offene Schreiber oder Lesefehler verhindern das Löschen.
     /// </summary>
-    private static bool TryGetFromReadCache(string filename, out byte[] content) {
-        content = [];
-        if (string.IsNullOrEmpty(filename)) { return false; }
+    internal static bool DeleteUnchangedFile(string filename, long length, DateTime beforeUtc) {
+        try {
+            using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            if (stream.Length != length) { return false; }
+            var written = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+            if (written.Year <= 1601 || written >= beforeUtc) { return false; }
+            File.Delete(filename);
+            return true;
+        } catch (IOException) {
+            return false;
+        } catch (UnauthorizedAccessException) {
+            return false;
+        }
+    }
 
-        var normFile = filename.NormalizeFile();
-        if (!_readCache.TryGetValue(normFile, out var entry)) { return false; }
+    internal static FileStream? TryLockDirectory(string directory) {
+        try {
+            return new FileStream(Path.Combine(directory, ".BlueElements.tmp"), FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        } catch (IOException) {
+            return null;
+        } catch (UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Liefert für gespeicherte Daten nur vollständige Ordnerlisten. Bei Zugriffsfehlern ist das Ergebnis null.
+    /// </summary>
+    internal static string[]? GetStorageEntries(string directory, bool folders, bool allowMissing) {
+        return ProcessFile(TryGetStorageEntries, [directory], false, 5, folders, allowMissing).Value as string[];
+    }
+
+    private static OperationResult TryGetStorageEntries(List<string> affectingFiles, params object?[] args) {
+        if (affectingFiles is not [var directory] || args is not [bool folders, bool allowMissing]) { return OperationResult.FailedInternalError; }
 
         try {
-            var fi = new FileInfo(normFile);
-            if (!fi.Exists) {
-                _readCache.TryRemove(normFile, out _);
-                return false;
-            }
-            if (fi.Length != entry.Length || fi.LastWriteTimeUtc != entry.LastWriteTimeUtc) {
-                _readCache.TryRemove(normFile, out _);
-                return false;
-            }
-            // Kopie zurückgeben, damit Aufrufer das Array verändern können, ohne den
-            // Cache-Eintrag (der bei künftigen Cache-Hits verwendet wird) zu korrumpieren.
-            content = (byte[])entry.Content.Clone();
-            return true;
-        } catch {
-            _readCache.TryRemove(normFile, out _);
-            return false;
+            return new OperationResult(folders ? Directory.GetDirectories(directory) : Directory.GetFiles(directory));
+        } catch (DirectoryNotFoundException) when (allowMissing) {
+            // Der Datenordner muss erreichbar sein, auch wenn ein einzelner Chunk noch nicht existiert.
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(directory));
+            if (Directory.Exists(parent)) { return new OperationResult(Array.Empty<string>()); }
+            return OperationResult.FailedRetryable($"Verzeichnis nicht erreichbar: {parent}");
+        } catch (IOException ex) {
+            return OperationResult.FailedRetryable(ex);
+        } catch (Exception ex) {
+            return OperationResult.Failed(ex);
         }
     }
 
@@ -1173,8 +1109,6 @@ public static class IO {
             if (!string.IsNullOrEmpty(targetDir)) { TryCreateDirectory([targetDir]); }
 
             File.Move(oldName, newName);
-            RemoveFromCanWriteCache(oldName);
-            RemoveFromCanWriteCache(newName);
 
             // Warten, bis die Datei wirklich verschoben ist
             var count = 0;
@@ -1196,24 +1130,17 @@ public static class IO {
         if (!filename.IsValidFilepathAndName()) { return OperationResult.Failed("Dateiname ungültig"); }
 
         try {
-            // FileStream wirft FileNotFoundException automatisch; der separate
-            // Exists-Check entfällt, um je Lesevorgang einen Metadaten-Roundtrip zu sparen.
-            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-            // Sicheres Lesen aller Bytes
-            var bytes = new byte[fs.Length];
-            var totalRead = 0;
-            while (totalRead < bytes.Length) {
-                var read = fs.Read(bytes, totalRead, bytes.Length - totalRead);
-                if (read == 0) { break; } // EOF erreicht
-                totalRead += read;
-            }
-
+            // Ein geöffnetes Journal darf weiter wachsen. Den Stand beim Öffnen vollständig lesen.
+            var share = FileShare.Read | FileShare.Delete;
+            if (filename.EndsWith("." + SaveableFile.SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) { share |= FileShare.Write; }
+            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, share);
+            var bytes = GC.AllocateUninitializedArray<byte>(checked((int)fs.Length));
+            fs.ReadExactly(bytes);
             return new OperationResult(bytes);
         } catch (FileNotFoundException) {
-            return OperationResult.Failed("Datei existiert nicht"); // Kein Retry: Eine fehlende Datei kommt nicht durch Warten zurück
+            return OperationResult.Failed(FileMissing); // Kein Retry bei fehlender Datei.
         } catch (DirectoryNotFoundException) {
-            return OperationResult.Failed("Ordner der Datei existiert nicht"); // Kein Retry: Ein fehlender Ordner kommt nicht durch Warten zurück
+            return OperationResult.Failed(DirectoryMissing); // Kein Retry: Ein fehlender Ordner kommt nicht durch Warten zurück
         } catch (IOException ex) {
             return OperationResult.FailedRetryable(ex);  // Retry bei I/O-Fehlern
         } catch (UnauthorizedAccessException ex) {
@@ -1224,45 +1151,61 @@ public static class IO {
     }
 
     /// <summary>
-    ///
+    /// Schreibt im Zielordner und ersetzt vorhandene Dateien nur bei ausdrücklicher Freigabe.
     /// </summary>
-    /// <param name="affectingFiles"></param>
-    /// <param name="args">Filename, Byte[]</param>
-    /// <returns></returns>
     private static OperationResult TryWriteAllBytes(List<string> affectingFiles, params object?[] args) {
-        if (affectingFiles.Count != 1 || affectingFiles[0] is not { } filename) { return OperationResult.FailedInternalError; }
+        if (affectingFiles is not [var filename] || args.Length < 2 || args[1] is not bool overwrite) { return OperationResult.FailedInternalError; }
+        if (Develop.AllReadOnly) { return OperationResult.Success; }
 
-        if (args.Length != 1 || args[0] is not byte[] bytes) { return OperationResult.FailedInternalError; }
-
+        string? tempFile = null;
         try {
-            if (Develop.AllReadOnly) { return OperationResult.Success; }
-
             filename = filename.NormalizeFile();
-
             var directory = filename.FilePath();
             var t = TryCreateDirectory([directory]);
             if (t.IsFailed) { return t; }
 
-            // Prüfen ob wir schreiben können — nur bei bestehender Datei: Neue, eindeutige
-            // Dateinamen können nicht durch einen Concurrent-Writer belegt sein; der
-            // Create unten scheitert gegebenenfalls mit Retry. Spart auf Netzlaufwerken
-            // die Existenz-Probe pro Schreibvorgang.
-            if (TryFileExists([filename]).Value is true) {
+            // Eindeutige Dateinamen benötigen keine Existenzabfrage. File.Move verhindert Kollisionen.
+            var replace = overwrite && File.Exists(filename);
+            if (replace && args[0] is byte[]) {
                 var tr = CanWriteFile(filename, 1);
                 if (tr.IsFailed) { return tr; }
             }
 
-            using var fs = new FileStream(filename, FileMode.Create, FileAccess.Write, FileShare.None);
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush();
-            fs.Close();
+            var path = Path.Combine(directory, Path.GetRandomFileName() + ".tmp");
+            using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                tempFile = path;
+                if (args[0] is byte[] bytes) {
+                    fs.Write(bytes);
+                } else if (args is [string contents, _, Encoding encoding]) {
+                    using var writer = new StreamWriter(fs, encoding, leaveOpen: true);
+                    writer.Write(contents);
+                } else if (args[0] is Action<Stream> write) {
+                    write(fs);
+                } else {
+                    return OperationResult.FailedInternalError;
+                }
+                fs.Flush(true);
+            }
 
-            //File.WriteAllBytes(filename, bytes);
+            if (replace) {
+                File.Replace(tempFile, filename, null);
+            } else {
+                File.Move(tempFile, filename);
+            }
+            tempFile = null;
             return OperationResult.Success;
         } catch (UnauthorizedAccessException ex) {
             return OperationResult.Failed(ex); // Kein Retry bei Berechtigungsfehlern
+        } catch (IOException ex) when (!overwrite && File.Exists(filename)) {
+            return OperationResult.Failed(ex);
+        } catch (IOException ex) {
+            return OperationResult.FailedRetryable(ex);
         } catch (Exception ex) {
-            return OperationResult.FailedRetryable(ex);  // Retry bei anderen Fehlern
+            return OperationResult.Failed(ex);
+        } finally {
+            if (tempFile is not null) {
+                try { File.Delete(tempFile); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
     }
 

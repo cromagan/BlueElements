@@ -49,9 +49,7 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
     public DimensionPadItem(PointM? point1, PointM? point2, float abstandinMm) : this(string.Empty, point1, point2, abstandinMm) { }
 
     public DimensionPadItem(string keyName, PointM? point1, PointM? point2, float abstandinMm) : base(keyName) {
-        // Suppress-Modus whrend der Konstruktion: Property-Setter (z. B. Style,
-        // Text_Oben, Nachkommastellen) lsen keine Change-Events aus.
-        // Siehe ParseableItem.ISupportInitialize.
+        // Beim Aufbau keine Änderungen melden.
         BeginInit();
         try {
             if (point1 is not null) { _point1.SetTo(point1.X, point1.Y, false); }
@@ -69,9 +67,9 @@ public sealed class DimensionPadItem : PadItem, IStyleableOne, ISupportsTextScal
 
             Style = PadStyles.Alternative;
 
-            MovablePoint.Add(_point1);
-            MovablePoint.Add(_point2);
-            MovablePoint.Add(_textPoint);
+            MovablePoint.Add(_point1, ChangeFlags.None);
+            MovablePoint.Add(_point2, ChangeFlags.None);
+            MovablePoint.Add(_textPoint, ChangeFlags.None);
             PointsForSuccessfullyMove.AddRange(MovablePoint);
 
             CalculateOtherPoints();

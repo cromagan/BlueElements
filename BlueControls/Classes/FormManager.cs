@@ -100,15 +100,27 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
         Table.WaitAllSaved();
     }
 
-    public static void SaveEnd(Form? lastForm) {
+    public static bool SaveEnd(Form? lastForm) {
         Develop.EndLog("SaveEnd: === START ===");
+        List<Table> allTables;
+        while (true) {
+            Develop.EndLog("SaveEnd: Vor SaveAllFilesAndWait()");
+            SaveAllFilesAndWait();
+            Develop.EndLog("SaveEnd: Nach SaveAllFilesAndWait()");
+
+            allTables = Table.AllInstances();
+            var pending = allTables.Where(static t => !t.IsDisposed && t.SaveRequired).Select(static t => t.Filename)
+                .Concat(ConnectedFormula.AllInstances().Where(static cf => !cf.IsDisposed && cf.SaveRequired).Select(static cf => cf.Filename));
+            var files = string.Join("\r\n", pending);
+            if (files.Length == 0) { break; }
+
+            var choice = MessageBox.Show("Änderungen sind noch nicht gespeichert. Beim Beenden gehen sie möglicherweise verloren.\r\n\r\n" + files,
+                ImageCode.Warnung, "Erneut versuchen", "Abbrechen", "Ohne Speichern beenden");
+            if (choice == 2) { break; }
+            if (choice != 0) { return false; }
+        }
+
         Ending = true;
-
-        Develop.EndLog("SaveEnd: Vor SaveAllFilesAndWait()");
-        SaveAllFilesAndWait();
-        Develop.EndLog("SaveEnd: Nach SaveAllFilesAndWait()");
-
-        List<Table> allTables = Table.AllInstances();
         Develop.EndLog($"SaveEnd: Freeze-Schleife über {allTables.Count} Tabelle(n)");
 
         var idx = 0;
@@ -133,6 +145,7 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
         ConnectedFormula.DisposeAll();
 
         Develop.EndLog("SaveEnd: === ENDE ===");
+        return true;
     }
 
     public static FormManager Starter(Type startform, Type? lastWindow) {
@@ -179,44 +192,34 @@ public class FormManager : System.Windows.Forms.ApplicationContext {
     }
 
     /// <summary>
-    /// When each form closes, close the application if no other open forms
+    /// Beendet die Anwendung nach dem Schließen des letzten Fensters.
     /// </summary>
-    /// <param name="sender"></param>
-    /// <param name="e"></param>
-    private void OnFormClosing(object? sender, System.EventArgs e) {
-        if (sender is not Form thisForm) { return; }
+    private void OnFormClosing(object? sender, System.Windows.Forms.FormClosingEventArgs e) {
+        if (e.Cancel || sender is not Form thisForm) { return; }
 
+        bool last;
         lock (FormsLocker) {
             Forms = [.. Forms.Except([thisForm])];
+            last = Forms.Count == 0;
         }
 
-        FormRemoved?.Invoke(null, new EventArgs.FormEventArgs(thisForm));
-
-        lock (FormsLocker) {
-            if (Forms.Count > 0) { return; }
-        }
-
-        // Nur der Haupt-Thread holt das Start-Menü zurück. Schließt das letzte Fenster
-        // eines eigenen Fenster-Threads, beendet es stattdessen die Anwendung — im
-        // sterbenden Thread neu geöffnete Fenster hätten keine Message-Loop mehr.
-        if (Thread.CurrentThread.ManagedThreadId != _mainThreadId) {
-            thisForm.Enabled = false;
-            thisForm.Refresh();
-            SaveEnd(thisForm);
-            return;
-        }
-
-        if (sender != _lastStartForm) {
-            if (OpenLastMenu() is { } lsf) {
+        if (last) {
+            // Nur der Haupt-Thread behält nach dem Schließen seine Nachrichtenschleife.
+            if (Thread.CurrentThread.ManagedThreadId == _mainThreadId && sender != _lastStartForm && OpenLastMenu() is { } lsf) {
                 _lastStartForm = lsf;
-                return;
+            } else {
+                thisForm.Enabled = false;
+                thisForm.Refresh();
+                if (!SaveEnd(thisForm)) {
+                    e.Cancel = true;
+                    lock (FormsLocker) { Forms = [.. Forms, thisForm]; }
+                    thisForm.Enabled = true;
+                    return;
+                }
             }
         }
 
-        thisForm.Enabled = false;
-        thisForm.Refresh();
-
-        SaveEnd(thisForm);
+        FormRemoved?.Invoke(null, new EventArgs.FormEventArgs(thisForm));
     }
 
     private void RegisterFormInternal(Form frm) {

@@ -3,6 +3,8 @@
 using BlueControls.ControlStrategies;
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.EventArgs;
+using BlueTable.EventArgs;
+using System.Collections.ObjectModel;
 
 namespace BlueControls.Controls;
 
@@ -58,67 +60,107 @@ public partial class FlexiControlForRowSelector : GenericControlReciverSender, I
     }
 
     protected override void HandleChangesNow() {
-        base.HandleChangesNow();
-        if (IsDisposed) { return; }
-        if (RowsInputChangedHandled && FilterInputChangedHandled) { return; }
-
-        f.RemoveAllowed = true;
+        if (IsDisposed || Disposing || RowsInputChangedHandled && FilterInputChangedHandled) { return; }
 
         DoInputFilter(FilterOutput.Table, true);
+        base.HandleChangesNow();
         RowsInputChangedHandled = true;
 
-        f.ListItems ??= [];
-        var ex = f.ListItems.ToList();
-
-        #region Zeilen erzeugen
-
-        if (FilterInput?.Rows is not { } rows) { return; }
-
-        foreach (var thisR in rows) {
-            if (f.ListItems.GetByKey(thisR.KeyName) is not { } existing) {
-                var tmpQuickInfo = thisR.ReplaceVariables(_showformat, true, null);
-                f.ListItems.Add(ItemOf(tmpQuickInfo, thisR.KeyName));
-            } else {
-                ex.Remove(existing);
-            }
-        }
-
-        #endregion
-
-        #region Veraltete Zeilen entfernen
-
-        foreach (var thisit in ex) {
-            f.ListItems.Remove(thisit);
-        }
-
-        #endregion
-
-        #region Nur eine Zeile? auswählen!
-
-        // nicht vorher auf null setzen, um Blinki zu vermeiden
-        if (f.ListItems.Count == 1) {
-            f.Value = f.ListItems[0]?.KeyName ?? string.Empty;
-        } else {
-            var fh = this.GetSettings(FilterHash());
-
-            if (!string.IsNullOrEmpty(fh) && f.ListItems.GetByKey(fh) is { } ali) {
-                f.Value = ali.KeyName;
-            }
-        }
-
-        f.DisabledReason = f.ListItems.Count < 2 ? "Keine Auswahl möglich." : string.Empty;
-
-        #endregion
-
-        #region  Prüfen ob die aktuelle Auswahl passt
-
-        // am Ende auf null setzen, um Blinki zu vermeiden
-
-        if (f.ListItems.GetByKey(f.Value) is null) {
+        var rows = ReadOnlyCollection<RowItem>.Empty;
+        var load = FilterInput?.EnsureRowsCalculated(false, out rows);
+        if (IsDisposed || Disposing || !RowsInputChangedHandled || !FilterInputChangedHandled) { return; }
+        if (load is not { IsSuccessful: true }) {
+            f.ListItems = [];
+            f.DisabledReason = load?.FailedReason ?? "Keine Auswahl möglich.";
             f.Value = string.Empty;
+            Invalidate_FilterOutput();
+            return;
         }
 
+        var items = ItemsForRows(rows);
+        if (IsDisposed || Disposing || !RowsInputChangedHandled || !FilterInputChangedHandled) { return; }
+        f.ListItems = items;
+
+        #region Einzelne Zeile oder gespeicherte Auswahl übernehmen
+
+        // Die Auswahl erst nach dem Listenwechsel ändern, damit die Anzeige nicht flackert.
+        if (items.Count == 1) {
+            f.Value = items[0].KeyName;
+        } else if (items.Count > 1 && FilterHash() is { Length: > 0 } hash &&
+                   items.GetByKey(this.GetSettings(hash)) is { } ali) {
+            f.Value = ali.KeyName;
+        }
+
+        f.DisabledReason = items.Count < 2 ? "Keine Auswahl möglich." : string.Empty;
+
         #endregion
+
+        #region Aktuelle Auswahl prüfen
+
+        // Nur eine ungültig gewordene Auswahl leeren.
+        if (items.GetByKey(f.Value) is null) { f.Value = string.Empty; }
+
+        #endregion
+    }
+
+    protected override void TableInput_CellValueChanged(object? sender, CellEventArgs e) {
+        if (_showformat.Contains(e.Column.KeyName, StringComparison.OrdinalIgnoreCase)) { RefreshLabels(e.Row); }
+    }
+
+    protected override void TableInput_Loaded(object? sender, System.EventArgs e) => RefreshLabels(null);
+
+    private void RefreshLabels(RowItem? changed) {
+        if (Disposing || IsDisposed || changed is { IsDisposed: true }) { return; }
+        if (InvokeRequired) {
+            try {
+                BeginInvoke(new Action<RowItem?>(RefreshLabels), changed);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
+        }
+        if (TableInput is not { IsDisposed: false } tb || f.ListItems is not { Count: > 0 } items) { return; }
+        if (changed is not null && changed.Table != tb) { return; }
+
+        List<ListItem>? updated = null;
+        for (var i = 0; i < items.Count; i++) {
+            var item = items[i];
+            if (changed is not null && changed.KeyName != item.KeyName) { continue; }
+            var row = changed ?? tb.Row.GetByKey(item.KeyName);
+            if (row is not { IsDisposed: false }) { continue; }
+            var text = row.ReplaceVariables(_showformat, true, null);
+            if (item is not TextListItem current || current.Text != text) {
+                updated ??= [.. items];
+                updated[i] = ItemOf(text, item.KeyName);
+            }
+            if (changed is not null) { break; }
+        }
+        if (updated is not null && !Disposing && !IsDisposed && TableInput == tb && f.ListItems == items) { f.ListItems = updated; }
+    }
+
+    private List<ListItem> ItemsForRows(ReadOnlyCollection<RowItem> rows) {
+        if (f.ListItems is { } current && current.Count == rows.Count) {
+            var i = 0;
+            while (i < rows.Count && current[i].KeyName == rows[i].KeyName) { i++; }
+            if (i == rows.Count) { return current; }
+        }
+
+        var items = new List<ListItem>(rows.Count);
+        if (rows.Count == 0) { return items; }
+        HashSet<string>? missing = null;
+        if (f.ListItems is { Count: > 0 } existing) {
+            // Vorhandene Einträge in ihrer Reihenfolge behalten und veraltete auslassen.
+            missing = new HashSet<string>(rows.Count, StringComparer.Ordinal);
+            for (var i = 0; i < rows.Count; i++) { missing.Add(rows[i].KeyName); }
+            for (var i = 0; i < existing.Count; i++) {
+                if (missing.Remove(existing[i].KeyName)) { items.Add(existing[i]); }
+            }
+            if (missing.Count == 0 && items.Count == existing.Count) { return existing; }
+        }
+
+        foreach (var row in rows) {
+            if (missing is not null && !missing.Contains(row.KeyName)) { continue; }
+            items.Add(ItemOf(row.ReplaceVariables(_showformat, true, null), row.KeyName));
+        }
+        return items;
     }
 
     private void Cb_ItemRemoved(object? sender, ListItemEventArgs e) {
@@ -126,8 +168,8 @@ public partial class FlexiControlForRowSelector : GenericControlReciverSender, I
         if (f.Value == e.Item.KeyName) {
             f.Value = string.Empty;
         }
-        this.SettingsRemove(fh);
-        //Invalidate_FilterOutput();
+        if (fh.Length > 0) { this.SettingsRemove(fh); }
+        // Der Wertwechsel aktualisiert den Ausgangsfilter.
     }
 
     private void F_NavigateToNext(object? sender, NavigationDirectionEventArgs e) => NextControl(e.Direction);
@@ -144,17 +186,26 @@ public partial class FlexiControlForRowSelector : GenericControlReciverSender, I
     }
 
     private void F_ValueChanged(object sender, System.EventArgs e) {
-        var fh = FilterHash();
-        var row = FilterInput?.Rows.GetByKey(f.Value);
-        this.SetSetting(fh, row?.KeyName ?? string.Empty);
-
-        if (row is null) {
+        if (f.ListItems is not { Count: > 0 } || !FilterInputChangedHandled || !RowsInputChangedHandled ||
+            FilterInput is not { IsDisposed: false } input || input.EnsureRowsCalculated(false, out var rows).IsFailed) {
             Invalidate_FilterOutput();
             return;
         }
-        using var nfc = new FilterCollection(row, "FlexiControlRowSelector");
 
-        _ = FilterOutput.Update(nfc, nfc.Coment);
+        var row = rows.GetByKey(f.Value);
+        var fh = FilterHash();
+        var key = row?.KeyName ?? string.Empty;
+        if (fh.Length > 0 && this.GetSettings(fh) != key) { this.SetSetting(fh, key); }
+
+        if (row is not { IsDisposed: false } || f.Value != key || FilterInput != input ||
+            !FilterInputChangedHandled || !RowsInputChangedHandled || !ReferenceEquals(rows, input.Rows)) {
+            Invalidate_FilterOutput();
+            return;
+        }
+        if (FilterOutput.IsForRow(row)) { return; }
+
+        using var nfc = new FilterCollection(row, "FlexiControlRowSelector");
+        if (FilterOutput.Update(nfc, nfc.Coment).Length > 0) { Invalidate_FilterOutput(); }
     }
 
     #endregion

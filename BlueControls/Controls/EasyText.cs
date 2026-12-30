@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Runtime.InteropServices;
 using BlueBasics.Formats;
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.Designer_Support;
@@ -13,7 +14,10 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
 
     #region Fields
 
-    private readonly System.Threading.Timer? _panelMover;
+    private System.Timers.Timer? _panelMover;
+    private Button? btnCopy;
+    private Button? btnPaste;
+    private GroupBox? EditPanelFrame;
 
     private int _panelMoveDirection;
 
@@ -26,13 +30,6 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
         txbText.NavigateToNext += TxbText_NavigateToNext;
         txbText.MouseEnter += TxbText_MouseEnter;
         txbText.MouseLeave += TxbText_MouseLeave;
-
-        // Die Leiste muss über dem Textfeld liegen, das die gesamte Fläche überdeckt.
-        EditPanelFrame.BringToFront();
-
-        _panelMover = new System.Threading.Timer(_ => {
-            if (IsHandleCreated) { BeginInvoke(new Action(PanelMover_Tick)); }
-        }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
     }
 
     #endregion
@@ -54,10 +51,7 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
         set {
             if (value == field) { return; }
             field = value;
-            if (!field && EditPanelFrame.Visible) {
-                EditPanelFrame.Visible = false;
-                _panelMoveDirection = 0;
-            }
+            if (!field) { HidePanel(); }
         }
     } = true;
 
@@ -78,6 +72,8 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string FieldName => GeneratedFrom is EasyTextPadItem { IsDisposed: false } e ? e.FieldName : string.Empty;
+
+    string IHasFieldVariable.FieldValue => txbText.Text;
 
     /// <summary>
     /// Wenn gewählt, kann der Benutzer den Text nicht ändern.
@@ -129,13 +125,6 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
         }
     } = string.Empty;
 
-    /// <summary>
-    /// True, wenn sich der Zeiger über dem Control oder einem seiner Kinder befindet.
-    /// Die Standard-ContainsMouse-Eigenschaft funktioniert hier nicht, da das Textfeld
-    /// als Kind-Control die gesamte Fläche überdeckt und die Mausereignisse an sich reißt.
-    /// </summary>
-    private bool MausÜberDemControl => IsHandleCreated && ClientRectangle.Contains(PointToClient(MousePosition));
-
     #endregion
 
     #region Methods
@@ -153,9 +142,12 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
     public void SetValueFromVariable(ScriptVariable v) => txbText.Text = v.ValueForCell;
 
     protected override void Dispose(bool disposing) {
+        if (disposing && _panelMover is not null) {
+            _panelMover.Elapsed -= PanelMover_Tick;
+            _panelMover.Dispose();
+            _panelMover = null;
+        }
         base.Dispose(disposing);
-
-        if (disposing) { _panelMover?.Dispose(); }
     }
 
     protected override void DrawControl(Graphics gr, States state) {
@@ -182,16 +174,7 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
 
     protected override void OnEnabledChanged(System.EventArgs e) {
         base.OnEnabledChanged(e);
-        if (!Enabled) {
-            EditPanelFrame.Visible = false;
-            _panelMover?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-            _panelMoveDirection = 0;
-        }
-    }
-
-    protected override void OnHandleCreated(System.EventArgs e) {
-        base.OnHandleCreated(e);
-        CheckButtons();
+        if (!Enabled && !IsDisposed && !Disposing && EditPanelFrame is not null) { HidePanel(); }
     }
 
     protected override void OnMouseEnter(System.EventArgs e) {
@@ -201,7 +184,7 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
 
     protected override void OnMouseLeave(System.EventArgs e) {
         base.OnMouseLeave(e);
-        _panelMover?.Change(5, 5);
+        if (EditPanelFrame is { Visible: true }) { _panelMover?.Start(); }
     }
 
     private void BtnCopy_Click(object sender, System.EventArgs e) {
@@ -213,51 +196,36 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
     }
 
     private void BtnPaste_Click(object sender, System.EventArgs e) {
-        if (System.Windows.Forms.Clipboard.ContainsText()) { txbText.Text = System.Windows.Forms.Clipboard.GetText(); }
+        if (ReadOnly || !txbText.Enabled) { return; }
+        try {
+            if (System.Windows.Forms.Clipboard.GetText() is { Length: > 0 } text) { txbText.Text = text; }
+        } catch (ExternalException) {
+            QuickNote.Show(NoteSymbols.Critical, "Zwischenablage nicht verfügbar");
+        }
     }
 
     private void CheckButtons() {
+        if (EditPanelFrame is not { Visible: true } || btnCopy is null || btnPaste is null) { return; }
         btnCopy.Enabled = txbText is { Text: { Length: > 0 } };
-        btnPaste.Enabled = txbText.Enabled && System.Windows.Forms.Clipboard.ContainsText();
+        try {
+            btnPaste.Enabled = txbText.Enabled && System.Windows.Forms.Clipboard.ContainsText();
+        } catch (ExternalException) {
+            btnPaste.Enabled = false;
+        }
     }
 
-    private void PanelMover_Tick() {
-        if (Ending || IsDisposed || Disposing) { return; }
+    private void HidePanel() {
+        _panelMover?.Stop();
+        EditPanelFrame?.Visible = false;
+        _panelMoveDirection = 0;
+        SetTextbox();
+    }
 
-        if (_panelMoveDirection == 0) {
-            if (!EditPanelFrame.Visible) {
-                _panelMover?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-                return;
-            }
-        }
-        if (_panelMoveDirection >= 0) {
-            if (!Buttonleiste || !MausÜberDemControl) { _panelMoveDirection = -1; }
-        }
-        if (_panelMoveDirection > 0) {
-            if (!EditPanelFrame.Visible) {
-                EditPanelFrame.Top = -EditPanelFrame.Height;
-                EditPanelFrame.Visible = true;
-                SetTextbox();
-                return;
-            }
-            if (EditPanelFrame.Top >= 0) {
-                EditPanelFrame.Top = 0;
-                _panelMoveDirection = 0;
-                SetTextbox();
-                return;
-            }
-            EditPanelFrame.Top += 4;
-            SetTextbox();
-            return;
-        }
-        if (_panelMoveDirection < 0) {
-            if (EditPanelFrame.Top < -EditPanelFrame.Height) {
-                EditPanelFrame.Visible = false;
-                _panelMoveDirection = 0;
-                SetTextbox();
-                return;
-            }
-            EditPanelFrame.Top -= 4;
+    private void PanelMover_Tick(object? sender, System.EventArgs e) {
+        if (_panelMover is null || EditPanelFrame is null || !Buttonleiste || !IsHandleCreated || InvokeRequired) { return; }
+        var wasVisible = EditPanelFrame.Visible;
+        if (MoveEditPanel(EditPanelFrame, ref _panelMoveDirection, _panelMover)) {
+            if (!wasVisible && EditPanelFrame.Visible) { CheckButtons(); }
             SetTextbox();
         }
     }
@@ -267,21 +235,27 @@ public sealed partial class EasyText : GenericControlReciver, IHasFieldVariable,
     /// Die Ereignisse kommen vom Textfeld, da dieses die gesamte Fläche überdeckt.
     /// </summary>
     private void PanelSlideIn() {
-        if (!Buttonleiste) { return; }
+        if (!Buttonleiste || !Enabled || IsDisposed || Disposing) { return; }
+        if (_panelMover is null) {
+            _panelMover = CreateTimer(15, PanelMover_Tick);
+            InitializeEditPanel();
+        }
+
         _panelMoveDirection = 1;
-        _panelMover?.Change(5, 5);
+        _panelMover.Interval = 15;
+        _panelMover.Start();
     }
 
     private void SetTextbox() {
-        txbText.SuspendLayout();
-        txbText.Top = Math.Max(EditPanelFrame.Bottom, 0);
-        txbText.Height = Height - txbText.Top;
-        txbText.ResumeLayout();
+        var top = EditPanelFrame is { Visible: true } ? Math.Max(EditPanelFrame.Bottom, 0) : 0;
+        txbText.SetBounds(txbText.Left, top, txbText.Width, Math.Max(0, Height - top));
     }
 
     private void TxbText_MouseEnter(object? sender, System.EventArgs e) => PanelSlideIn();
 
-    private void TxbText_MouseLeave(object? sender, System.EventArgs e) => _panelMover?.Change(5, 5);
+    private void TxbText_MouseLeave(object? sender, System.EventArgs e) {
+        if (EditPanelFrame is { Visible: true }) { _panelMover?.Start(); }
+    }
 
     private void TxbText_NavigateToNext(object? sender, NavigationDirectionEventArgs e) {
         if (AutoNext) { NextControl(e.Direction); }

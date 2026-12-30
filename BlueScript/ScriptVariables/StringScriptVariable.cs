@@ -58,6 +58,7 @@ public class StringScriptVariable : ScriptVariable {
                 Develop.DebugPrint_ReadOnly(); // Wichtig für TableVariables
                 return;
             }
+            if (!IsEventsSuppressed) { ValueAssigned = true; }
             var neu = value.RestoreCriticalVariableChars(); // Variablen enthalten immer den richtigen Wert und es werden nur beim Ersetzen im Script die kritischen Zeichen entfernt
             if (_valueString == neu) { return; }
             _valueString = neu;

@@ -15,7 +15,11 @@ public class GenericControlReciverSender : GenericControlReciver {
 
     #region Constructors
 
-    public GenericControlReciverSender(bool doubleBuffer, bool useBackgroundBitmap, bool mouseHighlight) : base(doubleBuffer, useBackgroundBitmap, mouseHighlight) => FilterOutput = new($"{_outputf} {GetType().Name}");
+    public GenericControlReciverSender(bool doubleBuffer, bool useBackgroundBitmap, bool mouseHighlight) : base(doubleBuffer, useBackgroundBitmap, mouseHighlight) {
+        FilterOutput = new($"{_outputf} {GetType().Name}");
+        FilterOutput.FilterChanged += FilterOutput_FilterChanged;
+        FilterOutput.Disposed += FilterOutput_Disposed;
+    }
 
     #endregion
 
@@ -83,12 +87,6 @@ public class GenericControlReciverSender : GenericControlReciver {
 
     protected void Invalidate_FilterOutput() => FilterOutput.Clear();
 
-    protected override void OnCreateControl() {
-        base.OnCreateControl();
-        FilterOutput.FilterChanged += FilterOutput_FilterChanged;
-        FilterOutput.Disposed += FilterOutput_Disposed;
-    }
-
     private void FilterOutput_Disposed(object? sender, System.EventArgs e) {
         if (IsDisposed) { return; }
 
@@ -98,7 +96,13 @@ public class GenericControlReciverSender : GenericControlReciver {
     }
 
     private void FilterOutput_FilterChanged(object? sender, System.EventArgs e) {
-        if (IsDisposed) { return; }
+        if (IsDisposed || Disposing || FilterOutput.IsDisposed) { return; }
+        if (InvokeRequired) {
+            try {
+                BeginInvoke(new EventHandler(FilterOutput_FilterChanged), sender, e);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
+        }
 
         if (_recursionDepth >= MaxRecursionDepth) {
             Develop.DebugError("Maximale Rekursionstiefe erreicht");
@@ -129,7 +133,10 @@ public class GenericControlReciverSender : GenericControlReciver {
         }
     }
 
-    private void OnFilterOutputPropertyChanged() => FilterOutputPropertyChanged?.Invoke(this, System.EventArgs.Empty);
+    protected virtual void OnFilterOutputPropertyChanged() {
+        if (IsDisposed || Disposing) { return; }
+        FilterOutputPropertyChanged?.Invoke(this, System.EventArgs.Empty);
+    }
 
     #endregion
 }

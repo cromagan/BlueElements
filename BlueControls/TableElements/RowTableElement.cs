@@ -241,9 +241,8 @@ public sealed class RowTableElement : TableElement {
 
         switch (e.KeyCode) {
             case Keys.X:
-                if (e.Modifiers == Keys.Control) {
-                    CopyCellContent(cursorColumn, tableView);
-                    TableView.NotEditableInfo(TableView.UserEdited(tableView, c.DefaultValueForColumn(), cursorColumn, this, true));
+                if (e.Modifiers == Keys.Control && CopyCellContent(cursorColumn, tableView) is { } copied) {
+                    TableView.NotEditableInfo(TableView.UserEdited(tableView, c.DefaultValueForColumn(), cursorColumn, this, (Row, c, copied)));
                 }
                 break;
 
@@ -264,7 +263,7 @@ public sealed class RowTableElement : TableElement {
                 break;
 
             case Keys.Delete:
-                TableView.NotEditableInfo(TableView.UserEdited(tableView, c.DefaultValueForColumn(), cursorColumn, this, true));
+                TableView.NotEditableInfo(TableView.UserEdited(tableView, c.DefaultValueForColumn(), cursorColumn, this, (Row, c, Row.CellGetString(c))));
                 break;
         }
     }
@@ -323,20 +322,18 @@ public sealed class RowTableElement : TableElement {
 
     public override int HeightInControl(ListBoxAppearance style, int columnWidth, Design itemdesign) {
         if (IsDisposed || Row.IsDisposed || Arrangement is null) { return 18; }
+        return HeightInControl(columnWidth, BuildColumnWidthsKey(Arrangement, columnWidth));
+    }
 
-        // columnWidth ist die Canvas-Gesamtbreite (von CalculateAllViewItems_CalculateYPosition
-        // als arrangement.ControlColumnsWidth().ControlToCanvas(Zoom) übergeben).
-        // ControlColumnsWidth() ist die Control-Gesamtbreite. Daraus lässt sich der
-        // Zoom ableiten, um Control-Pixel → Canvas-Pixel zu konvertieren.
+    internal int HeightInControl(int columnWidth, string key) {
+        if (IsDisposed || Row.IsDisposed || Arrangement is null) { return 18; }
+        if (key == _heightWidthKey) { return _heightWidthValue; }
+
+        // Das Verhältnis der Gesamtbreiten in Control- und Canvas-Pixeln ergibt den Zoom.
         var totalControlWidth = Arrangement.ControlColumnsWidth();
         var zoom = columnWidth > 0 && totalControlWidth > 0
             ? (float)totalControlWidth / columnWidth
             : 1f;
-
-        // Cache-Schlüssel inkl. Zoom (bzw. canvas-Gesamtbreite), damit bei
-        // Zoom-Änderung neu berechnet wird — auch wenn die Control-Breiten gleich bleiben.
-        var key = BuildColumnWidthsKey(columnWidth);
-        if (key == _heightWidthKey) { return _heightWidthValue; }
 
         var drawHeight = 18;
 
@@ -390,14 +387,13 @@ public sealed class RowTableElement : TableElement {
         return Color.FromArgb(90, r, g, 0);
     }
 
-    private string BuildColumnWidthsKey(int canvasTotalWidth) {
-        if (Arrangement is null) { return string.Empty; }
-
+    internal static string BuildColumnWidthsKey(ColumnViewCollection arrangement, int canvasTotalWidth) {
+        // Die Canvas-Gesamtbreite berücksichtigt auch Zoomänderungen bei gleichen Spaltenbreiten.
         var sb = new System.Text.StringBuilder();
         sb.Append(canvasTotalWidth).Append(':');
-        foreach (var cvi in Arrangement) {
-            if (cvi.Column is { IsDisposed: false }) {
-                sb.Append(cvi.ControlColumnWidth()).Append('|');
+        foreach (var cvi in arrangement) {
+            if (cvi.Column is { IsDisposed: false } column) {
+                sb.Append(column.KeyName).Append(':').Append(cvi.ControlColumnWidth()).Append('|');
             }
         }
 
@@ -405,13 +401,11 @@ public sealed class RowTableElement : TableElement {
     }
 
     /// <summary>
-    /// Kopiert den Inhalt der Cursor-Zelle in die Zwischenablage und zeigt
-    /// die Bestätigung an der Zell-Position an. Gemeinsame Logik für
-    /// Ctrl+C (Kopieren) und Ctrl+X (Ausschneiden).
+    /// Liefert bei erfolgreichem Kopieren den unveränderten Zellinhalt.
     /// </summary>
-    private void CopyCellContent(ColumnViewItem cursorColumn, TableView tableView) {
+    private string? CopyCellContent(ColumnViewItem cursorColumn, TableView tableView) {
         var cp = ControlPosition(tableView.Zoom, tableView.OffsetX, tableView.OffsetY);
-        TableView.CopyToClipboard(cursorColumn.Column, Row, true, tableView.PointToScreen(new Point(cursorColumn.ControlColumnRight(tableView.OffsetX), cp.Y)));
+        return TableView.CopyToClipboard(cursorColumn.Column, Row, true, tableView.PointToScreen(new Point(cursorColumn.ControlColumnRight(tableView.OffsetX), cp.Y)));
     }
 
     #endregion

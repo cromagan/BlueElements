@@ -85,17 +85,16 @@ public static class TableFactory {
     }
 
     /// <summary>
-    /// Sucht eine Zeile über die Namens-Spalte und optional deren Chunk-Wert (bei Chunk-Spalten zwingend).
+    /// Sucht nach Name und Chunk. Nur null lässt den Chunk-Filter weg, der leere Wert bezeichnet "_".
     /// </summary>
     public static RowItem? FindRow(Table tbl, ColumnItem nameColumn, string rowName, string? chunkValue) {
         List<FilterItem> filters = [new(nameColumn, FilterType.Istgleich, nameColumn.AutoCorrect(rowName, true))];
 
-        if (chunkValue is { Length: > 0 } && tbl.Column["chunk"] is { IsDisposed: false } cc) {
+        if (chunkValue is not null && tbl.Column.ChunkValueColumn is { IsDisposed: false } cc) {
             filters.Add(new FilterItem(cc, FilterType.Istgleich, chunkValue));
         }
 
-        var filter = filters.ToArray();
-        return tbl.Row.ByFilter(filter);
+        return tbl.Row.ByFilter([.. filters]);
     }
 
     /// <summary>

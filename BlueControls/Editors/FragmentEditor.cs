@@ -242,7 +242,7 @@ public sealed partial class FragmentEditor : UserControl, IIsEditor {
         List<FragmentRecord> fragments = [];
 
         try {
-            while (FragmentRecord.TryReadNext(stream) is { } record) {
+            while (FragmentRecord.TryReadNext(stream, null) is { } record) {
                 fragments.Add(record);
             }
         } catch (Exception ex) {

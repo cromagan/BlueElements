@@ -36,6 +36,7 @@ public class BoolScriptVariable : ScriptVariable {
         get => _valuebool;
         set {
             if (ReadOnly) { return; }
+            if (!IsEventsSuppressed) { ValueAssigned = true; }
             if (_valuebool == value) { return; }
             _valuebool = value; // Variablen enthalten immer den richtigen Wert und es werden nur beim Ersetzen im Script die kritischen Zeichen entfernt
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
@@ -75,6 +76,7 @@ public class BoolScriptVariable : ScriptVariable {
     protected override bool TryParseValue(string txt, out object? result) {
         result = null;
 
+        if (txt.Length is not (1 or 4 or 5 or 6)) { return false; }
         switch (txt.ToLowerInvariant()) {
             case "true":
             case "+":

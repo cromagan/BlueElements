@@ -310,9 +310,11 @@ public sealed class ColumnViewCollection : KeyedItemCollection<ColumnViewItem>, 
     /// </summary>
     public IEnumerable<ColumnViewItem> RenderingItems {
         get {
-            var pin = _onDemand.OfType<PinColumnItem>().FirstOrDefault();
-            var add = _onDemand.OfType<AddColumnItem>().FirstOrDefault();
-            var similarity = _onDemand.OfType<SimilarityColumnItem>().FirstOrDefault();
+            if (_onDemand.Count == 0) { return _order; }
+
+            var pin = _onDemand.Find(static item => item is PinColumnItem);
+            var add = _onDemand.Find(static item => item is AddColumnItem);
+            var similarity = _onDemand.Find(static item => item is SimilarityColumnItem);
 
             IEnumerable<ColumnViewItem> result = _order;
             if (add is not null) { result = result.Append(add); }

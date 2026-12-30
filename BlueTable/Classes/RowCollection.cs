@@ -3,9 +3,12 @@
 using BlueScript.Classes;
 using BlueTable.EventArgs;
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -38,12 +41,6 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     private static readonly List<BackgroundWorker> Pendingworker = [];
 
     private static int _executingchangedrows;
-
-    /// <summary>
-    /// Sortier-Index der Zeile, die gerade entfernt wird; OnItemRemoving merkt ihn vor,
-    /// OnItemRemoved schließt damit die Lücke.
-    /// </summary>
-    private string _removingSortIndex = string.Empty;
 
     #endregion
 
@@ -106,6 +103,62 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         private set => field = this.BindTable(field, value);
     }
 
+    internal List<RowItem> MatchingRows(FilterItem[] filter, bool firstOnly) {
+        if (Table is not { IsDisposed: false } tb) { return []; }
+        if (filter.Length == 0) {
+            if (!firstOnly) { return Items(); }
+            return Snapshot(useOrder: true) is [var first, ..] ? [first] : [];
+        }
+
+        foreach (var fi in filter) {
+            if (fi.FilterType == FilterType.AlwaysFalse) { return []; }
+            if (fi.FilterType != FilterType.RowKey) { continue; }
+
+            // Der Schlüssel grenzt nur die Kandidaten ein. Alle Filter gelten weiterhin.
+            if (fi.SearchValue.Count != 1 || GetByKey(fi.SearchValue[0]) is not { } row) { return []; }
+            return row.MatchesTo(filter) ? [row] : [];
+        }
+
+        var prepared = new (ColumnItem? Column, FilterType Type, ReadOnlyCollection<string> Values, Predicate<string>[]? Compare)[filter.Length];
+        for (var i = 0; i < filter.Length; i++) {
+            var fi = filter[i];
+            if (fi.Table != tb || !fi.IsOk()) { return []; }
+            var column = fi.Column;
+            if (column is { IsDisposed: true }) { return []; }
+            var values = FilterItem.ResolveVariables(fi.SearchValue, column is null);
+            var typ = fi.FilterType & ~(FilterType.GroßKleinEgal | FilterType.UND | FilterType.ODER | FilterType.MultiRowIgnorieren);
+            Predicate<string>[]? compare = null;
+            if (typ is FilterType.Between or FilterType.GrößerAls or FilterType.KleinerAls) {
+                compare = new Predicate<string>[values.Count];
+                for (var j = 0; j < values.Count; j++) { compare[j] = RowItem.PrepareComparison(typ, values[j]); }
+            }
+            prepared[i] = (column, fi.FilterType, values, compare);
+        }
+
+        bool Matches(RowItem row) {
+            if (row.IsDisposed || row.Table != tb) { return false; }
+            for (var i = 0; i < prepared.Length; i++) {
+                ref readonly var fi = ref prepared[i];
+                if (fi.Column is { IsDisposed: true } || !row.MatchesTo(fi.Column, fi.Type, fi.Values, fi.Compare)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        var items = Snapshot(useOrder: true);
+        if (!firstOnly) {
+            if (items.Count >= 4096) { return items.AsParallel().AsUnordered().Where(Matches).ToList(); }
+            return items.Where(Matches).ToList();
+        }
+
+        for (var i = 0; i < items.Count; i++) {
+            var row = items[i];
+            if (Matches(row)) { return [row]; }
+        }
+        return [];
+    }
+
     #endregion
 
     #region Indexers
@@ -137,8 +190,8 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// Liefert die erste Zeile, auf die der Filter zutrifft.
     /// </summary>
     public RowItem? ByFilter(params FilterItem[] filter) {
-        var f = FilterCollection.CalculateFilteredRows(Table, false, filter);
-        return f.Count == 0 ? null : f[0];
+        if (Table is not { IsDisposed: false } tb || FilterCollection.LoadFilterChunk(tb, false, filter).IsFailed) { return null; }
+        return MatchingRows(filter, true).FirstOrDefault();
     }
 
     #endregion
@@ -166,12 +219,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Liefert die Duplikat-Gruppen der Spalten: Zeilen mit gleichen Werten
-    /// in allen Spalten ("Dupe Suche" wie im RowCleanUp), leere Werte
-    /// zählen als Treffer. Die Chunk-Spalte wird automatisch ergänzt.
-    /// Jede Gruppe wird nur einmal geliefert, in der Reihenfolge ihrer ersten Zeile.
-    /// rows begrenzt die gelieferten Zeilen auf diese Auswahl; null = alle Zeilen.
-    /// ignoreCase: Vergleich ohne Groß-/Kleinschreibung.
+    /// Gruppiert gleiche Werte einschließlich leerer Zellen und der Chunk-Spalte.
+    /// Die erste Zeile jeder Gruppe bestimmt die Reihenfolge, rows begrenzt die Ausgabe.
+    /// ignoreCase erlaubt unterschiedliche Groß- und Kleinschreibung.
     /// </summary>
     public static IEnumerable<List<RowItem>> DuplicateGroups(Table? table, List<ColumnItem> columns, IEnumerable<RowItem>? rows, bool ignoreCase) {
         if (table is not { IsDisposed: false } tb) { yield break; }
@@ -180,31 +230,39 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (cols.Count == 0) { yield break; }
         cols = ColumnCollection.ColumnsIncludingChunk(tb, cols);
 
-        HashSet<RowItem>? allowed = null;
-        if (rows is not null) {
-            allowed = [];
-            foreach (var thisRow in rows) {
-                _ = allowed.Add(thisRow);
-            }
-        }
+        var allowed = rows?.ToHashSet();
+        if (allowed is { Count: < 2 }) { yield break; }
 
-        // Ein Durchlauf: Wertekombination je Zeile als Join-Key; Gruppen entstehen in der Reihenfolge ihres ersten Mitglieds.
-        var groups = new Dictionary<string, List<RowItem>>(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-
+        // Die erste Zeile bestimmt die Reihenfolge, die zweite benötigt eine Liste.
+        var groups = new Dictionary<string, (RowItem? First, List<RowItem>? Rows)>(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var builder = cols.Count > 1 ? new StringBuilder() : null;
         foreach (var thisR in tb.Row) {
             if (thisR.IsDisposed) { continue; }
 
-            var key = ColumnCollection.ValuesKey(thisR, cols, KeySeparator);
-            if (!groups.TryGetValue(key, out var group)) {
-                group = [];
-                groups.Add(key, group);
+            string key;
+            if (builder is null) {
+                key = thisR.CellGetStringCore(cols[0]);
+            } else {
+                // Längen trennen die Werte auch dann eindeutig, wenn sie das Trennzeichen enthalten.
+                builder.Clear();
+                foreach (var column in cols) {
+                    var value = thisR.CellGetStringCore(column);
+                    builder.Append(value.Length).Append(KeySeparator).Append(value);
+                }
+                key = builder.ToString();
             }
-            group.Add(thisR);
+
+            ref var group = ref CollectionsMarshal.GetValueRefOrAddDefault(groups, key, out _);
+            if (allowed is not null && !allowed.Contains(thisR)) { continue; }
+            if (group.First is null) {
+                group.First = thisR;
+            } else {
+                (group.Rows ??= [group.First]).Add(thisR);
+            }
         }
 
         foreach (var group in groups.Values) {
-            var deliver = allowed is null ? group : [.. group.Where(allowed.Contains)];
-            if (deliver.Count > 1) { yield return deliver; }
+            if (group.Rows is { } duplicates) { yield return duplicates; }
         }
     }
 
@@ -484,7 +542,9 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
         if (filter.Count < 1) { return OperationResult.Failed("Kein Filter angekommen."); }
 
-        var r = filter.Rows;
+        if (filter.HasAlwaysFalse() || !filter.IsOk()) { return OperationResult.Failed("Ungültiger Filter für RowUnique."); }
+        var load = filter.EnsureRowsCalculated(false, out var r);
+        if (load.IsFailed) { return load; }
 
         if (r.Count > 10) {
             return OperationResult.Failed($"RowUnique gescheitert, da bereits zu viele Zeilen vorhanden sind: {filter.ReadableText()}");
@@ -499,25 +559,35 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (r.Count > 1) {
             if (!tb.IsThisScriptOk(ScriptEventTypes.row_deleting, true)) { return OperationResult.Failed($"In der Tabelle '{tb.Caption}' sind die Skripte defekt"); }
 
-            tb.Row.Combine(r, ChangeFlags.UserCommand);
-            tb.Row.RemoveYoungest(r, true, ChangeFlags.UserCommand, coment);
+            var combined = tb.Row.Combine(r, ChangeFlags.UserCommand);
+            if (combined.IsFailed) { return combined; }
+            load = filter.EnsureRowsCalculated(false, out var current);
+            if (load.IsFailed) { return load; }
+            if (filter.Table != tb || !ReferenceEquals(current, r)) { return OperationResult.FailedRetryable("Die gefilterten Zeilen wurden geändert."); }
+            var removed = tb.Row.RemoveYoungest(r, true, ChangeFlags.UserCommand, coment);
+            if (removed.IsFailed) { return removed; }
 
-            r = filter.Rows;
+            load = filter.EnsureRowsCalculated(false, out r);
+            if (load.IsFailed) { return load; }
             if (r.Count != 1) {
                 return OperationResult.FailedRetryable($"RowUnique gescheitert, da bereits zu viele Zeilen vorhanden sind: {filter.ReadableText()}");
             }
             if (tb.Column.SysRowState is { IsDisposed: false } srs) {
-                r[0].CellSet(srs, string.Empty, "'UniqueRow' Aufräumen mehrerer Zeilen.");
+                if (r[0].CellSet(srs, string.Empty, "'UniqueRow' Aufräumen mehrerer Zeilen.") is { Length: > 0 } error) {
+                    return OperationResult.Failed(error);
+                }
             }
         }
 
         RowItem? myRow;
 
         if (r.Count == 0) {
-            if (filter.HasFilterToLinkedCell()) { return OperationResult.Failed($"Es kann keine neue Zeile mit einen Zeiger auf LinkedCell erstellt werden."); }
-            var rg = tb.Row.Add([.. filter], coment);
+            FilterItem[] criteria = [.. filter];
+            if (criteria.Length == 0) { return OperationResult.Failed("Kein Filter angekommen."); }
+            if (filter.Table != tb || !ReferenceEquals(filter.Rows, r)) { return OperationResult.FailedRetryable("Die gefilterten Zeilen wurden geändert."); }
+            var rg = tb.Row.Add(criteria, coment);
             if (rg.Value is not RowItem ngr) { return rg; }
-            if (!ngr.MatchesTo([.. filter])) { return OperationResult.Failed("RowUnique: InitialValues-Skript hat Zeile verändert, Filter passt nicht mehr"); }
+            if (!ngr.MatchesTo(criteria)) { return OperationResult.Failed("RowUnique: InitialValues-Skript hat Zeile verändert, Filter passt nicht mehr"); }
             myRow = ngr;
         } else {
             myRow = r[0];
@@ -527,33 +597,47 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Alle Angegebenen Zeilen werden die gleichen Werte erhalten. Mit ChangeFlags.UserCommand
-    /// erzeugen die Zellschreibzugriffe Journal-Einträge und Events.
+    /// Füllt leere Zellen mit dem ersten vorhandenen Wert und meldet Schreibfehler.
     /// </summary>
     public OperationResult Combine(ICollection<RowItem> rows, ChangeFlags reason) {
         if (rows.Count < 2) { return OperationResult.SuccessFalse; }
-
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
+
+        var chunks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows) {
+            if (row.Table != tb || row.IsDisposed || !Contains(row)) { return OperationResult.Failed("Tabellen inkonsistent"); }
+            if (reason.HasFlag(ChangeFlags.UserCommand) && chunks.Add(row.ChunkValue) && tb.IsValueEditable(row.ChunkValue) is { Length: > 0 } error) {
+                return OperationResult.Failed(error);
+            }
+        }
 
         #region Leere Werte befüllen
 
         foreach (var thisC in tb.Column) {
+            if (thisC.IsDisposed || thisC.IsSystemColumn()) { continue; }
 
-            #region neuen Wert zum Reinschreiben ermitteln (Wert)
+            #region Ersten vorhandenen Wert ermitteln
 
             var wert = string.Empty;
+            var hasEmpty = false;
             foreach (var thisR2 in rows) {
-                if (thisR2.Table != tb) { return OperationResult.Failed("Tabellen inkonsistent"); }
-
-                if (string.IsNullOrEmpty(wert)) { wert = thisR2.CellGetString(thisC); }
+                var value = thisR2.CellGetStringCore(thisC);
+                if (value.Length == 0) { hasEmpty = true; }
+                if (wert.Length == 0) { wert = value; }
+                if (hasEmpty && wert.Length > 0) { break; }
             }
 
             #endregion
 
-            #region Wert in leere Zellen reinscheiben
+            if (!hasEmpty || wert.Length == 0) { continue; }
+
+            #region Wert in leere Zellen schreiben
 
             foreach (var thisR2 in rows) {
-                if (string.IsNullOrEmpty(thisR2.CellGetString(thisC))) { thisR2.CellSet(thisC, wert, "Zeilenbereinigungs-Dialog", reason); }
+                if (thisR2.CellGetStringCore(thisC).Length > 0) { continue; }
+                if (thisR2.CellSet(thisC, wert, "Zeilenbereinigungs-Dialog", reason, UserName, DateTime.UtcNow, string.Empty) is { Length: > 0 } error) {
+                    return OperationResult.Failed(error);
+                }
             }
 
             #endregion
@@ -590,108 +674,97 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
             }
         }
 
-        var s = tb.NextRowKey();
-        if (string.IsNullOrEmpty(s)) { return OperationResult.FailedRetryable("Fehler beim Zeilenschlüssel erstellen, Systeminterner Fehler"); }
-        if (GetByKey(s) is not null) { return OperationResult.Failed("Schlüssel bereits belegt!"); }
-
-        // Initialwerte aller Spalten einmalig ermitteln, Chunk-Spalte zuerst
-        List<ColumnItem> orderedColumns = [.. tb.Column];
-        if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) {
-            orderedColumns.Remove(spc);
-            orderedColumns.Insert(0, spc);
+        // Initialwerte ermitteln, die Chunk-Spalte zuerst prüfen und zuletzt schreiben.
+        var cvc = tb.Column.ChunkValueColumn;
+        var chunkval = string.Empty;
+        if (cvc is not null) {
+            if (FilterCollection.InitValue(cvc, true, false, filter) is not { } chunk) {
+                return OperationResult.Failed($"Filter der Spalte '{cvc.KeyName}' der Tabelle '{tb.KeyName}' fehlt.");
+            }
+            chunkval = chunk;
         }
 
-        // Alle Spalten der Unique-Definitionen
-        HashSet<ColumnItem> uniqueColumns = tb.Column.ColumnsUsedInUniqueDefinition();
-
-        // Muss-Spalten: Erste Spalte, Chunk-Spalten und alle Spalten der Unique-Definitionen
-        // müssen per Filter gesetzt sein, sonst kann die neue Zeile mit einer vorhandenen kollidieren.
-        HashSet<ColumnItem> mustFilterColumns = [];
-        foreach (var thisColumn in orderedColumns) {
-            if (thisColumn is not { IsDisposed: false }) { continue; }
-            if (thisColumn.IsFirst || thisColumn.Value_for_Chunk != ChunkType.None || uniqueColumns.Contains(thisColumn)) { mustFilterColumns.Add(thisColumn); }
-        }
-
-        Dictionary<ColumnItem, string?> initValues = new();
-        foreach (var thisColumn in orderedColumns) {
-            if (thisColumn is not { IsDisposed: false }) { continue; }
-            initValues.Add(thisColumn, FilterCollection.InitValue(thisColumn, true, false, filter));
-        }
-
-        // Einmalige Prüfung: Der Filter muss gesetzt sein (null = Filter fehlt), leere Werte sind erlaubt.
-        foreach (var thisColumn in mustFilterColumns) {
-            if (initValues[thisColumn] is null) {
+        // Erste Spalte, Chunk und Spalten der Unique-Definitionen benötigen einen Filter. Leerwerte sind erlaubt.
+        var uniqueColumns = tb.Column.ColumnsUsedInUniqueDefinition();
+        var initValues = new List<(ColumnItem Column, string Value)>(filter.Length);
+        foreach (var thisColumn in tb.Column) {
+            if (thisColumn.IsDisposed || thisColumn == cvc) { continue; }
+            if (FilterCollection.InitValue(thisColumn, true, false, filter) is { } val) {
+                if (thisColumn.Value_for_Chunk == ChunkType.None) { initValues.Add((thisColumn, val)); }
+            } else if (thisColumn.IsFirst || thisColumn.Value_for_Chunk != ChunkType.None || uniqueColumns.Contains(thisColumn)) {
                 return OperationResult.Failed($"Filter der Spalte '{thisColumn.KeyName}' der Tabelle '{tb.KeyName}' fehlt.");
             }
         }
 
-        var chunkval = string.Empty;
-        if (tb.Column.ChunkValueColumn is { IsDisposed: false } cvc) {
-            chunkval = initValues[cvc] ?? string.Empty;
+        if (cvc is not null) {
+            if (uniqueColumns.Count > 0) { uniqueColumns.Add(cvc); }
+            initValues.Add((cvc, chunkval));
 
             var loadResult = tb.BeSureRowIsLoaded(chunkval, false);
             if (loadResult.IsFailed) {
                 return OperationResult.FailedRetryable($"Chunk '{chunkval}' der Spalte '{cvc.KeyName}' der Tabelle '{tb.KeyName}' konnte nicht geladen werden:\r\n{loadResult.FailedReason}");
             }
 
-            var f = tb.IsValueEditable(chunkval);
-            if (!string.IsNullOrEmpty(f)) { return OperationResult.Failed($"Neue Zeilen nicht möglich: {f}"); }
+            var f = reason.HasFlag(ChangeFlags.UserCommand) ? tb.IsGenericEditable(false) : tb.IsValueEditable(chunkval);
+            if (f.Length > 0) { return OperationResult.Failed($"Neue Zeilen nicht möglich: {f}"); }
+            if (reason.HasFlag(ChangeFlags.UserCommand) && tb.PrepareEdit(chunkval) is { Length: > 0 } error) {
+                return OperationResult.FailedRetryable(error);
+            }
         }
 
         var m = tb.IsNowNewRowPossible(chunkval, false);
         if (!string.IsNullOrEmpty(m)) { return OperationResult.Failed($"In der Tabelle sind keine neuen Zeilen möglich: {m}"); }
 
+        // Bei einem eindeutigen Treffer die vorhandene Zeile zurückgeben.
+        if (uniqueColumns.Count > 0) {
+            using var uniqueFilter = new FilterCollection(tb, "Unique Get-or-Create");
+            foreach (var (thisColumn, fv) in initValues) {
+                if (!uniqueColumns.Contains(thisColumn)) { continue; }
+                var added = uniqueFilter.Add(new FilterItem(thisColumn, FilterType.Istgleich, fv), ChangeFlags.None);
+                if (added.IsFailed) { return added; }
+            }
+            if (uniqueFilter.Count != uniqueColumns.Count) { return OperationResult.Failed("Eindeutiger Schlüssel ist unvollständig."); }
+            var load = uniqueFilter.EnsureRowsCalculated(false, out var matches);
+            if (load.IsFailed) { return load; }
+            if (matches.Count > 1) { return OperationResult.Failed("Mehrere Zeilen mit demselben eindeutigen Schlüssel."); }
+            if (matches.Count == 1) { return new OperationResult(matches[0]); }
+        }
+
+        if (cvc != tb.Column.ChunkValueColumn || cvc is { IsDisposed: true }) {
+            return OperationResult.FailedRetryable("Die Chunk-Spalte wurde während des Ladens geändert.");
+        }
+
+        // Fehler vor der Zuweisung der Initialwerte abfangen.
+        var s = tb.NextRowKey();
+        if (s.Length == 0) { return OperationResult.FailedRetryable("Fehler beim Erstellen des Zeilenschlüssels."); }
         var u = UserName;
         var d = DateTime.UtcNow;
-
-        // Get-or-create: Kollidiert die neue Zeile mit einer Unique-Definition,
-        // wird die vorhandene Zeile verwendet statt sie zu erzeugen und wieder zu entfernen.
-        using var uniqueFilter = new FilterCollection(tb, "Unique Get-or-Create");
-        foreach (var thisColumn in orderedColumns) {
-            if (thisColumn is not { IsDisposed: false } || !uniqueColumns.Contains(thisColumn) ||
-                initValues[thisColumn] is not { } fv) { continue; }
-            uniqueFilter.Add(new FilterItem(thisColumn, FilterType.Istgleich, fv));
+        var createResult = Add(s, reason, u, d, comment);
+        if (createResult.IsFailed) { return createResult; }
+        if (createResult.Value is not RowItem { IsDisposed: false } nRow || !Contains(nRow)) {
+            return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen, Zeile nicht mehr verfügbar: {s}");
         }
 
-        if (uniqueFilter.Count > 0 && uniqueFilter.Rows.Count > 0) {
-            var existingRow = uniqueFilter.Rows[0];
-            uniqueFilter.Dispose();
-            return new OperationResult(existingRow);
-        }
-        uniqueFilter.Dispose();
-
-        // Fehlerbehandlung für Zeilen-Erstellung
-        var createResult = tb.Row.Add(s, reason, u, d, comment);
-        if (createResult.IsFailed) { return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen: {createResult.FailedReason}"); }
-
-        if (GetByKey(s) is not { } nRow) { return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen, Zeile nicht gefunden: {s}"); }
-
-        // Sichere Setzung der Initial-Werte mit Fehlerbehandlung.
-        // Die Chunk-Spalte zuletzt: Sie ist per ColumnsIncludingChunk in jeder
-        // Unique-Definition — ein Chunk-Set mit noch leeren Unique-Spalten würde
-        // fälschlich gegen bestehende Zeilen mit eben solchen Leer-Werten laufen.
-        List<ColumnItem> setOrder = [.. orderedColumns.Where(c => c.Value_for_Chunk == ChunkType.None)];
-
-        if (tb.Column.ChunkValueColumn is { IsDisposed: false } setChunkLast) { setOrder.Add(setChunkLast); }
-
-        var initErrors = new List<string>();
-
-        foreach (var thisColumn in setOrder) {
-            if (thisColumn is not { IsDisposed: false } || initValues[thisColumn] is not { } val) { continue; }
-            try {
-                var cellResult = nRow.CellSet(thisColumn, val, "Initialwert neuer Zeile", reason);
-                if (!string.IsNullOrEmpty(cellResult)) {
-                    initErrors.Add($"Spalte {thisColumn.KeyName}: {cellResult}");
-                }
-            } catch (Exception ex) {
-                initErrors.Add($"Spalte {thisColumn.KeyName}: Exception - {ex.Message}");
+        // Erst die Unique-Spalten befüllen, damit der Chunk nicht mit leeren Schlüsseln kollidiert.
+        foreach (var (thisColumn, val) in initValues) {
+            if (thisColumn.IsDisposed || thisColumn.Table != tb) {
+                return CancelNewRow(nRow, reason, initValues, "Initialspalte wurde entfernt.");
             }
-        }
-
-        // Bei kritischen Initialwert-Fehlern Zeile wieder löschen
-        if (initErrors.Count > 0) {
-            _ = Remove(nRow.KeyName, reason, "Initialwert-Fehler, Zeile zurückgenommen");
-            return OperationResult.FailedRetryable($"Initialwert-Fehler: {string.Join("; ", initErrors)}");
+            string cellResult;
+            try {
+                var oldValue = nRow.CellGetStringCore(thisColumn);
+                if (oldValue.Length > 0 && oldValue != val && !thisColumn.IsSystemColumn()) {
+                    return OperationResult.Failed($"Zeile '{s}' bleibt erhalten. Spalte '{thisColumn.KeyName}' wurde während der Aufnahme geändert.");
+                }
+                cellResult = thisColumn.RelationType == RelationType.CellValues
+                    ? nRow.CellSet(thisColumn, val, "Initialwert neuer Zeile", reason)
+                    : nRow.CellSetDirect(thisColumn, val, "Initialwert neuer Zeile", reason, u, d, oldValue);
+            } catch (Exception ex) {
+                cellResult = ex.Message is { Length: > 0 } message ? message : ex.GetType().Name;
+            }
+            if (cellResult.Length > 0) {
+                return CancelNewRow(nRow, reason, initValues, $"Spalte {thisColumn.KeyName}: {cellResult}");
+            }
         }
 
         // Benutzerdefinierte Sortierung: neue Zeile erhält höchste Nummer
@@ -702,16 +775,24 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
                 var v = thisRow.CellGetStringCore(sortCol);
                 if (int.TryParse(v, out var iv) && iv > maxIndex) { maxIndex = iv; }
             }
-            nRow.CellSet(sortCol, maxIndex + 1, "SortIndex neue Zeile", reason);
+            if (maxIndex == int.MaxValue) { return CancelNewRow(nRow, reason, initValues, "Sortierindex ausgeschöpft."); }
+            if (nRow.CellSet(sortCol, maxIndex + 1, "SortIndex neue Zeile", reason) is { Length: > 0 } error) {
+                return CancelNewRow(nRow, reason, initValues, error);
+            }
         }
 
         Develop.Message(ErrorType.DevelopInfo, tb, ImageCode.PlusZeichen, $"Neue Zeile erstellt: {tb.Caption}\\{nRow.ReadableText()}");
 
-        tb.ExecuteScript(ScriptEventTypes.InitialValues, string.Empty, true, nRow, null, true, false, 0.1f);
+        if (tb.EventScript.CountFor(ScriptEventTypes.InitialValues, out _) > 0) {
+            var result = tb.ExecuteScript(ScriptEventTypes.InitialValues, string.Empty, true, nRow, null, true, false, 0.1f);
+            if (nRow.IsDisposed || !Contains(nRow)) { return OperationResult.Failed($"Zeile '{s}' ist nach dem Initialwerte-Skript nicht mehr verfügbar."); }
+            if (result.Failed) {
+                createResult = OperationResult.Failed($"Zeile '{s}' angelegt. Initialwerte-Skript fehlgeschlagen: {result.FailedReason}");
+            }
+        }
 
         InvalidatedRowsManager.AddInvalidatedRow(nRow);
-
-        return new OperationResult(nRow);
+        return createResult;
     }
 
     public RowItem? Add(string valueOfCellInFirstColumn, string comment) => Add(valueOfCellInFirstColumn, comment, ChangeFlags.UserCommand);
@@ -847,8 +928,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (row.Table is not { IsDisposed: false } tb) { return false; }
 
         // Nur ein einziges value_changed-Skript kann bewertet werden; sonst gilt als unkritisch
-        var valueChanged = tb.EventScript.Get(ScriptEventTypes.value_changed);
-        if (valueChanged.Count != 1 || valueChanged[0] is not { IsDisposed: false } sc) { return false; }
+        if (tb.EventScript.CountFor(ScriptEventTypes.value_changed, out var sc) != 1 || sc is not { IsDisposed: false }) { return false; }
 
         // MaxDurationMs = 0 bedeutet unbegrenzt
         if (Script.MaxDurationMs == 0 || sc.StoppedTimeCount <= 20 || sc.AverageRunTime <= Script.MaxDurationMs) { return false; }
@@ -857,7 +937,33 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         return row.NeedsRowInitialization() || !sc.MayAffectUser;
     }
 
-    public OperationResult Remove(FilterItem fi, string comment) => RemoveRange(FilterCollection.CalculateFilteredRows(Table, false, fi), comment);
+    public OperationResult Remove(FilterItem fi, string comment) {
+        if (Table is not { IsDisposed: false } tb || fi.Table != tb) { return OperationResult.Failed("Ungültige Tabelle für den Löschfilter."); }
+        using var copy = new FilterItem(null, fi);
+        FilterItem[] filter = [copy];
+        var load = FilterCollection.LoadFilterChunk(tb, false, filter);
+        return load.IsFailed ? load : RemoveMatchingRows(MatchingRows(filter, false), filter, fi, comment);
+    }
+
+    internal OperationResult RemoveMatchingRows(IReadOnlyCollection<RowItem> rows, FilterItem[] filter, IHasTable source, string comment) {
+        if (filter.Length == 0) { return OperationResult.Failed("Löschfilter fehlt."); }
+        if (rows.Count == 0) { return OperationResult.SuccessFalse; }
+
+        string CheckFilter(RowItem row) {
+            if (source.Table != Table || source is FilterCollection fc && (!fc.HasFilters(filter) || !fc.IsOk()) ||
+                source is FilterItem fi && (!fi.Equals(filter[0]) || !fi.IsOk())) {
+                return "Der Löschfilter wurde geändert.";
+            }
+            return row.MatchesTo(filter) ? string.Empty : "Die Zeile passt nicht mehr zum Löschfilter.";
+        }
+
+        foreach (var row in rows) {
+            if (CheckFilter(row) is { Length: > 0 } error) { return OperationResult.Failed(error); }
+            var result = Remove(row.KeyName, row, ChangeFlags.UserCommand, comment, CheckFilter, null);
+            if (result.IsFailed) { return result; }
+        }
+        return OperationResult.SuccessTrue;
+    }
 
     //    var x = (from thisrowitem in _internal.Values where thisrowitem is not null let d = thisrowitem.CellGetDateTime(src) where DateTime.UtcNow.Subtract(d).TotalHours > inHours select thisrowitem).ToList();
     //    //foreach (var thisrowitem in _Internal.Values)
@@ -875,7 +981,7 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     //    return true;
     //}
     /// <summary>
-    /// Löscht die Jüngste Zeile
+    /// Entfernt die jüngste Zeile oder bereinigt die Gruppe bis auf eine Zeile.
     /// </summary>
     /// <param name="rows"></param>
     /// <param name="reduceToOne"></param>
@@ -885,31 +991,46 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
         if (Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
 
         var l = rows.Distinct().ToList();
-
         if (l.Count < 2) { return OperationResult.SuccessFalse; }
 
         #region Jüngste löschen
 
-        var toDel = l[0];
+        // Die jüngste Zeile hat das höchste Erstelldatum. Bei Gleichstand gilt die Eingangsreihenfolge.
+        if (tb.Column.SysRowCreateDate is { IsDisposed: false } srcd) {
+            DateTime Created(RowItem row) => row.CellGetDateTime(srcd);
+            l = l.OrderByDescending(Created).ToList();
+        }
 
-        if (tb.Column.SysRowCreateDate is { } srcd) {
-            foreach (var thisR2 in l) {
-                // Jüngste Zeile = höchstes Erstelldatum. Subtrahieren wir toDel von thisR2
-                // und das Ergebnis ist > 0, ist thisR2 jünger und wird zur neuen Lösch-Zeile.
-                if (thisR2.CellGetDateTime(srcd).Subtract(toDel.CellGetDateTime(srcd)).TotalDays > 0) {
-                    toDel = thisR2;
+        var remaining = l[^1];
+
+        string CheckRemaining(RowItem row) {
+            if (remaining.IsDisposed || !Contains(remaining)) { return "Verbleibende Zeile wurde entfernt."; }
+            if (!reduceToOne) { return string.Empty; }
+
+            // Automatische Bereinigung nur, wenn die verbleibende Zeile alle Nutzdaten enthält.
+            var version = remaining.Version;
+            var rowVersion = row.Version;
+            foreach (var column in tb.Column) {
+                if (column.IsDisposed || column.IsSystemColumn() || !column.SaveContent) { continue; }
+                if (row.CellGetStringCore(column) is { Length: > 0 } value && value != remaining.CellGetStringCore(column)) {
+                    return $"Abweichende Werte in Spalte '{column.KeyName}' – Duplikate bleiben erhalten.";
                 }
             }
+            return row.IsDisposed || remaining.IsDisposed || version != remaining.Version || rowVersion != row.Version
+                ? "Die Zeilen wurden während der Bereinigung geändert."
+                : string.Empty;
         }
 
-        var removeResult = tb.Row.Remove(toDel.KeyName, reason, comment);
-        if (removeResult.IsFailed) { return removeResult; }
-
-        if (reduceToOne) {
-            l.Remove(toDel);
-            if (l.Count > 1) { RemoveYoungest(l, true, reason, comment); }
+        // Vor der ersten Löschung die ganze Gruppe prüfen, nach dem Nachladen das jeweilige Paar erneut.
+        var count = reduceToOne ? l.Count - 1 : 1;
+        for (var i = 0; i < count; i++) {
+            if (CheckRemaining(l[i]) is { Length: > 0 } error) { return OperationResult.Failed(error); }
         }
-
+        for (var i = 0; i < count; i++) {
+            var removeResult = Remove(l[i].KeyName, l[i], reason, comment, CheckRemaining, (remaining, remaining.Version));
+            if (removeResult.IsFailed) { return removeResult; }
+            if (tb.IsFreezed) { return OperationResult.Failed(tb.FreezedReason); }
+        }
         return OperationResult.SuccessTrue;
 
         #endregion
@@ -944,32 +1065,56 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Fügt eine neue Zeile mit dem Schlüssel hinzu: Fragment-Journal der Zeile und
-    /// Systemspalten-Pflege; die Aufnahme-Meldung löst die KeyedItemCollection (ItemAdded).
+    /// Legt die Zeile mit ihren Systemspalten an.
     /// </summary>
     internal OperationResult Add(string rowkey, ChangeFlags reason, string? user, DateTime? datetimeutc, string comment) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen"); }
 
-        var row = GetByKey(rowkey);
-
-        if (row is { IsDisposed: false }) { return OperationResult.SuccessFalse; }
-
-        row = new RowItem(tb, rowkey);
+        var row = new RowItem(tb, rowkey);
 
         // Der Kommentar geht in den Meta-Stempel des Aufnahme-Journal-Satzes ein.
         var addResult = Add(row, reason, comment);
-        if (addResult.IsFailed) { return addResult; }
+        if (addResult.IsFailed) {
+            row.Dispose();
+            return OperationResult.FailedRetryable($"Erstellung fehlgeschlagen: {addResult.FailedReason}");
+        }
+        if (row.IsDisposed || !Contains(row)) { return OperationResult.Failed("Zeile wurde während der Aufnahme entfernt."); }
 
         if (user is not null && datetimeutc is { } dt && reason.HasFlag(ChangeFlags.UserCommand)) {
-            if (tb.Column.SysRowCreator is { IsDisposed: false } src) { row.CellSetInMemory(src, user, string.Empty, reason); }
-            if (tb.Column.SysRowCreateDate is { IsDisposed: false } scd) { row.CellSetInMemory(scd, dt.ToString5(), string.Empty, reason); }
-            if (tb.Column.SysRowCreateComment is { IsDisposed: false } srcc) { row.CellSetInMemory(srcc, comment, string.Empty, reason); }
-            if (tb.Column.SysLocked is { IsDisposed: false } sl) { row.CellSetInMemory(sl, false.ToPlusMinus(), string.Empty, reason); }
-            if (tb.Column.SysCorrect is { IsDisposed: false } sc) { row.CellSetInMemory(sc, true.ToPlusMinus(), string.Empty, reason); }
-            if (tb.Column.SysRowKey is { IsDisposed: false } srk) { row.CellSetInMemory(srk, rowkey, string.Empty, reason); }
+            var error = string.Empty;
+            if (tb.Column.SysRowCreator is { IsDisposed: false } src) { error = row.CellSetInMemory(src, user, string.Empty, reason); }
+            if (error.Length == 0 && tb.Column.SysRowCreateDate is { IsDisposed: false } scd) { error = row.CellSetInMemory(scd, dt.ToString5(), string.Empty, reason); }
+            if (error.Length == 0 && tb.Column.SysRowCreateComment is { IsDisposed: false } srcc) { error = row.CellSetInMemory(srcc, comment, string.Empty, reason); }
+            if (error.Length == 0 && tb.Column.SysLocked is { IsDisposed: false } sl) { error = row.CellSetInMemory(sl, false.ToPlusMinus(), string.Empty, reason); }
+            if (error.Length == 0 && tb.Column.SysCorrect is { IsDisposed: false } sc) { error = row.CellSetInMemory(sc, true.ToPlusMinus(), string.Empty, reason); }
+            if (error.Length == 0 && tb.Column.SysRowKey is { IsDisposed: false } srk) { error = row.CellSetInMemory(srk, rowkey, string.Empty, reason); }
+            if (error.Length > 0) { return CancelNewRow(row, reason, [], error); }
         }
 
-        return OperationResult.SuccessTrue;
+        return new OperationResult(row);
+    }
+
+    // Nur Zeilen ohne zwischenzeitlich eingetragene Nutzdaten zurücknehmen.
+    private OperationResult CancelNewRow(RowItem row, ChangeFlags reason, List<(ColumnItem Column, string Value)> initValues, string error) {
+        string CheckValues(RowItem item) {
+            if (item.Table is not { IsDisposed: false } tb || tb != Table || item.IsDisposed) { return "Tabelle oder Zeile verworfen."; }
+            var version = item.Version;
+            foreach (var column in tb.Column) {
+                if (column.IsDisposed || column.IsSystemColumn() || !column.SaveContent) { continue; }
+                if (item.CellGetStringCore(column) is { Length: > 0 } value && !initValues.Contains((column, value))) {
+                    return $"Spalte '{column.KeyName}' wurde zwischenzeitlich geändert.";
+                }
+            }
+            return !item.IsDisposed && !tb.IsDisposed && item.Version == version ? string.Empty : "Zeile wurde während der Rücknahme geändert.";
+        }
+
+        var conflict = CheckValues(row);
+        if (conflict.Length == 0) {
+            conflict = Remove(row.KeyName, row, reason, "Initialwert-Fehler, Zeile zurückgenommen", CheckValues, null).FailedReason;
+        }
+        return conflict.Length == 0
+            ? OperationResult.FailedRetryable($"Initialwert-Fehler: {error}")
+            : OperationResult.Failed($"Initialwert-Fehler: {error} Rücknahme der Zeile '{row.KeyName}' fehlgeschlagen: {conflict}");
     }
 
     /// <summary>
@@ -1028,18 +1173,16 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
 
 
     /// <summary>
-    /// Altstand-Schutz: Trägt die Zeile im Bestand ein Änderungsdatum, das jünger ist
-    /// als der Stand der ladenden Chunk-Datei, ist ihr Block sicher veraltet und darf
-    /// die Zeile nicht zurückholen. Ohne Tabelle, ohne ladende Datei oder ohne
-    /// Änderungsdatum wird nicht übersprungen.
+    /// Schützt jüngere Zeilen und noch ungespeicherte Einträge beim ersten Laden eines Chunks.
     /// </summary>
-    protected override bool IstBlockZuÜberspringen(string keyName) {
+    protected override bool IstBlockZuÜberspringen(string keyName, bool fehltImChunk) {
         if (Table is not { IsDisposed: false } tb) { return false; }
 
         var ladeStand = tb.DateOfCurrentChunkLoadUtc;
 
         if (ladeStand == DateTime.MinValue) { return false; }
 
+        if (tb.Saveable?.PreserveChunkItem(keyName, fehltImChunk) == true) { return true; }
         if (GetByKey(keyName) is not { IsDisposed: false } existing) { return false; }
         if (tb.Column.SysRowChangeDate is not { IsDisposed: false } scd) { return false; }
 
@@ -1061,14 +1204,11 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     }
 
     /// <summary>
-    /// Stempelt den Chunk der neuen Zeile als zuletzt verwendet und verdrahtet
-    /// RowChecked bei Benutzer-Kommando; die Verwerfungs-Verdrahtung des Kinds
-    /// übernimmt die KeyedItemCollection.
+    /// Markiert den Chunk als verwendet und meldet auch Prüfungen geladener Zeilen an die Formulare.
     /// </summary>
     protected override void RegisterItem(RowItem item, ChangeFlags reason) {
-        if (Table is { IsDisposed: false } tb && item is { IsDisposed: false }) { tb.TouchChunk(item.ChunkValue); }
-
-        if (reason.HasFlag(ChangeFlags.UserCommand)) { item.RowChecked += OnRowChecked; }
+        if (Table is { IsDisposed: false } tb && !item.IsDisposed) { tb.TouchChunk(item.ChunkValue); }
+        item.RowChecked += OnRowChecked;
     }
 
     /// <summary>
@@ -1076,48 +1216,60 @@ public sealed class RowCollection : KeyedItemCollection<RowItem>, IHasTable {
     /// </summary>
     protected override void UnregisterItem(RowItem item) => item.RowChecked -= OnRowChecked;
 
+    protected override bool RemoveStoredItem(string keyName, RowItem expected, int? version, (RowItem Item, int Version)? keep) {
+        if (version is null) { return base.RemoveStoredItem(keyName, expected, null, keep); }
+        if (Table is not { IsDisposed: false } tb) { return false; }
+
+        // Nur den letzten Versionsabgleich und die Entnahme mit Zellschreibvorgängen synchronisieren.
+        lock (tb.EventSuppressor) {
+            return !tb.IsDisposed && !tb.IsFreezed && !tb.ReadOnly && !tb.IsDataReloading && expected.Table == tb &&
+                   base.RemoveStoredItem(keyName, expected, version, keep);
+        }
+    }
+
     /// <summary>
-    /// Vor einer Entfernung: row_deleting-Skript ausführen und die Zellen räumen;
-    /// der Sortier-Index wird gemerkt, um nach der Entfernung die Lücke zu schließen.
-    /// Das ItemRemoving-Event löst die Basis.
+    /// Prüft den Schreibzugriff und führt das Löschskript vor dem Entfernen aus.
     /// </summary>
     protected override string OnItemRemoving(RowItem item, ChangeFlags reason) {
-        if (Table is { IsDisposed: false } tb) {
-            if (reason.HasFlag(ChangeFlags.UserCommand)) {
-                tb.ExecuteScript(ScriptEventTypes.row_deleting, string.Empty, true, item, null, true, false, 3);
+        if (reason.HasFlag(ChangeFlags.UserCommand) && !EventSuppressor.IsSuppressed && !item.IsDisposed) {
+            if (Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
+            if (tb.IsGenericEditable(false) is { Length: > 0 } error) { return error; }
+            var chunk = item.ChunkValue;
+            var version = item.Version;
+            if (tb.PrepareEdit(chunk) is { Length: > 0 } lockError) { return lockError; }
+            if (item.IsDisposed || item.Version != version || GetByKey(item.KeyName) != item || item.ChunkValue != chunk) {
+                return "Die Zeile wurde während der Bearbeitung geändert.";
             }
-
-            _removingSortIndex = tb.Column.SysRowSortIndex is { IsDisposed: false } sortCol
-                ? item.CellGetStringCore(sortCol)
-                : string.Empty;
-
-            foreach (var thisColumn in tb.Column) {
-                if (thisColumn is not null) {
-                    item.CellSetInMemory(thisColumn, string.Empty, string.Empty, reason);
-                }
+            if (tb.EventScript.CountFor(ScriptEventTypes.row_deleting, out _) > 0) {
+                var result = tb.ExecuteScript(ScriptEventTypes.row_deleting, string.Empty, true, item, null, true, false, 3);
+                if (result.Failed) { return result.ProtocolText is { Length: > 0 } text ? text : "Löschskript fehlgeschlagen."; }
             }
-        } else {
-            _removingSortIndex = string.Empty;
         }
 
         return base.OnItemRemoving(item, reason);
     }
 
     /// <summary>
-    /// Nach einer Entfernung: bei Benutzer-Kommando die Sortier-Lücke der gelöschten
-    /// Zeile schließen — nur benutzerinitiierte Entfernungen rücken nach, bei
-    /// Bulk-Vorgängen (ChangeFlags.None) entfällt die Rückung. Das Verwerfen der Zeile
-    /// übernimmt die Basis (DisposeOnRemove).
+    /// Räumt nur die tatsächlich entfernte Zeile und schließt bei Benutzeränderungen die Sortierlücke.
     /// </summary>
     protected override void OnItemRemoved(RowItem item, ChangeFlags reason, string comment) {
-        var sortOld = _removingSortIndex;
-        _removingSortIndex = string.Empty;
+        // Der Sortier-Index gehört zur tatsächlich entfernten Zeile.
+        var sortOld = Table?.Column.SysRowSortIndex is { IsDisposed: false } sortCol
+            ? item.CellGetStringCore(sortCol)
+            : string.Empty;
 
-        if (sortOld is { Length: > 0 } && reason.HasFlag(ChangeFlags.UserCommand) && Table is { IsDisposed: false } tb) {
-            tb.NormalizeSortIndexRows(null, sortOld, string.Empty, "Zeile gelöscht");
+        // Das Journal enthält die Entfernung als Ganzes. Einzelne Löschungen könnten eine halbleere Zeile hinterlassen.
+        if (Table is { IsDisposed: false } tb) {
+            foreach (var column in tb.Column) {
+                item.CellSetInMemory(column, string.Empty, string.Empty, ChangeFlags.None);
+            }
         }
 
         base.OnItemRemoved(item, reason, comment);
+
+        if (sortOld.Length > 0 && reason.HasFlag(ChangeFlags.UserCommand) && !EventSuppressor.IsSuppressed && Table is { IsDisposed: false } table) {
+            table.NormalizeSortIndexRows(null, sortOld, string.Empty, "Zeile gelöscht");
+        }
     }
 
     /// <summary>

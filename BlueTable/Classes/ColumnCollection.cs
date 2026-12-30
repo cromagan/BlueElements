@@ -81,8 +81,15 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     /// Liefert alle nicht verworfenen Spalten, die in mindestens einer Unique-Definition der Tabelle enthalten sind.
     /// </summary>
     public HashSet<ColumnItem> ColumnsUsedInUniqueDefinition() {
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return []; }
-        return [.. tb.UniqueValues.SelectMany(uvd => uvd.KeyColumns).Where(kc => kc is { IsDisposed: false })];
+        HashSet<ColumnItem> columns = [];
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return columns; }
+        foreach (var definition in tb.UniqueValues) {
+            columns.UnionWith(definition);
+        }
+        columns.RemoveWhere(IsDiscarded);
+
+        static bool IsDiscarded(ColumnItem column) => column.IsDisposed;
+        return columns;
     }
 
     /// <summary>
@@ -109,6 +116,21 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
         }
     }
 
+    internal bool RowFilterMatch(RowItem row, string searchText) {
+        if (string.IsNullOrEmpty(searchText)) { return true; }
+        var columns = Snapshot(useOrder: false);
+        for (var i = 0; i < columns.Count; i++) {
+            var thisColumnItem = columns[i];
+            if (thisColumnItem.IgnoreAtRowFilter || thisColumnItem.IsDisposed) { continue; }
+            var txt = row.CellGetStringCore(thisColumnItem);
+            if (LanguageTool.Translation is not null) {
+                txt = LanguageTool.PrepaireText(txt, ShortenStyle.Both, string.Empty, string.Empty, thisColumnItem.DoOpticalTranslation, null);
+            }
+            if (txt.Contains(searchText, StringComparison.OrdinalIgnoreCase)) { return true; }
+        }
+        return false;
+    }
+
     /// <summary>
     /// Erzeugt die Spalte zum ColumnKey des ItemAdd-Kopfs.
     /// </summary>
@@ -131,6 +153,36 @@ public sealed class ColumnCollection : KeyedItemCollection<ColumnItem>, IHasTabl
     /// Bildet nach einer stummen Übernahme (Laden, Abgleich) die System-Spaltenzeiger neu.
     /// </summary>
     protected override void OnUpdateCompleted(ChangeFlags reason) => GetSystems();
+
+    protected override string OnItemRemoving(ColumnItem item, ChangeFlags reason) {
+        if (reason.HasFlag(ChangeFlags.UserCommand) && !EventSuppressor.IsSuppressed &&
+            Table is { IsDisposed: false, IsInitializing: false, IsChunked: true } tb) {
+            if (ReferenceEquals(item, ChunkValueColumn)) {
+                if (tb.SetChunkColumn(null) is { Length: > 0 } error) { return error; }
+            } else if (item.SaveContent) {
+                // Das Entfernen der Spalte ändert alle Chunks mit gespeicherten Zellen.
+                if (!tb.LoadTableRows(false, -1)) { return "Die Daten der Spalte konnten nicht vollständig geladen werden."; }
+                var chunks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var row in tb.Row) {
+                    if (row.IsDisposed || !tb.Cell.TryGetCell(item, row, out _) || !chunks.Add(row.ChunkId())) { continue; }
+                    if (tb.PrepareEdit(row.ChunkValue) is { Length: > 0 } lockError) { return lockError; }
+                }
+            }
+        }
+        return base.OnItemRemoving(item, reason);
+    }
+
+    protected override void OnItemRemoved(ColumnItem item, ChangeFlags reason, string comment) {
+        if (reason.HasFlag(ChangeFlags.UserCommand) && !EventSuppressor.IsSuppressed && item.SaveContent &&
+            Table is { IsDisposed: false, IsInitializing: false, IsChunked: true, Saveable: { } file } tb) {
+            List<string> keys = [];
+            foreach (var row in tb.Row) {
+                if (!row.IsDisposed && tb.Cell.TryGetCell(item, row, out _)) { keys.Add(row.KeyName); }
+            }
+            if (keys.Count > 0) { file.MarkChunkItemsChanged(keys); }
+        }
+        base.OnItemRemoved(item, reason, comment);
+    }
 
     public void DisableAllEditing() {
         if (Table is not { IsDisposed: false } tb) { return; }

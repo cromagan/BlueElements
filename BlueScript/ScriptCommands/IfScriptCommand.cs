@@ -42,7 +42,7 @@ public class IfScriptCommand : ScriptCommand {
 
         var scpt = new ScriptProperties(scp, scp.AllowedMethods, scp.Stufe + 1, scp.Chain);
 
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scpt);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scpt);
         if (attvar.Failed) { return new DoItFeedback("Fehler innerhalb der runden Klammern des If-Befehls: " + attvar.FailedReason, true); }
 
         if (attvar.ValueBoolGet(0)) {

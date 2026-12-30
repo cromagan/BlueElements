@@ -43,14 +43,13 @@ public class LinePadItem : PadItem, IStyleableOne {
     public LinePadItem(string keyName, PadStyles format, Point point1, Point point2) : this(keyName, format, (PointF)point1, (PointF)point2) { }
 
     public LinePadItem(string keyName, PadStyles format, PointF point1, PointF point2) : base(keyName) {
-        // Suppress-Modus whrend der Konstruktion: Property-Setter (z. B. Style)
-        // lsen keine Change-Events aus. Siehe ParseableItem.ISupportInitialize.
+        // Beim Aufbau keine Änderungen melden.
         BeginInit();
         try {
             _point1 = new PointM("Punkt 1", point1.X, point1.Y);
             _point2 = new PointM("Punkt 2", point2.X, point2.Y);
-            MovablePoint.Add(_point1);
-            MovablePoint.Add(_point2);
+            MovablePoint.Add(_point1, ChangeFlags.None);
+            MovablePoint.Add(_point2, ChangeFlags.None);
             PointsForSuccessfullyMove.AddRange(MovablePoint);
             CalculateJointMiddle(_point1, _point2);
             Style = format;

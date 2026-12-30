@@ -27,7 +27,7 @@ internal class ForEachRow2ScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
         if (attvar.Failed) { return DoItFeedback.AttributFehler(attvar); }
 
         var varnam = "value";
@@ -44,7 +44,7 @@ internal class ForEachRow2ScriptCommand : TableGenericScriptCommand {
         if (attvar.Attributes[1] is ListOfRowsScriptVariable vlr) { r = vlr.ValueList; }
 
         ScriptEndedFeedback? scx = null;
-        var scp2 = new ScriptProperties(scp, [.. scp.AllowedMethods, BreakScriptCommand.Method], scp.Stufe + 1, scp.Chain);
+        var scp2 = new ScriptProperties(scp, scp.LoopMethods, scp.Stufe + 1, scp.Chain);
 
         for (var index = 0; index < r.Count; index++) {
             var addme = new List<ScriptVariable>() {

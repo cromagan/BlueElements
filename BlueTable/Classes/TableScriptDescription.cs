@@ -11,12 +11,8 @@ public static class TableScriptDescriptionExtension {
     #region Methods
 
     public static List<TableScriptDescription> Get(this IEnumerable<TableScriptDescription> scripts, ScriptEventTypes type) {
-        try {
-            return [.. scripts.Where(script => script.EventTypes.HasFlag(type))];
-        } catch {
-            Develop.AbortAppIfStackOverflow();
-            return scripts.Get(type);
-        }
+        bool Matches(TableScriptDescription script) => !script.IsDisposed && script.EventTypes.HasFlag(type);
+        return scripts.Where(Matches).ToList();
     }
 
     #endregion
@@ -28,7 +24,7 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
     public const string CellValuesReadOnly = "CellValuesReadOnly";
 
-    private bool? _mayAffectUser;
+    private volatile Tuple<string, OperationResult>? _normalizedScript;
 
     /// <summary>
     /// Die Skript-Ablage, in der das Skript aktuell abgelegt ist; null, solange es nicht aufgenommen ist.
@@ -48,7 +44,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         StoppedTimeCount = stoppedtimecount;
         AverageRunTime = averageruntime;
         AverageInvalidatedRows = averageinvalidatedrows;
-        _mayAffectUser = null;
         this.Register(SavedVariables);
     }
 
@@ -109,26 +104,8 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         }
     }
 
-    public bool MayAffectUser {
-        get {
-            if (_mayAffectUser is { } b) { return b; }
-
-            if (AllowedMethodsMaxLevel(true) == ScriptCommandType.Standard) {
-                _mayAffectUser = false;
-                return false;
-            }
-
-            var a = false;
-
-            if (StoppedTimeCount < 20) { a = true; }
-            if (AverageRunTime > 5000) { a = true; }
-            if (!a && UsesGuiCommands) { a = true; }
-
-            _mayAffectUser = a;
-
-            return a;
-        }
-    }
+    public bool MayAffectUser => AllowedMethodsMaxLevel(true) != ScriptCommandType.Standard &&
+                                 (StoppedTimeCount < 20 || AverageRunTime > 5000 || UsesGuiCommands);
 
     /// <summary>
     /// Das Skript arbeitet mit den Werten einer einzelnen Zeile.
@@ -143,13 +120,13 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     }
 
     /// <summary>
-    /// Skripttext; bei Änderung wird die Fehler-Diagnose des letzten Laufs zurückgesetzt
-    /// und die Zahl der Statistik-Messungen auf 20 begrenzt.
+    /// Skripttext. Änderungen setzen die Fehlerdiagnose zurück und begrenzen die Statistik auf 20 Messungen.
     /// </summary>
     public override string Script {
         get => base.Script;
         set {
             if (value == Script) { return; }
+            _normalizedScript = null;
             base.Script = value;
             FailedReason = string.Empty;
             StoppedTimeCount = Math.Min(20, StoppedTimeCount);
@@ -157,14 +134,13 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     }
 
     /// <summary>
-    /// So viele Laufzeit-Messnungen wurden abgespeichert.
+    /// Anzahl der gespeicherten Laufzeitmessungen.
     /// </summary>
     public int StoppedTimeCount {
         get;
         set {
             if (field == value) { return; }
             field = value;
-            _mayAffectUser = null;
             OnFragmentChanged(new FragmentChangedEventArgs(this, ScriptFragmentType.StoppedTimeCount, value, "Skriptlauf ausgeführt"));
         }
     }
@@ -228,6 +204,14 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
         if (EventTypes == ScriptEventTypes.ShownInTableView) { return ScriptCommandType.GUI; }
 
         return ScriptCommandType.Sub;
+    }
+
+    internal OperationResult NormalizedText(string text) {
+        if (_normalizedScript is { } cached && ReferenceEquals(cached.Item1, text)) { return cached.Item2; }
+
+        var normalized = BlueScript.Classes.Script.NormalizedText(text);
+        _normalizedScript = Tuple.Create(text, normalized);
+        return normalized;
     }
 
     public override List<string> Attributes() {
@@ -382,7 +366,6 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
             case "stoppedtimecount":
                 StoppedTimeCount = IntParse(value.FromNonCritical());
-                _mayAffectUser = null;
                 return true;
 
             case "averageruntime":
@@ -431,22 +414,19 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
 
 
     /// <summary>
-    /// Übernimmt alle Werte der Quelle (Basis + Skript-spezifisch); die Property-Setter
-    /// melden nur die tatsächlich geänderten Blätter als Fragment-Änderung. Bestehende
-    /// Instanzen behalten ihre Identität; der MayAffectUser-Cache wird invalidiert.
+    /// Übernimmt die geänderten Werte und behält die Identität des Skripts bei.
     /// </summary>
     public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Skript ist verworfen"; }
         if (source is not TableScriptDescription sourceScript) { return "Quelltyp ungültig"; }
 
-        UpdateBaseFrom(sourceScript);
+        if (UpdateBaseFrom(sourceScript, comment) is { Length: > 0 } error) { return error; }
         EventTypes = sourceScript.EventTypes;
         NeedRow = sourceScript.NeedRow;
         ValuesReadOnly = sourceScript.ValuesReadOnly;
         StoppedTimeCount = sourceScript.StoppedTimeCount;
         AverageRunTime = sourceScript.AverageRunTime;
         AverageInvalidatedRows = sourceScript.AverageInvalidatedRows;
-        _mayAffectUser = null;
         return string.Empty;
     }
 
@@ -465,24 +445,23 @@ public sealed class TableScriptDescription : ScriptDescription, IHasTable, IFrag
     #region IFragmentStoreable
 
     /// <summary>
-    /// Schreibt den Skript-Block: Name (erster Satz), Skript-Eigenschaften und die
-    /// gespeicherten Skript-Variablen.
+    /// Schreibt Namen, Eigenschaften und gespeicherte Variablen des Skripts.
     /// </summary>
     public bool SerializeCore(Stream stream, int depth) {
         if (IsDisposed) { return true; }
 
         var allok = true;
 
-        // Der Name ist der erste Satz: Die Empfänger-Fabrik baut das Objekt daraus
+        // Der Name steht für die Zuordnung an erster Stelle.
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.ScriptName, KeyName);
 
-        // Immer alles hinzufügen, keine Ausschlüsse
-        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.Script, Script.Replace("\r\n", "\r").TrimEnd(' '));
-        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.QuickInfo, QuickInfo.Replace("\r\n", "\r").TrimEnd(' '));
-        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AdminInfo, AdminInfo.Replace("\r\n", "\r").TrimEnd(' '));
+        // Texte einschließlich Zeilenenden und Leerzeichen vollständig übernehmen.
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.Script, Script);
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.QuickInfo, QuickInfo);
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.AdminInfo, AdminInfo);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.Image, Image);
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.UserGroups, UserGroups);
-        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.FailedReason, FailedReason.Replace("\r\n", "\r").TrimEnd(' '));
+        allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.FailedReason, FailedReason);
 
         allok &= FragmentRecord.Append(stream, depth, ScriptFragmentType.SubVariableCollection, SavedVariables);
 

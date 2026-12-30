@@ -38,6 +38,11 @@ public static class IHasChunkValueExtension {
     /// ohne verwertbaren Wert der "_"-Chunk.
     /// </summary>
     public static string ChunkId(string chunkValue) {
+        if (string.IsNullOrEmpty(chunkValue)) { return "_"; }
+        if (chunkValue.Length <= 12 && !chunkValue.AsSpan().ContainsAnyExcept(Char_az + Char_AZ + Char_Numerals)) {
+            return chunkValue.ToLowerInvariant();
+        }
+
         var t = SystemNameFormat.MakeValid(chunkValue).TrimStart('_');
         return string.IsNullOrEmpty(t) ? "_" : t.Left(12).ToLowerInvariant();
     }

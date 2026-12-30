@@ -20,11 +20,11 @@ internal class DoScriptCommand : ScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
         if (attvar.Failed) { return DoItFeedback.AttributFehler(attvar); }
 
         var index = -1;
-        var scp2 = new ScriptProperties(scp, [.. scp.AllowedMethods, BreakScriptCommand.Method], scp.Stufe, scp.Chain);
+        var scp2 = new ScriptProperties(scp, scp.LoopMethods, scp.Stufe, scp.Chain);
 
         ScriptEndedFeedback scx;
 

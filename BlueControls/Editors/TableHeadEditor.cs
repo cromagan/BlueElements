@@ -83,14 +83,19 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
     public object? CreateNewItem() => null;
 
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        if (_frmHeadEditorFormClosingIsin) { return; }
+        if (_frmHeadEditorFormClosingIsin) { e.Cancel = true; return; }
         _frmHeadEditorFormClosingIsin = true;
-        base.OnFormClosing(e);
-
-        if (IsDisposed || Table is not { IsDisposed: false }) { return; }
-
-        if (!_writeAccessLost) { WriteInfosBack(); }
-        Table = null;
+        try {
+            base.OnFormClosing(e);
+            if (e.Cancel || IsDisposed || Table is not { IsDisposed: false }) { return; }
+            if (!_writeAccessLost && !WriteInfosBack()) {
+                e.Cancel = !_writeAccessLost && Table is { IsDisposed: false, ReadOnly: false, IsFreezed: false };
+                if (e.Cancel) { return; }
+            }
+            Table = null;
+        } finally {
+            _frmHeadEditorFormClosingIsin = false;
+        }
     }
 
     protected override void OnLoad(System.EventArgs e) {
@@ -427,14 +432,21 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         .Where(x => x.KeyColumns.Count > 0)
         .ToList();
 
-    private void WriteInfosBack() {
-        if (TableViewForm.EditableErrorMessage(Table, null) || Table is not { IsDisposed: false }) { return; }
+    private bool WriteInfosBack() {
+        if (TableViewForm.EditableErrorMessage(Table, null) || Table is not { IsDisposed: false }) { return false; }
 
-        // Chunk-Spalte zweistufig wechseln: Erst die alte auf 'Ohne' setzen und
-        // aufräumen lassen, dann erst die gewählte Spalte übernehmen.
-        var chunkZiel = cbxChunkSpalte.Text is { Length: > 0 } chunkKey ? Table.Column[chunkKey] : null;
-        if (!ReferenceEquals(Table.Column.ChunkValueColumn, chunkZiel)) {
-            Table.SetChunkColumn(chunkZiel);
+        // Die Daten erst zusammenführen, dann auf die gewählte Chunk-Spalte verteilen.
+        if (cbxChunkSpalte.Enabled) {
+            var chunkZiel = cbxChunkSpalte.Text is { Length: > 0 } chunkKey ? Table.Column[chunkKey] : null;
+            if (cbxChunkSpalte.Text.Length > 0 && chunkZiel is null) {
+                Forms.MessageBox.Show("Die gewählte Chunk-Spalte ist nicht mehr verfügbar.", ImageCode.Warnung, "OK");
+                return false;
+            }
+            if (!ReferenceEquals(Table.Column.ChunkValueColumn, chunkZiel) && Table.SetChunkColumn(chunkZiel) is { Length: > 0 } error) {
+                Forms.MessageBox.Show(error, ImageCode.Warnung, "OK");
+                return false;
+            }
+            if (_writeAccessLost || Table is not { IsDisposed: false }) { return false; }
         }
 
         //eventScriptEditor.WriteScriptBack();
@@ -502,10 +514,7 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
 
         #region Variablen
 
-        // Arbeitskopie (OutputItem) ins Backend übernehmen. Früher geschah das
-        // bei jeder Änderung über das ItemsModified-Event — jetzt zentral beim
-        // Schließen. TableScriptEditor besitzt keinen Variablen-Editor und
-        // schreibt Table.Variables nicht zurück.
+        // Die Arbeitskopie der Tabellenvariablen beim Schließen übernehmen.
         if (((IIsEditor)variableEditor).OutputItem is VariableCollection vl) {
             var headVariables = vl.ToList();
             foreach (var thisv in headVariables) {
@@ -518,6 +527,8 @@ public sealed partial class TableHeadEditor : FormWithStatusBar, IHasTable, IIsE
         }
 
         #endregion
+
+        return true;
     }
 
     #endregion

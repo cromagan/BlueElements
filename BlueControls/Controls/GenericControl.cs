@@ -89,6 +89,9 @@ public class GenericControl : System.Windows.Forms.Control, IDisposableExtended,
         private set => field = value;
     }
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal (System.Reflection.MemberInfo? Member, string? Text) QuickInfoSource { get; set; }
+
     [Editor(typeof(MultilineStringEditor), typeof(UITypeEditor))]
     [Category("Darstellung"), DefaultValue("")]
     public virtual string QuickInfo {
@@ -138,7 +141,7 @@ public class GenericControl : System.Windows.Forms.Control, IDisposableExtended,
         System.Windows.Forms.GroupBox g when g.Parent is System.Windows.Forms.TabPage { Parent: RibbonBar } => ParentType.RibbonGroupBox,
         System.Windows.Forms.GroupBox => ParentType.GroupBox,
         LastFilesCombo => ParentType.LastFilesCombo,
-        System.Windows.Forms.ComboBox b when Typ(b) == ParentType.RibbonPage => ParentType.RibbonBarCombobox,
+        System.Windows.Forms.ComboBox b when Typ(b.Parent) == ParentType.RibbonPage => ParentType.RibbonBarCombobox,
         System.Windows.Forms.ComboBox => ParentType.ComboBox,
         RibbonBar => ParentType.RibbonControl,
         System.Windows.Forms.TabControl => ParentType.TabControl,
@@ -217,13 +220,12 @@ public class GenericControl : System.Windows.Forms.Control, IDisposableExtended,
         Update();
     }
 
-    internal static bool AllEnabled(System.Windows.Forms.Control? control) {
-        var current = control;
-        while (current is { IsDisposed: false }) {
-            if (!current.Enabled) { return false; }
-            current = current.Parent;
-        }
-        return true;
+    internal static bool AllEnabled(System.Windows.Forms.Control? control) => control is null || control.IsDisposed || control.Enabled;
+
+    protected System.Timers.Timer CreateTimer(int interval, System.Timers.ElapsedEventHandler tick) {
+        var timer = new System.Timers.Timer(interval) { AutoReset = false, SynchronizingObject = this };
+        timer.Elapsed += tick;
+        return timer;
     }
 
     protected override void Dispose(bool disposing) {

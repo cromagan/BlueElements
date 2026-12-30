@@ -75,7 +75,6 @@ namespace BlueControls.Forms {
             // 
             Pad.Location = new Point(170, 110);
             Pad.Size = new Size(242, 427);
-            Pad.GotNewItemCollection += Pad_GotNewItemCollection;
             // 
             // Ribbon
             // 

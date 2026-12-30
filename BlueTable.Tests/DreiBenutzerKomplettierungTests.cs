@@ -6,11 +6,7 @@ using System.Threading;
 namespace BlueTable.Tests;
 
 /// <summary>
-/// Langzeit-Test über drei Benutzer-Sitzungen: Die Tabelle entsteht ohne Chunk-Spalte,
-/// aber mit allen Systemspalten, einer unique First-Spalte und drei Datenspalten. Je
-/// Durchlauf öffnet ein anderer Benutzer die Datei, legt Zeilen an, hält die Sitzung
-/// vier Minuten mit wiederkehrendem Nachladen und MasterMe offen und erzwingt die
-/// Komplettierung. Der Abschluss prüft auf genau 18 Zeilen. Laufzeit rund 13 Minuten.
+/// Prüft über drei jeweils vierminütige Sitzungen, dass die Komplettierung alle Zeilen erhält.
 /// </summary>
 [TestClass]
 public class DreiBenutzerKomplettierungTests {
@@ -62,62 +58,68 @@ public class DreiBenutzerKomplettierungTests {
 
         if (fehler is { Length: > 0 }) { Assert.Fail("Erste Speicherung: " + fehler + "\r\nOrdner behalten: " + dir); }
 
-        // Drei Sitzungen: XXX steht für den Durchlauf, Y für die Zeilennummer der Sitzung.
-        for (var xxx = 1; xxx <= 3; xxx++) {
-            problems = [];
-            tbl = TableAccess.LoadExisting(mainFile, problems);
+        // Jede Sitzung öffnet und schließt die Tabelle unter ihrem eigenen Benutzer.
+        var vorherigerBenutzer = Generic.UserName;
+        try {
+            for (var xxx = 1; xxx <= 3; xxx++) {
+                Generic.UserName = "User" + xxx;
+                problems = [];
+                using var sitzung = TableAccess.LoadExisting(mainFile, problems);
 
-            if (tbl is null) { Assert.Fail(FailText(dir, "Durchlauf " + xxx + ": Laden", problems)); }
+                if (sitzung is null) { Assert.Fail(FailText(dir, "Durchlauf " + xxx + ": Laden", problems)); }
 
-            Generic.UserName = "User" + xxx;
+                if (sitzung.Column["First"] is not { IsDisposed: false } first) {
+                    Assert.Fail("Durchlauf " + xxx + ": First-Spalte fehlt.\r\nOrdner behalten: " + dir);
+                    return;
+                }
 
-            if (tbl.Column["First"] is not { IsDisposed: false } first) {
-                tbl.Dispose();
-                Assert.Fail("Durchlauf " + xxx + ": First-Spalte fehlt.\r\nOrdner behalten: " + dir);
-                return;
-            }
+                for (var y = 1; y <= 5; y++) {
+                    fehler = AddRow(sitzung, first, "Row_" + xxx + "_" + y, "User" + xxx + " Zeile " + y);
 
-            for (var y = 1; y <= 5; y++) {
-                fehler = AddRow(tbl, first, "Row_" + xxx + "_" + y, "User" + xxx + " Zeile " + y);
+                    if (fehler is { Length: > 0 }) {
+                        Assert.Fail("Durchlauf " + xxx + ", Zeile " + y + ": " + fehler + "\r\nOrdner behalten: " + dir);
+                    }
+                }
+
+                WaitAndReload(sitzung, xxx, problems);
+
+                if (problems.Count > 0) { Assert.Fail(FailText(dir, "Durchlauf " + xxx + ": Wartephase", problems)); }
+
+                fehler = AddRow(sitzung, first, "Row_" + xxx + "_6", "User" + xxx + " Zeile 6");
 
                 if (fehler is { Length: > 0 }) {
-                    tbl.Dispose();
-                    Assert.Fail("Durchlauf " + xxx + ", Zeile " + y + ": " + fehler + "\r\nOrdner behalten: " + dir);
+                    Assert.Fail("Durchlauf " + xxx + ", Zeile 6: " + fehler + "\r\nOrdner behalten: " + dir);
                 }
+
+                // Komplettierung manuell anstoßen, falls die zeitgesteuerte nicht gelaufen ist.
+                Assert.AreEqual(string.Empty, sitzung.ReorganizeChunks(), $"Komplettierung in Sitzung {xxx} fehlgeschlagen. Ordner behalten: {dir}");
+                sitzung.WaitDiskOperationFinished();
             }
-
-            WaitAndReload(tbl, xxx, problems);
-
-            if (problems.Count > 0) {
-                tbl.Dispose();
-                Assert.Fail(FailText(dir, "Durchlauf " + xxx + ": Wartephase", problems));
-            }
-
-            fehler = AddRow(tbl, first, "Row_" + xxx + "_6", "User" + xxx + " Zeile 6");
-
-            if (fehler is { Length: > 0 }) {
-                tbl.Dispose();
-                Assert.Fail("Durchlauf " + xxx + ", Zeile 6: " + fehler + "\r\nOrdner behalten: " + dir);
-            }
-
-            // Komplettierung manuell anstoßen, falls die zeitgesteuerte nicht gelaufen ist.
-            tbl.ReorganizeChunks();
-            tbl.WaitDiskOperationFinished();
-            tbl.Dispose();
+        } finally {
+            Generic.UserName = vorherigerBenutzer;
         }
 
         // Abschlussprüfung: Die Zeilen aller drei Sitzungen müssen vollständig vorhanden sein.
         problems = [];
-        var ende = TableAccess.LoadExisting(mainFile, problems);
-
-        if (ende is null) { Assert.Fail(FailText(dir, "Abschließendes Laden", problems)); }
-
-        var zeilen = ende.Row.Count;
-        ende.Dispose();
+        using (var ende = TableAccess.LoadExisting(mainFile, problems)) {
+            Assert.IsNotNull(ende, FailText(dir, "Abschließendes Laden", problems));
+            Assert.AreEqual(18, ende.Row.Count, "Erwartet werden 18 Zeilen (3 Durchläufe × 6 Zeilen).\r\nOrdner behalten: " + dir);
+            var first = ende.Column["First"];
+            Assert.IsNotNull(first);
+            var werte = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in ende.Row) {
+                var wert = row.CellGetStringCore(first);
+                Assert.IsTrue(werte.Add(wert), $"Doppelter Wert '{wert}' in {dir}");
+            }
+            for (var benutzer = 1; benutzer <= 3; benutzer++) {
+                for (var nr = 1; nr <= 6; nr++) {
+                    var erwartet = first.AutoCorrect($"Row_{benutzer}_{nr}", true);
+                    Assert.Contains(erwartet, werte, $"Zeile '{erwartet}' fehlt in {dir}");
+                }
+            }
+        }
 
         if (!TestDirs.KeepRequested()) { TestDirs.TryDeleteFolder(dir); }
-
-        Assert.AreEqual(18, zeilen, "Erwartet werden 18 Zeilen (3 Durchläufe × 6 Zeilen).\r\nOrdner behalten: " + dir);
     }
 
     #endregion
@@ -148,9 +150,8 @@ public class DreiBenutzerKomplettierungTests {
 
         // Die First-Spalte in eine Unique-Definition aufnehmen: Ab dann ist sie
         // Muss-Spalte beim Zeilen-Anlegen (Unique-Prüfung inklusive).
-        _ = tbl.UniqueValues.Add(new UniqueValueDefinition(tbl, [first]));
-
-        return string.Empty;
+        var result = tbl.UniqueValues.Add(new UniqueValueDefinition(tbl, [first]));
+        return result.IsFailed ? result.FailedReason : string.Empty;
     }
 
     /// <summary>

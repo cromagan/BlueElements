@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueControls.Controls;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace BlueControls.Renderer;
@@ -13,11 +14,10 @@ public abstract class Renderer : ParseableItem, IReadableText, IHasQuickInfo, IS
 
     internal static readonly Renderer Bool = new ImageAndTextRenderer("+|Häkchen\r\no|Kreis2\r\n-|Kreuz");
     internal static readonly Renderer Default = new ImageAndTextRenderer();
-    private static readonly ConcurrentCache<string, string> Replaced = new(1000);
-    private static readonly ConcurrentCache<string, Size> Sizes = new(1000);
-    private static readonly ConcurrentCache<string, Size> SizesAtWidth = new(2000);
+    private static readonly ConcurrentCache<(string Renderer, string Content, TranslationType Translation, ShortenStyle Style), string> Replaced = new(1000);
+    private static readonly ConcurrentCache<(string Renderer, string Content, TranslationType Translation), Size> Sizes = new(1000);
+    private static readonly ConcurrentCache<(string Renderer, string Content, TranslationType Translation, int Width), Size> SizesAtWidth = new(2000);
     private BlueFont? _font;
-    private string _lastCode = "?";
 
     #endregion
 
@@ -56,25 +56,23 @@ public abstract class Renderer : ParseableItem, IReadableText, IHasQuickInfo, IS
     #region Methods
 
     public Size ContentSize(string content, TranslationType translate) {
-        //if (string.IsNullOrEmpty(content)) { return CanvasSize.Empty; }
-
-        var key = TextSizeKey(_lastCode, content);
-
-        return Sizes.GetOrAdd(key, _ => CalculateContentSize(content, translate));
+        // Auch leere Zellen können eine feste Höhe haben.
+        var key = (TextSizeKey, content, translate);
+        if (Sizes.TryGetValue(key, out var size)) { return size; }
+        size = CalculateContentSize(content, translate);
+        Sizes.TryAdd(key, size);
+        return size;
     }
 
     /// <summary>
-    /// Berechnet die benötigte Inhaltsgröße bei einer vorgegebenen Canvas-Breite.
-    /// Einzeilige Renderer ignorieren die Breite. Mehrzeilige Renderer (z. B.
-    /// RichTextRenderer) berechnen die korrekte Höhe basierend auf
-    /// dem Zeilenumbruch bei der angegebenen Breite. Wichtig für ScaleToFit: Die
-    /// Zeilenhöhe muss zur tatsächlichen Spaltenbreite passen, nicht zu einem
-    /// hartkodierten Standardwert.
+    /// Berechnet die Inhaltsgröße mit den Zeilenumbrüchen der aktuellen Canvas-Breite.
     /// </summary>
     public Size ContentSizeAtWidth(string content, TranslationType translate, int canvasWidth) {
-        var key = TextSizeKey(_lastCode, content) + "|w" + canvasWidth;
-
-        return SizesAtWidth.GetOrAdd(key, _ => CalculateContentSizeAtWidth(content, translate, canvasWidth));
+        var key = (TextSizeKey, content, translate, canvasWidth);
+        if (SizesAtWidth.TryGetValue(key, out var size)) { return size; }
+        size = CalculateContentSizeAtWidth(content, translate, canvasWidth);
+        SizesAtWidth.TryAdd(key, size);
+        return size;
     }
 
     public abstract void Draw(Graphics gr, string content, RowItem? affectingRow, Rectangle drawingAreaControl, TranslationType translate, Alignment align, float zoom, Design design, States state);
@@ -89,7 +87,7 @@ public abstract class Renderer : ParseableItem, IReadableText, IHasQuickInfo, IS
 
     public override bool ParseFinished() {
       var t =  base.ParseFinished();
-        _lastCode = ParseableItems().FinishParseable();
+        TextSizeKey = null;
         return t;
     }
 
@@ -109,20 +107,19 @@ public abstract class Renderer : ParseableItem, IReadableText, IHasQuickInfo, IS
     public string ValueReadable(string content, ShortenStyle style, TranslationType translate) {
         if (string.IsNullOrEmpty(content)) { return string.Empty; }
 
-        var key = (int)style + "|" + (int)translate + "|" + TextSizeKey(_lastCode, content);
-
-        return Replaced.GetOrAdd(key, _ => CalculateValueReadable(content, style, translate));
+        var key = (TextSizeKey, content, translate, style);
+        if (Replaced.TryGetValue(key, out var text)) { return text; }
+        text = CalculateValueReadable(content, style, translate);
+        Replaced.TryAdd(key, text);
+        return text;
     }
 
     protected abstract Size CalculateContentSize(string content, TranslationType doOpticalTranslation);
 
     /// <summary>
-    /// Berechnet die Inhaltsgröße bei einer konkreten Breite. Die Standard-
-    /// Implementierung ignoriert die Breite und delegiert an
-    /// CalculateContentSize. Mehrzeilige Renderer überschreiben dies,
-    /// um die Höhe abhängig vom Zeilenumbruch zu berechnen.
+    /// Einzeilige Renderer verwenden unabhängig von der Spaltenbreite dieselbe Inhaltsgröße.
     /// </summary>
-    protected virtual Size CalculateContentSizeAtWidth(string content, TranslationType doOpticalTranslation, int canvasWidth) => CalculateContentSize(content, doOpticalTranslation);
+    protected virtual Size CalculateContentSizeAtWidth(string content, TranslationType doOpticalTranslation, int canvasWidth) => ContentSize(content, doOpticalTranslation);
 
     protected abstract string CalculateValueReadable(string content, ShortenStyle style, TranslationType doOpticalTranslation);
 
@@ -143,16 +140,15 @@ public abstract class Renderer : ParseableItem, IReadableText, IHasQuickInfo, IS
     protected void OnDoUpdateSideOptionMenu() => DoUpdateSideOptionMenu?.Invoke(this, System.EventArgs.Empty);
 
     protected override void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") {
-        _lastCode = ParseableItems().FinishParseable();
+        TextSizeKey = null;
         base.OnPropertyChanged(propertyName);
     }
 
     /// <summary>
-    /// Ändert die anderen Zeilen dieser Spalte, so dass der verknüpfte Text bei dieser und den anderen Spalten gleich ist, ab.
+    /// Unterscheidet Renderer, Einstellungen und Schriftstile im Cache.
     /// </summary>
-    /// <param name="renderer"></param>
-    /// <param name="content"></param>
-    private static string TextSizeKey(string renderer, string content) => renderer + "|" + content;
+    [AllowNull]
+    private string TextSizeKey { get => field ??= SheetStyle.Length + ":" + SheetStyle + ParseableItems().FinishParseable(); set; }
 
     #endregion
 }

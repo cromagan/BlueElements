@@ -361,7 +361,7 @@ public class Baugruppen2UniqueDiagnose {
         var pos = 0;
         var count = 0;
 
-        while (FragmentRecord.TryParse(raw, pos, out var record, out pos) && record is not null) {
+        while (FragmentRecord.TryParse(raw, pos, out var record, out pos, false) && record is not null) {
             count++;
             var inhalt = record.ReadableContent().Replace("\r", " ").Replace("\n", " ").Left(90);
             var tag = record.IsTag ? "/" + record.TagType : string.Empty;

@@ -269,10 +269,10 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
 
     public float DistanzZuLinie(float x1, float y1, float x2, float y2) => GetLength(this, PointOnLine(this, x1, y1, x2, y2));
 
-    public void Draw(Graphics gr, float zoom, float offsetX, float offsetY, Design type, States state) {
+    public void Draw(Graphics gr, float zoom, float offsetX, float offsetY, Design type, States state, int radius) {
         var contX = _x.CanvasToControl(zoom, offsetX);
         var contY = _y.CanvasToControl(zoom, offsetY);
-        var r = new Rectangle(contX - 4, contY - 4, 9, 9);
+        var r = new Rectangle(contX - radius, contY - radius, radius * 2 + 1, radius * 2 + 1);
         Skin.Draw_Back(gr, type, state, r, null, false);
         Skin.Draw_Border(gr, type, state, r);
     }
@@ -363,6 +363,7 @@ public sealed class PointM : IDisposableExtended, IMoveable, IHasKeyName, IParse
         if (moveX) { _x = x; }
         if (moveY) { _y = y; }
 
+        if (FragmentChanged is null || IsDisposed || EventSuppressor.IsSuppressed) { return; }
         if (moveX) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.X, _x, "Punkt verschoben")); }
         if (moveY) { OnFragmentChanged(new FragmentChangedEventArgs(this, PointFragmentType.Y, _y, "Punkt verschoben")); }
     }

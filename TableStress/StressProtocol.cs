@@ -6,8 +6,7 @@ using System.Threading;
 namespace TableStress;
 
 /// <summary>
-/// Text-Protokoll als Datei "Benutzer-Uhrzeit.txt" im Stress-Ordner des Temp-Bereichs.
-/// Jede Zeile beginnt mit dem Protokoll-Dateinamen; Develop-Meldungen ab Warning laufen mit ein.
+/// Protokolliert je Benutzer die Aktionen, Warnungen und Fehler im temporären Stress-Ordner.
 /// </summary>
 public sealed class StressProtocol : IDisposable {
 
@@ -33,13 +32,16 @@ public sealed class StressProtocol : IDisposable {
         // Freigabe für gleichzeitige Leser und den Watchdog-Anhang: Die Datei bleibt
         // für den ganzen Lauf offen, der Watchdog hängt seine Zeile per eigenem Handle an.
         var stream = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-        writer = new StreamWriter(stream, Utf8Bom) { AutoFlush = true };    }
+        writer = new StreamWriter(stream, Utf8Bom) { AutoFlush = true };
+    }
 
     #endregion
 
     #region Properties
 
     public string FullPath { get; }
+
+    public bool HasErrors { get; private set; }
 
     public string Name => Path.GetFileName(FullPath);
 
@@ -78,11 +80,15 @@ public sealed class StressProtocol : IDisposable {
     public static StressProtocol Create(string user) {
         var dir = Program.StressOrdner();
         var name = $"{user}-{DateTime.Now:HH-mm-ss}";
-        var fullPath = Path.Combine(dir, name + ".txt");
+        if (IO.FileExists(Path.Combine(dir, name + ".txt")) || IO.FileExists(Path.Combine(dir, $"Trace-{name}.html"))) {
+            name += $"-{DateTime.Now:fff}";
+        }
 
-        if (File.Exists(fullPath)) { fullPath = Path.Combine(dir, $"{name}-{DateTime.Now:fff}.txt"); }
-
-        var p = new StressProtocol(fullPath);
+        var p = new StressProtocol(Path.Combine(dir, name + ".txt"));
+        var traceFile = Path.Combine(dir, $"Trace-{name}.html");
+        // Das Startprotokoll beenden und auch einen fehlerfreien Lauf vollständig dokumentieren.
+        Develop.TraceLogging_Start(traceFile, false);
+        p.Write("DEBUGLOG", traceFile);
         Develop.MessageDG += p.OnDevelopMessage;
         return p;
     }
@@ -93,6 +99,7 @@ public sealed class StressProtocol : IDisposable {
             FlushRepeatedMeldung();
             writer.Dispose();
         }
+        Develop.TraceLogging_End();
         GC.SuppressFinalize(this);
     }
 
@@ -106,13 +113,21 @@ public sealed class StressProtocol : IDisposable {
     }
 
     /// <summary>
-    /// Develop-Meldungen ab Warning mit ins Protokoll aufnehmen. Identische
-    /// aufeinanderfolgende Meldungen werden gezählt und nur einmal angemerkt.
+    /// Erkennt auch als Info gemeldete Fehler der Komplettierung und der Skriptausführung.
+    /// </summary>
+    internal static bool IstProblem(ErrorType type, string message) =>
+        type <= ErrorType.Warning || type == ErrorType.Info && (
+            message.StartsWith("Komplettierung fehlgeschlagen:", StringComparison.Ordinal) ||
+            message.StartsWith("Skript-Fehler:", StringComparison.Ordinal) ||
+            message.StartsWith("Tabelle ", StringComparison.Ordinal) && message.Contains(" wird eingefroren:", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Protokolliert Probleme und fasst direkt aufeinanderfolgende Wiederholungen zusammen.
     /// </summary>
     private void OnDevelopMessage(ErrorType type, object? reference, ImageCode symbol, string message) {
         _ = reference;
         _ = symbol;
-        if (type > ErrorType.Warning) { return; }
+        if (!IstProblem(type, message)) { return; }
 
         lock (locker) {
             var text = $"{type}: {OneLine(message)}";
@@ -131,7 +146,7 @@ public sealed class StressProtocol : IDisposable {
     /// <summary>
     /// Ersetzt Zeilenumbrüche, damit eine Meldung eine Protokollzeile bleibt.
     /// </summary>
-    private static string OneLine(string text) => text.Replace("\r\n", " / ").Replace('\r', ' ').Replace('\n', ' ');
+    internal static string OneLine(string text) => text.Replace("\r\n", " / ").Replace('\r', ' ').Replace('\n', ' ');
 
     /// <summary>
     /// Schreibt eine Aktions-Zeile: Protokollname|Uhrzeit|Aktion|Detail. Zeilenumbrüche
@@ -141,9 +156,14 @@ public sealed class StressProtocol : IDisposable {
         var line = $"{Name}|{DateTime.Now:HH:mm:ss.fff}|{aktion}|{OneLine(detail)}";
 
         lock (locker) {
+            if (aktion is "FEHLER" or "MELDUNG" or "UNBEKANNT" || detail.Contains("FEHLER:", StringComparison.Ordinal)) {
+                HasErrors = true;
+            }
+
             try {
                 writer.WriteLine(line);
             } catch (Exception ex) {
+                HasErrors = true;
                 // Ein volles oder gesperrtes Protokoll darf den Stresstest nicht abbrechen —
                 // der Schreibfehler wird aber sichtbar gemacht und per Direktzugriff umgangen.
                 try {

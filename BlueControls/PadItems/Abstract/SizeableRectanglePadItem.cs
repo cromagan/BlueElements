@@ -30,14 +30,14 @@ public abstract class SizeableRectanglePadItem : PadItem {
             Pl.MoveYByMouse = false;
             Pr.MoveYByMouse = false;
 
-            MovablePoint.Add(Plo);
-            MovablePoint.Add(Pro);
-            MovablePoint.Add(Plu);
-            MovablePoint.Add(Pru);
-            MovablePoint.Add(Pl);
-            MovablePoint.Add(Pr);
-            MovablePoint.Add(Pu);
-            MovablePoint.Add(Po);
+            MovablePoint.Add(Plo, ChangeFlags.None);
+            MovablePoint.Add(Pro, ChangeFlags.None);
+            MovablePoint.Add(Plu, ChangeFlags.None);
+            MovablePoint.Add(Pru, ChangeFlags.None);
+            MovablePoint.Add(Pl, ChangeFlags.None);
+            MovablePoint.Add(Pr, ChangeFlags.None);
+            MovablePoint.Add(Pu, ChangeFlags.None);
+            MovablePoint.Add(Po, ChangeFlags.None);
             PointsForSuccessfullyMove.Add(Plo);
             PointsForSuccessfullyMove.Add(Pru);
             CalculateJointMiddle(Pl, Pr);
@@ -121,8 +121,9 @@ public abstract class SizeableRectanglePadItem : PadItem {
     }
 
     public override bool ParseFinished() {
-       var t = base.ParseFinished();
-        CalculateSlavePoints();
+        var t = base.ParseFinished();
+        ResetCanvasUsedArea();
+        CalculateSlavePoints(false);
         return t;
     }
 
@@ -182,59 +183,24 @@ public abstract class SizeableRectanglePadItem : PadItem {
     #endregion
 
     /// <summary>
-    /// Koppelt die Eck- und Kantenpunkte an den bewegten Punkt und rechnet die
-    /// Kantenpunkte sowie die Mitte neu.
+    /// Überträgt den Griff auf die beiden maßgeblichen Ecken und richtet die übrigen Punkte aus.
     /// </summary>
     protected override void OnPointChanged(PointM point) {
-        var x = point.X;
-        var y = point.Y;
-
-        if (point == Plo) {
-            Po.Y = y;
-            Pl.X = x;
-        }
-
-        if (point == Pro) {
-            Po.Y = y;
-            Pr.X = x;
-        }
-
-        if (point == Plu) {
-            Pl.X = x;
-            Pu.Y = y;
-        }
-
-        if (point == Pru) {
-            Pr.X = x;
-            Pu.Y = y;
-        }
-
-        if (point == Po) {
-            Plo.Y = y;
-            Pro.Y = y;
-        }
-
-        if (point == Pu) {
-            Plu.Y = y;
-            Pru.Y = y;
-        }
-
-        if (point == Pl) {
-            Plo.X = x;
-            Plu.X = x;
-        }
-
-        if (point == Pr) {
-            Pro.X = x;
-            Pru.X = x;
-        }
-
-        CalculateSlavePoints();
+        if (point == Pl || point == Plu) { Plo.X = point.X; }
+        if (point == Po || point == Pro) { Plo.Y = point.Y; }
+        if (point == Pr || point == Pro) { Pru.X = point.X; }
+        if (point == Pu || point == Plu) { Pru.Y = point.Y; }
+        CalculateSlavePoints(true);
     }
 
     public void SetCoordinates(RectangleF r) {
         Plo.SetTo(r.PointOf(Alignment.Top_Left), false);
         Pru.SetTo(r.PointOf(Alignment.Bottom_Right), false);
+        if (IsEventsSuppressed) {
+            // Die Eckpunkte lösen während der Initialisierung keine Änderung aus.
+            ResetCanvasUsedArea();
+            CalculateSlavePoints(true);
+        }
     }
 
     protected override RectangleF CalculateCanvasUsedArea() => new(Math.Min(Plo.X, Pru.X),
@@ -242,12 +208,18 @@ public abstract class SizeableRectanglePadItem : PadItem {
                                                                Math.Abs(Pru.X - Plo.X),
                                                                Math.Abs(Pru.Y - Plo.Y));
 
-    protected void CalculateSlavePoints() {
-        // Punkte immer komplett setzen. Um eventuelle Parsing-Fehler auszugleichen
-        Pl.SetTo(Plo.X, Plo.Y + (Plu.Y - Plo.Y) / 2, false);
-        Pr.SetTo(Pro.X, Plo.Y + (Plu.Y - Plo.Y) / 2, false);
-        Pu.SetTo(Plo.X + (Pro.X - Plo.X) / 2, Pru.Y, false);
-        Po.SetTo(Plo.X + (Pro.X - Plo.X) / 2, Pro.Y, false);
+    protected void CalculateSlavePoints(bool alignCorners) {
+        // Beim Laden die gespeicherten Ecken beibehalten.
+        var middleX = Plo.X + (Pru.X - Plo.X) / 2;
+        var middleY = Plo.Y + (Pru.Y - Plo.Y) / 2;
+        if (alignCorners) {
+            Pro.SetTo(Pru.X, Plo.Y, false);
+            Plu.SetTo(Plo.X, Pru.Y, false);
+        }
+        Pl.SetTo(Plo.X, middleY, false);
+        Pr.SetTo(Pru.X, middleY, false);
+        Pu.SetTo(middleX, Pru.Y, false);
+        Po.SetTo(middleX, Plo.Y, false);
         CalculateJointMiddle(Pl, Pr);
     }
 

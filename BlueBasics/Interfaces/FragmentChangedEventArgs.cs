@@ -32,16 +32,17 @@ public class FragmentChangedEventArgs : System.EventArgs {
     }
 
     /// <summary>
-    /// Kopier-Konstruktor für WithNavigation: übernimmt die Änderung samt Kommentar und stellt
-    /// den Navigationssatz der Stufe vor die bereits gesammelten — Journal-Reihenfolge.
+    /// Ergänzt den Pfad zur Änderung, ohne die vorhandenen Stufen zu kopieren.
     /// </summary>
-    private FragmentChangedEventArgs(FragmentChangedEventArgs basis, FragmentRecord navigation, string comment) {
+    private FragmentChangedEventArgs(FragmentChangedEventArgs basis, Enum navigationType, string key) {
         SourceKey = basis.SourceKey;
         TypeSelector = basis.TypeSelector;
         ContentType = basis.ContentType;
         Content = basis.Content;
-        Comment = comment;
-        _navigations = [navigation, .. basis._navigations];
+        Comment = basis.Comment;
+        _basis = basis;
+        _navigationType = navigationType;
+        _key = key;
         _contentRecords = basis._contentRecords;
     }
 
@@ -67,8 +68,8 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// Schlüssel-Objekt mit mitgeliefertem Item-Block (Aufnahme in eine Sammlung);
     /// UndoRecords hängt den Block eine Ebene unter das ItemAdd-Blatt.
     /// </summary>
-    public FragmentChangedEventArgs(Enum typeSelector, IFragmentStoreable content, string comment, IReadOnlyList<FragmentRecord> contentBlock) : this(typeSelector, content, comment) {
-        if (contentBlock is { Count: > 0 }) { _contentRecords = [.. contentBlock]; }
+    public FragmentChangedEventArgs(Enum typeSelector, IFragmentStoreable content, string comment, IReadOnlyList<FragmentRecord>? contentBlock) : this(typeSelector, content, comment) {
+        _contentRecords = contentBlock?.ToArray();
     }
 
     /// <summary>
@@ -147,18 +148,16 @@ public class FragmentChangedEventArgs : System.EventArgs {
     #region Properties
 
     /// <summary>
-    /// Navigationssätze der Stufen; die Aufnahme hält sie in Journal-Reihenfolge.
+    /// Jede Stufe verweist auf den restlichen Pfad bis zur Änderung.
     /// </summary>
-    private readonly List<FragmentRecord> _navigations = [];
+    private readonly FragmentChangedEventArgs? _basis;
+    private readonly Enum? _navigationType;
+    private readonly string _key = string.Empty;
 
     /// <summary>
-    /// Inhalt-Block einer Aufnahme (ItemAdd): die serialisierten Sätze des neuen
-    /// Items; UndoRecords hängt sie eine Ebene unter das Blatt. Der Save flusht
-    /// nach der Erstanlage nur Journale — ohne Block wäre ein konstruiertes Item
-    /// (z. B. eine Unique-Definition mit ihren Spalten) beim Nachspielen nicht
-    /// rekonstruierbar.
+    /// ItemAdd benötigt den vollständigen Inhalt. Null kennzeichnet einen Serialisierungsfehler.
     /// </summary>
-    private readonly List<FragmentRecord> _contentRecords = [];
+    private readonly FragmentRecord[]? _contentRecords = [];
 
     /// <summary>
     /// Wert-Selektor: das Empfänger-Enum-Byte der Änderung — klasseneigen
@@ -195,22 +194,25 @@ public class FragmentChangedEventArgs : System.EventArgs {
     /// Liefert neue Argumente, die um den Navigationssatz dieser Stufe erweitert sind;
     /// tiefere Stufen melden vor der eigenen, das Original bleibt unverändert.
     /// </summary>
-    public FragmentChangedEventArgs WithNavigation(Enum navigationType, string key) => new(this, FragmentRecord.CreateNavigation(navigationType, key), Comment);
+    public FragmentChangedEventArgs WithNavigation(Enum navigationType, string key) => new(this, navigationType, key);
 
     /// <summary>
-    /// Liefert die Undo-Sätze der Änderung in Journal-Reihenfolge und mit fertigen
-    /// Tiefen: die Navigationssätze der Stufen (Basis-Tiefe 0), zuletzt der
-    /// Blatt-Satz mit Meta-Stempel — bei einer Aufnahme gefolgt vom Item-Block
-    /// eine Ebene darunter.
+    /// Liefert Pfad, Änderung und Item-Block in Journal-Reihenfolge. Bei einem Fehler bleibt die Liste leer.
     /// </summary>
     public IReadOnlyList<FragmentRecord> UndoRecords() {
-        List<FragmentRecord> records = [];
+        if (_contentRecords is null) { return []; }
 
-        for (var i = 0; i < _navigations.Count; i++) { records.Add(_navigations[i].WithDepth(i)); }
+        var records = new List<FragmentRecord>(4 + _contentRecords.Length);
+        var current = this;
+        while (current._basis is { } basis && current._navigationType is { } navigationType) {
+            var navigation = FragmentRecord.CreateNavigation(navigationType, current._key);
+            records.Add(records.Count == 0 ? navigation : navigation.WithDepth(records.Count));
+            current = basis;
+        }
 
-        var leafDepth = _navigations.Count;
-        records.Add(CreateUndoRecord().WithDepth(leafDepth));
-
+        var leafDepth = records.Count;
+        var leaf = CreateUndoRecord();
+        records.Add(leafDepth == 0 ? leaf : leaf.WithDepth(leafDepth));
         foreach (var content in _contentRecords) { records.Add(content.WithDepth(leafDepth + 1 + content.Depth)); }
 
         return records;

@@ -215,11 +215,16 @@ public sealed class SaveableFile : IDisposableExtended {
     private readonly ConcurrentDictionary<string, DateTime> _lastUsed = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// chunkId (lowercase) → Dateiname der zuletzt geparten oder gespeicherten Chunk-Datei.
-    /// Chunks werden nach dem Parsen verworfen, nur der Dateiname wird für
-    /// Aktualitätsprüfungen vorgehalten.
+    /// Dateiname des zuletzt geladenen oder gespeicherten Stands je Chunk.
     /// </summary>
     private readonly ConcurrentDictionary<string, string> _processedFile = new(StringComparer.OrdinalIgnoreCase);
+
+    // Die gespeicherten Schlüssel erfassen bei Verschiebungen und Löschungen auch den Quell-Chunk.
+    private readonly ConcurrentDictionary<string, HashSet<string>> _storedChunkItems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _pendingChunkItems = new(StringComparer.OrdinalIgnoreCase);
+    // Ein Verweis je eingespieltem Journaleintrag genügt, um einen älteren Chunk zu ergänzen.
+    private readonly Dictionary<string, List<FragmentRecord>> _chunkJournal = new(StringComparer.OrdinalIgnoreCase);
+    private bool _saveAllChunks;
 
     /// <summary>
     /// Reentrancy-Sperre für Refresh: 0 = frei, 1 = läuft.
@@ -227,21 +232,19 @@ public sealed class SaveableFile : IDisposableExtended {
     private int _isRefreshing;
 
     /// <summary>
-    /// Serialisiert Save, Reorganize und Komplettierung je Instanz: Nur einer
-    /// dieser datenverändernden Vorgänge läuft gleichzeitig. Nicht blockierend
-    /// genutzt (Wait(0)) — Kollisionen werden übersprungen und später nachgeholt.
+    /// Serialisiert Speichern, Neuverteilung und Komplettierung je Instanz.
     /// </summary>
     private readonly SemaphoreSlim _saveSemaphore = new(1, 1);
 
     /// <summary>
-    /// Hintergrund-Task des letzten Save-Aufrufs; Grundlage für IsSaving und
-    /// das Warten beim Beenden.
+    /// Ein Speichervorgang und höchstens eine nachzuholende Anforderung je Datei.
     /// </summary>
     private Task? _saveTask;
+    private Task? _completionTask;
+    private bool _saveAgain;
 
     /// <summary>
-    /// Sperre um _saveTask: dedizierte Task-Erzeugung in Save und Warten über
-    /// WaitDiskOperationFinished.
+    /// Schützt Speicheranforderungen und die Bestätigung des geschriebenen Stands.
     /// </summary>
     private readonly object _saveLock = new();
 
@@ -273,8 +276,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// TTL-Cache der Chunk-Ordner-Existenz für EditableError: Der periodische Tick
     /// prüft sonst alle 2 Sekunden das Verzeichnis auf dem Laufwerk (Netzwerk-Roundtrip).
-    /// Ein veralteter 'existiert nicht'-Stand ist unschädlich — dieser Pfad gilt ohnehin
-    /// als editierbar; ein veralteter 'existiert'-Stand scheitert spätestens am Schreibtest.
+    /// Bei einem fehlenden Bestandsordner erst nach einer erfolgreichen Prüfung weiterschreiben.
     /// </summary>
     private DateTime _chunkFolderCheckUtc = DateTime.MinValue;
 
@@ -302,21 +304,6 @@ public sealed class SaveableFile : IDisposableExtended {
     private DateTime _newestSnapshotCheckUtc = new(0);
 
     /// <summary>
-    /// Zuletzt gesehener Meister-Anspruchs-Benutzer aus den Journalen.
-    /// </summary>
-    private string _foreignMasterUser = string.Empty;
-
-    /// <summary>
-    /// Zuletzt gesehener Meister-Anspruchs-Rechner aus den Journalen.
-    /// </summary>
-    private string _foreignMasterMachine = string.Empty;
-
-    /// <summary>
-    /// Zuletzt gesehene Meister-Anspruchs-Instanz-Kennung aus den Journalen.
-    /// </summary>
-    private string _foreignMasterId = string.Empty;
-
-    /// <summary>
     /// UTC-Zeitpunkt des zuletzt gesehenen Meister-Anspruchs; MinValue, wenn keiner gesehen wurde.
     /// </summary>
     private DateTime _foreignMasterSinceUtc = DateTime.MinValue;
@@ -329,7 +316,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// Der offene Schreib-Stream der eigenen Journal-Datei; null, wenn keiner offen ist.
     /// </summary>
-    private Stream? _writer;
+    private FileStream? _writer;
 
     /// <summary>
     /// Der aktuell geladene Kopf-Snapshot. Wird beim Aufräumen nie gelöscht.
@@ -349,13 +336,12 @@ public sealed class SaveableFile : IDisposableExtended {
     private bool _canDeleteWriter = true;
 
     /// <summary>
-    /// True, wenn gelöscht und komplettiert werden darf. Ein fehlgeschlagener
-    /// Leseversuch einer Fragment-Datei setzt false: Solange ist nicht sicher,
-    /// ob alle Journale ausgelesen sind — nichts wird gelöscht und nicht
-    /// komplettiert. Der nächste erfolgreich abgeschlossene Lese-Durchlauf
-    /// stellt true wieder her.
+    /// Nur ein vollständiger Lesevorgang erlaubt Löschen und Komplettieren.
     /// </summary>
-    private bool DeleteAllowed { get; set; } = true;
+    public bool DeleteAllowed {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    } = true;
 
     /// <summary>
     /// Dateiname der aktuell geführten Journal-Datei; leer, wenn kein Writer offen ist.
@@ -365,7 +351,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// Die Journal-Dateien, deren Änderungen noch nicht in einem Snapshot enthalten sind.
     /// </summary>
-    private readonly List<string> _filesNotIncluded = [];
+    private readonly ConcurrentDictionary<string, byte> _filesNotIncluded = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Zähler der Speicher-Ticks seit der letzten gespeicherten Änderung.
@@ -388,6 +374,7 @@ public sealed class SaveableFile : IDisposableExtended {
     public SaveableFile(string filename) {
         Filename = filename.NormalizeFile();
         InitialSavePending = true;
+        _saveAllChunks = true;
         SaveRequired = true;
         _ = Instances.TryAdd(this, default);
 
@@ -484,7 +471,10 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// True, wenn seit dem letzten Speichern etwas geändert wurde.
     /// </summary>
-    public bool SaveRequired { get; set; }
+    public bool SaveRequired {
+        get => Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>
     /// True, solange der initiale Speichervorgang (Erstanlage) noch aussteht.
@@ -494,23 +484,31 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// True, wenn die Daten nur noch gelesen werden dürfen; einmal gesetzt nicht zurücknehmbar.
     /// </summary>
-    public bool ReadOnly { get; private set; }
+    public bool ReadOnly {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>
-    /// True, wenn der initiale Ladevorgang abgeschlossen ist (auch im Fehlerfall).
+    /// True, wenn ein verwendbarer Datenstand geladen oder angelegt wurde.
     /// </summary>
-    public bool MainLoadDone { get; private set; }
+    public bool MainLoadDone {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>
     /// True, wenn das Objekt verworfen wurde.
     /// </summary>
     public bool IsDisposed { get; private set; }
 
+    public bool LoadInProgress => FilesInLoad.ContainsKey(Filename);
+
     /// <summary>
     /// True, während gerade Daten neu eingespielt werden; Ansichten dürfen in
     /// diesem Fenster keine endgültigen Entfernungen in ihren Einträgen vornehmen.
     /// </summary>
-    public bool IsDataReloading => _dataReloadPaused > 0;
+    public bool IsDataReloading => Volatile.Read(ref _dataReloadPaused) > 0;
 
     /// <summary>
     /// UTC-Stand der Chunk-Datei, die gerade eingespielt wird (Zeitstempel aus dem
@@ -524,6 +522,8 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Geändert-während-Speicherung-Prüfung.
     /// </summary>
     public DateTime LastChangeUtc { get; private set; } = DateTime.MinValue;
+
+    public long ChangeCount => Interlocked.Read(ref _markChangedCount);
 
     /// <summary>
     /// UTC-Zeitpunkt des neuesten Kopf-Snapshots. Aus dem Dateinamen ermittelt,
@@ -540,7 +540,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// True, wenn der geladene Kopf-Datenstand höchstens eine Minute alt ist.
     /// </summary>
-    public bool DataFreshEnough => DateTime.UtcNow.Subtract(_isInCache).TotalMinutes <= 1;
+    public bool DataFreshEnough => DeleteAllowed && DateTime.UtcNow.Subtract(_isInCache).TotalMinutes <= 1;
 
     /// <summary>
     /// True, wenn mindestens ein Chunk kürzlich verwendet wurde.
@@ -564,7 +564,10 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// True, wenn diese Instanz den Master-Stempel trägt.
     /// </summary>
-    public bool IsMaster { get; private set; }
+    public bool IsMaster {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>
     /// UTC-Zeitpunkt, seit dem diese Instanz Master ist.
@@ -577,10 +580,12 @@ public sealed class SaveableFile : IDisposableExtended {
     public string MasterUser {
         get {
             lock (_masterClaimLock) {
-                return IsMaster ? UserName : _foreignMasterUser;
+                return IsMaster ? UserName : field;
             }
         }
-    }
+
+        private set;
+    } = string.Empty;
 
     /// <summary>
     /// Rechner des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
@@ -588,10 +593,12 @@ public sealed class SaveableFile : IDisposableExtended {
     public string MasterMachine {
         get {
             lock (_masterClaimLock) {
-                return IsMaster ? Environment.MachineName : _foreignMasterMachine;
+                return IsMaster ? Environment.MachineName : field;
             }
         }
-    }
+
+        private set;
+    } = string.Empty;
 
     /// <summary>
     /// Instanz-Kennung des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
@@ -599,10 +606,12 @@ public sealed class SaveableFile : IDisposableExtended {
     public string MasterId {
         get {
             lock (_masterClaimLock) {
-                return IsMaster ? MyId : _foreignMasterId;
+                return IsMaster ? MyId : field;
             }
         }
-    }
+
+        private set;
+    } = string.Empty;
 
     /// <summary>
     /// UTC-Zeitpunkt des zuletzt gesehenen Meister-Anspruchs; der eigene schlägt den fremden.
@@ -705,7 +714,7 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Setzt den Schreibschutz endgültig und schließt den Journal-Writer; der Grund wird protokolliert.
+    /// Setzt den Schreibschutz endgültig und schließt das Journal.
     /// </summary>
     public void SetReadOnly() {
         if (ReadOnly) { return; }
@@ -716,22 +725,43 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Erzwingt den Speicher-Bedarf ohne eigenen Journal-Eintrag; der nächste
-    /// Speichervorgang schreibt den aktuellen Stand. LogUndoEntry ruft die Routine
-    /// nach jedem geschriebenen Journal-Eintrag selbst — öffentliche Rufe sind nur
-    /// für Änderungen ohne Journal-Satz gedacht (z. B. Ansichts-Stände, erzwungene
-    /// Zweit-Speicherung).
-    /// Der Zähler macht die Rufe während eines laufenden Speichervorgangs
-    /// erkennbar: SaveInternal darf den Speicher-Bedarf am Ende nur zurücksetzen,
-    /// wenn sich der Zähler seit seinem Start nicht verändert hat — sonst würde
-    /// eine während des Schreibens gemachte Änderung ihren Speicher-Bedarf
-    /// verlieren (die Journal-Einträge sind zwar gesichert, aber der nächste
-    /// Speicher-Tick würde die Chunks nicht nachziehen).
+    /// Fordert die Sicherung aller Änderungen ohne eigenen Journal-Eintrag an.
     /// </summary>
     public void MarkChanged() {
+        lock (_saveLock) {
+            _saveAllChunks = true;
+            RegisterChange();
+        }
+    }
+
+    // Der Zähler erhält auch während einer Speicherung eintreffende Änderungen.
+    private void RegisterChange() {
         Interlocked.Increment(ref _markChangedCount);
         SaveRequired = true;
         LastChangeUtc = DateTime.UtcNow;
+    }
+
+    /// <summary>
+    /// Schützt eigene Änderungen und seit dem Stand der Chunk-Datei hinzugekommene Elemente.
+    /// </summary>
+    public bool PreserveChunkItem(string key, bool missing) {
+        lock (_saveLock) {
+            if (_pendingChunkItems.Contains(key)) { return true; }
+        }
+        if (!missing) { return false; }
+        lock (UndoLock) {
+            return _chunkJournal.TryGetValue(key, out var changes) && changes[^1].EntryDateTimeUtc > DateOfCurrentChunkLoadUtc;
+        }
+    }
+
+    /// <summary>
+    /// Merkt die von einer gemeinsamen Strukturänderung betroffenen Elemente zur Sicherung vor.
+    /// </summary>
+    public void MarkChunkItemsChanged(IReadOnlyCollection<string> keys) {
+        lock (_saveLock) {
+            _pendingChunkItems.UnionWith(keys);
+            RegisterChange();
+        }
     }
 
     /// <summary>
@@ -838,10 +868,19 @@ public sealed class SaveableFile : IDisposableExtended {
     private static FragmentRecord WithJournalUser(FragmentRecord record, string user) => record.HasMeta ? record.WithUser(user) : record;
 
     /// <summary>
-    /// Verbucht einen kompletten Undo-Eintrag samt Fingerabdruck; einen bereits
-    /// bekannten Fingerabdruck verwirft sie. Läuft im UndoLock.
+    /// Indiziert eingespielte Chunk-Änderungen und übernimmt jeden Eintrag einmal in die Historie.
     /// </summary>
     private void AddUndoEntry(IReadOnlyList<FragmentRecord> entry) {
+        // Ein Snapshot kann die Historie bereits enthalten, obwohl die Chunk-Datei älter ist.
+        if (entry[0] is { Entry: not null } first && IsChunkArea(first.LeafType) && ChunkItemKey(entry) is { Length: > 0 } key) {
+            if (!_chunkJournal.TryGetValue(key, out var changes)) {
+                changes = [];
+                _chunkJournal.Add(key, changes);
+            }
+            var index = changes.Count;
+            while (index > 0 && changes[index - 1].EntryDateTimeUtc > first.EntryDateTimeUtc) { index--; }
+            changes.Insert(index, first);
+        }
         if (!_undoEntryHashes.Add(UndoEntryHash(entry))) { return; }
 
         _undos.AddRange(entry);
@@ -922,7 +961,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Ladevorgang. Läuft bereits ein Ladevorgang derselben Datei, liefert die
     /// Methode false, und der Aufrufer bricht still ab.
     /// </summary>
-    public bool AllowLoad(string filename) => FilesInLoad.TryAdd(filename.ToUpperInvariant(), default);
+    public bool AllowLoad(string filename) => FilesInLoad.TryAdd(filename, default);
 
     /// <summary>
     /// True, wenn diese Instanz temporärer Master werden darf: Datenstand frisch,
@@ -931,22 +970,20 @@ public sealed class SaveableFile : IDisposableExtended {
     public bool AmITemporaryMaster() => !Generic.IsCli() && DataFreshEnough && !ReadOnly && ForeignMasterAllowsUs();
 
     /// <summary>
-    /// Setzt den Master-Stempel dieser Instanz und trägt den Anspruch als
-    /// Steuer-Sätze ins Journal, damit andere Prozesse ihn erkennen.
-    /// Läuft der Anspruch bereits und ist nicht abgelaufen, bleibt der
-    /// Erst-Stempel erhalten und nur der Journal-Antrag wird aufgefrischt —
-    /// sonst startet der Propagations-Schutz erneut und verwaiste Zeilen
-    /// warten zusätzlich die volle Anspruchs-Frist.
+    /// Bestätigt den Master erst nach dem Schreiben. Beim Auffrischen bleibt der Erst-Stempel erhalten.
     /// </summary>
     public void MasterMe() {
-        if (IsMaster && DateTime.UtcNow.Subtract(MasterSinceUtc).TotalMinutes < MasterClaimMinutes) {
-            WriteMasterClaim();
-            return;
-        }
+        lock (_writerLock) {
+            if (IsDisposed || ReadOnly || Develop.AllReadOnly || !ForeignMasterAllowsUs()) { return; }
+            var now = DateTime.UtcNow;
+            if (!WriteMasterClaim(false, now)) {
+                IsMaster = false;
+                return;
+            }
 
-        IsMaster = true;
-        MasterSinceUtc = DateTime.UtcNow;
-        WriteMasterClaim();
+            if (!IsMaster || now.Subtract(MasterSinceUtc).TotalMinutes >= MasterClaimMinutes) { MasterSinceUtc = now; }
+            IsMaster = true;
+        }
     }
 
     /// <summary>
@@ -958,51 +995,40 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Gibt den eigenen Meister-Anspruch prozessübergreifend auf: Steuer-Sätze mit
-    /// „Unset“-Kennung und zurückdatiertem Zeitpunkt werden ins Journal geschrieben.
+    /// Gibt den Anspruch mit der Unset-Kennung und einem zurückdatierten Stempel frei.
     /// </summary>
     public void UnMasterMe() {
-        if (!IsMaster) { return; }
-        IsMaster = false;
-
-        if (Develop.AllReadOnly) { return; }
-
-        try {
-            lock (_writerLock) {
-                if (_writer is null) { StartWriter(); }
-                if (_writer is null) { return; }
-
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterUser, "Unset: " + UserName);
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterTimeUtc, DateTime.UtcNow.AddMinutes(-2 * MasterClaimMinutes));
-                _writer.Flush();
+        lock (_writerLock) {
+            if (!IsMaster) { return; }
+            IsMaster = false;
+            if (!Develop.AllReadOnly && !ReadOnly) {
+                _ = WriteMasterClaim(true, DateTime.UtcNow.AddMinutes(-2 * MasterClaimMinutes));
             }
-        } catch (Exception ex) {
-            Develop.DebugPrint(ErrorType.Warning, "Meister-Freigabe nicht geschrieben: " + Filename, ex);
         }
     }
 
     /// <summary>
-    /// Trägt den eigenen Meister-Anspruch als Steuer-Sätze ins Journal; andere
-    /// Instanzen erkennen ihn beim Nachladen der Journale. Ein Schreibfehler ist
-    /// unkritisch: Der Anspruch bleibt dann nur prozessintern.
+    /// Schreibt die zusammengehörigen Steuer-Sätze in einem Zug.
     /// </summary>
-    private void WriteMasterClaim() {
-        if (Develop.AllReadOnly) { return; }
-
+    private bool WriteMasterClaim(bool release, DateTime timeUtc) {
         try {
-            lock (_writerLock) {
-                if (_writer is null) { StartWriter(); }
-                if (_writer is null) { return; }
+            if (_writer is null && !release) { StartWriter(); }
+            if (_writer is null) { return false; }
 
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterUser, UserName);
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterTimeUtc, DateTime.UtcNow);
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterApp, Develop.AppExe());
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterMachine, Environment.MachineName);
-                _ = FragmentRecord.Append(_writer, 0, FragmentTagType.MasterId, MyId);
-                _writer.Flush();
-            }
+            using var ms = new MemoryStream();
+            if (!FragmentRecord.Append(ms, 0, FragmentTagType.MasterUser, release ? "Unset: " + UserName : UserName) ||
+                !FragmentRecord.Append(ms, 0, FragmentTagType.MasterTimeUtc, timeUtc)) { return false; }
+            if (!release && (!FragmentRecord.Append(ms, 0, FragmentTagType.MasterApp, Develop.AppExe()) ||
+                !FragmentRecord.Append(ms, 0, FragmentTagType.MasterMachine, Environment.MachineName) ||
+                !FragmentRecord.Append(ms, 0, FragmentTagType.MasterId, MyId))) { return false; }
+
+            ms.WriteTo(_writer);
+            _writer.Flush();
+            return true;
         } catch (Exception ex) {
-            Develop.DebugPrint(ErrorType.Warning, "Meister-Anspruch nicht geschrieben: " + Filename, ex);
+            SetReadOnly();
+            Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Master-Status konnte nicht gesichert werden: {Filename} — {ex.Message}");
+            return false;
         }
     }
 
@@ -1014,8 +1040,6 @@ public sealed class SaveableFile : IDisposableExtended {
     private bool ForeignMasterAllowsUs() {
         lock (_masterClaimLock) {
             if (_foreignMasterSinceUtc == DateTime.MinValue) { return true; }
-            if (_foreignMasterUser.StartsWith("Unset", StringComparison.Ordinal)) { return true; }
-            if (_foreignMasterUser == UserName && _foreignMasterMachine == Environment.MachineName && _foreignMasterId == MyId) { return true; }
             return DateTime.UtcNow.Subtract(_foreignMasterSinceUtc).TotalMinutes > MasterClaimMinutes;
         }
     }
@@ -1037,10 +1061,11 @@ public sealed class SaveableFile : IDisposableExtended {
         // der speichernde Thread selbst (Vorab-Laden in SaveChunks) darf laden.
         if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) { return false; }
 
-        var chunkFolder = BaseChunkFolder();
-        if (!IO.DirectoryExists(chunkFolder)) { return true; }
-
-        var chunkIds = GetAvailableChunkIds();
+        if (GetAvailableChunkIds() is not { } chunkIds) { return false; }
+        if (count < 0 && !_processedFile.IsEmpty) {
+            chunkIds = [.. chunkIds.Union(_processedFile.Keys, StringComparer.OrdinalIgnoreCase)];
+        }
+        if (chunkIds.Count == 0) { return true; }
 
         if (count >= 0) {
             if (oldest) {
@@ -1056,15 +1081,8 @@ public sealed class SaveableFile : IDisposableExtended {
             }
         }
 
-        var loaded = false;
-        var ok = true;
         OnLoading();
-
-        foreach (var chunkId in chunkIds) {
-            var result = LoadChunkWithChunkId(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
-            loaded = loaded || result.Value is true;
-            ok = ok && result.IsSuccessful;
-        }
+        var ok = LoadChunks(chunkIds, false, out var loaded);
 
         if (loaded && !IsDisposed) {
             OnRefreshDataSystems();
@@ -1098,7 +1116,7 @@ public sealed class SaveableFile : IDisposableExtended {
             return OperationResult.SuccessFalse;
         }
 
-        var result = LoadChunkWithChunkId(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
+        var result = LoadChunkWithChunkId(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks), null);
 
         // Bei neuen Daten die Ansichten informieren (u. a. Spaltenbreiten neu berechnen).
         if (result.Value is true) { OnInvalidateView(); }
@@ -1110,7 +1128,7 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Prüft die Edit-Sperre des Chunks des Chunk-Werts; ohne Wert entfällt die Prüfung.
     /// </summary>
     public string IsEditable(string chunk) {
-        if (chunk is not { Length: > 0 }) { return string.Empty; }
+        if (ChunkPath is not { Count: > 0 } || chunk is not { Length: > 0 }) { return string.Empty; }
 
         var chunkId = IHasChunkValueExtension.ChunkId(chunk);
         return CheckEditLock(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks));
@@ -1136,41 +1154,67 @@ public sealed class SaveableFile : IDisposableExtended {
         if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
         if (Develop.AllReadOnly) { return string.Empty; }
         if (ChunkPath is not { Count: > 0 }) { return string.Empty; }
-
-
-
-        if (chunk is not { Length: > 0 }) { return string.Empty; }
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
         var chunkId = IHasChunkValueExtension.ChunkId(chunk);
 
         var folder = GetChunkFolder(chunkId);
 
-        // Ein Listing dient der Sperren-Prüfung, dem Nachladen, der Neueste-Datei-
-        // Prüfung und dem Aufräumen; ein fehlender Ordner liefert eine leere Liste
-        // und damit nichts zu beanspruchen.
+        // Der aktuelle Stand gilt für Sperrprüfung, Nachladen und Aufräumen.
         var chunkFiles = GetChunkFilesOrderedByTime(folder, SuffixOfChunks);
+        if (chunkFiles is null) { return $"Chunk-Ordner konnte nicht gelesen werden: {folder}"; }
 
         if (CheckEditLock(chunkId, chunkFiles) is { Length: > 0 } f) { return f; }
 
-        var result = LoadChunkWithChunkId(chunkId, chunkFiles);
+        // Ohne Sperrzeit hat eine Reservierungsdatei keine Wirkung. Den aktuellen Stand trotzdem prüfen.
+        if (EditLockSeconds <= 0) {
+            var result = LoadChunkWithChunkId(chunkId, chunkFiles, null);
+            return result.IsFailed ? result.FailedReason : string.Empty;
+        }
 
-        if (result.IsFailed) { return result.FailedReason; }
+        var newestFile = chunkFiles.FirstOrDefault();
+        byte[]? rawBytes;
+        string hash;
+        if (newestFile is null) {
+            // Für die erste Bearbeitung nur den leeren Stand reservieren.
+            var content = GenerateContentToSave([], chunkId);
+            rawBytes = content.Length == 0 ? null : content.ZipIt();
+            if (rawBytes is not { Length: > 0 }) { return "Leerer Chunk konnte nicht erzeugt werden."; }
+            hash = Generic.GetSHA256HashString(ChunkCompareBasis(content));
+            if (IO.CreateDirectory(folder).IsFailed) { return $"Chunk-Ordner konnte nicht angelegt werden: {folder}"; }
+        } else {
+            // Bereits markiert: Die neueste Datei ist frisch und von dieser Instanz.
+            if (ExtractDateFromFileName(newestFile) is { } fileDate
+                && DateTime.UtcNow.Subtract(fileDate).TotalSeconds < EditLockSeconds
+                && IsFileFromCurrentUser(newestFile)) {
+                var result = LoadChunkWithChunkId(chunkId, chunkFiles, null);
+                return result.IsFailed ? result.FailedReason : string.Empty;
+            }
 
-        if (chunkFiles.Count == 0) { return string.Empty; }
+            var read = ReadChunkFile(chunkId, newestFile, out rawBytes);
+            if (read.IsFailed) { return read.FailedReason; }
+            if (rawBytes is null || read.Value is not byte[] content) { return $"Chunk '{chunkId}' ist unvollständig."; }
+            var loaded = LoadChunkWithChunkId(chunkId, chunkFiles, read);
+            if (loaded.IsFailed) { return loaded.FailedReason; }
+            hash = Generic.GetSHA256HashString(ChunkCompareBasis(content));
+        }
 
-        var newestFile = chunkFiles[0];
-
-        // Bereits markiert: Die neueste Datei ist frisch und von dieser Instanz.
-        if (ExtractDateFromFileName(newestFile) is { } fileDate
-            && DateTime.UtcNow.Subtract(fileDate).TotalSeconds < EditLockSeconds
-            && IsFileFromCurrentUser(newestFile)) { return string.Empty; }
+        using var claim = IO.TryLockDirectory(folder);
+        if (claim is null) { return $"Chunk '{chunkId}' kann nicht für die Bearbeitung gesperrt werden."; }
+        if (IsDisposed || ReadOnly || !DeleteAllowed || Owner is IDisposableExtended { IsDisposed: true } ||
+            (newestFile is not null && (!_lastContentHash.TryGetValue(chunkId, out var previous) || hash != previous)) ||
+            GetChunkFilesOrderedByTime(folder, SuffixOfChunks) is not { } current ||
+            !string.Equals(current.FirstOrDefault(), newestFile, StringComparison.OrdinalIgnoreCase)) {
+            return $"Der Chunk '{chunkId}' wurde während des Ladens geändert.";
+        }
 
         var claimedPath = $"{folder}{GenerateChunkTimestamp()}.{SuffixOfChunks}";
-
-        if (!IO.FileCopy(newestFile, claimedPath, false)) { return $"Claim-Datei konnte nicht erstellt werden: {claimedPath}"; }
+        if (newestFile is not null && ExtractDateFromFileName(claimedPath) <= ExtractDateFromFileName(newestFile)) { return "Zeitstempel des Chunks ist nicht aktuell."; }
+        if (IO.WriteAllBytes(claimedPath, rawBytes, false, false).IsFailed) { return $"Claim-Datei konnte nicht erstellt werden: {claimedPath}"; }
 
         // Buchhaltung: Der Claim trägt denselben Inhalt wie der geladene Stand.
         _processedFile[chunkId] = claimedPath;
+        _lastContentHash[chunkId] = hash;
         _lastUsed[chunkId] = DateTime.UtcNow;
 
         CleanupOldChunkFiles(chunkFiles);
@@ -1249,31 +1293,27 @@ public sealed class SaveableFile : IDisposableExtended {
 
         // Unausgelesene Fragmente: Nichts löschen und nicht komplettieren —
         // der nächste erfolgreich abgeschlossene Lese-Durchlauf erlaubt es wieder.
-            if (!DeleteAllowed) { return "Fragmente sind noch nicht vollständig ausgelesen — Löschen und Komplettieren sind ausgesetzt."; }
-        
+        if (!DeleteAllowed) { return "Fragmente sind noch nicht vollständig ausgelesen — Löschen und Komplettieren sind ausgesetzt."; }
+
         var chunkFolder = BaseChunkFolder();
         var hasChunkPath = ChunkPath is { Count: > 0 };
+        if (InitialSavePending && IO.CreateDirectory(chunkFolder).IsFailed) { return "Datenordner konnte nicht erstellt werden."; }
 
+        if (!hasChunkPath && !_processedFile.IsEmpty && CheckChunkLocks(true) is { Length: > 0 } conflict) { return conflict; }
         if (hasChunkPath) {
-            // Mit Chunk-Spalte zuerst die alte Verteilung räumen und alle
-            // Daten-Chunks schreiben: SaveChunks überspringt sonst als
-            // verarbeitet markierte Chunks. Der Kopf-Snapshot trägt nur Items
-            // ohne Chunk-Wert — schlägt das Schreiben fehl, darf nicht
-            // komplettiert werden, sonst liegen diese Zeilen nirgends dauerhaft.
-            RemoveAllChunkFolders(chunkFolder);
-
-            var chunkError = SaveChunks();
+            // Neue Stände zuerst veröffentlichen. Bei einem Schreibfehler bleiben die alten Dateien erhalten.
+            var chunkError = SaveChunks(true);
 
             if (!string.IsNullOrEmpty(chunkError)) { return chunkError; }
         }
 
-        var opr = PrepareNewSnapshot();
+        var opr = PrepareNewSnapshot(out var changeAtStart);
 
         if (opr.IsFailed) { return opr.FailedReason; }
 
-        if (opr.Value is not List<byte> content) { return OperationResult.FailedInternalError.FailedReason; }
+        if (opr.Value is not byte[] content) { return OperationResult.FailedInternalError.FailedReason; }
 
-        var f = WriteSnapshotFile(content);
+        var f = WriteSnapshotFile(content, changeAtStart);
 
         if (!string.IsNullOrEmpty(f)) { return f; }
 
@@ -1288,10 +1328,9 @@ public sealed class SaveableFile : IDisposableExtended {
         MasterNeeded = false;
         _filesNotIncluded.Clear();
 
-        if (!hasChunkPath) {
-            // Ohne Chunk-Spalte liegen alle Zeilen im Kopf-Snapshot:
-            // alle Chunk-Ordner löschen.
-            RemoveAllChunkFolders(chunkFolder);
+        // Ohne Chunk-Spalte stehen die übernommenen Zeilen jetzt im Kopf-Snapshot.
+        if (!hasChunkPath && !RemoveAllChunkFolders()) {
+            return "Nicht alle übernommenen Chunk-Dateien konnten sicher entfernt werden.";
         }
 
         // Der Snapshot entspricht dem Speicherstand; eine ausstehende
@@ -1322,9 +1361,7 @@ public sealed class SaveableFile : IDisposableExtended {
             return "Reorganize abgebrochen: Der Stand von '" + Filename + "' wird seit mehr als " + JournalToleranceSeconds + " Sekunden nicht mit den Journalen abgeglichen.";
         }
 
-        var chunkFolder = BaseChunkFolder();
-
-        if (IO.DirectoryExists(chunkFolder) && !EnsureDataLoaded(true, -1)) {
+        if (!EnsureDataLoaded(true, -1)) {
             return "Reorganize abgebrochen: Nicht alle Chunks von '" + Filename + "' konnten geladen werden.";
         }
 
@@ -1349,21 +1386,58 @@ public sealed class SaveableFile : IDisposableExtended {
 
 
     /// <summary>
-    /// Löscht alle Chunk-Ordner und verwirft deren Verarbeitungs-Stempel;
-    /// ein fehlender Ordner liefert keine Untereinträge. Der _Head-Ordner
-    /// der Kopf-Fragmente bleibt unangetastet.
+    /// Prüft vor einer Neuverteilung alle Sperren und bei Bedarf den vollständig geladenen Stand.
     /// </summary>
-    private void RemoveAllChunkFolders(string chunkFolder) {
-        foreach (var subDir in IO.GetDirectories(chunkFolder)) {
-            var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
+    public string CheckChunkLocks(bool compareLoaded) {
+        if (IsDisposed || ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+        if (GetAvailableChunkIds() is not { } ids) { return "Die Chunk-Ordner sind nicht vollständig erreichbar."; }
+        foreach (var id in ids.Union(_processedFile.Keys, StringComparer.OrdinalIgnoreCase)) {
+            var files = GetChunkFilesOrderedByTime(GetChunkFolder(id), SuffixOfChunks);
+            if (CheckEditLock(id, files) is { Length: > 0 } error) { return error; }
+            if (compareLoaded && files is { Count: > 0 } && (!_processedFile.TryGetValue(id, out var loaded) ||
+                !string.Equals(loaded, files[0], StringComparison.OrdinalIgnoreCase))) {
+                return $"Der Chunk '{id}' hat sich während der Neuverteilung geändert.";
+            }
+        }
+        return string.Empty;
+    }
 
-            if (string.Equals(chunkId, HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
+    /// <summary>
+    /// Entfernt nur die übernommenen Chunk-Dateien. Der Kopf und fremde Dateien bleiben erhalten.
+    /// </summary>
+    private bool RemoveAllChunkFolders() {
+        foreach (var (chunkId, lastFile) in _processedFile) {
+            var folder = GetChunkFolder(chunkId);
+            using (var claim = IO.TryLockDirectory(folder)) {
+                if (claim is null) { return false; }
+                var files = GetChunkFilesOrderedByTime(folder, SuffixOfChunks);
+                if (!DeleteAllowed || files is not { Count: > 0 } ||
+                    !string.Equals(lastFile, files[0], StringComparison.OrdinalIgnoreCase) ||
+                    CheckEditLock(chunkId, files).Length > 0) { return false; }
 
-            IO.DeleteDir(subDir, false);
+                foreach (var file in files) {
+                    if (!ExtractDateFromFileName(file).HasValue) { return false; }
+                }
+
+                try {
+                    if (IO.GetFileInfo(lastFile)?.Directory is not { } dir || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) { return false; }
+                } catch (IOException) {
+                    return false;
+                } catch (UnauthorizedAccessException) {
+                    return false;
+                }
+                for (var i = files.Count - 1; i >= 0; i--) {
+                    if (!IO.DeleteFile(files[i], false)) { return false; }
+                }
+            }
+
+            IO.DeleteEmptyDir(folder);
             _processedFile.TryRemove(chunkId, out _);
+            _storedChunkItems.TryRemove(chunkId, out _);
             _lastUsed.TryRemove(chunkId, out _);
             _lastContentHash.TryRemove(chunkId, out _);
         }
+        return true;
     }
 
     /// <summary>
@@ -1373,16 +1447,24 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Schreibschutz (ReadOnly) wird separat geprüft.
     /// </summary>
     public string EditableError(bool isloading) {
+        if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
+        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+
         // Während des Hintergrund-Speicherns: keine Skripte, Zell-Änderungen und
         // Editoren; nur der speichernde Thread selbst läuft durch diese Prüfung.
         // Kurzes Speichern wird statt einer Ablehnung begrenzt abgewartet — eine
         // Abweisung erzeugt beim Aufrufer nur Rollback und Wiederholungsaufwand.
-        if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) {
+        // Ein bereits begonnener Journal-Eintrag hält die Sperre, die der Speicher-Thread zum Flush braucht.
+        if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId && !Monitor.IsEntered(_writerLock)) {
             for (var warte = 0; warte < 50 && _savingThreadId != -1; warte++) {
                 Develop.Message(ErrorType.Info, this, ImageCode.Auge, "Warte auf Speicherzugriff");
-                Thread.Sleep(200);
+                lock (_saveLock) {
+                    if (_savingThreadId == -1) { break; }
+                    Monitor.Wait(_saveLock, 200);
+                }
             }
             if (_savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) { return "Tabelle wird gerade gespeichert."; }
+            if (IsDisposed || ReadOnly) { return "Die Datei ist schreibgeschützt."; }
         }
 
         // Zentrale Versions-Abfrage: Neuere Dateien werden weder bearbeitet noch
@@ -1392,10 +1474,13 @@ public sealed class SaveableFile : IDisposableExtended {
         // Eine frische Erstanlage ist vollständig im Speicher; der erste Save()
         // erzeugt die Datei und setzt MainLoadDone.
         if (!isloading && !MainLoadDone && !InitialSavePending) { return "Laden noch nicht abgeschlossen"; }
+        if (!isloading && MainLoadDone && !DeleteAllowed && Volatile.Read(ref _isRefreshing) == 0) {
+            return "Der Datenstand ist unvollständig. Bitte erneut laden.";
+        }
 
         if (string.IsNullOrEmpty(Filename)) { return "Fragmentpfad nicht gesetzt."; }
 
-        if (_doingChanges > 0) { return "Aktuell läuft ein kritischer Prozess, Änderungen werden nachgeladen."; }
+        if (Volatile.Read(ref _doingChanges) > 0) { return "Aktuell läuft ein kritischer Prozess, Änderungen werden nachgeladen."; }
 
         // Frische Erstanlage: Der Ordner fehlt noch und wird vom ersten Save() angelegt.
         // Existenz-Prüfung mit TTL: Der periodische Tick ruft diese Prüfung sonst alle
@@ -1406,7 +1491,12 @@ public sealed class SaveableFile : IDisposableExtended {
         }
 
         // CanWriteInDirectory legt eine Prüfdatei an. Eine CLI-Vorschau darf auch auf Lesemedien laufen.
-        if (!_chunkFolderExisted || (Develop.AllReadOnly && Generic.IsCli())) { return string.Empty; }
+        if (Develop.AllReadOnly && Generic.IsCli()) { return string.Empty; }
+        if (!_chunkFolderExisted) {
+            if (InitialSavePending) { return string.Empty; }
+            _chunkFolderCheckUtc = DateTime.MinValue;
+            return "Der Datenordner ist nicht erreichbar.";
+        }
 
         var opr = IO.CanWriteInDirectory(BaseChunkFolder());
 
@@ -1421,38 +1511,38 @@ public sealed class SaveableFile : IDisposableExtended {
     private bool ParseMainContent(Stream stream) {
         if (!ReadCreationStamp(stream)) { return false; }
 
-        // Das Einspielen von Journal-/Snapshot-Inhalten ist keine Änderung: Die
-        // Feuerstellen des Eigentümers stehen still, damit das Nachspielen seine
-        // eigenen Sätze nicht erneut ins Journal schreibt.
-        Owner.SuppressEvents();
-        try {
-            return Owner.Deserialize(stream, 0);
-        } finally {
-            Owner.ResumeEvents();
+        // Deserialize unterdrückt die Ereignisse. Eine parallele Eingabe muss ihr Journal behalten.
+        lock (Owner.EventSuppressor) {
+            return !IsDisposed && Owner.Deserialize(stream, 0) && stream.Position == stream.Length &&
+                   !IsDisposed && Owner is not IDisposableExtended { IsDisposed: true };
         }
     }
 
     /// <summary>
-    /// Erzeugt den zu speichernden Inhalt: Erzeuger-Stempel und Objekt-Baum des
-    /// besitzenden Objekts. Welche Änderungs-Historie eingeht, entscheidet der
-    /// Aufrufer und übergibt sie. Liefert eine leere Liste, wenn der Inhalt
-    /// ungültig ist. Vor dem Objekt-Baum wird der Erzeuger-Stempel geschrieben:
-    /// beim ersten Speichern wird gestempelt, danach bleibt der Stempel der
-    /// geladenen Datei erhalten.
+    /// Erzeugt die Dateidaten mit Erzeuger-Stempel und der gewählten Historie
+    /// oder einen leeren Chunk. Ungültige Inhalte liefern keine Bytes.
     /// </summary>
-    private List<byte> GenerateContentToSave(List<FragmentRecord> undos) {
+    private byte[] GenerateContentToSave(List<FragmentRecord> undos, string? emptyChunkId) {
         using var ms = new MemoryStream();
 
-        _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateUser, _createUser is { Length: > 0 } u ? u : UserName);
-        _ = FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateTimeUtc, _createTimeUtc > DateTime.MinValue ? _createTimeUtc : DateTime.UtcNow);
+        if (!FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateUser, _createUser is { Length: > 0 } u ? u : UserName) ||
+            !FragmentRecord.Append(ms, 0, FragmentTagType.FileCreateTimeUtc, _createTimeUtc > DateTime.MinValue ? _createTimeUtc : DateTime.UtcNow)) { return []; }
+
+        if (emptyChunkId is not null) {
+            if (ChunkPath is not [var area] ||
+                !FragmentRecord.AppendData(ms, 0, area, FragmentDataType.String, [], null) ||
+                !FragmentRecord.Append(ms, 1, FragmentTagType.ItemListChunk, emptyChunkId) ||
+                !FragmentRecord.Append(ms, 0, FragmentTagType.Eof, string.Empty)) { return []; }
+            return ms.ToArray();
+        }
 
         // Version-Kennung und Kennwort als standardisierte Kopf-Werte; ohne
         // Kennwort bleibt der Satz weg, dann gilt beim Laden: entsperrt.
-        if (Owner.CurrentVersion is { Length: > 0 } versionTag) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.VersionTag, versionTag); }
+        if (Owner.CurrentVersion is { Length: > 0 } versionTag && !FragmentRecord.Append(ms, 0, FragmentTagType.VersionTag, versionTag)) { return []; }
 
-        if (Password is { Length: > 0 }) { _ = FragmentRecord.Append(ms, 0, FragmentTagType.Password, Password); }
+        if (Password is { Length: > 0 } && !FragmentRecord.Append(ms, 0, FragmentTagType.Password, Password)) { return []; }
 
-        return Owner.Serialize(ms, 0, Owner.TypeName, undos) ? [.. ms.ToArray()] : [];
+        return Owner.Serialize(ms, 0, Owner.TypeName, undos) ? ms.ToArray() : [];
     }
 
     /// <summary>
@@ -1468,7 +1558,7 @@ public sealed class SaveableFile : IDisposableExtended {
         var createTimeUtc = DateTime.MinValue;
         var serializerVersion = string.Empty;
 
-        while (FragmentRecord.TryReadNext(stream) is { } record) {
+        while (FragmentRecord.TryReadNext(stream, null) is { } record) {
             if (!record.IsFileTag) { break; }
 
             switch (record.TagType) {
@@ -1499,32 +1589,23 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Stellt sicher, dass die Kopf-Datei existiert und einen gültigen
-    /// Layout-Kopf trägt. Fehlt sie oder ist sie leer (abgebrochene
-    /// Erstanlage), wird sie neu geschrieben; ein abweichender Inhalt bleibt
-    /// unangetastet und führt beim Laden zu einer klaren Fehlermeldung.
-    /// Liefert den Inhalt der Kopf-Datei (null, wenn kein Dateiname gesetzt ist),
-    /// damit Aufrufer die Gültigkeit ohne erneutes Lesen prüfen können.
+    /// Liest die Kopf-Datei und legt sie nur bei bestätigtem Fehlen an.
     /// </summary>
     private byte[]? EnsureHeadFileExists() {
         if (Filename is not { Length: > 0 }) { return null; }
 
-        if (IO.ReadAllBytes(Filename, 5).Value is byte[] { Length: > 0 } vorhanden) { return vorhanden; }
+        var result = IO.ReadAllBytes(Filename, 5);
+        if (result.Value is byte[] vorhanden) { return vorhanden; }
+        if (result.FailedReason != IO.FileMissing) { return null; }
 
-        // Nur eine bestätigt fehlende Datei wird neu geschrieben; existiert sie, aber
-        // das Lesen lieferte nichts (Netzwerk-Fehler, Schreibvorgang läuft), bleibt der
-        // Bestand unangetastet und die Gültigkeitsprüfung meldet den Zustand.
-        if (IO.FileExists(Filename)) { return null; }
-
-        return HeadFileBytes();
+        // Bei paralleler Erstanlage den fremden Kopf prüfen, niemals überschreiben.
+        return WriteHeadFile(false) ?? IO.ReadAllBytes(Filename, 5).Value as byte[];
     }
 
     /// <summary>
-    /// Schreibt den Standard-Kopf mit Typ-Satz und EOF als Fragment-Baum in die
-    /// Kopf-Datei (bestehender Inhalt wird überschrieben) und liefert den
-    /// geschriebenen Inhalt.
+    /// Schreibt den Standard-Kopf mit Typ-Satz und EOF.
     /// </summary>
-    private byte[]? HeadFileBytes() {
+    public byte[]? WriteHeadFile(bool overwrite) {
         if (Filename is not { Length: > 0 }) { throw Develop.DebugError("Dateiname für die Kopf-Datei fehlt."); }
 
         using var ms = new MemoryStream();
@@ -1536,18 +1617,31 @@ public sealed class SaveableFile : IDisposableExtended {
         if (!allok) { throw Develop.DebugError("Kopf-Datei konnte nicht erzeugt werden."); }
 
         var bytes = ms.ToArray();
-        var opr = IO.WriteAllBytes(Filename, bytes);
-        if (opr.IsFailed) { throw Develop.DebugError("Kopf-Datei konnte nicht geschrieben werden: " + opr.FailedReason); }
-
-        return bytes;
+        var opr = IO.WriteAllBytes(Filename, bytes, false, overwrite);
+        return opr.IsFailed ? null : bytes;
     }
 
     /// <summary>
-    /// Schreibt die Kopf-Datei: Diese Verwaltung serialisiert sich als Fragment-Baum
-    /// (Standard-Kopf mit Typ-Satz). Ein bestehender Inhalt wird überschrieben.
+    /// Schreibt den Standard-Kopf und ersetzt einen vorhandenen Inhalt.
     /// </summary>
     public void WriteHeadFile() {
-        _ = HeadFileBytes();
+        if (WriteHeadFile(true) is null) { throw Develop.DebugError("Kopf-Datei konnte nicht geschrieben werden: " + Filename); }
+    }
+
+    public static OperationResult ReserveNewDataFolder(string filename) {
+        if (Develop.AllReadOnly) { return OperationResult.Failed("Schreibschutz aktiv."); }
+        var folder = Path.ChangeExtension(filename, null);
+        if (IO.FileExists(filename) || IO.DirectoryExists(filename) || IO.DirectoryExists(folder) || IO.FileExists(folder)) {
+            return OperationResult.Failed("Zieldatei oder Datenordner bereits vorhanden: " + filename);
+        }
+
+        var temp = Path.Combine(filename.FilePath(), Path.GetRandomFileName());
+        var created = IO.CreateDirectory(temp);
+        if (created.IsFailed) { return created; }
+        if (IO.DirectoryMove(temp, folder, false)) { return OperationResult.Success; }
+
+        IO.DeleteEmptyDir(temp);
+        return OperationResult.Failed("Datenordner konnte nicht exklusiv angelegt werden: " + folder);
     }
 
     /// <summary>
@@ -1557,15 +1651,19 @@ public sealed class SaveableFile : IDisposableExtended {
     /// entscheidet, ob die Datei überhaupt geladen wird.
     /// </summary>
     public static bool HasValidHead(byte[]? bytes) {
-        if (bytes is not { Length: > 0 }) { return false; }
+        if (bytes is not { Length: > 0 } || !FragmentRecord.HasValidEofMarker(bytes)) { return false; }
 
-        using var ms = new MemoryStream(bytes);
+        using var ms = new MemoryStream(bytes, 0, bytes.Length, false, true);
+        var version = false;
 
-        while (FragmentRecord.TryReadNext(ms) is { } record) {
+        while (FragmentRecord.TryReadNext(ms, null) is { } record) {
             if (!record.IsFileTag) { return false; } // Daten-Sätze gehören nicht in die Kopf-Datei
 
             if (record.TagType == FragmentTagType.SerializerVersion) {
-                return string.Equals(record.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal);
+                if (!string.Equals(record.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) { return false; }
+                version = true;
+            } else if (record.TagType == FragmentTagType.Eof) {
+                return version && ms.Position == ms.Length;
             }
         }
 
@@ -1587,61 +1685,67 @@ public sealed class SaveableFile : IDisposableExtended {
     #region Speichern
 
     /// <summary>
-    /// Stößt das Speichern als Fire-and-Forget-Hintergrund-Task an und kehrt
-    /// sofort zurück. Läuft bereits ein Speichervorgang, wird ein Folge-Task
-    /// angehängt, der den dann aktuellen Stand nachzieht. Fehler werden
-    /// gemeldet, nicht an den Aufrufer zurückgegeben.
+    /// Startet die Speicherung im Hintergrund und bündelt weitere Anforderungen bis zum nächsten Durchlauf.
     /// </summary>
     public OperationResult Save() {
-        if (Develop.AllReadOnly) { return OperationResult.Success; }
-        if (!SaveRequired) { return OperationResult.Success; }
+        if (ReadOnly && (SaveRequired || !DeleteAllowed)) { return OperationResult.Failed("Die Datei ist schreibgeschützt."); }
+        if (Develop.AllReadOnly || !SaveRequired) { return OperationResult.Success; }
 
         lock (_saveLock) {
+            if (IsDisposed) { return OperationResult.Failed("Objekt ist bereits freigegeben"); }
             if (_saveTask is { IsCompleted: false }) {
-                // Es läuft bereits ein Speichervorgang: einen Folge-Task anhängen,
-                // der danach den dann aktuellen Stand nachzieht — so deckt
-                // WaitDiskOperationFinished auch die neuesten Änderungen ab.
-                var vorgänger = _saveTask;
-                _saveTask = Task.Run(async () => {
-                    await vorgänger;
-                    try {
-                        return SaveCore();
-                    } catch (Exception ex) {
-                        return OperationResult.Failed(ex);
-                    }
-                });
-                return OperationResult.Success;
+                _saveAgain = true;
+            } else {
+                _saveTask = Task.Run(SavePending);
             }
-
-            _saveTask = Task.Run(() => {
-                try {
-                    return SaveCore();
-                } catch (Exception ex) {
-                    return OperationResult.Failed(ex);
-                }
-            });
         }
 
         return OperationResult.Success;
     }
 
+    private void SavePending() {
+        while (true) {
+            try {
+                var result = SaveCore();
+                if (result.IsRetryable) {
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Speichern von {Filename} verschoben: {result.FailedReason}");
+                }
+            } catch (Exception ex) {
+                Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Speichern von {Filename} fehlgeschlagen: {ex.Message}");
+            }
+
+            lock (_saveLock) {
+                if (!_saveAgain || !SaveRequired || IsDisposed || ReadOnly) {
+                    _saveAgain = false;
+                    _saveTask = null;
+                    return;
+                }
+                _saveAgain = false;
+            }
+        }
+    }
+
 
     /// <summary>
-    /// Wartet auf das Ende eines laufenden Hintergrund-Speicher-Tasks —
-    /// für das Beenden und andere kritische Punkte. Während des Wartens
-    /// erscheint alle 5 Sekunden eine Statusmeldung; die Methode kehrt erst
-    /// zurück, wenn keine Speicherung mehr ausständig ist.
+    /// Wartet auf laufende Speicherungen und Komplettierungen einschließlich Folgeaufträgen.
     /// </summary>
     public void WaitDiskOperationFinished() {
         while (true) {
-            Task? t;
+            Task t;
             lock (_saveLock) {
-                t = _saveTask;
+                // Ein Ereignis auf dem ausführenden Thread darf nicht auf den eigenen Auftrag warten.
+                if (Task.CurrentId is { } id && (id == _saveTask?.Id || id == _completionTask?.Id)) { return; }
+                if (_completionTask is { IsCompleted: false } completion) {
+                    t = completion;
+                } else if (_saveTask is { IsCompleted: false } save) {
+                    t = save;
+                } else {
+                    return;
+                }
             }
-            if (t is not { IsCompleted: false }) { return; }
 
-            _ = t.Wait(TimeSpan.FromSeconds(5));
-            if (t.IsCompleted) { return; }
+            // Während des Wartens kann eine weitere Speicherung angefordert worden sein.
+            if (t.Wait(TimeSpan.FromSeconds(5))) { continue; }
 
             Develop.Message(ErrorType.Info, null, ImageCode.Diskette, $"Warte auf das Speichern von '{Filename}'...");
             Develop.DoEvents();
@@ -1657,7 +1761,14 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Tabelle über EditableError blockiert.
     /// </summary>
     private OperationResult SaveCore() {
+        if (!SaveRequired) { return OperationResult.Success; }
         if (IsDisposed) { return OperationResult.Failed("Objekt ist bereits freigegeben"); }
+
+        // Nach einem Lesefehler dürfen erst ein vollständiger Abgleich und die erneute
+        // Prüfung der Chunk-Stände das Schreiben wieder freigeben.
+        if (!DeleteAllowed && !Refresh(false)) {
+            return OperationResult.FailedRetryable("Daten noch nicht vollständig geladen.");
+        }
 
         // Mit Reserve-Semaphore gegen Reorganize und Komplettierung serialisiert:
         // Ein angestoßenes Speichern wartet begrenzt auf die Freigabe, statt den
@@ -1667,18 +1778,17 @@ public sealed class SaveableFile : IDisposableExtended {
             return OperationResult.FailedRetryable("Anderer Speichervorgang läuft");
         }
 
-        // Ein Basis-Snapshot mitten im Journal-Einspielen würde den halben
-        // Stand als neuen Basis-Stempel schreiben und ältere Journale zur
-        // Löschung freigeben — der Speicherbedarf bleibt aktiv und der nächste
-        // Versuch nach dem Einspielen holt den vollen Stand nach.
-        if (_doingChanges != 0) {
-            _ = _saveSemaphore.Release();
-            return OperationResult.FailedRetryable("Fragments-Einspielung läuft");
+        // Ein halber Journal-Stand darf nie zur Grundlage eines Snapshots werden.
+        lock (_saveLock) {
+            if (_doingChanges != 0 || IsDataReloading) {
+                _ = _saveSemaphore.Release();
+                return OperationResult.FailedRetryable("Fragments-Einspielung läuft");
+            }
+            _savingThreadId = Environment.CurrentManagedThreadId;
         }
 
-        // Checker-Tick (Skripte) stoppen und fremde Threads über EditableError blockieren.
+        // Checker-Tick (Skripte) für die Dauer des Speicherns anhalten.
         PauseTimer();
-        _savingThreadId = Environment.CurrentManagedThreadId;
 
         try {
             var result = SaveInternal();
@@ -1692,7 +1802,10 @@ public sealed class SaveableFile : IDisposableExtended {
             Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Speichern von {Filename} fehlgeschlagen: {ex.Message}");
             return OperationResult.Failed(ex);
         } finally {
-            _savingThreadId = -1;
+            lock (_saveLock) {
+                _savingThreadId = -1;
+                Monitor.PulseAll(_saveLock);
+            }
             ResumeTimer();
             _ = _saveSemaphore.Release();
         }
@@ -1711,30 +1824,26 @@ public sealed class SaveableFile : IDisposableExtended {
     private string SaveInternal() {
         // Speicher-Willen-Zähler am Start merken: Jeder während des Speicherns
         // eintreffende MarkChanged-Ruf muss den Bedarf am Ende aufrecht erhalten.
-        var markChangedAtStart = Interlocked.Read(ref _markChangedCount);
+        var markChangedAtStart = ChangeCount;
 
-        // Scoped-Chunk-Save (z. B. Konvertierung eines einzelnen Chunks): Der
-        // Kopf-Journal-Flush ist dort ohne Bedeutung — nur die Ziel-Chunks schreiben.
-        if (!InitialSavePending && ScopedSaveChunkIds is not null) {
-            if (markChangedAtStart == Interlocked.Read(ref _markChangedCount)) { SaveRequired = false; }
-
-            return SaveChunks();
+        // Bei einer gezielten Konvertierung nur die ausgewählten Chunks schreiben.
+        if (InitialSavePending || ScopedSaveChunkIds is null) {
+            var headError = SaveHeadInternal();
+            if (!string.IsNullOrEmpty(headError)) { return headError; }
         }
 
-        var headError = SaveHeadInternal();
-        if (!string.IsNullOrEmpty(headError)) { return headError; }
+        var chunkError = SaveChunks(false);
+        if (!string.IsNullOrEmpty(chunkError)) { return chunkError; }
 
-        var chunkError = SaveChunks();
-
-        // SaveRequired erst nach dem vollständigen Chunk-Schreiben zurücksetzen:
-        // Beobachter (Beenden, Warte-Routinen) dürfen den Stand nicht für
-        // vollständig gespeichert halten, während Chunk-Dateien noch fehlen.
-        // Bei Fehler bleibt der Speicherwillen bestehen — der nächste Versuch holt nach.
-        // Kam während des Speicherns eine Änderung dazu, bleibt der Bedarf ebenfalls
-        // bestehen — der nächste Speichervorgang erfasst sie in Chunks und Snapshot.
-        if (string.IsNullOrEmpty(chunkError) && markChangedAtStart == Interlocked.Read(ref _markChangedCount)) { SaveRequired = false; }
-
-        return chunkError;
+        // Nur den vollständig geschriebenen Stand quittieren, einschließlich aller Chunks.
+        lock (_saveLock) {
+            if (!ReadOnly && markChangedAtStart == _markChangedCount) {
+                _pendingChunkItems.Clear();
+                _saveAllChunks = false;
+                SaveRequired = false;
+            }
+        }
+        return string.Empty;
     }
 
     /// <summary>
@@ -1748,17 +1857,17 @@ public sealed class SaveableFile : IDisposableExtended {
         if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
         if (InitialSavePending) {
-            var opr = PrepareNewSnapshot();
+            var opr = PrepareNewSnapshot(out var changeAtStart);
 
             if (opr.IsFailed) { return opr.FailedReason; }
-            if (opr.Value is not List<byte> content) { return OperationResult.FailedInternalError.FailedReason; }
+            if (opr.Value is not byte[] content) { return OperationResult.FailedInternalError.FailedReason; }
 
-            var f = WriteSnapshotFile(content);
+            var f = WriteSnapshotFile(content, changeAtStart);
             if (!string.IsNullOrEmpty(f)) { return f; }
 
             // Die Kopf-Datei erst nach dem Snapshot sicherstellen: Bricht die
             // Erstanlage ab, bleibt kein Kopf-Stub ohne Daten-Snapshot zurück.
-            EnsureHeadFileExists();
+            if (!HasValidHead(EnsureHeadFileExists())) { return "Kopf-Datei konnte nicht gesichert werden."; }
 
             // Der Erstanlage-Snapshot ist der Basis-Stand des Speichers.
             _loadedSnapshotUtcDate = LastSaveMainFileUtcDate;
@@ -1780,7 +1889,7 @@ public sealed class SaveableFile : IDisposableExtended {
 
             lock (_writerLock) {
                 if (_writer is null) { return string.Empty; }
-                _writer.Flush();
+                _writer.Flush(true);
             }
             return string.Empty;
         } catch (Exception ex) {
@@ -1802,91 +1911,89 @@ public sealed class SaveableFile : IDisposableExtended {
     public bool Refresh(bool firstTime) {
         // Reentrancy-Sperre: Tick, Ansichten und UI-Aktionen können Refresh
         // zeitgleich aufrufen. Ohne Sperre würden sich die Aufrufe überlappen.
-        if (Interlocked.CompareExchange(ref _isRefreshing, 1, 0) != 0) { return true; }
+        if (Interlocked.CompareExchange(ref _isRefreshing, 1, 0) != 0) { return false; }
 
         try {
-            if (IsDisposed || string.IsNullOrEmpty(Filename)) { return true; }
+            if (IsDisposed || ReadOnly || string.IsNullOrEmpty(Filename)) { return false; }
 
-            return RefreshCore(firstTime, IO.GetFiles(HeadFolder()));
+            var readStartedUtc = DateTime.UtcNow;
+            if (IO.GetStorageEntries(HeadFolder(), false, false) is not { } allFiles) {
+                DeleteAllowed = false;
+                return false;
+            }
+            return RefreshCore(firstTime, allFiles, readStartedUtc, false);
         } finally {
             Interlocked.Exchange(ref _isRefreshing, 0);
         }
     }
 
     /// <summary>
-    /// Führt den Aktualisierungs-Lauf mit der vorgegebenen Dateiliste des
-    /// _Head-Ordners aus: Eine einzige Ordner-Enumeration dient dem
-    /// Snapshot-Ersatz und dem Journal-Nachladen.
+    /// Gleicht Snapshot, Journale und geladene Chunks anhand derselben Ordnerliste ab.
     /// </summary>
-    /// <param name="firstTime">True beim Ladevorgang.</param>
-    /// <param name="allFiles">Die Dateien des _Head-Ordners, vom Aufrufer gelistet.</param>
-    private bool RefreshCore(bool firstTime, string[] allFiles) {
-        // Frisch veränderte fremde Fragmente werden bewusst mitgelesen: Die
-        // Journale sind write-once, das Einspielen idempotent und unvollständige
-        // Sätze werden beim Lesen übersprungen. Ein Aussetzen des Laufs bringt
-        // also keinen Schutz — Löschen und Komplettieren bleiben allein über
-        // DeleteAllowed an erfolgreich abgeschlossene Läufe gebunden.
-        if (!RefreshHeadJournals(firstTime, allFiles)) { return false; }
+    private bool RefreshCore(bool firstTime, string[] allFiles, DateTime readStartedUtc, bool recover) {
+        var previousSnapshot = _mySnapshotFile;
+        var repeat = !DeleteAllowed;
+        var refreshViews = firstTime || repeat || LastChangeUtc >= _isInCache;
+        DeleteAllowed = false;
 
-        bool loaded;
+        if (DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename.FileNameWithoutSuffix() + "'"); }
 
-        PauseDataReload();
-        try {
-            loaded = RefreshLoadedChunks(firstTime);
-        } finally {
-            ResumeDataReload();
-        }
+        // Der fremde Komplettstand bestimmt, welche Journal-Einträge noch fehlen.
+        var snapshots = GetSnapshotFilesNewestFirst(allFiles);
+        if (!ReplaceByNewerSnapshot(snapshots)) { return false; }
+        var replaced = !string.Equals(previousSnapshot, _mySnapshotFile, StringComparison.OrdinalIgnoreCase);
+        refreshViews |= replaced;
 
-        if (loaded && !IsDisposed) {
-            OnRefreshDataSystems();
-            OnInvalidateView();
-            OnLoaded(false);
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Stellt sicher, dass die Kopf-Daten aktuell sind, indem vorab ein
-    /// neuerer fremder Komplettstand übernommen und die Journale aller
-    /// Benutzer nachgeladen werden.
-    /// </summary>
-    private bool RefreshHeadJournals(bool firstTime, string[] allFiles) {
-        if (firstTime) {
-            // Das erste Lesen deckt den kompletten Datei-Stand ab: Die Frische-
-            // Buchhaltung erhält den Lese-Zeitpunkt, nicht das (ggf. Tage alte)
-            // Datei-Datum — sonst bliebe eine frisch geladene Tabelle für immer
-            // „nicht frisch genug" und der Master-Anspruch würde nie anerkannt.
-            _isInCache = DateTime.UtcNow;
-        }
-
-        if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Lade Fragmente von '" + Filename.FileNameWithoutSuffix() + "'"); }
-
-        // Fremden Komplettstand vorab übernehmen: Der neue Basis-Stand legt
-        // die Toleranz-Prüfung des Journal-Nachladens fest.
-        ReplaceByNewerSnapshot(GetSnapshotFilesNewestFirst(allFiles));
-
-        // Zeitstempel VOR dem Lesen der Fragmente erfassen.
-        // Wird als readStartedUtc an InjectData übergeben und dort als _isInCache
-        // gesetzt sowie für die Toleranz-Prüfung der Komplettierung genutzt.
-        // Konservativ: Fragmente, die während des Lesens hinzukommen, werden beim
-        // nächsten Aufruf erneut gelesen - lieber doppelt als verloren.
-        var readStartedUtc = DateTime.UtcNow;
-
-        // Neuer Lese-Durchlauf: Löschen und Komplettieren sind wieder erlaubt;
-        // ein Lesefehler in diesem Durchlauf setzt das Flag erneut auf false.
-        DeleteAllowed = true;
-
-        // Alle Journale des _Head-Ordners lesen — auch
-        // Alt-Bestand mit Tabellennamen im Dateinamen.
+        // Nach einem Basiswechsel auch die noch nicht übernommenen eigenen Einträge einspielen.
         var fragmentFiles = allFiles.Where(f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)).ToList();
-        fragmentFiles.Remove(_myJournalFile);
+        string journal;
+        lock (_writerLock) {
+            journal = _writer is null ? string.Empty : _myJournalFile;
+            if ((replaced || repeat) && !_canDeleteWriter && journal.Length > 0) {
+                if (!fragmentFiles.Contains(journal, StringComparer.OrdinalIgnoreCase)) { fragmentFiles.Add(journal); }
+            } else {
+                fragmentFiles.Remove(journal);
+            }
+        }
 
-        var undoRecords = GetLastChanges(fragmentFiles);
-        if (undoRecords.IsFailed) { return false; }
+        var closedFiles = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var undoRecords = GetLastChanges(fragmentFiles, closedFiles, out var complete);
+        if (undoRecords.IsFailed || !complete && (!recover || InitialSavePending)) { return false; }
+        if (firstTime && InitialSavePending && _processedHashes.IsEmpty && undoRecords.Value is not List<FragmentRecord> { Count: > 0 }) { return false; }
 
-        var opr = InjectData(fragmentFiles, undoRecords, readStartedUtc, firstTime, allFiles);
-        return opr.IsSuccessful;
+        var opr = InjectData(undoRecords, firstTime);
+        if (opr.IsFailed || IsDisposed) { return false; }
+        refreshViews |= opr.ValueTrue;
+
+        // Nach einem zweiten unvollständigen Lesen nur den rekonstruierbaren Stand anzeigen.
+        if (!complete) { return false; }
+
+        // Ohne Komplettstand lässt sich eine abgebrochene Erstanlage nicht von einem Datenverlust unterscheiden.
+        if (firstTime && InitialSavePending && LoadInProgress) {
+            SetReadOnly();
+            InitialSavePending = false;
+            Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Der Komplettstand von '{Filename}' fehlt. Nur Journaländerungen sind sichtbar. Der Inhalt kann unvollständig sein und ist schreibgeschützt.");
+            return true;
+        }
+
+        // Die Verzeichnisabfrage und das Vorlesen blockieren keine Eingaben.
+        if (!RefreshLoadedChunks(firstTime || repeat, out var loaded) || IsDisposed) { return false; }
+        _isInCache = readStartedUtc;
+        DeleteAllowed = true;
+        refreshViews |= loaded;
+        if (refreshViews) { OnRefreshDataSystems(); }
+
+        // Erst nach der vollständigen Ladung und Schreibschutzprüfung aufräumen.
+        if (MainLoadDone) {
+            fragmentFiles.Remove(journal);
+            DoWorkAfterLastChanges(fragmentFiles, closedFiles, readStartedUtc, snapshots);
+            TryToSetMeTemporaryMaster();
+            if (refreshViews) {
+                OnInvalidateView();
+                OnLoaded(false);
+            }
+        }
+        return true;
     }
 
     /// <summary>
@@ -1902,30 +2009,28 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Ersetzt den Speicherstand durch einen neueren fremden Komplettstand aus
-    /// der übergebenen, nach Datum sortierten Snapshot-Liste.
-    /// Der Kopf-Snapshot trägt nur Items ohne Chunk-Wert: Geladene Chunk-Zeilen
-    /// bleiben unangetastet — Items mit Chunk-Wert gehören zu ihren Chunks und
-    /// werden hier weder angerührt noch nachgeladen. Journale spielen im selben
-    /// Zyklus die Nachfolger-Einträge ein; der Ersatz ist gegen Save, Reorganize
-    /// und Komplettierung über die Reserve-Semaphore serialisiert.
+    /// Übernimmt einen neueren Kopf-Snapshot ohne die geladenen Chunk-Zeilen zu ersetzen.
+    /// Bei unklarem Stand bleiben Löschen und Komplettieren gesperrt.
     /// </summary>
-    private void ReplaceByNewerSnapshot(List<string> snapshotFiles) {
-        if (InitialSavePending || IsDisposed) { return; }
+    private bool ReplaceByNewerSnapshot(List<string> snapshotFiles) {
+        if (IsDisposed) { return false; }
+        if (InitialSavePending) { return snapshotFiles.Count == 0; }
+        if (snapshotFiles.Count == 0) { return false; }
+        if (snapshotFiles.Count > 1 && ExtractDateFromFileName(snapshotFiles[0]) == ExtractDateFromFileName(snapshotFiles[1])) { return false; }
+        if (string.Equals(snapshotFiles[0], _mySnapshotFile, StringComparison.OrdinalIgnoreCase)) { return true; }
 
-        // Läuft bereits ein datenverändernder Vorgang, wird der Ersatz im
-        // nächsten Zyklus nachgeholt.
-        if (!_saveSemaphore.Wait(0)) { return; }
+        // Während eines Schreibvorgangs erst im nächsten Zyklus erneut abgleichen.
+        if (!_saveSemaphore.Wait(0)) { return false; }
 
         try {
             foreach (var candidate in snapshotFiles) {
                 if (ExtractDateFromFileName(candidate) is not { } candidateDate) { continue; }
 
-                // Kein Stand neuer als der eigene Basis-Stand: nichts zu ersetzen.
-                if (candidateDate.Subtract(_loadedSnapshotUtcDate).TotalSeconds <= JournalToleranceSeconds) { return; }
+                // Auch kurz aufeinanderfolgende Komplettstände können andere Daten enthalten.
+                if (candidateDate <= _loadedSnapshotUtcDate) { return false; }
 
-                // Read mit Retry: Ein anderer Master kann die Datei gerade anlegen.
-                if (IO.ReadAllBytes(candidate, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) { return; }
+                // Ein anderer Master kann die Datei gerade anlegen.
+                if (IO.ReadAllBytes(candidate, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) { return false; }
 
                 byte[] content;
                 if (rawBytes.IsZipped()) {
@@ -1936,18 +2041,18 @@ public sealed class SaveableFile : IDisposableExtended {
 
                 // Unvollständige Snapshots (Schreibvorgang läuft noch): Der
                 // nächste Zyklus nimmt den vollständigen Stand.
-                if (!FragmentRecord.HasValidEofMarker(content)) { return; }
+                if (!FragmentRecord.HasValidEofMarker(content)) { return false; }
 
-                if (content is not { Length: > 0 } || content[0] != FragmentRecord.StandardStorageType) {
+                if (content[0] != FragmentRecord.StandardStorageType) {
                     SetReadOnly();
-                    return;
+                    return false;
                 }
 
                 bool parsed;
 
                 PauseDataReload();
                 try {
-                    using var ms = new MemoryStream(content);
+                    using var ms = new MemoryStream(content, 0, content.Length, false, true);
                     parsed = ParseMainContent(ms);
                 } finally {
                     ResumeDataReload();
@@ -1955,26 +2060,28 @@ public sealed class SaveableFile : IDisposableExtended {
 
                 if (!parsed) {
                     SetReadOnly();
-                    return;
+                    return false;
                 }
 
                 _mySnapshotFile = candidate;
                 LastSaveMainFileUtcDate = candidateDate;
                 _loadedSnapshotUtcDate = candidateDate; // Der fremde Komplettstand ist der neue Basis-Stand.
                 InitialSavePending = false;
-                _filesNotIncluded.Clear(); // Der Komplettstand enthält alle Einträge bis zu seinem Zeitstempel.
+                _filesNotIncluded.Clear(); // Noch fehlende Einträge werden erneut eingelesen.
 
                 // Dedup-Merker verwerfen: Der neue Basis-Stand kann zuvor angewendete
                 // Journal-Einträge vermissen — deren erneutes Einspielen darf die
                 // Dubletten-Sperre nicht blockieren; das Wieder-Einspielen ist idempotent.
                 _processedHashes.Clear();
+                lock (UndoLock) { _chunkJournal.Clear(); }
 
                 // Geladene Chunks bleiben geladen: Items mit Chunk-Wert räumt der
                 // Kopf-Snapshot nicht weg (Schutz in KeyedItemCollection.Update) —
                 // hier wird nichts nachgeladen.
                 Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Übernehme Komplettstand: " + candidate.FileNameWithSuffix());
-                return;
+                return true;
             }
+            return false;
         } finally {
             _ = _saveSemaphore.Release();
         }
@@ -1986,25 +2093,23 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Liefert bei Problemen die Fehlermeldung, sonst leer.
     /// </summary>
     public string ContinueFragment(string fragmentFilename) {
-        if (!fragmentFilename.StartsWith(HeadFolder(), StringComparison.OrdinalIgnoreCase)) { return "Die Datei liegt nicht im Fragment-Ordner: " + fragmentFilename; }
-        if (!IO.FileExists(fragmentFilename)) { return "Fragment-Datei nicht gefunden: " + fragmentFilename; }
-
-        // Ggf. bereits offenen Writer schließen (z. B. Master-Eintrag beim Laden):
-        // Diese (fast leere) Neue-Datei darf das Aufräumen dann entsorgen.
-        CloseWriter();
-
-        // Ab sofort als eigene Datei führen: hält sie beim Nachladen aus den
-        // Fremd-Fragmenten heraus und schützt sie vor Aufräum-Löschungen.
-        _myJournalFile = fragmentFilename;
-        _canDeleteWriter = false;
-
-        // Satz 254 (ContinueEOF) anhängen: Die Datei endet nicht mehr auf EOF,
-        // daher wählt sie kein zweiter Prozess zur Fortführung.
-        var error = ContinueFragmentFile(fragmentFilename, out var writer);
-        lock (_writerLock) {
-            _writer = writer;
+        if (ReadOnly || Develop.AllReadOnly || IsDisposed) { return "Die Datei ist schreibgeschützt."; }
+        if (!string.Equals(fragmentFilename.FilePath().NormalizePath(), HeadFolder().NormalizePath(), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(fragmentFilename.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) {
+            return "Die Datei liegt nicht im Fragment-Ordner: " + fragmentFilename;
         }
-        return error;
+
+        lock (_writerLock) {
+            if (ReadOnly || IsDisposed) { return "Die Datei ist schreibgeschützt."; }
+            // Erst den alten Writer schließen, wenn das abgeschlossene Journal sicher übernommen wurde.
+            var error = ContinueFragmentFile(fragmentFilename, out var writer);
+            if (writer is null) { return error; }
+            CloseWriter();
+            _myJournalFile = fragmentFilename;
+            _canDeleteWriter = false;
+            _writer = writer;
+            return string.Empty;
+        }
     }
 
     /// <summary>
@@ -2013,6 +2118,8 @@ public sealed class SaveableFile : IDisposableExtended {
     /// </summary>
     private void OnFreeze(string reason) {
         if (IsDisposed) { return; }
+        // Auch der erste fehlgeschlagene Journal-Eintrag muss beim Beenden sichtbar bleiben.
+        MarkChanged();
         SetReadOnly();
         Freeze?.Invoke(this, new SaveableFileFreezeEventArgs(reason));
     }
@@ -2027,38 +2134,41 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Beim Laden und beim Einspielen fremder Fragmente still.
     /// </summary>
     public bool LogUndoEntry(IReadOnlyList<FragmentRecord> entry) {
-        if (entry is not { Count: > 0 }) { return true; }
-
         if (IsDisposed) { return false; }
         if (Develop.AllReadOnly) { return true; }
+        if (entry is not { Count: > 0 }) {
+            OnFreeze("Unvollständiger Journal-Eintrag für " + Filename);
+            return false;
+        }
 
-        byte[] entryBytes;
+        ReadOnlySpan<byte> entryBytes;
 
-        // Die Eintrags-Bytes zuerst bauen: Ein nicht serialisierbarer Eintrag ist
-        // unbrauchbar — ohne Journal-Satz darf die Änderung nicht durchgehen.
+        // Nur vollständige Einträge zusammenhängend ins Journal schreiben.
         try {
             using var ms = new MemoryStream();
-            var failedRecord = entry.FirstOrDefault(record => !record.Append(ms, record.Depth));
-
-            if (failedRecord is not null) {
-                OnFreeze("Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — das Objekt wird eingefroren.");
-                return false;
+            for (var i = 0; i < entry.Count; i++) {
+                var record = entry[i];
+                if (!record.Append(ms, record.Depth)) {
+                    OnFreeze("Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — das Objekt wird eingefroren.");
+                    return false;
+                }
             }
 
-            entryBytes = ms.ToArray();
+            entryBytes = ms.GetBuffer().AsSpan(0, (int)ms.Length);
         } catch (Exception ex) {
-            Develop.Message(ErrorType.Error, this, ImageCode.Kritisch, "Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — " + ex.Message);
+            OnFreeze("Journal-Eintrag konnte nicht erzeugt werden: " + Filename + " — " + ex.Message);
             return false;
         }
 
         try {
             lock (_writerLock) {
+                if (IsDisposed || ReadOnly) { return false; }
                 if (_writer is null) { StartWriter(); }
 
                 var written = false;
                 try {
                     if (_writer is not null) {
-                        _writer.Write(entryBytes, 0, entryBytes.Length);
+                        _writer.Write(entryBytes);
                         _writer.Flush();
                         written = true;
                     }
@@ -2084,9 +2194,17 @@ public sealed class SaveableFile : IDisposableExtended {
                     AddUndoEntry(entry);
                 }
 
-                // Der Journal-Eintrag zieht den Datenstand nach: Den Speicher-Bedarf
-                // an dieser einzigen Stelle markieren, nicht beim Aufrufer koppeln.
-                MarkChanged();
+                // Nur selbst geschriebene Journal-Einträge erzeugen lokalen Speicherbedarf.
+                lock (_saveLock) {
+                    if (IsChunkArea(entry[0].LeafType)) {
+                        if (ChunkItemKey(entry) is { Length: > 0 } key) {
+                            _pendingChunkItems.Add(key);
+                        } else {
+                            _saveAllChunks = true;
+                        }
+                    }
+                    RegisterChange();
+                }
 
                 return true;
             }
@@ -2101,8 +2219,9 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Editierbarkeits-Prüfung vorab. Liefert Fehlermeldung oder leer.
     /// </summary>
     private string CheckInjectAllowed(bool initialload) {
-        if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
-
+        if (IsDisposed || ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+        // Beim ersten Öffnen auch ohne Schreibrecht die zugehörigen Journale lesen.
+        if (initialload && !MainLoadDone) { return Owner.VersionError(); }
         return EditableError(initialload);
     }
 
@@ -2114,41 +2233,35 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <summary>
     /// Liefert den Dedup-Hash eines Journal-Eintrags über seine kanonischen Bytes.
     /// </summary>
-    private static string EntryHash(byte[] entry) => Convert.ToBase64String(entry).GetMD5Hash();
+    private static string EntryHash(ReadOnlySpan<byte> entry) => Generic.GetSHA256HashString(entry);
 
     /// <summary>
-    /// Überprüft und erstellt den Journal-Ordner.
-    /// </summary>
-    private void CheckPath() {
-        if (string.IsNullOrEmpty(Filename)) { return; }
-        IO.CreateDirectory(HeadFolder());
-    }
-
-    /// <summary>
-    /// Schließt den aktuellen Writer und löscht die Journal-Datei, falls sie keine
-    /// permanenten Daten enthält. Abschließend wird der EOF-Satz geschrieben.
+    /// Schließt das Journal mit EOF ab und entfernt reine Sitzungsjournale ohne Änderungen.
     /// </summary>
     private void CloseWriter() {
         lock (_writerLock) {
-            var writerToClose = _writer;
-            if (writerToClose is not null) {
-                _writer = null;
+            if (_writer is not { } writerToClose) { return; }
+            _writer = null;
 
-                try {
-                    _ = FragmentRecord.Append(writerToClose, 0, FragmentTagType.Eof, string.Empty);
-                    writerToClose.Flush();
-                } catch { } finally {
-                    try {
-                        writerToClose.Dispose();
-                    } catch { }
+            long length;
+            try {
+                using (writerToClose) {
+                    if (!FragmentRecord.Append(writerToClose, 0, FragmentTagType.Eof, string.Empty)) {
+                        throw new IOException("Journalabschluss konnte nicht geschrieben werden.");
+                    }
+                    writerToClose.Flush(true);
+                    length = writerToClose.Position;
                 }
-
-                if (_canDeleteWriter) {
-                    // Eigenes Sitzungs-Journal ohne eigene Einträge: Best-effort
-                    // ohne Lösch-Bestätigung.
-                    IO.DeleteFile(_myJournalFile, 5f, false);
+            } catch (Exception ex) {
+                if (!_canDeleteWriter) {
+                    MarkChanged();
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Journal konnte nicht abgeschlossen werden: {_myJournalFile} — {ex.Message}");
                 }
+                return;
             }
+
+            // Eine zwischenzeitliche Fortsetzung des Journals darf nicht verloren gehen.
+            if (_canDeleteWriter) { IO.DeleteUnchangedFile(_myJournalFile, length, DateTime.MaxValue); }
         }
     }
 
@@ -2157,9 +2270,10 @@ public sealed class SaveableFile : IDisposableExtended {
     /// inkl. Komplettierung und Bereinigung alter Dateien.
     /// </summary>
     /// <param name="fragmentFiles">Die im selben Lesezyklus ermittelten Fragment-Dateien.</param>
+    /// <param name="closedFiles">Größe der vollständig abgeschlossenen Journale.</param>
     /// <param name="startTimeUtc">UTC-Zeitpunkt des Lese-Starts des Nachlade-Durchlaufs</param>
-    /// <param name="allFiles">Die Ordner-Auflistung vom Zyklus-Start; Grundlage der Snapshot-Erkennung und des Aufräumens.</param>
-    private void DoWorkAfterLastChanges(List<string> fragmentFiles, DateTime startTimeUtc, IEnumerable<string> allFiles) {
+    /// <param name="snapshots">Die nach Alter sortierten Snapshots dieses Lesezyklus.</param>
+    private void DoWorkAfterLastChanges(List<string> fragmentFiles, Dictionary<string, long> closedFiles, DateTime startTimeUtc, List<string> snapshots) {
         if (Ending || ReadOnly) { return; }
         if (!string.IsNullOrEmpty(EditableError(false))) { return; }
 
@@ -2171,7 +2285,6 @@ public sealed class SaveableFile : IDisposableExtended {
         // Auch fremde Komplettierungen erkennen: Neuesten Snapshot-Stand übernehmen.
         // Die Auflistung vom Zyklus-Start dient beiden Prüfungen (Stempel + Aufräum),
         // damit der Refresh-Zyklus insgesamt nur ein Listing kostet.
-        var snapshots = GetSnapshotFilesNewestFirst(allFiles);
         RefreshNewestSnapshotUtc(snapshots);
 
         // Kurzlebige CLI-Aufrufe dürfen bei Teilabfragen keine Vollstände ersetzen oder Journale aufräumen.
@@ -2186,7 +2299,7 @@ public sealed class SaveableFile : IDisposableExtended {
         // Fragmente gelesen wurden.
         CleanupOldSnapshots(snapshots, startTimeUtc);
 
-        if (fragmentFiles is { Count: >= 1 } && MasterNeeded && AmITemporaryMaster()) {
+        if (fragmentFiles is { Count: >= 1 } && MasterNeeded && IsMaster && AmITemporaryMaster()) {
             // Erst-Laden noch nicht abgeschlossen: Der Speicherstand enthält noch
             // nicht alle Chunk-Dateien und Journal-Einträge. Eine Komplettierung
             // würde einen unvollständigen Stand als neuen Basis-Stempel schreiben;
@@ -2203,18 +2316,19 @@ public sealed class SaveableFile : IDisposableExtended {
                 return;
             }
 
-            // Komplettierung Fire-and-Forget im Hintergrund; gegen Save und
-            // Reorganize über die Reserve-Semaphore serialisiert. Schlägt die
-            // Reservierung fehl, läuft gerade ein anderer Vorgang — MasterNeeded
-            // bleibt aktiv und der nächste Refresh-Zyklus komplettiert erneut.
-            if (_saveSemaphore.Wait(0)) {
-                _ = Task.Run(() => {
-                    try {
-                        CompleteAsMaster(startTimeUtc);
-                    } finally {
-                        _ = _saveSemaphore.Release();
-                    }
-                });
+            // Bei belegter Reserve bleibt die Komplettierung für den nächsten Abgleich vorgemerkt.
+            lock (_saveLock) {
+                if (_saveSemaphore.Wait(0)) { _completionTask = Task.Run(CompletePending); }
+            }
+
+            void CompletePending() {
+                try {
+                    CompleteAsMaster(startTimeUtc);
+                } catch (Exception ex) {
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Komplettierung von '{Filename}' fehlgeschlagen: {ex.Message}");
+                } finally {
+                    _ = _saveSemaphore.Release();
+                }
             }
         }
 
@@ -2222,43 +2336,18 @@ public sealed class SaveableFile : IDisposableExtended {
 
         if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { return; }
 
-        #region Dateien schützen, deren Änderungen noch nicht in einem Snapshot stehen
-
-        // Zusätzliche Safety zur Zeitstempel-Prüfung unten: Dateien, die in diesem
-        // Durchlauf gelesen wurden und deren Items noch nicht in einem Snapshot
-        // stehen (_filesNotIncluded), werden explizit aus der Lösch-Liste entfernt.
-        // Nach einer erfolgreichen Komplettierung ist die Liste geleert -
-        // dann greift ausschließlich die Zeitstempel-Prüfung.
-        if (_filesNotIncluded.Count != 0) {
-            // Snapshot statt Direkt-Enumeration: Die Fire-and-Forget-Komplettierung
-            // leert die Liste parallel — das Live-Enumerieren wirft sonst
-            // "Collection was modified". Ein veralteter Snapshot schützt Dateien
-            // bewusst zu konservativ, statt sie zu früh zu löschen.
-            foreach (var thisch in _filesNotIncluded.ToList()) {
-                fragmentFiles.Remove(thisch);
-            }
-        }
-
-        #endregion
-
+        // Nur abgeschlossene Journale löschen, deren letzter Schreibzugriff vor dem gesicherten Stand liegt.
+        var cutoff = _loadedSnapshotUtcDate < startTimeUtc ? _loadedSnapshotUtcDate : startTimeUtc;
+        if (cutoff <= DateTime.MinValue.AddMinutes(DeleteFragmentsAfter)) { return; }
+        cutoff = cutoff.AddMinutes(-DeleteFragmentsAfter);
         fragmentFiles.Shuffle();
-
         foreach (var thisf in fragmentFiles) {
+            if (!DeleteAllowed || IsDisposed || ReadOnly || DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { break; }
+            if (_filesNotIncluded.ContainsKey(thisf) || !closedFiles.TryGetValue(thisf, out var length)) { continue; }
             var f = thisf.FileNameWithoutSuffix();
-            if (f.Length > 19) {
-                var da = f[^19..];
-
-                if (DateTimeTryParse(da, out var d2)) {
-                    // Löschen nur gegen den eigenen Basis-Stand: Nur der geladene
-                    // Stand bürgt dafür, dass die Einträge der Datei in einem
-                    // Snapshot enthalten sind.
-                    if (DateTime.UtcNow.Subtract(d2).TotalMinutes > DeleteFragmentsAfter &&
-                         _loadedSnapshotUtcDate.Subtract(d2).TotalMinutes > DeleteFragmentsAfter) {
-                        Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Räume Fragmente auf: " + thisf.FileNameWithoutSuffix());
-                        IO.DeleteFile(thisf, 0, false);
-                        if (DateTime.UtcNow.Subtract(startTimeUtc).TotalSeconds > AbortFragmentDeletion) { break; }
-                    }
-                }
+            if (f.Length <= 19 || !DateTimeTryParse(f[^19..], out var d2) || d2 >= cutoff) { continue; }
+            if (IO.DeleteUnchangedFile(thisf, length, cutoff)) {
+                Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Fragment aufgeräumt: " + thisf.FileNameWithSuffix());
             }
         }
     }
@@ -2270,16 +2359,16 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Ausführung Zeit vergehen kann.
     /// </summary>
     private void CompleteAsMaster(DateTime startTimeUtc) {
-        if (IsDisposed || Ending) { return; }
+        if (IsDisposed || Ending || ReadOnly || !DeleteAllowed || !IsMaster || !AmITemporaryMaster()) { return; }
 
-        var opr = PrepareNewSnapshot();
+        var opr = PrepareNewSnapshot(out var changeAtStart);
 
         if (opr.IsFailed) {
             Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {opr.FailedReason}");
             return;
         }
 
-        if (opr.Value is not List<byte> content) {
+        if (opr.Value is not byte[] content) {
             Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {OperationResult.FailedInternalError.FailedReason}");
             return;
         }
@@ -2301,9 +2390,10 @@ public sealed class SaveableFile : IDisposableExtended {
             return;
         }
 
+        if (IsDisposed || Ending || ReadOnly || !DeleteAllowed || !IsMaster || !AmITemporaryMaster()) { return; }
         Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Erstelle neuen Komplettstand: " + Filename);
 
-        var f = WriteSnapshotFile(content);
+        var f = WriteSnapshotFile(content, changeAtStart);
 
         if (!string.IsNullOrEmpty(f)) {
             Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Komplettierung fehlgeschlagen: {f}");
@@ -2326,88 +2416,104 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Ermittelt die neuesten Änderungen aus den Journal-Dateien: Jede Datei wird
-    /// generisch in Eintrags-Bytes (Basis-Tiefe 0) zerlegt und als flache Liste der
-    /// Undo-Sätze geliefert; diese tragen ihre Eintrags-Daten (Entry, Container,
-    /// EntryDateTimeUtc) als Felder. Einträge, die sicher vor der letzten
-    /// Snapshot-Speicherung liegen, und bereits verbuchte Einträge werden übersprungen.
+    /// Liest neue Journal-Einträge und meldet unvollständige Dateien getrennt.
     /// </summary>
-    /// <param name="fragmentFiles">Die zuvor ermittelten Journal-Dateien.</param>
-    private OperationResult GetLastChanges(List<string> fragmentFiles) {
-        if (ReadOnly) { return OperationResult.Failed("Die Datei ist schreibgeschützt."); }
-
-        if (EditableError(true) is { Length: > 0 } f) { return OperationResult.Failed(f); }
+    private OperationResult GetLastChanges(List<string> fragmentFiles, Dictionary<string, long> closedFiles, out bool complete) {
+        complete = true;
 
         try {
             List<FragmentRecord> undoRecords = [];
+            var newest = (User: string.Empty, Machine: string.Empty, Id: string.Empty, SinceUtc: DateTime.MinValue);
 
-            foreach (var thisf in fragmentFiles) {
-                ReadJournalFile(thisf, undoRecords);
+            // Begrenzt parallel lesen. Die Journal-Reihenfolge beim Auswerten bleibt erhalten.
+            foreach (var files in fragmentFiles.Chunk(4)) {
+                if (files.Length == 1) {
+                    complete &= ReadJournalFile(files[0], IO.ReadAllBytes(files[0], 5).Value as byte[], undoRecords, closedFiles, ref newest);
+                    continue;
+                }
+
+                var data = new byte[]?[files.Length];
+                void Read(int i) => data[i] = IO.ReadAllBytes(files[i], 5).Value as byte[];
+                Parallel.For(0, files.Length, Read);
+                for (var i = 0; i < files.Length; i++) {
+                    complete &= ReadJournalFile(files[i], data[i], undoRecords, closedFiles, ref newest);
+                }
+            }
+
+            if (complete) {
+                lock (_masterClaimLock) {
+                    (MasterUser, MasterMachine, MasterId, _foreignMasterSinceUtc) = newest;
+                }
             }
 
             return new OperationResult(undoRecords);
-        } catch { }
-        return OperationResult.Failed("Fehler beim Lesen der Fragment-Journale.");
+        } catch {
+            complete = false;
+            return OperationResult.Failed("Fehler beim Lesen der Fragment-Journale.");
+        }
     }
 
     /// <summary>
-    /// Zerlegt eine Journal-Datei in Einträge: Ein Eintrag beginnt an einem
-    /// Daten-Satz der Tiefe 0 und umfasst alle tieferen Sätze; der Zeitstempel
-    /// kommt aus dem Meta des ersten Satzes mit Meta. Kopf- und Steuer-Sätze der
-    /// Datei-Ebene der Tiefe 0 und Müll-Zeilen werden übersprungen, Einträge ohne Meta verworfen; eine
-    /// Datei mit abweichender Format-Version wird komplett übergegangen. Die
-    /// Meta trägt den Benutzer nicht mehr; er kommt aus dem Kopf-Satz des
-    /// Journals und wird den Undo-Sätzen des Eintrags injiziert. Jeder Undo-Satz
-    /// erhält die Eintrags-Daten (Entry, Container, EntryDateTimeUtc) als Felder.
+    /// Übernimmt ganze Journal-Einträge mit Zeitstempel und Benutzer. Ein ungültiger Rest sperrt die Bereinigung.
     /// </summary>
-    private void ReadJournalFile(string container, List<FragmentRecord> undoRecords) {
-        if (IO.ReadAllBytes(container, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) {
-            // Lesefehler (langsames/überlastetes Laufwerk): Löschen und Komplettieren
-            // aussetzen — es ist nicht sicher, ob alle Journale ausgelesen sind.
-            DeleteAllowed = false;
-            return;
-        }
-
-        byte[] data;
-        if (rawBytes.IsZipped()) {
-            data = rawBytes.UnzipIt() ?? [];
-            if (data.Length == 0) {
-                DeleteAllowed = false;
-                return;
-            }
-        } else {
-            data = rawBytes;
-        }
+    private bool ReadJournalFile(string container, byte[]? rawBytes, List<FragmentRecord> undoRecords, Dictionary<string, long> closedFiles,
+        ref (string User, string Machine, string Id, DateTime SinceUtc) newest) {
+        if (rawBytes is not { Length: > 0 }) { return false; }
+        var data = rawBytes.IsZipped() ? rawBytes.UnzipIt() : rawBytes;
+        if (data is not { Length: > 0 }) { return false; }
 
         var headUser = string.Empty;
-
+        var claim = (User: string.Empty, Machine: string.Empty, Id: string.Empty, SinceUtc: DateTime.MinValue);
+        var checkProcessed = !_processedHashes.IsEmpty;
+        List<FragmentRecord> entryRecords = [];
         var pos = 0;
 
         while (pos < data.Length) {
-            // Müll-Zeilen (z. B. unvollständiger Schreibvorgang): bis zum Zeilenende überspringen;
-            // jeder Satz beginnt mit dem SpeicherTyp
-            if (data[pos] != FragmentRecord.StandardStorageType) {
-                var lineEnd = Array.IndexOf(data, (byte)'\n', pos);
-                pos = lineEnd < 0 ? data.Length : lineEnd + 1;
-                continue;
+            // Nach einem beschädigten Satz ist der Beginn des nächsten Eintrags nicht mehr gesichert.
+            if (data[pos] != FragmentRecord.StandardStorageType) { return false; }
+
+            // Bekannte Einträge direkt anhand der frisch gelesenen Bytes erkennen.
+            if (checkProcessed && data.Length - pos >= 7 && data[pos + 1] == 0 && data[pos + 6] < (byte)FragmentTagType.Comment) {
+                var end = pos;
+                do {
+                    if (!FragmentRecord.TryParse(data, end, out _, out end, true)) { return false; }
+                } while (data.Length - end >= 2 && data[end] == FragmentRecord.StandardStorageType && data[end + 1] != 0);
+
+                if (_processedHashes.ContainsKey(EntryHash(data.AsSpan(pos, end - pos)))) {
+                    pos = end;
+                    continue;
+                }
             }
 
-            if (FragmentRecord.TryParse(data, pos, out var first, out var afterFirst) && first is not null) {
-                if (first.Depth > 0 || first.IsFileTag) {
-                    // Kopf-Benutzer merken; Blockreste ohne Eintrag bzw. übrige Kopf-Sätze überspringen.
-                    // Abweichende Format-Version: die ganze Datei übergehen.
-                    if (first.IsFileTag && first.TagType == FragmentTagType.FileSaveUser) { headUser = first.StringContent; }
+            if (FragmentRecord.TryParse(data, pos, out var first, out var afterFirst, false) && first is not null) {
+                if (first.Depth > 0) { return false; }
+                if (first.IsFileTag) {
+                    // Den Benutzer aus dem Kopf auf die Einträge übertragen.
+                    if (first.TagType == FragmentTagType.FileSaveUser) { headUser = first.StringContent; }
 
-                    // Abweichende Format-Version: die ganze Datei übergehen — und
-                    // Löschen/Komplettieren aussetzen: Ihre Einträge können nicht
-                    // geprüft werden, die Datei darf nicht gelöscht werden.
-                    if (first.IsFileTag && first.TagType == FragmentTagType.SerializerVersion
-                        && !string.Equals(first.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) {
-                        DeleteAllowed = false;
-                        return;
+                    // Eine abweichende Format-Version sperrt auch Löschen und Komplettieren.
+                    if (first.TagType == FragmentTagType.SerializerVersion &&
+                        !string.Equals(first.StringContent, FragmentRecord.SerializerVersionCurrent, StringComparison.Ordinal)) { return false; }
+
+                    // Zusammengehörige Angaben nur innerhalb desselben Journals auswerten.
+                    switch (first.TagType) {
+                        case FragmentTagType.MasterUser:
+                            claim = (first.StringContent, string.Empty, string.Empty, DateTime.MinValue);
+                            break;
+                        case FragmentTagType.MasterMachine:
+                            claim.Machine = first.StringContent;
+                            break;
+                        case FragmentTagType.MasterId:
+                            claim.Id = first.StringContent;
+                            break;
+                        case FragmentTagType.MasterTimeUtc:
+                            claim.SinceUtc = first.DateTimeContent;
+                            break;
+                        case FragmentTagType.Eof:
+                            if (afterFirst == data.Length) { closedFiles[container] = rawBytes.LongLength; }
+                            claim.SinceUtc = DateTime.MinValue;
+                            break;
                     }
-
-                    TrackForeignMasterClaim(first);
 
                     pos = afterFirst;
                     continue;
@@ -2416,7 +2522,8 @@ public sealed class SaveableFile : IDisposableExtended {
                 // Die Eintrags-Sätze tragen den Journal-Eigentümer und werden als Undo-Sätze übernommen;
                 // der Benutzer wandert nur in Meta-Sätze — Meta-lose Sätze (Navigation) bleiben unverändert,
                 // damit ihr Fingerabdruck dem der Historie entspricht.
-                List<FragmentRecord> entryRecords = [WithJournalUser(first, headUser)];
+                entryRecords.Clear();
+                entryRecords.Add(WithJournalUser(first, headUser));
 
                 var entryStart = pos;
                 var entryEnd = afterFirst;
@@ -2428,9 +2535,8 @@ public sealed class SaveableFile : IDisposableExtended {
                 // Alle tieferen Sätze gehören zum Eintrag; der Meta-Stempel kommt
                 // aus dem ersten Blatt-Satz mit Meta (Navigationssätze tragen keine).
                 while (pos < data.Length && data[pos] == FragmentRecord.StandardStorageType) {
-                    if (!FragmentRecord.TryParse(data, pos, out var inner, out var innerNext) || inner is null) { break; }
-
-                    if (inner.Depth <= 0) { break; }
+                    if (pos + 1 < data.Length && data[pos + 1] == 0) { break; }
+                    if (!FragmentRecord.TryParse(data, pos, out var inner, out var innerNext, false) || inner is null) { return false; }
 
                     pos = innerNext;
                     entryEnd = innerNext;
@@ -2445,7 +2551,7 @@ public sealed class SaveableFile : IDisposableExtended {
 
                 pos = entryEnd;
 
-                if (!hasMeta) { continue; }
+                if (!hasMeta) { return false; }
 
                 // Einträge, die sicher vor dem eigenen Basis-Stand lagen, sind im
                 // geladenen Snapshot enthalten und werden übersprungen; die Toleranz
@@ -2460,7 +2566,7 @@ public sealed class SaveableFile : IDisposableExtended {
                 // (träge Hintergrund-Speicherung, Edit-Sperren, Beenden vor dem
                 // ersten Schreiben). Ein Skip hier verwirft solche Zeilen
                 // dauerhaft; das Wieder-Einspielen ist idempotent.
-                if (!IsChunkArea(first.LeafType) && dateTimeUtc.AddSeconds(JournalToleranceSeconds) < _loadedSnapshotUtcDate) { continue; }
+                if (!IsChunkArea(first.LeafType) && (_loadedSnapshotUtcDate - dateTimeUtc).TotalSeconds > JournalToleranceSeconds) { continue; }
 
                 var entry = data[entryStart..entryEnd];
 
@@ -2470,36 +2576,17 @@ public sealed class SaveableFile : IDisposableExtended {
                     undoRecords.Add(thisRecord.WithEntry(entry, container, dateTimeUtc));
                 }
             } else {
-                // Unlesbarer Satz: Rest der Datei verwerfen.
-                pos = data.Length;
+                // Unlesbaren Rest beim nächsten Durchlauf erneut prüfen.
+                return false;
             }
         }
-    }
 
-    /// <summary>
-    /// Bucht Meister-Anspruchs-Sätze (MasterUser/MasterTimeUtc/MasterMachine/MasterId)
-    /// aus den Journalen; der jeweils neuere Anspruch gewinnt.
-    /// </summary>
-    private void TrackForeignMasterClaim(FragmentRecord record) {
-        lock (_masterClaimLock) {
-            switch (record.TagType) {
-                case FragmentTagType.MasterUser:
-                    _foreignMasterUser = record.StringContent;
-                    break;
-
-                case FragmentTagType.MasterMachine:
-                    _foreignMasterMachine = record.StringContent;
-                    break;
-
-                case FragmentTagType.MasterId:
-                    _foreignMasterId = record.StringContent;
-                    break;
-
-                case FragmentTagType.MasterTimeUtc:
-                    if (record.DateTimeContent > _foreignMasterSinceUtc) { _foreignMasterSinceUtc = record.DateTimeContent; }
-                    break;
-            }
+        // Der jüngste noch aktive fremde Anspruch gewinnt.
+        if (claim.SinceUtc > newest.SinceUtc && !claim.User.StartsWith("Unset: ", StringComparison.Ordinal) &&
+            (claim.User != UserName || claim.Machine != Environment.MachineName || claim.Id != MyId)) {
+            newest = claim;
         }
+        return true;
     }
 
     /// <summary>
@@ -2508,13 +2595,10 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Entry-Referenz) wird einmalig über den Inhalts-Seam angewendet und seine
     /// Sätze (mit injiziertem Benutzer) in die Änderungs-Historie übernommen.
     /// </summary>
-    /// <param name="fragmentFiles">Die im selben Lesezyklus ermittelten Fragment-Dateien.</param>
-    /// <param name="undoRecords">Die Undo-Sätze aus GetLastChanges.</param>
-    /// <param name="readStartedUtc">UTC-Zeitpunkt vor dem Lesen der Journale; Grundlage der Toleranz-Prüfung bei der Komplettierung</param>
-    /// <param name="initialload"></param>
-    /// <param name="allFiles">Die Ordner-Auflistung vom Zyklus-Start; Grundlage der nachgelagerten Snapshot-Prüfungen.</param>
-    private OperationResult InjectData(List<string> fragmentFiles, OperationResult undoRecords, DateTime readStartedUtc, bool initialload, IEnumerable<string> allFiles) {
-        if (undoRecords.Value is not List<FragmentRecord> data) { return OperationResult.Success; }
+    /// <param name="undoRecords">Die vollständig gelesenen Journal-Einträge.</param>
+    /// <param name="initialload">True während der ersten Ladung.</param>
+    private OperationResult InjectData(OperationResult undoRecords, bool initialload) {
+        if (undoRecords.Value is not List<FragmentRecord> { Count: > 0 } data) { return OperationResult.SuccessFalse; }
 
         // Bei initialload die MainLoadDone-Sperre umgehen - das Objekt
         // befindet sich gerade im ersten Ladevorgang (EditableError prüft
@@ -2522,9 +2606,15 @@ public sealed class SaveableFile : IDisposableExtended {
         if (CheckInjectAllowed(initialload) is { Length: > 0 } f) { return OperationResult.Failed(f); }
 
         var dataSorted = data.OrderBy(obj => obj.EntryDateTimeUtc);
+        var changed = false;
 
         try {
-            Interlocked.Increment(ref _doingChanges);
+            lock (_saveLock) {
+                if (IsDataReloading || _savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) {
+                    return OperationResult.FailedRetryable("Speicherung oder Nachladen läuft");
+                }
+                Interlocked.Increment(ref _doingChanges);
+            }
             // Während des Einspielens sind Schlüssel kurzzeitig nicht
             // auflösbar. In diesem Fenster dürfen Ansichten keine Einträge
             // endgültig entfernen (Repair), sonst verschwinden
@@ -2546,14 +2636,14 @@ public sealed class SaveableFile : IDisposableExtended {
 
                     // Der vorherige Eintrag ist vollständig angewendet; seine
                     // Undo-Sätze in die Änderungs-Historie übernehmen.
-                    if (appliedEntry is not null) {
+                    if (pendingRecords.Count > 0) {
                         lock (UndoLock) {
                             AddUndoEntry(pendingRecords);
                         }
 
                         pendingRecords.Clear();
-                        currentEntrySkipped = false;
                     }
+                    currentEntrySkipped = false;
 
                     // Eintrag ohne Bytes gibt es nicht anzuwenden — überspringen.
                     if (thisWork.Entry is not { } entryBytes) { continue; }
@@ -2579,9 +2669,7 @@ public sealed class SaveableFile : IDisposableExtended {
                         continue;
                     }
 
-                    _filesNotIncluded.Add(thisWork.Container);
-
-                    using var ms = new MemoryStream(entryBytes);
+                    using var ms = new MemoryStream(entryBytes, 0, entryBytes.Length, false, true);
 
                     bool parsed;
 
@@ -2609,7 +2697,7 @@ public sealed class SaveableFile : IDisposableExtended {
                         // ReadableContent statt StringContent: Journal-Sätze können
                         // KeyNameType (ItemAdd-Köpfe) und ListSet tragen; StringContent
                         // würde auf fremden Content-Typen mit einem Abbruch antworten.
-                        while (FragmentRecord.TryParse(thisWork.Entry, scanPos, out var failRecord, out scanPos) && failRecord is not null && detail.Length < 160) {
+                        while (FragmentRecord.TryParse(thisWork.Entry, scanPos, out var failRecord, out scanPos, false) && failRecord is not null && detail.Length < 160) {
                             detail += " [Typ " + failRecord.LeafType + ", T" + failRecord.Depth + ", '" + failRecord.ReadableContent().Left(20) + "']";
                         }
 
@@ -2618,46 +2706,29 @@ public sealed class SaveableFile : IDisposableExtended {
                         return OperationResult.Failed("Journal-Eintrag konnte nicht angewendet werden" + (detail is { Length: > 0 } ? ": " + detail : string.Empty));
                     }
 
+                    changed = true;
+                    _filesNotIncluded.TryAdd(thisWork.Container, 0);
                     pendingRecords.Add(thisWork);
                 }
 
                 // Undo-Sätze des letzten Eintrags übernehmen (LogUndo bleibt beim
                 // Einspielen still).
-                if (appliedEntry is not null) {
+                if (pendingRecords.Count > 0) {
                     lock (UndoLock) {
                         AddUndoEntry(pendingRecords);
                     }
                 }
-
-                _isInCache = readStartedUtc;
             } finally {
                 ResumeDataReload();
                 Interlocked.Decrement(ref _doingChanges);
-
-                if (!IsDisposed) {
-                    OnRefreshDataSystems();
-                    // Lese-Start statt Zeitpunkt nach dem Lesen: Der Toleranz-Guard
-                    // in DoWorkAfterLastChanges muss das gesamte Nachladen messen,
-                    // sonst würden Fremd-Einträge, die während der Lese-Phase
-                    // geschrieben wurden, nach der Komplettierung dauerhaft
-                    // übersprungen.
-                    DoWorkAfterLastChanges(fragmentFiles, readStartedUtc, allFiles);
-                    TryToSetMeTemporaryMaster();
-                    OnInvalidateView();
-                    // Loaded zuletzt: Die Nacharbeiten (Repair) des
-                    // besitzenden Objekts laufen in dessen Loaded-Behandlung.
-                    OnLoaded(false);
-                }
             }
         } catch (Exception ex) {
-            // Kein Wiederholen per Rekursion: Ein bleibender Fehler würde den Stack
-            // aufbrauchen (Stack-Overflow-Meldung und Stillstand). Der nächste
-            // BeSureToBeUpToDate-Aufruf versucht das Einspielen erneut.
+            // Der nächste Abgleich versucht das Einspielen erneut.
             Develop.DebugPrint(ErrorType.Warning, "InjectData fehlgeschlagen: " + Filename, ex);
             return OperationResult.Failed("Fehler beim Einspielen der Fragmente: " + ex.Message);
         }
 
-        return OperationResult.Success;
+        return changed ? OperationResult.SuccessTrue : OperationResult.SuccessFalse;
     }
 
     /// <summary>
@@ -2669,67 +2740,43 @@ public sealed class SaveableFile : IDisposableExtended {
             return;
         }
 
-        if (ReadOnly) { return; }
+        if (ReadOnly || Develop.AllReadOnly) { return; }
 
         lock (_writerLock) {
-            // Begrenzte Wiederholungen statt Rekursion: Kollisionen werden mit neuem
-            // Sekunden-Stempel erneut versucht; ein bleibender Fehler setzt das Objekt schreibgeschützt,
-            // statt den Stack aufzubrauchen.
-            for (var versuch = 1; versuch <= 5; versuch++) {
-                if (!string.IsNullOrEmpty(EditableError(false))) { return; }
-                CheckPath();
+            if (_writer is not null || IsDisposed || ReadOnly) { return; }
+            // Nur bei der Erstanlage einen fehlenden Journal-Ordner anlegen.
+            var folder = HeadFolder();
+            if (InitialSavePending && IO.CreateDirectory(folder).IsFailed) { return; }
+            if (EditableError(false).Length > 0) { return; }
 
-                // Der Ordner benennt bereits die Tabelle; die Datei beginnt mit "_"
-                // und führt Benutzer und Maschine: Jeder Benutzer führt sein eigenes
-                // Journal, und mehrere Prozesse auf derselben Maschine kollidieren nicht
-                // mehr. CreateNew entscheidet atomar, wem die Datei gehört; der Verlierer
-                // probiert die nächste Sekunde.
-                var basis = HeadFolder().NormalizePath() + MyJournalPrefix();
-
-                // Der Name endet immer auf den 19-stelligen Zeitstempel, den die
-                // Aufräumarbeit ausliest. Belegte Namen (z. B. das eigene, eben
-                // behaltene Journal aus derselben Sekunde) werden gemieden: Der
-                // Sekunden-Stempel wird erhöht, bis der Name frei ist. CreateNew
-                // bleibt der atomare Schiedsrichter gegen Fremd-Zugriffe.
-                var stempel = DateTime.UtcNow;
-                _myJournalFile = basis + stempel.ToString4() + "." + SuffixOfFragments;
-
-                while (IO.FileExists(_myJournalFile)) {
-                    stempel = stempel.AddSeconds(1);
-                    _myJournalFile = basis + stempel.ToString4() + "." + SuffixOfFragments;
-                }
-
-                if (Develop.AllReadOnly) { return; }
-
+            // CreateNew reserviert den Namen für Benutzer, Rechner und Sekunde in einem Zugriff.
+            var basis = folder.NormalizePath() + MyJournalPrefix();
+            var stempel = DateTime.UtcNow;
+            var versuch = 1;
+            while (versuch <= 5 && !IsDisposed && !ReadOnly && !Develop.AllReadOnly) {
+                var path = basis + stempel.ToString4() + "." + SuffixOfFragments;
                 FileStream? fileStream = null;
                 try {
-                    fileStream = new FileStream(_myJournalFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                    _writer = fileStream;
-                    fileStream = null;
+                    fileStream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    WriteJournalStartRecords(fileStream);
+                    fileStream.Flush();
 
-                    WriteJournalStartRecords(_writer);
-
+                    _myJournalFile = path;
                     _canDeleteWriter = true;
-                    _writer.Flush();
+                    _writer = fileStream;
                     return;
+                } catch (IOException ex) when (fileStream is null && (ex.HResult & 0xFFFF) is 80 or 183) {
+                    // Belegte Namen behalten das 19-stellige Zeitformat für den Aufräumer.
+                    stempel = stempel.AddSeconds(1);
                 } catch (Exception ex) {
-                    fileStream?.Dispose();
-                    _writer?.Dispose();
-                    _writer = null;
-
-                    // Existiert die Zieldatei bereits, hat CreateNew die Namens-Kollision
-                    // (gleicher Sekunden-Stempel) erkannt — erwartet und wird vom nächsten
-                    // Versuch gelöst. Nur echte Fehler melden.
-                    if (!IO.FileExists(_myJournalFile)) {
-                        Develop.DebugPrint(ErrorType.Warning, "Journaldatei nicht offen (Versuch " + versuch.ToString1() + "): " + _myJournalFile.FileNameWithSuffix(), ex);
-                    }
-
-                    Pause(1, false);
+                    try { fileStream?.Dispose(); } catch (IOException) { }
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Journaldatei nicht offen (Versuch {versuch}): {path.FileNameWithSuffix()} — {ex.Message}");
+                    versuch++;
+                    if (versuch <= 5) { Pause(1, false); }
                 }
             }
+            if (versuch > 5) { SetReadOnly(); }
         }
-
-        SetReadOnly();
     }
 
     /// <summary>
@@ -2739,13 +2786,15 @@ public sealed class SaveableFile : IDisposableExtended {
     private void WriteJournalStartRecords(Stream writer) {
         var nowUtc = DateTime.UtcNow;
 
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.SerializerVersion, FragmentRecord.SerializerVersionCurrent);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.Type, Owner.TypeName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateUser, UserName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateTimeUtc, nowUtc);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveUser, UserName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.Machine, Environment.MachineName);
-        _ = FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveTimeUtc, nowUtc);
+        if (!FragmentRecord.Append(writer, 0, FragmentTagType.SerializerVersion, FragmentRecord.SerializerVersionCurrent) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.Type, Owner.TypeName) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateUser, UserName) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.FileCreateTimeUtc, nowUtc) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveUser, UserName) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.Machine, Environment.MachineName) ||
+            !FragmentRecord.Append(writer, 0, FragmentTagType.FileSaveTimeUtc, nowUtc)) {
+            throw new IOException("Journal-Kopf konnte nicht geschrieben werden.");
+        }
     }
 
     /// <summary>
@@ -2782,7 +2831,7 @@ public sealed class SaveableFile : IDisposableExtended {
             if (string.Equals(thisf, _mySnapshotFile, StringComparison.OrdinalIgnoreCase)) { continue; }
 
             var fileDate = ExtractDateFromFileName(thisf);
-            var delete = !fileDate.HasValue || fileDate.Value < threshold;
+            var delete = fileDate < threshold;
 
             // Bedeutsame Stände (Größensprung zum Nachfolger) bleiben 30 Tage liegen.
             if (delete && fileDate.HasValue && fileDate.Value >= longThreshold && HasSizeJumpToSuccessor(snapshots, i)) {
@@ -2808,7 +2857,7 @@ public sealed class SaveableFile : IDisposableExtended {
 
         var own = IO.GetFileInfo(snapshots[index], false, 0.01f)?.Length ?? -1;
         var successor = IO.GetFileInfo(snapshots[index - 1], false, 0.01f)?.Length ?? -1;
-        if (own < 0 || successor < 0) { return false; }
+        if (own < 0 || successor < 0) { return true; }
 
         var percent = Math.Abs(own - successor) * 100.0 / Math.Max(successor, 1);
         return percent > SizeJumpPercent;
@@ -2852,56 +2901,47 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Der Kopf-Snapshot trägt die komplette Änderungs-Historie; der Chunk-Bereich
-    /// wird auf die Items ohne Chunk-Wert reduziert.
+    /// Erstellt den Kopf mit Historie und allen Elementen ohne Chunk-Wert.
     /// </summary>
-    private List<byte> GenerateSnapshotContent() {
-        var itemIds = ChunkItemsIndex().ChunkIds;
-
+    private byte[] GenerateSnapshotContent() {
         List<FragmentRecord> undos;
         lock (UndoLock) {
             undos = _undos.TrimUndos();
         }
 
-        var source = GenerateContentToSave(undos).ToArray();
-
-        return BuildHeadContent(source, itemIds);
+        var source = GenerateContentToSave(undos, null);
+        if (ChunkPath is not { Count: > 0 } || source.Length == 0) { return source; }
+        var itemIds = ChunkItemsIndex();
+        return itemIds.Count == 0 ? source : BuildHeadContent(source, itemIds).ToArray();
     }
 
     /// <summary>
-    /// Erzeugt den Inhalt eines neuen Kopf-Snapshots und prüft Konsistenz und
-    /// Mindestgröße. Bei Erfolg liegt der Inhalt in Value.
+    /// Erzeugt einen Kopf-Snapshot und prüft Konsistenz und Mindestgröße.
     /// </summary>
-    private OperationResult PrepareNewSnapshot() {
+    private OperationResult PrepareNewSnapshot(out long changeAtStart) {
+        changeAtStart = ChangeCount;
         if (ReadOnly) { return OperationResult.Failed("Die Datei ist schreibgeschützt."); }
 
         var f = EditableError(false);
         if (f is { Length: > 0 }) { return OperationResult.Failed(f); }
 
-        var x = LastChangeUtc;
-
         var content = GenerateSnapshotContent();
 
-        if (x != LastChangeUtc) { return OperationResult.Failed("Daten wurden während der Speicherung geändert."); }
+        if (changeAtStart != ChangeCount) { return OperationResult.Failed("Daten wurden während der Speicherung geändert."); }
 
-        if (content.Count == 0) { return OperationResult.Failed("Snapshot konnte nicht erzeugt werden."); }
+        if (content.Length == 0) { return OperationResult.Failed("Snapshot konnte nicht erzeugt werden."); }
 
-        // Die Mindestgrößen-Prüfung schützt vor korrupten Snapshots. Beim initialen
-        // Snapshot ist der Inhalt legitim klein und darf
-        // nicht zum Schreibschutz führen — sonst wäre das neue Objekt sofort blockiert.
-        // Datenbestand (_Head-Ordner, Chunk-Ordner)
-        // widerspricht dem: Der Kopf-Stand ist dann verloren, und ein leerer
-        // Erstanlage-Snapshot würde ihn als neue Wahrheit überschreiben.
-        if (content.Count < MinimumContentSize) {
+        // Nur eine echte Erstanlage ohne Datenbestand darf kleiner als die Mindestgröße sein.
+        if (content.Length < MinimumContentSize) {
             var folder = HeadFolder();
             var hatBestand = false;
 
-            if (InitialSavePending && IO.DirectoryExists(folder)) {
+            if (InitialSavePending) {
                 // Eine einzige Ordner-Enumeration prüft Snapshots und Journale gemeinsam.
-                var folderFiles = IO.GetFiles(folder);
-                hatBestand = GetSnapshotFilesNewestFirst(folderFiles).Count > 0 ||
+                var folderFiles = IO.GetStorageEntries(folder, false, true);
+                hatBestand = folderFiles is null || GetSnapshotFilesNewestFirst(folderFiles).Count > 0 ||
                     Array.Exists(folderFiles, f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase)) ||
-                    GetAvailableChunkIds().Count > 0;
+                    GetAvailableChunkIds() is not { Count: 0 };
             }
 
             if (hatBestand) {
@@ -2918,32 +2958,53 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Schreibt den erzeugten Snapshot-Inhalt als neue Datei mit UTC-Zeitstempel
-    /// im Namen; die bisherigen Dateien bleiben unangetastet. Schreibfehler sind
-    /// unkritisch: Loader überspringen Snapshots ohne gültigen EOF-Marker.
-    /// Liefert bei Problemen die Fehlermeldung, sonst leer.
+    /// Schreibt einen vollständigen Kopf-Snapshot unter einem neuen UTC-Zeitstempel.
     /// </summary>
-    private string WriteSnapshotFile(List<byte> content) {
-        if (IO.CreateDirectory(HeadFolder()).IsFailed) { return "Verzeichnis konnte nicht erstellt werden."; }
+    private string WriteSnapshotFile(byte[] bytes, long changeAtStart) {
+        if (IsDisposed || ReadOnly || !DeleteAllowed || Owner is IDisposableExtended { IsDisposed: true }) { return "Speicherung nicht möglich."; }
+        var folder = HeadFolder();
+        if (InitialSavePending && IO.CreateDirectory(folder).IsFailed) { return "Verzeichnis konnte nicht erstellt werden."; }
+        var stamp = DateTime.UtcNow;
+        if (!InitialSavePending && (stamp - _isInCache).TotalSeconds >= JournalToleranceSeconds) {
+            return "Der Journal-Abgleich ist nicht mehr aktuell. Bitte erneut laden.";
+        }
+        var path = folder + $"{stamp:yyyy-MM-dd-HH-mm-ss-fff}_{UserName}-{MyId}.{SuffixOfSnapshots}";
 
-        // UTC-Zeitstempel, Benutzer, Maschinen/Instanz-Hash.
-        var path = HeadFolder() + $"{DateTime.UtcNow:yyyy-MM-dd-HH-mm-ss-fff}_{UserName}-{MyId}.{SuffixOfSnapshots}";
 
-        // Snapshots werden gezippt gespeichert.
-        var zipped = content.ToArray().ZipIt();
+        // Nur vollständige Snapshots komprimieren.
+        if (!FragmentRecord.HasValidEofMarker(bytes)) { return "Der Snapshot ist unvollständig."; }
+        var zipped = bytes.ZipIt();
         if (zipped is null || zipped.Length == 0) {
             SetReadOnly();
             return "Komprimierung fehlgeschlagen";
         }
 
-        var wr = IO.WriteAllBytes(path, zipped);
+        using var claim = IO.TryLockDirectory(folder);
+        if (claim is null) { return "Der Kopf-Ordner konnte nicht gesperrt werden."; }
+        var files = GetChunkFilesOrderedByTime(folder, SuffixOfSnapshots);
+        if (files is null || !string.Equals(files.FirstOrDefault() ?? string.Empty, _mySnapshotFile, StringComparison.OrdinalIgnoreCase)) {
+            return "Der geladene Kopf-Snapshot ist nicht mehr eindeutig erreichbar.";
+        }
+        if (files.Count > 0 && (ExtractDateFromFileName(files[0]) is not { } newest || newest > LastSaveMainFileUtcDate ||
+            ExtractDateFromFileName(path) <= newest)) {
+            return "Der Kopf-Snapshot hat sich geändert. Bitte den aktuellen Stand erneut einlesen.";
+        }
+
+        if (IsDisposed || ReadOnly || !DeleteAllowed || Owner is IDisposableExtended { IsDisposed: true }) { return "Speicherung abgebrochen."; }
+        if (changeAtStart != ChangeCount) { return "Daten wurden während der Speicherung geändert."; }
+        if (!InitialSavePending && (DateTime.UtcNow - _isInCache).TotalSeconds >= JournalToleranceSeconds) {
+            return "Der Journal-Abgleich ist nicht mehr aktuell. Bitte erneut laden.";
+        }
+        var wr = IO.WriteAllBytes(path, zipped, false, false);
         if (wr.IsFailed) {
             SetReadOnly();
             return wr.FailedReason;
         }
 
         _mySnapshotFile = path;
-        LastSaveMainFileUtcDate = DateTime.UtcNow;
+        _chunkFolderExisted = true;
+        _chunkFolderCheckUtc = DateTime.UtcNow;
+        LastSaveMainFileUtcDate = stamp;
 
         Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, "Neuer Komplettstand: " + path.FileNameWithSuffix());
 
@@ -2955,17 +3016,22 @@ public sealed class SaveableFile : IDisposableExtended {
     /// (ContinueEOF) an, damit kein zweiter Prozess Schreibzugriff auf dieselbe Datei erhält.
     /// Liefert bei Problemen die Fehlermeldung, sonst leer.
     /// </summary>
-    private static string ContinueFragmentFile(string fragmentFilename, out Stream? writer) {
+    private static string ContinueFragmentFile(string fragmentFilename, out FileStream? writer) {
         writer = null;
-        if (Develop.AllReadOnly) { return string.Empty; }
-
         FileStream? fileStream = null;
         try {
-            fileStream = new FileStream(fragmentFilename, FileMode.Append, FileAccess.Write, FileShare.Read);
+            // EOF unter derselben Schreibsperre prüfen, die für ContinueEOF und alle folgenden Einträge gilt.
+            fileStream = new FileStream(fragmentFilename, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            if (!FragmentRecord.EndsOnEof(fileStream)) {
+                fileStream.Dispose();
+                return "Journal ist nicht vollständig abgeschlossen: " + fragmentFilename;
+            }
             writer = fileStream;
             fileStream = null;
 
-            _ = FragmentRecord.Append(writer, 0, FragmentTagType.ContinueEof, string.Empty);
+            if (!FragmentRecord.Append(writer, 0, FragmentTagType.ContinueEof, string.Empty)) {
+                throw new IOException("Journal konnte nicht fortgesetzt werden.");
+            }
             writer.Flush();
 
             return string.Empty;
@@ -2984,22 +3050,15 @@ public sealed class SaveableFile : IDisposableExtended {
 
     
     /// <summary>
-    /// Index der Chunk-Items: Schlüssel → Chunk-ID (lowercase, nur Items mit
-    /// Chunk-Wert) und die Menge aller bekannten Schlüssel.
+    /// Ordnet die Schlüssel der Chunk-Items ihrer Chunk-ID zu.
     /// </summary>
-    private (Dictionary<string, string> ChunkIds, HashSet<string> KnownKeys) ChunkItemsIndex() {
+    private Dictionary<string, string> ChunkItemsIndex() {
         var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> keys = [];
-
         foreach (var item in ChunkItemSource) {
-            if (item.KeyName is not { Length: > 0 } key) { continue; }
-
-            _ = keys.Add(key);
-
-            if (item is IHasChunkValue hasChunkValue && hasChunkValue.ChunkId() is { Length: > 0 } id) { ids[key] = id; }
+            if (item.KeyName is { Length: > 0 } key && item is IHasChunkValue hasChunkValue &&
+                hasChunkValue.ChunkId() is { Length: > 0 } id) { ids[key] = id; }
         }
-
-        return (ids, keys);
+        return ids;
     }
 
     /// <summary>
@@ -3021,11 +3080,8 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Wenn gesetzt, schreibt der Speicher ausschließlich diese Chunk-Ids und
-    /// fasst keine übrigen Ordner an — die Legacy-Konvertierung schreibt so
-    /// genau einen Ordner je Schritt. Null = alle bekannten Chunks inklusive
-    /// Ordner-Aufzählung des Arbeitsverzeichnisses; eine leere Menge schreibt
-    /// keinen Ordner und überspringt auch die Aufzählung.
+    /// Begrenzt die Speicherung auf die angegebenen Chunk-IDs. Ohne Vorgabe werden alle
+    /// geladenen und im Speicher vorhandenen Chunks berücksichtigt.
     /// </summary>
     public HashSet<string>? ScopedSaveChunkIds { get; set; }
 
@@ -3033,6 +3089,13 @@ public sealed class SaveableFile : IDisposableExtended {
     /// True, wenn der Empfänger-Typ den Eintritt in den Chunk-Bereich markiert.
     /// </summary>
     private bool IsChunkArea(byte leafType) => ChunkPath is { Count: > 0 } && ChunkPath[0] == leafType;
+
+    private static string? ChunkItemKey(IReadOnlyList<FragmentRecord> entry) {
+        if (entry.Count < 2) { return null; }
+        var item = entry[1];
+        if (item is { TagType: FragmentTagType.ItemPath, DataType: FragmentDataType.String }) { return item.StringContent; }
+        return item is { TagType: FragmentTagType.ItemAdd, DataType: FragmentDataType.KeyNameType } ? item.KeyNameContent : null;
+    }
 
     /// <summary>
     /// Erzeugt den Kopf-Inhalt (Stempel + Kopf-Bereiche + Kopf-Historie +
@@ -3049,7 +3112,7 @@ public sealed class SaveableFile : IDisposableExtended {
 
         // Datei-Stempel am Kopf unverändert übernehmen
         while (i < records.Count && records[i].Record.IsFileTag) {
-            result.AddRange(source[records[i].Start..records[i].End]);
+            result.AddRange(source.AsSpan()[records[i].Start..records[i].End]);
             i++;
         }
 
@@ -3058,7 +3121,7 @@ public sealed class SaveableFile : IDisposableExtended {
             var (start, end, record) = records[i];
 
             if (record.TagType == FragmentTagType.Eof) {
-                result.AddRange(source[start..end]);
+                result.AddRange(source.AsSpan()[start..end]);
                 break;
             }
 
@@ -3066,14 +3129,14 @@ public sealed class SaveableFile : IDisposableExtended {
 
             // Chunk-Bereich: auf die Items ohne Chunk-Wert reduzieren.
             if (IsChunkArea(record.LeafType) && i + 1 < records.Count && records[i + 1].Record.TagType == FragmentTagType.ItemList) {
-                result.AddRange(source[start..records[i + 1].End]); // Bereichs-Eintritt + Listen-Kopf
+                result.AddRange(source.AsSpan()[start..records[i + 1].End]); // Bereichs-Eintritt + Listen-Kopf
 
                 var j = i + 2;
                 while (j < records.Count && records[j].Record.Depth > record.Depth + 1) {
                     var next = BlockEnd(records, j);
 
                     if (!itemIds.ContainsKey(records[j].Record.KeyNameContent ?? string.Empty)) {
-                        result.AddRange(source[records[j].Start..(next < records.Count ? records[next].Start : source.Length)]);
+                        result.AddRange(source.AsSpan()[records[j].Start..(next < records.Count ? records[next].Start : source.Length)]);
                     }
 
                     j = next;
@@ -3085,7 +3148,7 @@ public sealed class SaveableFile : IDisposableExtended {
 
             // Fester Bereich: komplett in den Kopf.
             var areaEnd = EntryEnd(records, i);
-            result.AddRange(source[start..(areaEnd < records.Count ? records[areaEnd].Start : source.Length)]);
+            result.AddRange(source.AsSpan()[start..(areaEnd < records.Count ? records[areaEnd].Start : source.Length)]);
             i = areaEnd;
         }
 
@@ -3093,81 +3156,55 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Erzeugt den kompletten Inhalt des Chunks mit der angegebenen ID (Stempel +
-    /// der Chunk-Bereich mit den Items des Chunk-Werts + Abschluss-Marker); die
-    /// Änderungs-Historie bleibt komplett im Kopf-Fragment. Der Chunk-Bereich
-    /// erhält einen Scoped Listen-Kopf (ItemListChunk), dessen Einlesen nur den
-    /// Bestand dieses Chunks angleicht — leere verteilte Chunks räumen so ihren
-    /// Altbestand selbst ab.
+    /// Verteilt die Einträge in einem Durchlauf. Jeder Chunk erhält Stempel, eigenen Listenkopf und EOF.
+    /// Die Änderungshistorie bleibt im Kopf-Fragment.
     /// </summary>
-    /// <summary>
-    /// Schneidet den Inhalt eines Chunks aus dem vorab zerlegten Quell-Baum:
-    /// Datei-Stempel am Kopf, danach nur die Items dieses Chunks mit Scoped
-    /// Listen-Kopf; der Rest der Wurzel-Ebene wird übersprungen.
-    /// </summary>
-    private List<byte> BuildChunkContent(string chunkId, byte[] source, List<(int Start, int End, FragmentRecord Record)> records, Dictionary<string, string> itemIds) {
-        var result = new List<byte>();
+    private Dictionary<string, (List<byte> Content, HashSet<string> Keys)> BuildChunkContent(IEnumerable<string> chunkIds, byte[] source, Dictionary<string, string> itemIds) {
+        var records = ParseRecords(source);
+        var result = new Dictionary<string, (List<byte> Content, HashSet<string> Keys)>(StringComparer.OrdinalIgnoreCase);
         var i = 0;
 
         // Datei-Stempel am Kopf unverändert übernehmen
-        while (i < records.Count && records[i].Record.IsFileTag) {
-            result.AddRange(source[records[i].Start..records[i].End]);
-            i++;
+        while (i < records.Count && records[i].Record.IsFileTag && records[i].Record.TagType != FragmentTagType.Eof) { i++; }
+        foreach (var chunkId in chunkIds) {
+            var content = new List<byte>();
+            content.AddRange(source.AsSpan(0, records[i].Start));
+            result.Add(chunkId.ToLowerInvariant(), (content, new(StringComparer.OrdinalIgnoreCase)));
         }
 
         // Nutzdaten regelbasiert übernehmen
         while (i < records.Count) {
             var (start, end, record) = records[i];
-
             if (record.TagType == FragmentTagType.Eof) {
-                result.AddRange(source[start..end]);
-                break;
+                foreach (var chunk in result.Values) { chunk.Content.AddRange(source.AsSpan()[start..end]); }
+                return result;
             }
 
-            if (record.Depth > 0) { i++; continue; } // Satz außerhalb der Wurzel-Ebene — überspringen
-
-            // Chunk-Bereich: nur die Items dieses Chunks, mit Scoped Listen-Kopf.
-            if (IsChunkArea(record.LeafType) && i + 1 < records.Count && records[i + 1].Record.TagType == FragmentTagType.ItemList) {
-                var j = i + 2;
-                var keepItems = new List<int>();
-                var distributed = false;
-
-                while (j < records.Count && records[j].Record.Depth > record.Depth + 1) {
-                    var next = BlockEnd(records, j);
-
-                    distributed = true;
-
-                    if (itemIds.TryGetValue(records[j].Record.KeyNameContent ?? string.Empty, out var itemId) &&
-                        string.Equals(itemId, chunkId, StringComparison.OrdinalIgnoreCase)) { keepItems.Add(j); }
-
-                    j = next;
-                }
-
-                if (keepItems.Count > 0 || distributed) {
-                    result.AddRange(source[start..records[i + 1].Start]); // Bereichs-Eintritt
-
-                    if (distributed) {
-                        result.AddRange(ScopedListHead(records[i + 1].Record.Depth, chunkId));
-                    } else {
-                        result.AddRange(source[records[i + 1].Start..records[i + 1].End]); // Listen-Kopf
-                    }
-
-                    foreach (var itemIndex in keepItems) {
-                        var next = BlockEnd(records, itemIndex);
-                        result.AddRange(source[records[itemIndex].Start..(next < records.Count ? records[next].Start : source.Length)]);
-                    }
-                }
-
-                i = j;
+            // Feste Bereiche gehören nur in den Kopf.
+            if (!IsChunkArea(record.LeafType) || i + 1 >= records.Count || records[i + 1].Record.TagType != FragmentTagType.ItemList) {
+                i = EntryEnd(records, i);
                 continue;
             }
 
-            // Fester Bereich: gehört nicht in diesen Chunk — überspringen.
-            var areaEnd = EntryEnd(records, i);
-            i = areaEnd;
+            // Auch leere Chunks benötigen ihren Scoped-Listenkopf, um Altbestand zu räumen.
+            foreach (var (chunkId, chunk) in result) {
+                chunk.Content.AddRange(source.AsSpan()[start..records[i + 1].Start]);
+                chunk.Content.AddRange(ScopedListHead(records[i + 1].Record.Depth, chunkId));
+            }
+
+            i += 2;
+            while (i < records.Count && records[i].Record.Depth > record.Depth + 1) {
+                var next = BlockEnd(records, i);
+                var key = records[i].Record.KeyNameContent;
+                if (key is { Length: > 0 } && itemIds.TryGetValue(key, out var itemId) && result.TryGetValue(itemId, out var chunk)) {
+                    chunk.Content.AddRange(source.AsSpan()[records[i].Start..records[next - 1].End]);
+                    chunk.Keys.Add(key);
+                }
+                i = next;
+            }
         }
 
-        return result;
+        throw new InvalidDataException("Chunk-Abschluss fehlt.");
     }
 
     /// <summary>
@@ -3175,13 +3212,26 @@ public sealed class SaveableFile : IDisposableExtended {
     /// </summary>
     private static List<(int Start, int End, FragmentRecord Record)> ParseRecords(byte[] source) {
         var records = new List<(int Start, int End, FragmentRecord Record)>();
-        using var ms = new MemoryStream(source);
+        var recordStart = 0;
 
-        var recordStart = 0L;
+        while (recordStart < source.Length) {
+            // Der Verteiler braucht Kopf, Listen und ItemAdd. Tiefere Inhalte bleiben als geprüfter Bytebereich beim Item.
+            if (source.Length - recordStart >= 2 && source[recordStart + 1] > 2 && records.Count > 0) {
+                var last = records[^1];
+                do {
+                    if (!FragmentRecord.TryParse(source, recordStart, out _, out recordStart, true)) {
+                        throw new InvalidDataException("Unvollständige Fragment-Daten.");
+                    }
+                } while (source.Length - recordStart >= 2 && source[recordStart + 1] > 2);
+                records[^1] = (last.Start, recordStart, last.Record);
+                continue;
+            }
 
-        while (FragmentRecord.TryReadNext(ms) is { } record) {
-            records.Add(((int)recordStart, (int)ms.Position, record));
-            recordStart = ms.Position;
+            if (!FragmentRecord.TryParse(source, recordStart, out var record, out var next, false) || record is null) {
+                throw new InvalidDataException("Unvollständige Fragment-Daten.");
+            }
+            records.Add((recordStart, next, record));
+            recordStart = next;
         }
 
         return records;
@@ -3216,23 +3266,25 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Erzeugt einen Scoped Listen-Kopf (ItemListChunk, Content = Chunk-ID), dessen
     /// Einlesen nur den Bestand dieses Chunks angleicht.
     /// </summary>
-    private static List<byte> ScopedListHead(int depth, string chunkId) {
+    private static byte[] ScopedListHead(int depth, string chunkId) {
         using var head = new MemoryStream();
-        _ = FragmentRecord.Append(head, depth, FragmentTagType.ItemListChunk, chunkId);
-        return [.. head.ToArray()];
+        if (!FragmentRecord.Append(head, depth, FragmentTagType.ItemListChunk, chunkId)) {
+            throw new InvalidDataException("Chunk-Listenkopf fehlt.");
+        }
+        return head.ToArray();
     }
 
     /// <summary>
     /// Inhalt ab dem ersten Nutzdaten-Satz (Datei-Stempel am Kopf ausgenommen);
     /// Vergleichsbasis des Unverändert-Checks, da die Stempel je Speicherung wechseln.
     /// </summary>
-    private static byte[] ChunkCompareBasis(byte[] content) {
-        using var ms = new MemoryStream(content);
+    private static ReadOnlySpan<byte> ChunkCompareBasis(byte[] content) {
+        using var ms = new MemoryStream(content, 0, content.Length, false, true);
 
         var start = 0L;
-        while (FragmentRecord.TryReadNext(ms) is { IsFileTag: true }) { start = ms.Position; }
+        while (FragmentRecord.TryReadNext(ms, null) is { IsFileTag: true }) { start = ms.Position; }
 
-        return content[(int)start..];
+        return content.AsSpan((int)start);
     }
 
     #endregion
@@ -3248,41 +3300,44 @@ public sealed class SaveableFile : IDisposableExtended {
     /// geschrieben — der gesamte Inhalt läuft im Kopf-Fragment. Liefert bei
     /// Problemen die Fehlermeldung, sonst leer.
     /// </summary>
-    private string SaveChunks() {
+    private string SaveChunks(bool renew) {
         if (IsDisposed) { return "Objekt ist bereits freigegeben"; }
         if (Develop.AllReadOnly) { return string.Empty; }
         if (ReadOnly) { return "Die Datei ist schreibgeschützt."; }
 
-        // Ohne Chunk-Pfad gibt es keine Chunk-Verteilung: ALLES wird im
-        // Kopf-Fragment geführt (Snapshot und Journal).
+        // Ohne Chunk-Pfad stehen alle Daten im Kopf-Snapshot und im Journal.
         if (ChunkPath is not { Count: > 0 }) { return string.Empty; }
+        if (!DeleteAllowed) { return "Daten noch nicht vollständig geladen."; }
 
-        // Ohne Chunk-Ordner und ohne Items mit Chunk-Wert gibt es nichts zu tun —
-        // das Verhalten ist vollständig das des Fragment-Journals.
-        if (!IO.DirectoryExists(BaseChunkFolder()) && KnownChunkIds().Count == 0) { return string.Empty; }
+        var changeAtStart = ChangeCount;
 
-        var x = LastChangeUtc;
-        var timestamp = GenerateChunkTimestamp();
+        // Bei einer Konvertierung nur die Auswahl sichern. Im laufenden Betrieb gehören
+        // fremde Journaländerungen nicht in den Speicherauftrag dieser Instanz.
+        Dictionary<string, string>? itemIds = null;
+        HashSet<string> dataChunkIds;
+        if (ScopedSaveChunkIds is { } scoped) {
+            dataChunkIds = new(scoped, StringComparer.OrdinalIgnoreCase);
+        } else {
+            HashSet<string>? pending = null;
+            lock (_saveLock) {
+                if (!renew && !_saveAllChunks) {
+                    if (_pendingChunkItems.Count == 0) { return string.Empty; }
+                    pending = new(_pendingChunkItems, StringComparer.OrdinalIgnoreCase);
+                }
+            }
 
-        // Daten-Chunks ermitteln: alle Chunks mit aktuellem Item-Bestand plus
-        // bereits geladene Ordner-Chunks — Letztere bekommen ohne Bestand
-        // nur ihren Scoped-Listenkopf ohne Items geschrieben, damit das Einlesen
-        // deren Altbestand räumt und keine verwaisten Ordner bleiben.
-        // Nie geladene Ordner-Chunks bleiben unangetastet: Ihr aktueller Stand
-        // liegt auf Disk; ein Bau aus dem unvollständigen Fragment-Baum würde
-        // sie leer schreiben (Datenverlust) und den Speichervorgang über
-        // hunderte Nachlade-Läufe blockieren. Klassische Bestände werden so
-        // Chunk für Chunk beim jeweiligen Speichern ins neue Format überführt.
-        // Mit ScopedSaveChunkIds werden ausschließlich die gesetzten Chunks
-        // geschrieben — die Legacy-Konvertierung schreibt so genau einen
-        // Ordner je Schritt, ohne Phantom-Dateien in übrige Ordner zu streuen.
-        // Null = unscoped; eine leere Menge schreibt bewusst keinen Ordner
-        // und umgeht auch die Ordner-Aufzählung des Arbeitsverzeichnisses.
-        List<string> dataChunkIds = ScopedSaveChunkIds is not null ? [.. ScopedSaveChunkIds] : KnownChunkIds();
-
-        if (ScopedSaveChunkIds is null) {
-            foreach (var thisChunkId in GetAvailableChunkIds()) {
-                if (!dataChunkIds.Contains(thisChunkId) && _processedFile.ContainsKey(thisChunkId)) { dataChunkIds.Add(thisChunkId); }
+            itemIds = ChunkItemsIndex();
+            if (pending is null) {
+                dataChunkIds = new(itemIds.Values, StringComparer.OrdinalIgnoreCase);
+                dataChunkIds.UnionWith(_processedFile.Keys);
+            } else {
+                dataChunkIds = new(StringComparer.OrdinalIgnoreCase);
+                foreach (var key in pending) {
+                    if (itemIds.TryGetValue(key, out var target)) { dataChunkIds.Add(target); }
+                }
+                foreach (var (origin, keys) in _storedChunkItems) {
+                    if (keys.Overlaps(pending)) { dataChunkIds.Add(origin); }
+                }
             }
         }
 
@@ -3298,10 +3353,12 @@ public sealed class SaveableFile : IDisposableExtended {
         var loadFailedChunkIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var thisChunkId in dataChunkIds) {
-            if (_processedFile.ContainsKey(thisChunkId)) { continue; }
+            if (renew || _processedFile.ContainsKey(thisChunkId)) { continue; }
 
+            // Nach jedem Nachladen müssen auch die bereits vorhandenen Zeilen im Index stehen.
+            itemIds = null;
             var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(thisChunkId), SuffixOfChunks);
-            var loadResult = LoadChunkWithChunkId(thisChunkId, chunkFiles);
+            var loadResult = LoadChunkWithChunkId(thisChunkId, chunkFiles, null);
 
             if (loadResult.IsFailed) {
                 loadFailedChunkIds.Add(thisChunkId);
@@ -3309,127 +3366,93 @@ public sealed class SaveableFile : IDisposableExtended {
             }
         }
 
-        // Item-Index und vollständiger Fragment-Baum des Speicherstands — erst
-        // NACH dem Vorab-Laden: der Index ist sonst leer, und BuildChunkContent
-        // würde alle Items fallen lassen (leere Chunk-Dateien schreiben).
-        var itemIds = ChunkItemsIndex().ChunkIds;
+        // Ein unvollständiger Index könnte beim Schreiben Zeilen verlieren.
+        itemIds ??= ChunkItemsIndex();
 
         // Vollständiger Fragment-Baum des Speicherstands ohne Änderungs-Historie;
         // Quelle aller Chunk-Inhalte — die Historie bleibt komplett im Kopf-Fragment.
-        var source = GenerateContentToSave([]).ToArray();
+        var source = GenerateContentToSave([], null);
+        if (!FragmentRecord.HasValidEofMarker(source)) { return "Chunk-Daten konnten nicht vollständig erzeugt werden."; }
 
-        if (x != LastChangeUtc) { return "Daten wurden während der Speicherung geändert."; }
+        if (changeAtStart != ChangeCount) { return "Daten wurden während der Speicherung geändert."; }
 
-        // Der Quell-Baum wird genau einmal zerlegt und von allen Chunks nur lesend
-        // genutzt — ein Parse je Chunk skaliert mit der Zahl der Chunk-Ordner und
-        // hat Speichervorgänge großer Tabellen in Minutenfestplatten verwandelt.
-        var sourceRecords = ParseRecords(source);
-
-        // path → vollständiger Inhalt, fertig zum Schreiben
-        var chunkData = new ConcurrentDictionary<string, List<byte>>(StringComparer.OrdinalIgnoreCase);
-        // chunkId (lowercase) → Hash des Voll-Inhalts, aktualisiert nach erfolgreichem Speichern
-        var newHashes = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // chunkIds mit echten Änderungen (für EditLock Re-Check vor dem Schreiben)
-        var changedChunkIds = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
-        // Anzahl der Chunks, die durch die Edit-Sperre oder einen Ladefehler
-        // blockiert wurden. In diesem Fall bleibt SaveRequired true, damit der
-        // nächste Speicherversuch die ungespeicherten Änderungen erneut versucht.
-        var chunksSkipped = 0;
-
-        // Aufbau und Hash je Chunk parallel: CPU-lastig (Baum-Schnitte, SHA256);
-        // Quelle (source) und Item-Index sind eingefroren und nur lesend genutzt.
-        Parallel.ForEach(dataChunkIds, thisChunkId => {
-            var idLower = thisChunkId.ToLowerInvariant();
-
-            if (loadFailedChunkIds.Contains(idLower)) {
-                Interlocked.Increment(ref chunksSkipped);
-                return;
-            }
-
-            // Per-Chunk-Editierbarkeit: ist der Chunk durch einen anderen
-            // Benutzer gesperrt, wird er übersprungen — die anderen Chunks
-            // werden weiter gespeichert.
-            var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(idLower), SuffixOfChunks);
-            if (CheckEditLock(idLower, chunkFiles) is { Length: > 0 }) {
-                Interlocked.Increment(ref chunksSkipped);
-                return;
-            }
-
-            // Vollständigen Inhalt aufbauen (inkl. Stempel und Abschluss-Marker)
-            var fullContent = BuildChunkContent(idLower, source, sourceRecords, itemIds);
-            if (fullContent.Count == 0) { return; }
-
-            var fullHash = Generic.GetSHA256HashString(ChunkCompareBasis([.. fullContent]));
-            newHashes[idLower] = fullHash;
-
-            // Unchanged-Check: bei identischem Inhalt keine neue Datei schreiben
-            if (_lastContentHash.TryGetValue(idLower, out var storedHash) && storedHash == fullHash) { return; }
-
-            chunkData[$"{GetChunkFolder(idLower)}{timestamp}.{SuffixOfChunks}"] = fullContent;
-            changedChunkIds[idLower] = default;
-        });
-
-        // Re-Check: Es wird vorab kein Claim geschrieben, daher kann ein anderer
-        // Benutzer zwischenzeitlich einen der zu schreibenden Chunks gesperrt haben.
-        // Der betroffene Chunk wird wie im Vorab-Check übersprungen und nicht
-        // geschrieben — sein Write-once-Bestand bleibt fremd aktuell, die eigenen
-        // Änderungen bleiben im Kopf-Journal und der nächste Versuch holt nach.
-        // Ein Schreibschutz wäre hier falsch: Die Sperre ist zeitlich begrenzt.
-        foreach (var chunkId in changedChunkIds.Keys) {
-            // Bewusst frisches Listing: Seit dem Vorab-Check kann fremd gesperrt worden sein.
-            if (CheckEditLock(chunkId, GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks)) is { Length: > 0 }) {
-                chunksSkipped++;
-                _ = chunkData.TryRemove($"{GetChunkFolder(chunkId)}{timestamp}.{SuffixOfChunks}", out _);
-                _ = newHashes.TryRemove(chunkId, out _);
-            }
-        }
-
-        // Direkt auf Festplatte schreiben.
-        // Chunks sind write-once — jede Datei ist neu und wird nie überschrieben.
-        Develop.Message(ErrorType.Info, this, ImageCode.Diskette, $"Speichere {chunkData.Count} Chunks von '{Filename}'");
-
-        // Schreiben je Chunk parallel: eigenständige Ordner, write-once —
-        // keine gemeinsamen Ressourcen außer den Concurrent-Verwaltungen.
+        // Jeder Eintrag wird nur einmal seinem Ziel zugeordnet.
+        dataChunkIds.ExceptWith(loadFailedChunkIds);
+        var chunkData = BuildChunkContent(dataChunkIds, source, itemIds);
+        var chunksSkipped = loadFailedChunkIds.Count;
         var writeError = (string?)null;
-        Parallel.ForEach(chunkData, kvp => {
-            var path = kvp.Key;
 
-            // Chunk-Dateien werden gezippt gespeichert
-            var zipped = kvp.Value.ToArray().ZipIt();
+        // Die Ordner sind unabhängig. Unveränderte Chunks brauchen keinen Schreibzugriff.
+        Parallel.ForEach(chunkData, new ParallelOptions { MaxDegreeOfParallelism = 4 }, kvp => {
+            var chunkId = kvp.Key;
+            var fullContent = kvp.Value.Content.ToArray();
+            var fullHash = Generic.GetSHA256HashString(ChunkCompareBasis(fullContent));
+            if (!renew && _lastContentHash.TryGetValue(chunkId, out var storedHash) && storedHash == fullHash) {
+                if (!_processedFile.TryGetValue(chunkId, out var existing) || !IO.FileExists(existing)) {
+                    Interlocked.Increment(ref chunksSkipped);
+                }
+                return;
+            }
+
+            // Chunk-Dateien werden gezippt gespeichert.
+            var zipped = fullContent.ZipIt();
             if (zipped is null || zipped.Length == 0) {
                 SetReadOnly();
-                _ = Interlocked.CompareExchange(ref writeError, $"Komprimierung fehlgeschlagen für '{path}'", null);
+                _ = Interlocked.CompareExchange(ref writeError, $"Komprimierung fehlgeschlagen für '{chunkId}'", null);
                 return;
             }
 
-            // WriteAllBytes legt den Ziel-Ordner selbst an; ein fehlgeschlagenes
-            // Anlegen friert über den Write-Fehler ohnehin.
-            var writeResult = IO.WriteAllBytes(path, zipped);
+            // Direkt vor dem Schreiben Sperre und geladenen Stand prüfen. Fremde Änderungen bleiben erhalten.
+            var folder = GetChunkFolder(chunkId);
+            _processedFile.TryGetValue(chunkId, out var previous);
+            if (previous is null && IO.CreateDirectory(folder).IsFailed) {
+                Interlocked.Increment(ref chunksSkipped);
+                return;
+            }
+
+            // Prüfung und Veröffentlichung müssen auch zwischen zwei Rechnern zusammengehören.
+            using var claim = IO.TryLockDirectory(folder);
+            if (claim is null) {
+                Interlocked.Increment(ref chunksSkipped);
+                return;
+            }
+            var chunkFiles = GetChunkFilesOrderedByTime(folder, SuffixOfChunks);
+            if (IsDisposed || ReadOnly || !DeleteAllowed || Owner is IDisposableExtended { IsDisposed: true } ||
+                chunkFiles is null || CheckEditLock(chunkId, chunkFiles) is { Length: > 0 } ||
+                !string.Equals(previous, chunkFiles.FirstOrDefault(), StringComparison.OrdinalIgnoreCase) || changeAtStart != ChangeCount) {
+                Interlocked.Increment(ref chunksSkipped);
+                return;
+            }
+
+            // Chunks sind write-once. WriteAllBytes legt fehlende Zielordner an.
+            var path = $"{folder}{GenerateChunkTimestamp()}.{SuffixOfChunks}";
+            if (previous is not null && ExtractDateFromFileName(path) <= ExtractDateFromFileName(previous)) {
+                _ = Interlocked.CompareExchange(ref writeError, $"Zeitstempel von Chunk '{chunkId}' ist nicht aktuell.", null);
+                return;
+            }
+            var writeResult = IO.WriteAllBytes(path, zipped, false, false);
             if (writeResult.IsFailed) {
-                SetReadOnly();
                 _ = Interlocked.CompareExchange(ref writeError, writeResult.FailedReason, null);
                 return;
             }
 
-            // Nach dem Speichern: nur den Dateinamen tracken, Daten verwerfen
-            var folder = path.FilePath();
-            var chunkId = folder.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
+            // Dateiname und Hash erst nach erfolgreichem Speichern übernehmen.
+            _storedChunkItems[chunkId] = kvp.Value.Keys;
             _processedFile[chunkId] = path;
+            _lastContentHash[chunkId] = fullHash;
             _lastUsed[chunkId] = DateTime.UtcNow;
-            CleanupOldChunkFiles(GetChunkFilesOrderedByTime(folder, SuffixOfChunks));
+            if (!renew && chunkFiles.Count >= ChunkFileCount) {
+                chunkFiles.Insert(0, path);
+                CleanupOldChunkFiles(chunkFiles);
+            }
         });
 
         if (writeError is { Length: > 0 }) { return writeError; }
 
-        // Hashes nach erfolgreichem Speichern aktualisieren
-        foreach (var kvp2 in newHashes) {
-            _lastContentHash[kvp2.Key] = kvp2.Value;
-        }
-
-        // SaveRequired nur aktiv halten, wenn Chunks ausständig blieben.
-        if (chunksSkipped != 0) { SaveRequired = true; }
-
-        return string.Empty;
+        // Blockierte Chunks müssen vor einer Komplettierung erneut gespeichert werden.
+        if (chunksSkipped == 0) { return string.Empty; }
+        SaveRequired = true;
+        return $"{chunksSkipped} Chunks sind noch gesperrt oder nicht vollständig geladen.";
     }
 
     /// <summary>
@@ -3455,18 +3478,10 @@ public sealed class SaveableFile : IDisposableExtended {
     }
 
     /// <summary>
-    /// Räumt die übergebene, nach Datum absteigend sortierte Chunk-Datei-Liste auf:
-    /// Dateien ohne gültiges Datumsformat werden gelöscht; überzählige Dateien
-    /// (jenseits der neuesten ChunkFileCount) fallen unter das Alters-Limit
-    /// (DeleteOldChunkFilesAfterHours). Unvollständige Dateien (kein EOF-Marker) sind
-    /// abgebrochene Schreibvorgänge und werden nie gelesen — sie fallen nach der
-    /// EOF-Grace-Zeit unabhängig vom Anzahl-Limit, sonst blockieren sie dauerhaft
-    /// einen Ordner-Slot (sichtbar als Verify-Fehler ohne Laufzeit-Wirkung).
-    /// Legacy-Sitzungs-Journale (.tblc) sind ausgenommen: Deren Union ergibt den
-    /// Bestand, ein EOF-Marker ist dort nicht vorgesehen.
+    /// Räumt alte Chunk-Dateien auf und erhält die neuesten Stände als Reserve.
     /// </summary>
-    private void CleanupOldChunkFiles(List<string> files) {
-        if (files.Count == 0) { return; }
+    private void CleanupOldChunkFiles(List<string>? files) {
+        if (files is null || files.Count <= ChunkFileCount) { return; }
 
         // Unausgelesene Fragmente: nichts löschen — der nächste erfolgreich
         // abgeschlossene Lese-Durchlauf erlaubt das Aufräumen wieder.
@@ -3475,27 +3490,13 @@ public sealed class SaveableFile : IDisposableExtended {
         var threshold = DateTime.UtcNow.AddHours(-DeleteOldChunkFilesAfterHours);
         var eofThreshold = DateTime.UtcNow.AddMinutes(-EofGraceMinutes);
 
-        for (var i = files.Count - 1; i >= 0; i--) {
+        for (var i = files.Count - 1; i >= ChunkFileCount; i--) {
             var file = files[i];
             var fileDate = ExtractDateFromFileName(file);
+            if (!fileDate.HasValue || fileDate >= eofThreshold) { continue; }
 
-            // Die neuesten ChunkFileCount Dateien bleiben stehen, solange sie nicht
-            // als unvollständig verurteilt sind: ohne Datumsformat unverwertbar,
-            // innerhalb der EOF-Grace-Zeit möglicherweise noch in Arbeit,
-            // danach nur bei vorhandenem EOF-Marker.
-            if (i < ChunkFileCount && (!fileDate.HasValue || fileDate.Value >= eofThreshold || DateiVollständig(file))) { break; }
-
-            bool löschen;
-
-            if (!fileDate.HasValue) {
-                löschen = true;
-            } else if (fileDate.Value < eofThreshold && !DateiVollständig(file)) {
-                löschen = true;
-            } else {
-                löschen = fileDate.Value < threshold;
-            }
-
-            if (!löschen) { continue; }
+            // Bei einem Lesefehler darf auch ein älterer Stand nicht gelöscht werden.
+            if (fileDate >= threshold && DateiVollständig(file) is not false) { continue; }
 
             // Best-effort ohne Lösch-Bestätigung: Der nächste Aufräum-Zyklus wiederholt
             // ohnehin; das Confirm-Polling kostet auf Netzlaufwerken bis zu 20 Abfragen je Datei.
@@ -3507,14 +3508,14 @@ public sealed class SaveableFile : IDisposableExtended {
     /// True, wenn der Inhalt der Chunk-Datei lesbar und mit EOF-Marker abgeschlossen ist;
     /// Legacy-Sitzungs-Journale (.tblc) gelten ohne EOF-Prüfung als vollständig.
     /// </summary>
-    private static bool DateiVollständig(string file) {
+    private static bool? DateiVollständig(string file) {
         if (file.FileSuffix().Equals("tblc", StringComparison.OrdinalIgnoreCase)) { return true; }
 
-        if (IO.ReadAllBytes(file, 5).Value is not byte[] raw || raw.Length == 0) { return false; }
+        if (IO.ReadAllBytes(file, 5).Value is not byte[] raw) { return null; }
 
         var content = raw.IsZipped() ? raw.UnzipIt() : raw;
 
-        return content is { Length: > 0 } && FragmentRecord.HasValidEofMarker(content);
+        return content is null ? null : FragmentRecord.HasValidEofMarker(content);
     }
 
     /// <summary>
@@ -3555,11 +3556,14 @@ public sealed class SaveableFile : IDisposableExtended {
     /// sortiert nach Datum im Dateinamen (neueste zuerst). Dateien ohne gültiges
     /// Datum werden ans Ende sortiert; ein fehlender Ordner liefert eine leere Liste.
     /// </summary>
-    private static List<string> GetChunkFilesOrderedByTime(string folder, string suffix) =>
-        IO.GetFiles(folder)
+    private static List<string>? GetChunkFilesOrderedByTime(string folder, string suffix) {
+        var files = IO.GetStorageEntries(folder, false, true)?
             .Where(f => string.Equals(f.FileSuffix(), suffix, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(f => ExtractDateFromFileName(f) ?? DateTime.MinValue)
             .ToList();
+        if (files is { Count: > 1 } && ExtractDateFromFileName(files[0]) == ExtractDateFromFileName(files[1])) { return null; }
+        return files;
+    }
 
     /// <summary>
     /// [Datenordner]\[Name]\ — Arbeitsverzeichnis der Chunk-Dateien.
@@ -3578,9 +3582,13 @@ public sealed class SaveableFile : IDisposableExtended {
     /// </summary>
     /// <param name="chunkId">Chunk-ID des geprüften Chunks.</param>
     /// <param name="chunkFiles">Die vom Aufrufer ermittelte Ordner-Auflistung, neueste Datei zuerst.</param>
-    private string CheckEditLock(string chunkId, List<string> chunkFiles) {
+    private string CheckEditLock(string chunkId, List<string>? chunkFiles) {
+        if (chunkFiles is null) { return $"Der Chunk-Ordner '{chunkId}' ist nicht lesbar."; }
         // Ein fehlender oder leerer Ordner liefert keine Sperre.
-        if (chunkFiles.FirstOrDefault() is not { } newestFile) { return string.Empty; }
+        if (chunkFiles.Count == 0) {
+            return _processedFile.ContainsKey(chunkId) ? $"Geladener Chunk '{chunkId}' ist nicht mehr erreichbar." : string.Empty;
+        }
+        var newestFile = chunkFiles[0];
 
         var fileDate = ExtractDateFromFileName(newestFile);
         if (!fileDate.HasValue) { return "Datums-Fehler in Dateien"; }
@@ -3602,14 +3610,15 @@ public sealed class SaveableFile : IDisposableExtended {
     /// Listet alle Chunk-IDs aus dem Dateisystem auf — jeder Ordner ist ein
     /// Chunk; der _Head-Ordner der Kopf-Fragmente bleibt außen vor.
     /// </summary>
-    private List<string> GetAvailableChunkIds() {
+    private List<string>? GetAvailableChunkIds() {
         if (string.IsNullOrEmpty(Filename)) { return []; }
 
         // Ordnernamen (= Chunk-IDs) direkt als Chunk-Werte verwenden; ein
         // fehlender Ordner liefert eine leere Liste.
         var allChunkIds = new List<string>();
 
-        foreach (var subDir in IO.GetDirectories(BaseChunkFolder())) {
+        if (IO.GetStorageEntries(BaseChunkFolder(), true, InitialSavePending) is not { } directories) { return null; }
+        foreach (var subDir in directories) {
             var chunkId = subDir.TrimEnd('\\').FileNameWithSuffix().ToLowerInvariant();
 
             if (string.Equals(chunkId, HeadFolderName, StringComparison.OrdinalIgnoreCase)) { continue; }
@@ -3658,8 +3667,10 @@ public sealed class SaveableFile : IDisposableExtended {
     /// <param name="chunkId">Chunk-ID (wird auf Lowercase normalisiert).</param>
     /// <param name="chunkFiles">Die vom Aufrufer ermittelte Ordner-Auflistung, neueste Datei zuerst;
     /// ein fehlender oder leerer Ordner liefert eine leere Liste.</param>
-    /// <returns>Ob ein Load stattgefunden hat. False heißt, es ist so alles in Ordnung gewesen. Fehler können mit IsFailed abgefragt werden.</returns>
-    private OperationResult LoadChunkWithChunkId(string chunkId, List<string> chunkFiles) {
+    /// <param name="read">Vorgelesener Inhalt der neuesten Datei, sonst null.</param>
+    /// <returns>True bei neu geladenem Inhalt, false bei unverändertem Stand.</returns>
+    private OperationResult LoadChunkWithChunkId(string chunkId, List<string>? chunkFiles, OperationResult? read) {
+        if (chunkFiles is null) { return OperationResult.Failed($"Chunk-Ordner '{chunkId}' konnte nicht gelesen werden."); }
         if (string.IsNullOrEmpty(chunkId)) { return OperationResult.Failed("Keine ID angekommen"); }
         chunkId = chunkId.ToLowerInvariant();
 
@@ -3668,39 +3679,62 @@ public sealed class SaveableFile : IDisposableExtended {
         // neuere Datei ablegen; der Ordner wird so je Aufruf nur einmal gelesen.
         string? newestFile = chunkFiles.Count > 0 ? chunkFiles[0] : null;
 
-        // Bereits aktuell? (gleiche Datei wie zuletzt verarbeitet)
-        if (newestFile is not null &&
-            _processedFile.TryGetValue(chunkId, out var lastFile) &&
-            string.Equals(lastFile, newestFile, StringComparison.OrdinalIgnoreCase)) {
-            _lastUsed[chunkId] = DateTime.UtcNow;
-            return OperationResult.SuccessFalse;
+        // Ein älterer Stand darf bei einer unvollständigen Verzeichnisliste nicht zurückgespielt werden.
+        if (newestFile is not null && _processedFile.TryGetValue(chunkId, out var lastFile)) {
+            if (string.Equals(lastFile, newestFile, StringComparison.OrdinalIgnoreCase)) {
+                _lastUsed[chunkId] = DateTime.UtcNow;
+                return OperationResult.SuccessFalse;
+            }
+            if (ExtractDateFromFileName(newestFile) is not { } date || date <= ExtractDateFromFileName(lastFile)) {
+                return OperationResult.Failed($"Aktueller Stand von Chunk '{chunkId}' ist nicht eindeutig erreichbar.");
+            }
         }
 
         if (newestFile is null) {
-            // Ohne Ordner oder ohne Dateien gibt es nichts zu laden — und es wird auch
-            // kein Ordner angelegt: Das Speichern erzeugt Ordner nur für Chunks mit
-            // Inhalt; so bleiben Phantom-Ordner für unbekannte Chunk-IDs aus.
-            // Tracking-Eintrag entfernen, damit veraltete Daten nicht als "aktuell" gelten.
-            // _lastUsed aktualisieren, damit nicht-existierende Chunks in Refresh
-            // nicht permanent übersprungen werden, sondern nach SkipIfUnusedMinutes neu geprüft werden.
-            _processedFile.TryRemove(chunkId, out _);
+            // Ein bereits geladener Chunk darf bei einem Netzwerkausfall nicht zum neuen leeren Chunk werden.
+            if (_processedFile.ContainsKey(chunkId)) { return OperationResult.Failed($"Geladener Chunk '{chunkId}' ist nicht mehr erreichbar."); }
+            // Für unbekannte Chunks erst beim Speichern einen Ordner anlegen.
+
             _lastUsed[chunkId] = DateTime.UtcNow;
             return OperationResult.SuccessFalse;
         }
 
-        // Raw bytes direkt von der Festplatte lesen
-        return LoadChunkFile(chunkId, newestFile, chunkFiles);
+        // Raw bytes direkt von der Festplatte lesen, wenn sie nicht bereits vorliegen.
+        var result = read ?? ReadChunkFile(chunkId, newestFile, out _);
+        if (result.IsFailed) { return result; }
+        if (result.Value is not byte[] chunkContent) { return OperationResult.FailedInternalError; }
+        // Nach dem Vorlesen kann bereits ein anderer Thread einen neueren Stand übernommen haben.
+        lock (Owner.EventSuppressor) {
+            if (IsDisposed || Owner is IDisposableExtended { IsDisposed: true }) { return OperationResult.Failed("Objekt verworfen"); }
+            if (_processedFile.TryGetValue(chunkId, out var current)) {
+                if (string.Equals(current, newestFile, StringComparison.OrdinalIgnoreCase)) { return OperationResult.SuccessFalse; }
+                if (ExtractDateFromFileName(newestFile) is not { } date || date <= ExtractDateFromFileName(current)) {
+                    return OperationResult.FailedRetryable($"Chunk '{chunkId}' wurde während des Lesens geändert.");
+                }
+            }
+
+            lock (_saveLock) {
+                if (IsDataReloading || _doingChanges != 0 || _savingThreadId != -1 && _savingThreadId != Environment.CurrentManagedThreadId) {
+                    return OperationResult.FailedRetryable("Speicherung oder Nachladen läuft");
+                }
+                PauseDataReload();
+            }
+
+            try {
+                result = LoadChunkFile(chunkId, newestFile, chunkFiles, chunkContent);
+            } finally {
+                ResumeDataReload();
+            }
+        }
+
+        if (result.ValueTrue) { CleanupOldChunkFiles(chunkFiles); }
+        return result;
     }
 
-    /// <summary>
-    /// Liest die neueste Chunk-Datei (.chk), parst ihren Inhalt
-    /// in den Owner und aktualisiert das Tracking (verarbeitete Datei, Hashes,
-    /// alte Dateien).
-    /// </summary>
-    private OperationResult LoadChunkFile(string chunkId, string newestFile, List<string> chunkFiles) {
-        Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename.FileNameWithoutSuffix()}'");
+    private static OperationResult ReadChunkFile(string chunkId, string newestFile, out byte[]? rawBytes) {
 
-        if (IO.ReadAllBytes(newestFile, 5).Value is not byte[] rawBytes || rawBytes.Length == 0) {
+        rawBytes = IO.ReadAllBytes(newestFile, 5).Value as byte[];
+        if (rawBytes is not { Length: > 0 }) {
             return OperationResult.Failed($"Chunk '{chunkId}' konnte nicht gelesen werden");
         }
 
@@ -3715,78 +3749,171 @@ public sealed class SaveableFile : IDisposableExtended {
             chunkContent = rawBytes;
         }
 
-        // Stand der ladenden Datei als Altstand-Referenz bereitstellen: Der
-        // Eigentümer schützt beim Einspielen Bestände, die jünger sind als dieser Stand.
-        DateOfCurrentChunkLoadUtc = ExtractDateFromFileName(newestFile) ?? DateTime.MinValue;
-
-        // Während des Einspielens fremder Inhalte keine Undo-Einträge verbuchen
-        PauseDataReload();
-
-       try {
-            if (chunkContent[0] == FragmentRecord.StandardStorageType) {
-                // Neues Fragment-Format: Datei-Stempel überspringen; der Inhalt wird über
-                // den Standard-Deserialize des Owners eingelesen — dessen Klassen-Switch
-                // entscheidet, welche Bereiche (Zeilen, …) ihn übernehmen.
-                using var ms = new MemoryStream(chunkContent);
-
-                var start = 0L;
-                while (FragmentRecord.TryReadNext(ms) is { IsFileTag: true }) { start = ms.Position; }
-
-                ms.Position = start;
-
-                if (!Owner.Deserialize(ms, 0)) { return OperationResult.Failed($"Chunk '{chunkId}' Parsen fehlgeschlagen"); }
-            } else {
-                return OperationResult.Failed($"Chunk '{chunkId}' trägt keinen gültigen Format-Stempel");
-            }
-        } finally {
-            DateOfCurrentChunkLoadUtc = DateTime.MinValue;
-            ResumeDataReload();
-        }
-
-        // Chunk nach dem Parsen verwerfen - nur Dateiname und Hash tracken
-        _processedFile[chunkId] = newestFile;
-        _lastUsed[chunkId] = DateTime.UtcNow;
-        _lastContentHash[chunkId] = Generic.GetSHA256HashString(ChunkCompareBasis(chunkContent));
-
-        CleanupOldChunkFiles(chunkFiles);
-
-        return new OperationResult(true);
+        if (!FragmentRecord.HasValidEofMarker(chunkContent)) { return OperationResult.Failed($"Chunk '{chunkId}' ist unvollständig."); }
+        return new OperationResult(chunkContent);
     }
 
     /// <summary>
-    /// Aktualisiert alle bekannten Daten-Chunks (Einträge in _processedFile):
-    /// Jeder Ordner wird einmal aufgelistet; ob die neueste Datei bereits
-    /// verarbeitet ist, entscheidet LoadChunkWithChunkId (Chunks sind
-    /// write-once, der Dateiname-Vergleich genügt). Neue Chunk-Ordner anderer
-    /// Benutzer werden hier nicht entdeckt — das übernimmt GetAvailableChunkIds
-    /// via EnsureDataLoaded. Chunks, deren LastUsed-Stempel älter als
-    /// SkipIfUnusedMinutes ist, werden übersprungen, sofern firstTime false ist.
+    /// Übernimmt die geprüfte Chunk-Datei und aktualisiert Dateiname und Hash.
     /// </summary>
-    private bool RefreshLoadedChunks(bool firstTime) {
-        if (string.IsNullOrEmpty(Filename)) { return false; }
+    private OperationResult LoadChunkFile(string chunkId, string newestFile, List<string> chunkFiles, byte[] chunkContent) {
+        Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Lade Chunk '{chunkId}' von '{Filename.FileNameWithoutSuffix()}'");
 
-        var loaded = false;
-
-        // Gezielter Zugriff pro bekanntem Chunk (alle im Speicher befindlichen
-        // Chunk-IDs aus _processedFile); die Auflistung wandert als Parameter
-        // nach unten, damit der Ordner je Zyklus nur einmal gelesen wird.
-        foreach (var chunkId in _processedFile.Keys.ToList()) {
-            // SkipIfUnusedMinutes-Fenster: Niemand schaut den Chunk mehr an — kein Refresh nötig.
-            if (!firstTime && _lastUsed.TryGetValue(chunkId, out var lastUsed)
-                && DateTime.UtcNow.Subtract(lastUsed).TotalMinutes >= SkipIfUnusedMinutes) { continue; }
-
-            // Ein fehlender Ordner liefert eine leere Liste und damit nichts zu tun.
-            var chunkFiles = GetChunkFilesOrderedByTime(GetChunkFolder(chunkId), SuffixOfChunks);
-            if (chunkFiles.Count == 0) { continue; }
-
-            var result = LoadChunkWithChunkId(chunkId, chunkFiles);
-            if (result.IsFailed) {
-                Develop.DebugPrint(ErrorType.Warning, $"Chunk '{chunkId}' Refresh fehlgeschlagen: {result.FailedReason}");
-            }
-            loaded = loaded || result.Value is true;
+        var basis = ChunkCompareBasis(chunkContent);
+        var start = chunkContent.Length - basis.Length;
+        if (!basis.IsEmpty &&
+            (!FragmentRecord.TryParse(chunkContent, start, out var area, out var next, false) || area is not { Depth: 0 } ||
+             ChunkPath.Count > 0 && !IsChunkArea(area.LeafType) ||
+             !FragmentRecord.TryParse(chunkContent, next, out var list, out _, false) ||
+             list is not { Depth: 1, TagType: FragmentTagType.ItemListChunk, DataType: FragmentDataType.String } ||
+             !string.Equals(list.StringContent, chunkId, StringComparison.OrdinalIgnoreCase))) {
+            return OperationResult.Failed($"Die Datei gehört nicht zu Chunk '{chunkId}'.");
         }
 
-        return loaded;
+        var hash = Generic.GetSHA256HashString(basis);
+        HashSet<string>? pending = null;
+        var untracked = false;
+        lock (_saveLock) {
+            if (SaveRequired && !InitialSavePending) {
+                if (_pendingChunkItems.Count > 0) { pending = new(_pendingChunkItems, StringComparer.OrdinalIgnoreCase); }
+                untracked = _saveAllChunks && pending is null;
+            }
+        }
+
+        var local = untracked || pending is not null && _storedChunkItems.TryGetValue(chunkId, out var stored) && stored.Overlaps(pending);
+        if (!local && pending is not null) {
+            foreach (var item in ChunkItemSource) {
+                if (pending.Contains(item.KeyName) && item is IHasChunkValue value && value.ChunkId() == chunkId) {
+                    local = true;
+                    break;
+                }
+            }
+        }
+
+        if (_processedFile.ContainsKey(chunkId)) {
+            var sameContent = _lastContentHash.TryGetValue(chunkId, out var previous) && hash == previous;
+            if (local && (!sameContent || CheckEditLock(chunkId, chunkFiles).Length > 0)) {
+                return OperationResult.FailedRetryable($"Chunk '{chunkId}' wurde extern geändert. Lokale Änderungen sind noch nicht gespeichert.");
+            }
+            if (sameContent) {
+                _processedFile[chunkId] = newestFile;
+                _lastUsed[chunkId] = DateTime.UtcNow;
+                return OperationResult.SuccessFalse;
+            }
+        }
+        if (local && CheckEditLock(chunkId, chunkFiles) is { Length: > 0 } error) { return OperationResult.FailedRetryable(error); }
+
+        // Jüngere Einträge bleiben beim Laden erhalten.
+        DateOfCurrentChunkLoadUtc = ExtractDateFromFileName(newestFile) ?? DateTime.MinValue;
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Ein nur teilweise übernommener Chunk darf nicht zurückgeschrieben werden.
+        try {
+            foreach (var (_, _, record) in ParseRecords(chunkContent)) {
+                if (record is not { Depth: 2, TagType: FragmentTagType.ItemAdd, DataType: FragmentDataType.KeyNameType }) { continue; }
+                var key = record.KeyNameContent;
+                if (pending?.Contains(key) == true) {
+                    return OperationResult.FailedRetryable($"Chunk '{chunkId}' enthält bereits einen lokalen Schlüssel: {key}");
+                }
+                keys.Add(key);
+            }
+            using var ms = new MemoryStream(chunkContent, 0, chunkContent.Length, false, true);
+            ms.Position = start;
+            if (!Owner.Deserialize(ms, 0) || ms.Position != ms.Length || IsDisposed || Owner is IDisposableExtended { IsDisposed: true }) {
+                DeleteAllowed = false;
+                SetReadOnly();
+                return OperationResult.Failed($"Chunk '{chunkId}' Parsen fehlgeschlagen");
+            }
+
+            // Die Datei liefert auch Felder, die im Journal fehlen. Danach nur die jüngeren
+            // Änderungen dieser Schlüssel anwenden, ohne sie erneut in der Historie zu buchen.
+            List<byte[]> updates = [];
+            lock (UndoLock) {
+                foreach (var key in keys) {
+                    if (!_chunkJournal.TryGetValue(key, out var changes) || changes[^1].EntryDateTimeUtc <= DateOfCurrentChunkLoadUtc) { continue; }
+                    foreach (var change in changes) {
+                        if (change.EntryDateTimeUtc > DateOfCurrentChunkLoadUtc && change.Entry is { } bytes) { updates.Add(bytes); }
+                    }
+                }
+            }
+            foreach (var bytes in updates) {
+                using var journal = new MemoryStream(bytes, 0, bytes.Length, false, true);
+                if (!ParseMainContent(journal)) {
+                    DeleteAllowed = false;
+                    SetReadOnly();
+                    return OperationResult.Failed($"Journaländerung für Chunk '{chunkId}' konnte nicht übernommen werden.");
+                }
+            }
+        } catch (Exception ex) {
+            DeleteAllowed = false;
+            SetReadOnly();
+            return OperationResult.Failed(ex);
+        } finally {
+            DateOfCurrentChunkLoadUtc = DateTime.MinValue;
+        }
+
+        // Den Dateiinhalt nach dem Parsen freigeben, nur Stand und Schlüssel behalten.
+        _storedChunkItems[chunkId] = keys;
+        _processedFile[chunkId] = newestFile;
+        _lastUsed[chunkId] = DateTime.UtcNow;
+        _lastContentHash[chunkId] = hash;
+
+        return OperationResult.SuccessTrue;
+    }
+
+    /// <summary>
+    /// Aktualisiert die zuletzt verwendeten Chunks, beim ersten Laden alle bekannten.
+    /// </summary>
+    private bool RefreshLoadedChunks(bool firstTime, out bool loaded) {
+        var chunkIds = _processedFile.Keys;
+        if (firstTime) { return LoadChunks(chunkIds, false, out loaded); }
+
+        var threshold = DateTime.UtcNow.AddMinutes(-SkipIfUnusedMinutes);
+        return LoadChunks(chunkIds.Where(id => !_lastUsed.TryGetValue(id, out var lastUsed) || lastUsed > threshold), true, out loaded);
+    }
+
+    /// <summary>
+    /// Liest höchstens vier Dateien parallel vor und übernimmt sie nacheinander in der vorgegebenen Reihenfolge.
+    /// </summary>
+    private bool LoadChunks(IEnumerable<string> chunkIds, bool refreshOnly, out bool loaded) {
+        loaded = false;
+        var ok = true;
+        foreach (var ids in chunkIds.Chunk(4)) {
+            if (IsDisposed) { return false; }
+            var batch = new (string? Previous, List<string>? Files, OperationResult? Read)[ids.Length];
+            void Read(int i) {
+                _processedFile.TryGetValue(ids[i], out var previous);
+                var files = GetChunkFilesOrderedByTime(GetChunkFolder(ids[i]), SuffixOfChunks);
+                batch[i] = (previous, files, null);
+                if (files is { Count: > 0 } && !string.Equals(files[0], previous, StringComparison.OrdinalIgnoreCase)) {
+                    batch[i].Read = ReadChunkFile(ids[i], files[0], out _);
+                }
+            }
+
+            if (ids.Length == 1) { Read(0); } else { Parallel.For(0, ids.Length, Read); }
+
+            for (var i = 0; i < ids.Length; i++) {
+                if (IsDisposed) { return false; }
+                var (previous, files, read) = batch[i];
+                _processedFile.TryGetValue(ids[i], out var current);
+                if (!string.Equals(previous, current, StringComparison.OrdinalIgnoreCase)) {
+                    // Zwischenzeitlich geladene oder gespeicherte Stände nicht zurücksetzen.
+                    files = GetChunkFilesOrderedByTime(GetChunkFolder(ids[i]), SuffixOfChunks);
+                    read = null;
+                } else if (refreshOnly && files is { Count: > 0 } && string.Equals(files[0], current, StringComparison.OrdinalIgnoreCase)) {
+                    // Ein unveränderter Hintergrundabgleich verlängert die Nutzungsfrist nicht.
+                    continue;
+                }
+                var result = LoadChunkWithChunkId(ids[i], files, read);
+                if (result.IsFailed) {
+                    ok = false;
+                    DeleteAllowed = false;
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, result.FailedReason);
+                }
+                loaded |= result.Value is true;
+            }
+        }
+        return ok;
     }
 
     #endregion
@@ -3794,26 +3921,20 @@ public sealed class SaveableFile : IDisposableExtended {
     #region Laden
 
     /// <summary>
-    /// Öffnet und lädt die Ablage: Die Kopf-Datei wird mit Layout-Kopf
-    /// sichergestellt, Bestände mit fremdem Inhalt ohne gültigen Layout-Kopf
-    /// werden abgelehnt, und der Kopf-Datenstand kommt aus dem neuesten Snapshot
-    /// des Arbeitsverzeichnisses.
+    /// Lädt eine gültige Kopf-Datei mit dem zugehörigen Datenbestand.
     /// </summary>
     /// <param name="info">Datei-Info, z. B. Dateiname oder Bereichsname.</param>
     /// <param name="setreadonly">Setzt die Datei auf Readonly</param>
-    public void LoadFromFile(string info, bool setreadonly) {
+    /// <param name="head">Bereits für diese Datei gelesener Kopf oder null zum Einlesen.</param>
+    public void LoadFromFile(string info, bool setreadonly, byte[]? head) {
         if (!PrepareLoad(info, out var fileNameToLoad)) { return; }
 
         Filename = fileNameToLoad;
 
-        var kopfBytes = EnsureHeadFileExists();
-
-        // Einheitliche Regel: Eine Kopf-Datei mit Inhalt, aber ohne gültigen
-        // Layout-Kopf (Bestand vor dem Kopf-Datei-Muster), wird nicht geraten.
-        if (!HasValidHead(kopfBytes)) {
+        // Einen fehlenden oder ungültigen Layout-Kopf beim Laden nicht ersetzen.
+        if (!HasValidHead(head ?? IO.ReadAllBytes(Filename, 5).Value as byte[])) {
             SetReadOnly();
-            MainLoadDone = true;
-            _ = FilesInLoad.TryRemove(fileNameToLoad.ToUpperInvariant(), out _);
+            _ = FilesInLoad.TryRemove(fileNameToLoad, out _);
             return;
         }
 
@@ -3844,7 +3965,6 @@ public sealed class SaveableFile : IDisposableExtended {
 
         if (!AllowLoad(fileNameToLoad)) {
             SetReadOnly();
-            MainLoadDone = true;
             return false;
         }
 
@@ -3858,67 +3978,73 @@ public sealed class SaveableFile : IDisposableExtended {
     private void LoadCore(string fileNameToLoad, bool setreadonly) {
         PauseTimer();
 
-        var changeAtLoadStart = LastChangeUtc;
+        var changeAtLoadStart = ChangeCount;
 
         try {
             OnLoading();
 
+            var readStartedUtc = DateTime.UtcNow;
             if (!LoadMainDataCore(out var allFiles)) { return; }
-
-            var refreshOk = RefreshCore(true, allFiles);
-
-            // Ohne geladenen Snapshot sind die Journale die einzige Quelle
-            // (abgebrochene Erstanlage). Schlägt das Nachladen fehl, darf der
-            // leere Speicherstand nicht zur neuen Wahrheit werden — sonst
-            // schreibt der erste Speichervorgang einen leeren Komplettstand
-            // und wirft Kopf-Daten und Zeilen des Bestandes weg.
-            if (!refreshOk && InitialSavePending) {
-                SetReadOnly();
-                MainLoadDone = true;
-                return;
+            if (InitialSavePending) {
+                // Auf Netzlaufwerken kann der Komplettstand erst nach den Journalen sichtbar werden.
+                Pause(0.25, false);
+                readStartedUtc = DateTime.UtcNow;
+                if (IsDisposed || !LoadMainDataCore(out allFiles)) { return; }
             }
 
-            MainLoadDone = true;
-
-            CheckWritePermissionAfterLoad();
+            if (!ReadOnly && !RefreshCore(true, allFiles, readStartedUtc, false)) {
+                // Ein Journal kann während der Verzeichnisabfrage noch im Aufbau gewesen sein.
+                readStartedUtc = DateTime.UtcNow;
+                if (ReadOnly) { return; }
+                if (IO.GetStorageEntries(HeadFolder(), false, false) is not { } retryFiles ||
+                    !RefreshCore(true, retryFiles, readStartedUtc, true)) {
+                    // Ohne vollständige Basis nie eine Erstanlage oder einen teilweise geparsten Stand freigeben.
+                    if (ReadOnly) { return; }
+                    SetReadOnly();
+                    if (InitialSavePending) { return; }
+                    Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Änderungen von '{Filename}' konnten nicht vollständig geladen werden. Schreibschutz ist aktiv.");
+                }
+            }
 
             if (setreadonly) { SetReadOnly(); }
+            if (!ReadOnly) { CheckWritePermissionAfterLoad(); }
+            MainLoadDone = true;
+            if (!ReadOnly && !InitialSavePending) { TryToSetMeTemporaryMaster(); }
             OnLoaded(true);
 
-            // Ein geladener Stand ist nicht speicherbedürftig: Der Konstruktor-Impuls
-            // gilt mit dem geladenen Snapshot als erledigt. Ohne Snapshot (Erstanlage)
-            // bleibt der Impuls bestehen — der erste Speichervorgang schreibt den
-            // Basis-Snapshot. Änderungen aus dem Lade-Durchlauf (z. B. Reparaturen in
-            // Loaded-Handlern) behalten den Impuls — erkennbar an einer verschobenen
-            // LastChangeUtc.
-            if (LastChangeUtc == changeAtLoadStart && !InitialSavePending) { SaveRequired = false; }
+            // Änderungen während des Ladens und Erstanlagen bleiben speicherbedürftig.
+            lock (_saveLock) {
+                if (_markChangedCount == changeAtLoadStart && !InitialSavePending) {
+                    _saveAllChunks = false;
+                    SaveRequired = false;
+                }
+            }
 
             if (!IsDisposed && DropMessages) { Develop.Message(ErrorType.Info, this, ImageCode.Tabelle, $"Laden abgeschlossen: {fileNameToLoad.FileNameWithSuffix()}"); }
         } catch (Exception ex) {
             Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Laden von '{Filename}' fehlgeschlagen: {ex.Message}");
             SetReadOnly();
-            MainLoadDone = true;
+            MainLoadDone = false;
         } finally {
-            FilesInLoad.TryRemove(fileNameToLoad.ToUpperInvariant(), out _);
+            FilesInLoad.TryRemove(fileNameToLoad, out _);
             ResumeTimer();
         }
     }
 
     /// <summary>
-    /// Lädt den neuesten vollständigen Kopf-Snapshot. Ohne Snapshot (z. B.
-    /// abgebrochene Erstanlage) wird als neue Daten gestartet; noch vorhandene
-    /// Fragmente lädt Refresh nach.
+    /// Lädt den neuesten vollständigen Kopf-Snapshot oder erkennt einen reinen Journalbestand.
     /// </summary>
     /// <param name="allFiles">Die Dateien des _Head-Ordners; der Aufrufer reicht sie
     /// an den Aktualisierungs-Lauf weiter, damit der Ordner nur einmal gelistet wird.</param>
     private bool LoadMainDataCore(out string[] allFiles) {
-        if (IO.CreateDirectory(HeadFolder()).IsFailed) {
-            SetReadOnly();
+        if (IO.GetStorageEntries(HeadFolder(), false, false) is not { Length: > 0 } files) {
             allFiles = [];
+            SetReadOnly();
             return false;
         }
-
-        allFiles = IO.GetFiles(HeadFolder());
+        allFiles = files;
+        _chunkFolderExisted = true;
+        _chunkFolderCheckUtc = DateTime.UtcNow;
         var snapshots = GetSnapshotFilesNewestFirst(allFiles);
 
         foreach (var candidate in snapshots) {
@@ -3932,8 +4058,7 @@ public sealed class SaveableFile : IDisposableExtended {
                 content = rawBytes;
             }
 
-            // Unvollständige Snapshots (Schreibvorgang läuft noch) überspringen —
-            // der nächstältere vollständige Snapshot ist eine gültige Basis.
+            // Bei einem unvollständigen Snapshot ist nur lesender Zugriff auf den Vorgänger sicher.
             if (!FragmentRecord.HasValidEofMarker(content)) { continue; }
 
             // Binärer Snapshot (Fragment-Sätze): Blockweise über den Inhalts-Seam einlesen
@@ -3942,7 +4067,7 @@ public sealed class SaveableFile : IDisposableExtended {
                 return false;
             }
 
-            using var ms = new MemoryStream(content);
+            using var ms = new MemoryStream(content, 0, content.Length, false, true);
 
             if (!ParseMainContent(ms)) {
                 SetReadOnly();
@@ -3955,17 +4080,22 @@ public sealed class SaveableFile : IDisposableExtended {
             // Merker, welche Kopf-Version der eigene Speicherstand abbildet.
             _loadedSnapshotUtcDate = LastSaveMainFileUtcDate;
             InitialSavePending = false; // vollständiger Stand aus dem Snapshot geladen
+            // Vor dem ersten Journallesen muss der Chunk-Pfad aus dem geladenen Kopf feststehen.
+            OnRefreshDataSystems();
+            if (candidate != snapshots[0]) {
+                DeleteAllowed = false;
+                SetReadOnly();
+                Develop.Message(ErrorType.Warning, this, ImageCode.Diskette, $"Der neueste Stand von '{Filename}' ist nicht lesbar. Der ältere Stand wurde schreibgeschützt geöffnet.");
+            }
             return true;
         }
 
-        if (snapshots.Count > 0) {
+        if (snapshots.Count > 0 || !Array.Exists(files, f => string.Equals(f.FileSuffix(), SuffixOfFragments, StringComparison.OrdinalIgnoreCase))) {
             SetReadOnly();
             return false;
         }
 
-        // Kein Snapshot (z. B. abgebrochene Erstanlage): Als neue Daten starten.
-        // Noch vorhandene Fragmente lädt Refresh nach; der nächste
-        // Speichervorgang erzeugt den ersten Snapshot.
+        // Ohne Basisstand nur eine schreibgeschützte Wiederherstellung aus Journalen zulassen.
         InitialSavePending = true;
         return true;
     }

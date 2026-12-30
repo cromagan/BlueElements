@@ -45,12 +45,21 @@ public static class FileDialogs {
     //        }
     //    }
     //}
+
+    internal static string? ChooseFile(string title, string filter) {
+        using var dialog = new System.Windows.Forms.OpenFileDialog {
+            Title = title,
+            Filter = filter,
+            CheckFileExists = true,
+            Multiselect = false,
+            RestoreDirectory = true
+        };
+        return dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dialog.FileName : null;
+    }
+
     /// <summary>
-    ///
+    /// Löscht die ausgewählten Dateien auf Wunsch nach Rückfrage.
     /// </summary>
-    /// <param name="filelist"></param>
-    /// <param name="meldungen"></param>
-    /// <returns>True, wenn mindestens eine DAtei gelöscht wurde.</returns>
     public static bool DeleteFile(List<string> filelist, bool meldungen) {
         var buttonNumber = 0;
         for (var z = 0; z < filelist.Count; z++) {
@@ -67,11 +76,8 @@ public static class FileDialogs {
     }
 
     /// <summary>
-    ///
+    /// Löscht die Datei auf Wunsch nach Rückfrage.
     /// </summary>
-    /// <param name="file"></param>
-    /// <param name="rückfrage"></param>
-    /// <returns>True, wenn mindestens eine DAtei gelöscht wurde.</returns>
     public static bool DeleteFile(string file, bool rückfrage) {
         List<string> f =
         [

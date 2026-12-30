@@ -34,14 +34,7 @@ public class CallRowScriptCommand : TableGenericScriptCommand {
             return new DoItFeedback("Mit der eigenen Zeile kann CallRow nicht benutzt werden. Evtl. Call in betracht ziehen.", true);
         }
 
-        #region Attributliste erzeugen
-
-        var a = new List<string>();
-        for (var z = 2; z < attvar.Attributes.Count; z++) {
-            if (attvar.Attributes[z] is StringScriptVariable vs1) { a.Add(vs1.ValueString); }
-        }
-
-        #endregion
+        var a = attvar.StringArguments(2);
 
         var vs = attvar.ValueStringGet(0);
 

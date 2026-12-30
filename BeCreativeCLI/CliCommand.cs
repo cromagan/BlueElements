@@ -227,7 +227,7 @@ public abstract class CliCommand : IHasKeyName {
         try {
             using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 
-            while (FragmentRecord.TryReadNext(stream) is { } record) {
+            while (FragmentRecord.TryReadNext(stream, null) is { } record) {
                 if (record.IsFileTag && record.TagType == FragmentTagType.FileSaveUser) { return string.Equals(record.StringContent, user, StringComparison.OrdinalIgnoreCase); }
 
                 // Kopf-Ende: Erster Daten-Satz

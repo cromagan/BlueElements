@@ -163,6 +163,33 @@ public class KeyedItemCollectionTests {
         Assert.IsFalse(c.IsDisposed); // Remove verwirft das Item nicht (DisposeOnRemove = false)
     }
 
+    [TestMethod]
+    public void Journal_Liest_Aufeinanderfolgende_Loeschsaetze_Auch_Bei_Wiederholung_Vollstaendig() {
+        using var sammlung = new GeordneteSammlung();
+        using var journal = new MemoryStream();
+        var bleibt = new TestEintrag("bleibt");
+        Assert.IsTrue(sammlung.Add(bleibt, ChangeFlags.None, string.Empty).IsSuccessful);
+
+        foreach (var key in new[] { "a", "b" }) {
+            Assert.IsTrue(sammlung.Add(new TestEintrag(key), ChangeFlags.None, string.Empty).IsSuccessful);
+            Assert.IsTrue(FragmentRecord.Append(journal, 1, FragmentTagType.ItemPath, key));
+            Assert.IsTrue(FragmentRecord.Append(journal, 2, FragmentTagType.ItemRemove, string.Empty));
+        }
+
+        var blockEnde = journal.Position;
+        Assert.IsTrue(FragmentRecord.Append(journal, 0, FragmentTagType.Eof, string.Empty));
+
+        for (var durchlauf = 0; durchlauf < 2; durchlauf++) {
+            journal.Position = 0;
+            Assert.IsTrue(sammlung.Deserialize(journal, 1));
+            Assert.AreEqual(blockEnde, journal.Position);
+            Assert.AreSame(bleibt, sammlung[0]);
+            Assert.HasCount(1, sammlung);
+            Assert.AreEqual(FragmentTagType.Eof, FragmentRecord.TryReadNext(journal, 0)?.TagType);
+            Assert.AreEqual(journal.Length, journal.Position);
+        }
+    }
+
     /// <summary>
     /// ChangeKey benennt einen Eintrag unter Erhalt der Instanz um; eine Kollision mit einem
     /// belegten Ziel-Schlüssel wird abgelehnt und legt das Item unter dem alten Schlüssel zurück.

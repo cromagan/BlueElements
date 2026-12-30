@@ -55,7 +55,8 @@ public class RowScriptCommand : TableGenericScriptCommand {
         if (fic.Table is not { IsDisposed: false } tb) { return new DoItFeedback("Fehler in der Filter", true); }
         if (tb.Column.SysRowState is not { IsDisposed: false } srs) { return new DoItFeedback($"Zeilen-Status-Spalte in '{tb.KeyName}' nicht gefunden", true); }
 
-        foreach (var thisFi in fic) {
+        FilterItem[] filter = [.. fic];
+        foreach (var thisFi in filter) {
             if (thisFi.Column is not { IsDisposed: false } c) {
                 return new DoItFeedback("Fehler im Filter, Spalte ungültig", true);
             }
@@ -68,7 +69,7 @@ public class RowScriptCommand : TableGenericScriptCommand {
             //    return new DoItFeedback("Fehler im Filter, ein einzelner Suchwert wird benötigt", true);
             //}
 
-            if (FilterCollection.InitValue(c, true, false, [.. fic]) is not { } l) {
+            if (FilterCollection.InitValue(c, true, false, filter) is not { } l) {
                 return new DoItFeedback("Fehler im Filter, dieser Filtertyp kann nicht initialisiert werden.", true);
             }
 
@@ -83,11 +84,14 @@ public class RowScriptCommand : TableGenericScriptCommand {
         var zeilenVorher = 0;
 
         if (scp.ProduktivPhase) {
-            zeilenVorher = fic.Rows.Count;
             var t = Stopwatch.StartNew();
             string message;
             do {
-                var nr = RowCollection.UniqueRow(fic, coment);
+                var nr = fic.EnsureRowsCalculated(false, out var rows);
+                if (nr.IsSuccessful) {
+                    zeilenVorher = rows.Count;
+                    nr = RowCollection.UniqueRow(fic, coment);
+                }
                 message = nr.FailedReason;
                 newrow = nr.Value as RowItem;
                 if (!nr.IsRetryable) { break; }
@@ -99,8 +103,10 @@ public class RowScriptCommand : TableGenericScriptCommand {
             t.Stop();
             if (!string.IsNullOrEmpty(message)) { return new DoItFeedback(message, false); }
         } else {
-            if (fic.Rows.Count != 1) { return DoItFeedback.TestModusInaktiv(); }
-            newrow = fic.Rows[0];
+            var load = fic.EnsureRowsCalculated(false, out var rows);
+            if (load.IsFailed) { return new DoItFeedback($"Filter-Fehler: {load.FailedReason}", false); }
+            if (rows.Count != 1) { return DoItFeedback.TestModusInaktiv(); }
+            newrow = rows[0];
         }
 
         if (newrow is { IsDisposed: false } r) {
@@ -110,7 +116,7 @@ public class RowScriptCommand : TableGenericScriptCommand {
             if (scp.ProduktivPhase && zeilenVorher != 1) { scp.ZeileInvalidiert(); }
 
             var currentState = r.CellGetString(srs);
-            var v = r.CellGetDateTime(srs);
+            if (!DateTimeTryParse(currentState, out var v)) { v = DateTime.MinValue; }
             if (string.IsNullOrEmpty(currentState)) {
                 //Develop.Message(ErrorType.DevelopInfo, null, scp.MainInfo, ImageCode.Skript, $"Parsen: {scp.Chain}\\Kein Zeilenupdate ({r.ReadableText()}, {r.Table?.Caption ?? "?"}), da Zeile bereits invalidiert ist.", scp.Stufe);
             } else if (DateTime.UtcNow.Subtract(v).TotalDays >= invalidateinDays) {
@@ -136,17 +142,14 @@ public class RowScriptCommand : TableGenericScriptCommand {
         var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 1, myTb, scp.ScriptName, true);
         if (allFi is null || !string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
 
-        var d = attvar.ValueNumGet(0);
+        using (allFi) {
+            var d = attvar.ValueNumGet(0);
+            if (d < 7 && varCol.GetBoolean(KeyExtendend) == false) {
+                return new DoItFeedback("Row() mit einem Intervall unter 7 Tagen ist nur mit Extended-Skripten erlaubt.", true);
+            }
 
-        if (d < 7 && varCol.GetBoolean(KeyExtendend) == false) {
-            allFi.Dispose();
-            return new DoItFeedback("Row() mit einem Intervall unter 7 Tagen ist nur mit Extended-Skripten erlaubt.", true);
+            return UniqueRow(allFi, d, $"Skript-Befehl: 'Row' der Tabelle {cap}, Skript {scp.ScriptName}", scp);
         }
-
-        var fb = UniqueRow(allFi, d, $"Skript-Befehl: 'Row' der Tabelle {cap}, Skript {scp.ScriptName}", scp);
-        allFi.Dispose();
-
-        return fb;
     }
 
     #endregion

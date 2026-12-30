@@ -94,7 +94,7 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
         get {
             if (_hasPrepareFormulaScript is { } b) { return b; }
 
-            var a = this.Get(ScriptEventTypes.prepare_formula).Count == 1;
+            var a = CountFor(ScriptEventTypes.prepare_formula, out _) == 1;
 
             _hasPrepareFormulaScript = a;
             return a;
@@ -104,6 +104,22 @@ public sealed class TableScriptCollection : KeyedItemCollection<TableScriptDescr
     #endregion
 
     #region Methods
+
+    /// <summary>
+    /// Zählt passende Skripte und liefert bei genau einem Treffer das Skript.
+    /// </summary>
+    internal int CountFor(ScriptEventTypes type, out TableScriptDescription? script) {
+        var items = Snapshot(useOrder: false);
+        script = null;
+        var count = 0;
+        for (var i = 0; i < items.Count; i++) {
+            var item = items[i];
+            if (item.IsDisposed || !item.EventTypes.HasFlag(type)) { continue; }
+            count++;
+            script = count == 1 ? item : null;
+        }
+        return count;
+    }
 
     /// <summary>
     /// Übernimmt den Stand ohne Journal-Eintrag — beim Einlesen und bei der Tabellen-Übernahme.

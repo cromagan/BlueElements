@@ -168,7 +168,7 @@ public class IFragmentStoreableTests {
         Assert.AreEqual("inhalt-2", liste[1].Name);
 
         // Der Stream steht sauber am nächsten Satz der List-Ebene
-        if (FragmentRecord.TryReadNext(ms) is not { } restSatz) { Assert.Fail("Liste hat den Rest-Block verschluckt"); return; }
+        if (FragmentRecord.TryReadNext(ms, null) is not { } restSatz) { Assert.Fail("Liste hat den Rest-Block verschluckt"); return; }
 
         Assert.AreEqual("Ende", restSatz.StringContent);
 
@@ -359,7 +359,7 @@ public class IFragmentStoreableTests {
     /// </summary>
     private static List<FragmentRecord> SaetzeLesen(Stream stream) {
         List<FragmentRecord> result = [];
-        while (FragmentRecord.TryReadNext(stream) is { } satz) { result.Add(satz); }
+        while (FragmentRecord.TryReadNext(stream, null) is { } satz) { result.Add(satz); }
 
         return result;
     }

@@ -1,19 +1,18 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Diagnostics;
-using System.Threading;
 
 namespace TableStress;
 
 /// <summary>
-/// Watchdog als eigener Prozess derselben exe: beendet den Stresstest hart nach 11 Minuten und protokolliert das.
+/// Beendet einen hängenden Stresstest nach elf Minuten und protokolliert den Abbruch.
 /// </summary>
 internal static class Watchdog {
 
     #region Methods
 
     /// <summary>
-    /// Watchdog-Schleife: endet sofort, wenn der Eltern-Prozess endet; nach 11 Minuten wird dieser getötet.
+    /// Wartet bis zu elf Minuten auf das reguläre Ende des überwachten Prozesses.
     /// </summary>
     public static int RunAsWatchdog(string parentPidText, string protocolFile) {
         if (!int.TryParse(parentPidText, out var pid)) { return 2; }
@@ -26,37 +25,26 @@ internal static class Watchdog {
             return 0;
         }
 
-        var startUtc = DateTime.UtcNow;
-
-        // Laufzeit des Stresstests (10 min) + 1 Minute Spielraum: Der Watchdog schlägt nur zu, wenn das Programm hängt.
-        while (DateTime.UtcNow.Subtract(startUtc).TotalMinutes < 11) {
-            Thread.Sleep(1000);
-
-            var exited = false;
+        using (parent) {
             try {
-                exited = parent.HasExited;
-            } catch (InvalidOperationException) {
-                return 0;
-            }
+                // Eine nach dem Start des Watchdogs neu vergebene PID gehört nicht zu diesem Lauf.
+                using var watchdog = Process.GetCurrentProcess();
+                if (parent.HasExited || parent.StartTime > watchdog.StartTime) { return 0; }
 
-            if (exited) { return 0; }
-        }
+                // Zehn Minuten Laufzeit und eine Minute Spielraum für Laden und Speichern.
+                if (parent.WaitForExit(TimeSpan.FromMinutes(11))) { return 0; }
 
-        try {
-            parent.Kill(true);
-            StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} nach 11 Minuten getötet.");
-            return 0;
-        } catch (Exception ex) {
-            // Der Baum-Kill kann scheitern (z. B. Zugriffs-/Tree-Fehler); der Einzel-Kill
-            // ist der Fallback — hängt nur der Eltern-Prozess, reicht er vollständig aus.
-            try {
+                // Der Watchdog ist selbst ein Kind des Zielprozesses und muss den Abbruch protokollieren können.
                 parent.Kill(false);
-                StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} nach 11 Minuten getötet (Einzel-Kill nach Baum-Fehler: {ex.GetType().Name}).");
-                return 0;
-            } catch (Exception ex2) {
-                StressProtocol.AppendWatchdog(protocolFile, $"Prozess {pid} konnte nicht getötet werden: Baum={ex.GetType().Name} Einzel={ex2.GetType().Name} {ex2.Message}");
-                return 1;
+                var beendet = parent.WaitForExit(TimeSpan.FromSeconds(10));
+                StressProtocol.AppendWatchdog(protocolFile, beendet
+                    ? $"Prozess {pid} nach 11 Minuten beendet."
+                    : $"Prozess {pid} reagiert nach 11 Minuten auch auf den Abbruch nicht.");
+            } catch (Exception ex) {
+                StressProtocol.AppendWatchdog(protocolFile, $"Überwachung von Prozess {pid} fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
             }
+
+            return 1;
         }
     }
 

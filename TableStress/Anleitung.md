@@ -75,8 +75,8 @@ Beim Start startet sich dieselbe exe zusätzlich als **Watchdog-Prozess** (`--wa
 | 36 | In-Memory-Konsistenz: doppelte Zeilen-Keys, leere Chunk-Ids (nur mit Chunk-Spalte; ohne Chunk-Spalte sind leere Chunk-Ids korrekt), leere Spalten-Keys (ohne Änderung); protokolliert auch die Zahl der bekannten Chunk-Ids |
 | 37 | CSV-Export ausführen (Zeichen- und Zeilenzahl im Protokoll, ohne Änderung) |
 | 38-39 | Chunk-Wechsel: CHUNK-Zelle einer Zufallszeile auf einen anderen Pool-Wert setzen — die Zeile wandert beim Speichern in einen anderen Chunk-Ordner (ohne Chunk-Spalte: Idle-Meldung) |
-| 40 | Schreib-Stichprobe: Zelle ändern und die Schreib-Pipeline prüfen — der Wert muss beim Rücklesen angekommen sein; kollabiert AutoCorrect jeden Kandidaten auf den Altstand, läuft die Stichprobe neutral (klassisches Format: der letzte Undo-Eintrag muss zur Änderung passen; Fragment-Format: `SaveRequired` muss aktiv sein) |
-| 41 | Unique-Verletzung versuchen: Zwei Zeilen **desselben Chunks** werden auf denselben Wert einer Unique-Spalte gesetzt — die Änderung muss verweigert werden und den alten Wert erhalten; wird die Verletzung akzeptiert, ist das ein FEHLER |
+| 40 | Schreib-Stichprobe – Den ersten Schreibzugriff mit dem von `AutoCorrect` erwarteten Wert vergleichen. Bei gespeicherten Zellen muss die Historie wachsen. Ist `SaveRequired` bereits wieder aus, wird die Zelle nach einem Neustart nochmals geprüft. Bleiben alle Kandidaten unverändert, ist die Stichprobe neutral. |
+| 41 | Unique-Verletzung versuchen – Zwei Zeilen desselben Chunks sollen denselben eindeutigen Wert erhalten. Bei einer Kollision muss die Tabelle den zweiten Wert ablehnen und den alten erhalten. Eine fremde Sperre zählt als neutraler Versuch. |
 | 42-43 | Filter-Stichprobe: `CalculateFilteredRows` mit Istgleich auf den Wert einer Zufallszelle (mit Chunk-Filter, wenn eine Chunk-Spalte vorhanden ist); die Quellzeile muss im Ergebnis sein und kein Treffer darf den Filter verletzen |
 | 44 | Zeilen-Schub: vier Zeilen anlegen und sofort wieder löschen — die Journal-Sätze entstehen, ohne dass die Zeilen je einen gespeicherten Datenstand erreichen |
 | 45-46 | Komplette Zufallszeile zweimal lesen (Lesepfade mit kritischen Werten abrauchen; Zellen, die sich zwischen zwei Lesevorgängen ändern, sind ein FEHLER) |
@@ -86,7 +86,7 @@ Beim Start startet sich dieselbe exe zusätzlich als **Watchdog-Prozess** (`--wa
 
 Laufzeit gesamt: **10 Minuten**.
 
-Chunk-Werte kommen aus einem festen Pool (`Alpha`, `Beta`, `Gamma`, `Delta`, `Epsilon`, `Zeta`), damit die Zahl der Chunk-Ordner überschaubar bleibt und sich die Zeilen nachweisbar zwischen den Ordnern verteilen und wandern. Kritische Sonderzeichen erreichen die Chunk-Spalte weiterhin über Aktion 30 — die Chunk-Id-Normierung (lowercase, max. 12 Zeichen) wird damit mitgeprüft.
+Die Benutzer wählen aus `Alpha`, `Beta`, `Gamma`, `Delta`, `Epsilon` und `Zeta`. Sind Zielordner durch andere Benutzer gesperrt, stehen pro Sitzung zwei eigene Chunk-Werte bereit. So kommen neben Zugriffskonflikten auch erfolgreiche Schreibzugriffe und Wechsel vor. Aktion 30 prüft die Normalisierung von Sonderzeichen in Chunk-IDs (Kleinschreibung, maximal 12 Zeichen).
 
 Alle neuen Werte tragen den Benutzernamen (`B<n>-Zeit-Zufall`); Zeilen-Ersteller und Zellen-Änderer setzt das System ohnehin auf den aktuellen Benutzer.
 
@@ -94,7 +94,9 @@ Alle neuen Werte tragen den Benutzernamen (`B<n>-Zeit-Zufall`); Zeilen-Ersteller
 
 Jede Zeile: `Protokolldateiname|Uhrzeit|AKTION|Detail`
 
-Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Stress-Ordner), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `SCHLUSSDRITTEL` (Sammelzeile der im Schlussdrittel übersprungenen Aktionen, vor `ENDE`), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei dateibasierten Tabellen — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
+Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Stress-Ordner), `START`, `MASTER`, `KOMPLETTIERUNG`, `ZELLE`, `NEUEZEILE`, `LÖSCHEN`, `SCRIPT`, `SCRIPT-WEG`, `SCRIPT-AUS` (Skript-Ausführung), `SPALTE-NEU`, `SPALTE-WEG`, `SPALTE-META`, `ZELLE-SPEZIAL`, `ZEILE-DUP`, `CHUNK-WECHSEL`, `SORTIERUNG`, `DUPLIKATE`, `PRÜFUNG`, `CSV`, `DATENLADEN`, `SPEICHERN`, `SCHREIB` (Schreib-Pipeline-Stichprobe), `UNIQUE-NEG` (Unique-Verweigerung), `FILTER` (Filter-Engine), `ZEILEN-SCHUB` (anlegen+löschen im Rutsch), `ZEILE-LESEN` (Zeilenspiegel), `NEU-LADEN` (Reload-Rundtrip), `SPEICHERSTAND` (Speicher-Telemetrie), `MELDUNG` (Develop ab Warning), `WIEDERHOLUNG` (erneute Zeilenanlage nach Abgleich oder Unique-Konflikt), `SCHLUSSDRITTEL` (Ladeaktionen, deren gemessene Dauer die verbleibende Zeit einschließlich 30 Sekunden Reserve übersteigt), `FRAGMENTE` (Datei-Zähler der Chunk-Ordner vor dem Ende, nur bei dateibasierten Tabellen — System-Ordner und Daten-Ordner je mit Datei-Zahl, darin ist die Chunk-Verteilung nachweisbar), `FEHLER`, `ENDE`, `WATCHDOG`.
+
+`ZELLE` und `ZELLE-SPEZIAL` zeigen den übernommenen Wert und seine Länge. Bei einer Formatkorrektur steht die Eingabe separat daneben. Lange Werte werden für das Protokoll gekürzt.
 
 `FEHLER`-Zeilen enthalten Aktion, Exception-Typ, Meldung und `Develop.DiagStack()` — genug Kontext zur Reparatur, aber bewusst keine kompletten Stacktraces oder Zellinhalte.
 
@@ -114,7 +116,7 @@ Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Stress-Ordner), 
 - `StressProtocol.cs` — Protokolldatei im Stress-Ordner, Develop-Umleitung, Watchdog-Anhang
 - `Watchdog.cs` — eigener Prozess derselben exe
 - `StressAction.cs` — Enum der Aktionen
-- `Verify.cs` — Prüf-Lauf ohne Änderungen: Verzeichnis-, Chunk-, Undo-, Speicher-/Lade-Rundtrip- und Reload-Prüfung
+- `Verify.cs` — prüft Verzeichnisse, Chunks und Historie, speichert den geprüften Stand und vergleicht ihn nach dem Neuladen
 - `Run-Stress.ps1` — kopiert die Test-Tabelle in einen frischen Ordner im Temp-Bereich (Standard `%TEMP%\TableStress\Run-<Zeit>`, Ziel-Ordner optional überschreibbar) und startet 10 Instanzen (B0..B9) im Versatz
 - `FragmentDump.ps1` — parst eine Fragment-Datei (.chk/.snp/.frg oder Legacy .tblc/.tbls/.tblf) und listet die Sätze
 - `ProtokollAuswertung.ps1` — fasst Stress-Protokolle zusammen (FEHLER, Warnungen, Aktionen, FRAGMENTE)
@@ -125,14 +127,16 @@ Aktionen: `DEBUGLOG` (erste Zeile: Pfad des Debug-Protokolls im Stress-Ordner), 
 TableStress --verify <pfad-zur-tabelle> [dump-datei]
 ```
 
-Lädt die Tabelle, prüft Kopf-Datei, Arbeitsverzeichnis, Ordner- und Dateinamen,
-EOF-Marker jeder Fragment-Datei, die Zuordnung Zeilen → Chunk-Ordner (`CHUNK-VERTEILUNG`
-listet je Chunk-Id die Zeilen- und Datei-Zahl) und die
-Änderungs-Historie gegen die Festplatte (je Eintrag der Ziel-Chunk; Fragment-Layout:
-Snapshots und Journale zusammen). Danach Speichern-Neuladen-Rundtrip: Datenstand
-und Historie müssen unverändert bleiben. Schreibt einen Bericht `VERIFY-*.txt`
-im Stress-Ordner (`%TEMP%\TableStress`). ExitCodes: 0 = keine FEHLER, 1 = FEHLER, 2 = Argumente,
-3 = abgebrochen.
+Der Prüfer lädt ohne automatische Komplettierung und kontrolliert Kopfdatei, Ordner,
+Dateinamen und EOF-Marker. Er gleicht die Zeilenschlüssel der aktuellen vollständigen
+Chunk-Dateien mit dem geladenen Bestand ab. Für die Historie berücksichtigt er
+auch die älteren Dateien, Snapshots und Journale. `CHUNK-VERTEILUNG` nennt die
+Zeilen- und Dateizahl pro Chunk.
+
+Erst nach erfolgreicher Prüfung speichert der Prüfer die Testkopie. Nach dem
+Neuladen müssen Spalten, Zeilen, Zellwerte und Historie vollständig übereinstimmen.
+Der Bericht `VERIFY-*.txt` liegt in `%TEMP%\TableStress`. Exitcode 0 bedeutet Erfolg,
+1 meldet Fehler oder Warnungen, 2 ungültige Argumente und 3 einen Abbruch.
 
 
 ## Bereits abgeklärte Konventionen

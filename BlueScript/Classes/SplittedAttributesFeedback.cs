@@ -19,7 +19,7 @@ public readonly struct SplittedAttributesFeedback {
 
     #region Properties
 
-    public List<ScriptVariable> Attributes { get; } = [];
+    public List<ScriptVariable> Attributes { get; }
     public bool Failed => NeedsScriptFix || !string.IsNullOrWhiteSpace(FailedReason) || ScriptIssueType != ScriptIssueType.ohne;
 
     public string FailedReason { get; } = string.Empty;
@@ -107,6 +107,15 @@ public readonly struct SplittedAttributesFeedback {
         if (varno < 0 || varno >= Attributes.Count) { return string.Empty; }
 
         return Attributes[varno] is StringScriptVariable vs ? vs.ValueString : string.Empty;
+    }
+
+    public List<string> StringArguments(int start) {
+        if (start < 0 || start >= Attributes.Count) { return []; }
+        var values = new List<string>(Attributes.Count - start);
+        for (var i = start; i < Attributes.Count; i++) {
+            if (Attributes[i] is StringScriptVariable v) { values.Add(v.ValueString); }
+        }
+        return values;
     }
 
     internal DoItFeedback? ValueBoolSet(int varno, bool value) {

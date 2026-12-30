@@ -10,14 +10,6 @@ namespace BlueControls.Controls.ConnectedFormula;
 /// </summary>
 public sealed class PageCollection : KeyedItemCollection<PadItem> {
 
-    #region Fields
-
-    /// <summary>
-    /// Das Formular, dem die Seiten gehören; es adoptiert jede aufgenommene Seite.
-    /// </summary>
-
-    #endregion
-
     #region Constructors
 
     /// <summary>
@@ -38,12 +30,17 @@ public sealed class PageCollection : KeyedItemCollection<PadItem> {
     public ConnectedFormula Owner { get; }
 
     /// <summary>
-    /// Reihenfolge der Seiten: alphabetisch nach KeyName; Indexzugriff und
-    /// Serialisierung laufen darüber deterministisch. Der Aufbau liest direkt
-    /// die Roh-Ablage — ToList()/Snapshot() lesen ihrerseits Order und würden
-    /// sonst endlos rekursieren.
+    /// Liefert die Seiten für Indexzugriff und Serialisierung in Schlüsselreihenfolge.
     /// </summary>
-    public override IReadOnlyList<PadItem>? Order => [.. Items().OrderBy(thisItem => thisItem.KeyName, CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)];
+    public override IReadOnlyList<PadItem> Order {
+        get {
+            var items = Items();
+            items.Sort(CompareKeys);
+            return items;
+        }
+    }
+
+    public override IEnumerator<PadItem> GetEnumerator() => Order.GetEnumerator();
 
     #endregion
 
@@ -75,14 +72,18 @@ public sealed class PageCollection : KeyedItemCollection<PadItem> {
     }
 
     /// <summary>
-    /// Liefert die erste nicht verworfene Seite zur Beschriftung (Groß-/Kleinschreibung ignoriert); null, wenn keine passt.
+    /// Liefert die aktive Seite mit passender Beschriftung und kleinstem Schlüssel oder null.
+    /// Die Groß- und Kleinschreibung der Beschriftung spielt keine Rolle.
     /// </summary>
     public CollectionPadItem? GetByCaption(string caption) {
-        foreach (var item in this) {
-            if (item is CollectionPadItem { IsDisposed: false } page && string.Equals(page.Caption, caption, StringComparison.OrdinalIgnoreCase)) { return page; }
+        CollectionPadItem? first = null;
+        var items = Snapshot(useOrder: false);
+        for (var i = 0; i < items.Count; i++) {
+            if (items[i] is CollectionPadItem { IsDisposed: false } page && string.Equals(page.Caption, caption, StringComparison.OrdinalIgnoreCase) &&
+                (first is null || CompareKeys(page, first) < 0)) { first = page; }
         }
 
-        return null;
+        return first;
     }
 
     #endregion

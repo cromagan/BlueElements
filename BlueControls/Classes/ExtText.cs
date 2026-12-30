@@ -420,9 +420,7 @@ public sealed class ExtText : INotifyPropertyChanged, IDisposableExtended, IStyl
 
     public Size LastSize() {
         EnsurePositions();
-        return _heightControl is not { } h || _widthControl is not { } w || w < 5 || h < 5
-            ? new Size(32, 16)
-            : new Size(w + 1, h + 1);
+        return RequiredSize(_widthControl ?? 0, _heightControl ?? 0);
     }
 
     public void OnStyleChanged() {
@@ -451,6 +449,21 @@ public sealed class ExtText : INotifyPropertyChanged, IDisposableExtended, IStyl
         if (position + word.Length < _internal.Count && !_internal[position + word.Length].IsWordSeparator()) { return false; }
         var tt = BuildPlainText(position, position + word.Length - 1);
         return string.Equals(word, tt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Size SingleLineSize(ReadOnlySpan<char> text, BlueFont font) {
+        var x = 0f;
+        var width = 0f;
+        var height = 0f;
+        foreach (var ch in text) {
+            var size = font.CharSize(ch);
+            x += size.Width;
+            if (ch != ' ') {
+                width = Math.Max(width, x);
+                height = Math.Max(height, size.Height);
+            }
+        }
+        return RequiredSize((int)(width + 0.5), (int)(height + 0.5));
     }
 
     internal static (float ContinueX, float ContinueY, float MaxRight, float MaxBottom) ComputeSubLayout(
@@ -901,6 +914,10 @@ public sealed class ExtText : INotifyPropertyChanged, IDisposableExtended, IStyl
 
         return result;
     }
+
+    private static Size RequiredSize(int width, int height) => width < 5 || height < 5
+        ? new Size(32, 16)
+        : new Size(width + 1, height + 1);
 
     private void ComputeLayout() {
         _widthControl = 0;

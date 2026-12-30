@@ -32,7 +32,7 @@ internal class CallScriptCommand : TableGenericScriptCommand {
 
         var vs = attvar.ValueStringGet(0);
 
-        var script = myTb.EventScript.GetByKey(vs, StringComparison.OrdinalIgnoreCase);
+        var script = myTb.EventScript.GetByKey(vs);
         if (script is null) { return new DoItFeedback("Skript nicht vorhanden: " + vs, true); }
 
         var newat = script.Attributes();
@@ -42,23 +42,15 @@ internal class CallScriptCommand : TableGenericScriptCommand {
             }
         }
 
-        var nr = Script.NormalizedText(script.Script);
+        var nr = script.NormalizedText(script.Script);
         if (nr.IsFailed) {
             return new DoItFeedback("Fehler in Unter-Skript " + vs + ": " + nr.FailedReason, true);
         }
         var f = nr.Value as string ?? string.Empty;
 
-        #region Attributliste erzeugen
+        var a = attvar.StringArguments(1);
 
-        var a = new List<string>();
-        for (var z = 1; z < attvar.Attributes.Count; z++) {
-            if (attvar.Attributes[z] is StringScriptVariable vs1) { a.Add(vs1.ValueString); }
-        }
-
-        #endregion
-
-        //Diese Routine kann nicht benutzt werden, weil sie die Zeilenvariableen neu erstellt
-        //        var scx = myDb.ExecuteScript(null, vs, scp.ProduktivPhase, null, a, true, true);
+        // Das Unterskript verwendet die bestehenden Zeilenvariablen.
 
         var sw = Stopwatch.StartNew();
 

@@ -36,6 +36,8 @@ public class CellItem : IFragmentStoreable {
     #region Properties
 
 
+    internal ColumnItem? Column { get; init; }
+
     public string Value { get; set; } = string.Empty;
 
     /// <summary>

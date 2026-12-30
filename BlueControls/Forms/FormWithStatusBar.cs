@@ -1,7 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Globalization;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace BlueControls.Forms;
@@ -15,18 +14,10 @@ public partial class FormWithStatusBar : Form {
     /// </summary>
     private static readonly List<FormWithStatusBar> _formsWithStatusBar = [];
 
-    /// <summary>
-    /// Lock für Thread-Sicherheit bei Handler-Registrierung
-    /// </summary>
+    // Die erste Form registriert den Handler, die letzte meldet ihn ab.
     private static readonly object _handlerLock = new();
 
-    /// <summary>
-    /// Tracks ob der statische Handler bereits registriert wurde
-    /// </summary>
-    private static bool _staticHandlerRegistered;
-
-    private readonly System.Threading.Timer? _timMessageClearer;
-    private DateTime _lastMessage = DateTime.UtcNow;
+    private System.Windows.Forms.Timer? _timMessageClearer;
     private string _lastStatusMessage = string.Empty;
 
     /// <summary>
@@ -38,16 +29,7 @@ public partial class FormWithStatusBar : Form {
 
     #region Constructors
 
-    public FormWithStatusBar() : base() {
-        InitializeComponent();
-        _formsWithStatusBar.AddIfNotExists(this);
-
-        _timMessageClearer = new System.Threading.Timer(_ => {
-            if (IsHandleCreated) { BeginInvoke(new Action(TimMessageClearer_Tick)); }
-        }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-
-        RegisterStaticHandler();
-    }
+    public FormWithStatusBar() : base() => InitializeComponent();
 
     #endregion
 
@@ -73,7 +55,9 @@ public partial class FormWithStatusBar : Form {
     /// Statischer Handler der an alle FormWithStatusBar-Instanzen weiterleitet
     /// </summary>
     public static void UpdateStatusBar(ErrorType type, object? reference, ImageCode symbol, string message) {
-        List<FormWithStatusBar> l = [.. _formsWithStatusBar];
+        if (type == ErrorType.DevelopInfo) { return; }
+        FormWithStatusBar[] l;
+        lock (_handlerLock) { l = _formsWithStatusBar.ToArray(); }
 
         var did = false;
 
@@ -99,14 +83,18 @@ public partial class FormWithStatusBar : Form {
             if (type == ErrorType.DevelopInfo) { return false; }
 
             if (InvokeRequired) {
-                BeginInvoke(new Func<bool>(() => UpdateStatus(type, symbol, message, didAlreadyMessagebox)));
+                BeginInvoke(new Func<ErrorType, ImageCode, string, bool, bool>(UpdateStatus), type, symbol, message, didAlreadyMessagebox);
                 return true;
             }
 
             if (capStatusBar.InvokeRequired) { return false; }
 
-            _lastMessage = DateTime.UtcNow;
-            _timMessageClearer?.Change(1000, 1000);
+            if (_timMessageClearer is null) {
+                _timMessageClearer = new System.Windows.Forms.Timer { Interval = MessageSeconds * 1000 };
+                _timMessageClearer.Tick += TimMessageClearer_Tick;
+            }
+            _timMessageClearer.Stop();
+            _timMessageClearer.Start();
 
             //var imagecode = ImageCode.Information;
 
@@ -123,7 +111,7 @@ public partial class FormWithStatusBar : Form {
             message = message.Replace("\r\n", "; ");
             message = message.Replace("\r", "; ");
             message = message.Replace("\n", "; ");
-            message = message.Replace("<br>", "; ", RegexOptions.IgnoreCase);
+            message = message.Replace("<br>", "; ", StringComparison.OrdinalIgnoreCase);
             message = message.Replace("; ; ", "; ");
             message = message.TrimEnd("; ");
 
@@ -133,12 +121,10 @@ public partial class FormWithStatusBar : Form {
             if (type is ErrorType.Info || !MessageBoxOnError || didAlreadyMessagebox) {
                 if (!ShowStatusBar) { return false; }
 
-                // Identische Meldung nicht erneut schreiben: Der Zeitstempel im Text
-                // würde das Setzen zu einer immer neuen Änderung machen — jedes Setzen
-                // feuert OnTextChanged → Invalidate → Paint und koppelt Meldungsquellen
-                // im Paint-Pfad zu einer Endlosschleife zurück.
-                if (type + ";" + message != _lastStatusMessage) {
-                    _lastStatusMessage = type + ";" + message;
+                // Nur neue Meldungen dürfen über den Zeitstempel eine weitere Zeichnung auslösen.
+                var key = type + ";" + message;
+                if (key != _lastStatusMessage) {
+                    _lastStatusMessage = key;
                     capStatusBar.Text = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + QuickImage.Get(symbol, 16).HTMLCode + " " + message;
                     capStatusBar.Refresh();
                 }
@@ -161,19 +147,23 @@ public partial class FormWithStatusBar : Form {
         }
     }
 
-    protected override void OnFormClosed(FormClosedEventArgs e) {
-        _formsWithStatusBar.Remove(this);
-        _timMessageClearer?.Dispose();
+    protected override void OnHandleCreated(System.EventArgs e) {
+        base.OnHandleCreated(e);
+        if (IsDisposed || Disposing || !IsHandleCreated || DesignMode) { return; }
 
-        // Handler nur entfernen, wenn keine Forms mehr vorhanden sind
         lock (_handlerLock) {
-            if (_formsWithStatusBar.Count == 0 && _staticHandlerRegistered) {
-                Develop.MessageDG -= UpdateStatusBar;
-                _staticHandlerRegistered = false;
-            }
+            if (_formsWithStatusBar.Count == 0) { Develop.MessageDG += UpdateStatusBar; }
+            _formsWithStatusBar.AddIfNotExists(this);
         }
+    }
 
-        base.OnFormClosed(e);
+    protected override void OnHandleDestroyed(System.EventArgs e) {
+        lock (_handlerLock) {
+            if (_formsWithStatusBar.Remove(this) && _formsWithStatusBar.Count == 0) { Develop.MessageDG -= UpdateStatusBar; }
+        }
+        _timMessageClearer?.Dispose();
+        _timMessageClearer = null;
+        base.OnHandleDestroyed(e);
     }
 
     protected override void OnShown(System.EventArgs e) {
@@ -192,18 +182,12 @@ public partial class FormWithStatusBar : Form {
         }
 
         if (GlobalMenuHeight > 40) {
-            btnNeuerModus.Top = 24;
-            btnNeuerModus.Height = GlobalMenuHeight;
-            btnNeuerModus.Width = 50;
+            btnNeuerModus.SetBounds(Width - 50 - (Skin.Padding * 2), 24, 50, GlobalMenuHeight);
             btnNeuerModus.Visible = true;
-            btnNeuerModus.Left = Width - btnNeuerModus.Width - (Skin.Padding * 2);
             btnNeuerModus.ButtonStyle = ButtonStyle.Button_Big;
         } else {
-            btnNeuerModus.Top = 0;
-            btnNeuerModus.Height = GlobalMenuHeight;
-            btnNeuerModus.Width = GlobalMenuHeight;
+            btnNeuerModus.SetBounds(Width - GlobalMenuHeight - (Skin.Padding * 2), 0, GlobalMenuHeight, GlobalMenuHeight);
             btnNeuerModus.Visible = true;
-            btnNeuerModus.Left = Width - btnNeuerModus.Width - (Skin.Padding * 2);
             btnNeuerModus.ButtonStyle = ButtonStyle.Button;
             btnNeuerModus.QuickInfo = "Neuen Modus öffnen";
             btnNeuerModus.Text = string.Empty;
@@ -212,35 +196,14 @@ public partial class FormWithStatusBar : Form {
         btnNeuerModus.BringToFront();
     }
 
-    /// <summary>
-    /// Registriert den statischen Handler nur einmal
-    /// </summary>
-    private static void RegisterStaticHandler() {
-        lock (_handlerLock) {
-            if (!_staticHandlerRegistered) {
-                Develop.MessageDG += UpdateStatusBar;
-                _staticHandlerRegistered = true;
-            }
-        }
-    }
-
     private void btnNeuerModus_Click(object sender, System.EventArgs e) => FormManager.OpenLastMenu();
 
-    private void TimMessageClearer_Tick() {
-        if (Ending || IsDisposed || Disposing) {
-            _timMessageClearer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-            return;
-        }
-        if (capStatusBar.InvokeRequired) { return; }
-
-        if (DateTime.UtcNow.Subtract(_lastMessage).TotalSeconds >= MessageSeconds) {
-            _timMessageClearer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-            if (_lastStatusMessage != ClearStatusKey) {
-                _lastStatusMessage = ClearStatusKey;
-                capStatusBar.Text = QuickImage.Get(ImageCode.Häkchen, 16).HTMLCode + " Nix besonderes zu berichten...";
-                capStatusBar.Refresh();
-            }
-        }
+    private void TimMessageClearer_Tick(object? sender, System.EventArgs e) {
+        if (sender != _timMessageClearer) { return; }
+        _timMessageClearer?.Stop();
+        if (Ending || IsDisposed || Disposing || _lastStatusMessage == ClearStatusKey) { return; }
+        _lastStatusMessage = ClearStatusKey;
+        capStatusBar.Text = QuickImage.Get(ImageCode.Häkchen, 16).HTMLCode + " Nix besonderes zu berichten...";
     }
 
     #endregion

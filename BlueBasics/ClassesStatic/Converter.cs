@@ -123,7 +123,10 @@ public static class Converter {
 
         s = s.Trim();
 
-        // Versuche, das Datum und die Uhrzeit mit den definierten Formaten zu parsen.
+        if (s.Length == 10 && s[2] == '.' && s[5] == '.' &&
+            DateTime.TryParseExact(s, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out result)) { return true; }
+
+        // Weitere Datums- und Uhrzeitformate.
         if (DateTime.TryParseExact(s, DateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out result)) { return true; }
 
         // ISO-Roundtrip ("2026-09-26T21:03:33.3898329Z"), wie ihn die JSON-Serialisierung erzeugt.
@@ -137,15 +140,42 @@ public static class Converter {
     /// </summary>
     /// <param name="s"></param>
     /// <returns></returns>
-    public static double DoubleParse(string? s) => string.IsNullOrEmpty(s) ? 0 : DoubleTryParse(s, out var v) ? v : 0f;
+    public static double DoubleParse(string? s) => DoubleTryParse(s, out var v) ? v : 0;
 
     /// <summary>
     /// Versucht einen String in ein Double zu parsen, unabhängig von lokalen Trennzeichen.
     /// </summary>
-    public static bool DoubleTryParse(string? s, out double result) {
+    public static bool DoubleTryParse(string? s, out double result) => DoubleTryParse(s.AsSpan(), out result);
+
+    internal static bool DoubleTryParse(ReadOnlySpan<char> s, out double result) {
+        // Bis zu 15 Ziffern sind Zähler und Zehnerpotenz als double exakt darstellbar.
+        if (s.Length is > 0 and <= 17) {
+            var number = 0L;
+            var scale = 0L;
+            var start = s[0] is '-' or '+' ? 1 : 0;
+            var i = start;
+            for (; i < s.Length; i++) {
+                var c = s[i];
+                if (char.IsAsciiDigit(c)) {
+                    number = number * 10 + (c - '0');
+                    scale *= 10;
+                } else if (scale == 0 && c is ',' or '.') {
+                    scale = 1;
+                } else {
+                    break;
+                }
+            }
+            var digits = i - start - (scale > 0 ? 1 : 0);
+            if (i == s.Length && digits is > 0 and <= 15) {
+                result = scale == 0 ? number : (double)number / scale;
+                if (s[0] == '-') { result = -result; }
+                return true;
+            }
+        }
+
         result = 0;
-        var normalized = Normalize(s);
-        if (normalized is null) { return false; }
+        var normalized = Normalize(s, stackalloc char[48]);
+        if (normalized.IsEmpty) { return false; }
 
         return double.TryParse(
             normalized,
@@ -167,8 +197,8 @@ public static class Converter {
     /// </summary>
     public static bool FloatTryParse(string? s, out float result) {
         result = 0;
-        var normalized = Normalize(s);
-        if (normalized is null) { return false; }
+        var normalized = Normalize(s, stackalloc char[48]);
+        if (normalized.IsEmpty) { return false; }
 
         return float.TryParse(
             normalized,
@@ -235,78 +265,50 @@ public static class Converter {
     }
 
     /// <summary>
-    /// Die zentrale Logik: Bereinigt den String und bringt ihn in ein Format (Punkt als Dezimaltrenner),
-    /// das von InvariantCulture verstanden wird.
+    /// Normalisiert Dezimalpunkte, Tausendergruppen und Exponenten für InvariantCulture.
     /// </summary>
-    private static string? Normalize(string? s) {
-        if (string.IsNullOrWhiteSpace(s)) { return null; }
-
+    private static ReadOnlySpan<char> Normalize(ReadOnlySpan<char> s, Span<char> buffer) {
         var input = s.Trim();
+        if (input.IsEmpty) { return default; }
 
-        // 1. Vorzeichen behandeln
-        var isNegative = input.StartsWith('-');
-        if (isNegative || input.StartsWith('+')) {
-            input = input[1..];
+        // Vorzeichen und Exponent bleiben für TryParse erhalten.
+        var start = input[0] is '-' or '+' ? 1 : 0;
+        var decimalIdx = -1;
+        var groups = 0;
+        var pos = start;
+        for (; pos < input.Length; pos++) {
+            var c = input[pos];
+            if (char.IsDigit(c)) { continue; }
+            if (c is 'e' or 'E') { break; }
+            if (c is not ('.' or ',')) { return default; }
+
+            // Der letzte Trenner ist das Dezimalzeichen. Davor nur Dreiergruppen zulassen, keine Datumsangaben.
+            if (decimalIdx >= 0) {
+                if (pos - decimalIdx != 4 || groups == 0 && (decimalIdx - start is 0 or > 3)) { return default; }
+                groups++;
+            }
+            decimalIdx = pos;
         }
 
-        if (input.Length == 0) { return null; }
+        if (pos == start) { return default; }
+        if (decimalIdx < 0 || groups == 0 && input[decimalIdx] == '.') { return input; }
 
-        // 2. Exponent (z.B. e+10) isolieren, damit er nicht durch die Trenner-Logik läuft
-        var exponent = "";
-        var expIdx = input.IndexOfAny(new[] { 'e', 'E' });
-        if (expIdx >= 0) {
-            exponent = input[expIdx..];
-            input = input[..expIdx];
+        // Tausendertrenner entfernen und den Nachkommateil mit Dezimalpunkt übernehmen.
+        var length = input.Length - groups;
+        var cleanNumber = length <= buffer.Length ? buffer[..length] : new char[length];
+        if (groups == 0) {
+            input.CopyTo(cleanNumber);
+            cleanNumber[decimalIdx] = '.';
+            return cleanNumber;
         }
 
-        // 3. Trenner-Analyse (Punkt vs. Komma)
-        var lastDot = input.LastIndexOf('.');
-        var lastComma = input.LastIndexOf(',');
-
-        // Wir definieren den LETZTEN Trenner als das Dezimalzeichen
-        var decimalIdx = Math.Max(lastDot, lastComma);
-
-        var cleanNumber = new StringBuilder();
-        if (isNegative)
-            cleanNumber.Append('-');
-
-        if (decimalIdx == -1) {
-            // Keine Trenner vorhanden: Nur Ziffern erlaubt
-            foreach (var c in input) {
-                if (!char.IsDigit(c)) { return null; }
-                cleanNumber.Append(c);
-            }
-        } else {
-            // Trenner vorhanden: Vorkommateil säubern, Nachkommateil prüfen
-            var integerPart = input[..decimalIdx];
-            var fractionalPart = input[(decimalIdx + 1)..];
-
-            // Tausender-Gruppierung: alle Gruppen nach der ersten müssen exakt 3 Ziffern haben.
-            // Sonst ist der Text kein sauberer Zahlenwert (z. B. „15.06.2026“), sondern
-            // vermutlich Datum/Text — null, damit die Aufrufer die Datums-Logik versuchen.
-            var gruppen = integerPart.Split('.', ',');
-            if (gruppen.Length > 1 && (gruppen[0].Length is 0 or > 3 || gruppen.Skip(1).Any(g => g.Length != 3))) { return null; }
-
-            // Vorkommateil: Ziffern behalten, Punkte/Kommas ignorieren (Tausendertrenner)
-            foreach (var c in integerPart) {
-                if (char.IsDigit(c))
-                    cleanNumber.Append(c);
-                else if (c is '.' or ',') { continue; } else { return null; }
-            }
-
-            // Dezimalpunkt für InvariantCulture setzen
-            cleanNumber.Append('.');
-
-            // Nachkommateil: NUR Ziffern erlaubt
-            foreach (var c in fractionalPart) {
-                if (!char.IsDigit(c)) { return null; }
-                cleanNumber.Append(c);
-            }
+        var written = 0;
+        for (var i = 0; i < decimalIdx; i++) {
+            if (input[i] is not ('.' or ',')) { cleanNumber[written++] = input[i]; }
         }
-
-        // Exponent wieder dran und fertig
-        cleanNumber.Append(exponent);
-        return cleanNumber.ToString();
+        cleanNumber[written++] = '.';
+        input[(decimalIdx + 1)..].CopyTo(cleanNumber[written..]);
+        return cleanNumber;
     }
 
     #endregion

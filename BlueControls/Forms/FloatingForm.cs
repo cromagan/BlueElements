@@ -11,7 +11,6 @@ public partial class FloatingForm : Form {
 
     private static readonly List<FloatingForm> AllBoxes = [];
     private static MessageFilter? _messageFilter;
-    private bool _topMost = true;
 
     #endregion
 
@@ -69,15 +68,15 @@ public partial class FloatingForm : Form {
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public new bool TopMost {
-        get => _topMost;
+        get;
         set {
-            if (_topMost == value) { return; }
-            _topMost = value;
+            if (field == value) { return; }
+            field = value;
             if (IsHandleCreated) {
                 WindowsRemoteControl.SetWindowTopMost(Handle, value);
             }
         }
-    }
+    } = true;
 
     protected Control? ConnectedControl { get; }
 
@@ -85,7 +84,7 @@ public partial class FloatingForm : Form {
         get {
             var oParam = base.CreateParams;
             oParam.ExStyle |= (int)ExStyle.EX_NOACTIVATE | (int)ExStyle.EX_TOOLWINDOW;
-            if (_topMost) {
+            if (TopMost) {
                 oParam.ExStyle |= (int)ExStyle.EX_TOPMOST;
             }
             oParam.Parent = IntPtr.Zero;

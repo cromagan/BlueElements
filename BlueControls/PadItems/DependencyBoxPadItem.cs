@@ -30,8 +30,8 @@ public sealed class DependencyBoxPadItem : PadItem {
             Node = node;
             _punktObenLinks = new PointM("Oben Links", position.Left, position.Top);
             _punktUntenRechts = new PointM("Unten Rechts", position.Right, position.Bottom);
-            MovablePoint.Add(_punktObenLinks);
-            MovablePoint.Add(_punktUntenRechts);
+            MovablePoint.Add(_punktObenLinks, ChangeFlags.None);
+            MovablePoint.Add(_punktUntenRechts, ChangeFlags.None);
             PointsForSuccessfullyMove.AddRange(MovablePoint);
             CalculateJointMiddle(_punktObenLinks, _punktUntenRechts);
         } finally {

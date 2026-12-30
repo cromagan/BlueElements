@@ -32,17 +32,9 @@ public class CellGetFilterScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
-        var (allFi, errorreason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 3, MyTable(scp), scp.ScriptName, true);
-
-        if (allFi is null || !string.IsNullOrEmpty(errorreason)) { return new DoItFeedback($"Filter-Fehler: {errorreason}", needsScriptFix); }
-
-        if (allFi.Table is not { IsDisposed: false } tb) {
-            allFi.Dispose();
-            return new DoItFeedback("Tabellenfehler!", true);
-        }
-
-        var r = allFi.Rows;
-        allFi.Dispose();
+        var (r, tb, error) = FilterScriptCommand.FilterRows(attvar, 3, scp);
+        if (error is not null) { return error; }
+        if (tb is not { IsDisposed: false }) { return new DoItFeedback("Tabelle verworfen", false); }
 
         var returncolumn = tb.Column[attvar.ValueStringGet(0)];
         if (returncolumn is null) { return new DoItFeedback("Spalte nicht gefunden: " + attvar.ValueStringGet(0), true); }

@@ -55,6 +55,8 @@ public partial class FlexiControlForFilter : GenericControlReciverSender, IHasSe
     /// </summary>
     public SnapFilterMode Einschnappen { get; } = SnapFilterMode.Wenn_Vorhanden;
 
+    string? IHasFieldVariable.FieldValue => FilterSingleColumn is null ? null : Value;
+
     public string FieldName {
         get {
             if (GeneratedFrom is not IHasFieldVariable efpi) { return string.Empty; }

@@ -3,6 +3,7 @@
 using BlueControls.Designer_Support;
 using BlueControls.EventArgs;
 using System.Text;
+using System.Threading.Tasks;
 using static BlueBasics.ClassesStatic.IO;
 
 namespace BlueControls.Controls;
@@ -18,6 +19,8 @@ public sealed class LastFilesCombo : ComboBox, IHasSettings {
 
     // Maximale Anzahl der anzuzeigenden Einträge.
     private const int MaxCount = 20;
+
+    private volatile int _menuVersion;
 
     #endregion
 
@@ -107,7 +110,7 @@ public sealed class LastFilesCombo : ComboBox, IHasSettings {
 
         var entry = Settings
             .Select(s => s.SplitAndCutBy("|"))
-            .FirstOrDefault(x => x.Length > 0 && x[0] == keyName);
+            .LastOrDefault(x => x.Length > 0 && x[0] == keyName);
 
         if (entry is not null) {
             var additional = entry.Length > 1 && !string.IsNullOrEmpty(entry[1]) ? entry[1] : string.Empty;
@@ -135,15 +138,39 @@ public sealed class LastFilesCombo : ComboBox, IHasSettings {
     /// Generiert die Menüeinträge basierend auf den aktuellen Einstellungen.
     /// </summary>
     private void GenerateMenu() {
+        var version = ++_menuVersion;
         ItemClear();
-        var validEntries = Settings
-            .AsEnumerable()
-            .Reverse()
-            .Select(s => s.SplitAndCutBy("|"))
-            .Where(x => x.Length > 0 && !string.IsNullOrEmpty(x[0]) && base[x[0]] is null)
-            .Where(x => !MustExist || FileExists(x[0]))
-            .Take(MaxCount)
-            .ToList();
+        Enabled = false;
+        if (!SettingsLoaded || Settings.Count == 0 || IsDisposed || Disposing) { return; }
+
+        var entries = Settings.ToArray().Reverse()
+            .Select(static s => s.SplitAndCutBy("|"))
+            .Where(static x => x.Length > 0 && !string.IsNullOrEmpty(x[0]))
+            .DistinctBy(static x => x[0], MustExist ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        if (!MustExist) {
+            FillMenu(entries.Take(MaxCount).ToList());
+        } else if (IsHandleCreated) {
+            _ = CheckFilesAsync(entries, version);
+        }
+    }
+
+    private async Task CheckFilesAsync(IEnumerable<string[]> entries, int version) {
+        var validEntries = await Task.Run(() => entries.TakeWhile(_ => version == _menuVersion && !IsDisposed && !Disposing)
+            .Where(static x => FileExists(x[0])).Take(MaxCount).ToList()).ConfigureAwait(false);
+
+        if (version != _menuVersion || !IsHandleCreated || IsDisposed || Disposing) { return; }
+        try {
+            await InvokeAsync(() => {
+                if (version == _menuVersion && !IsDisposed && !Disposing) { FillMenu(validEntries); }
+            }).ConfigureAwait(false);
+        } catch (InvalidOperationException) when (!IsHandleCreated || IsDisposed || Disposing) {
+            // Das Fenster wurde während der Prüfung geschlossen.
+        }
+    }
+
+    private void FillMenu(List<string[]> validEntries) {
+        var items = new List<ListItem>(validEntries.Count);
 
         for (var i = 0; i < validEntries.Count; i++) {
             var x = validEntries[i];
@@ -156,9 +183,10 @@ public sealed class LastFilesCombo : ComboBox, IHasSettings {
                 sb.Append(" - ").Append(x[1]);
             }
 
-            ItemAdd(new TextListItem(sb.ToString(), x[0], null, false, true, string.Empty, i.ToString3()));
+            items.Add(new TextListItem(sb.ToString(), x[0], null, false, true, string.Empty, i.ToString3()));
         }
 
+        ItemAddRange(items);
         Enabled = validEntries.Count > 0;
     }
 

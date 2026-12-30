@@ -59,7 +59,7 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         if (toEdit is not FilterCollection fc) { return false; }
 
         Table = fc.Table;
-        UpdateFilterList();
+        UpdateFilterList(fc);
         return true;
     }
 
@@ -110,14 +110,11 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         }
     }
 
-    private void UpdateFilterList() {
-        if (InputItem is not FilterCollection fc) { return; }
-
+    private void UpdateFilterList(FilterCollection fc) {
         lstFilterItems.ItemClear();
-
-        foreach (var fi in fc) {
-            lstFilterItems.ItemAdd(ItemOf(fi, fi.KeyName));
-        }
+        var items = new List<ListItem>(fc.Count);
+        foreach (var fi in fc) { items.Add(ItemOf(fi, fi.KeyName)); }
+        lstFilterItems.ItemAddRange(items);
     }
 
     private void WriteCurrentFilterBack() {
@@ -131,7 +128,7 @@ public partial class FilterCollectionEditor : EditorEasy, IHasTable {
         if (!fc.Add(editedFi).IsSuccessful) { return; }
         fc.Remove(oldFi);
 
-        UpdateFilterList();
+        UpdateFilterList(fc);
         SelectFilter(editedFi);
     }
 

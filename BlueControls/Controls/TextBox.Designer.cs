@@ -19,16 +19,7 @@ namespace BlueControls.Controls
         private void InitializeComponent()
         {
             this.components = new Container();
-            this.SpellChecker = new BackgroundWorker();
             this.SuspendLayout();
-            //
-            //SpellChecker
-            //
-            SpellChecker.WorkerReportsProgress = true;
-            SpellChecker.WorkerSupportsCancellation = true;
-            SpellChecker.DoWork += new DoWorkEventHandler(SpellChecker_DoWork);
-            SpellChecker.ProgressChanged += new ProgressChangedEventHandler(SpellChecker_ProgressChanged);
-            SpellChecker.RunWorkerCompleted += new RunWorkerCompletedEventHandler(SpellChecker_RunWorkerCompleted);
             //
             //TextBox
             //
@@ -36,6 +27,5 @@ namespace BlueControls.Controls
             Name = "TextBox";
             this.ResumeLayout(false);
         }
-        internal BackgroundWorker SpellChecker;
     }
 }

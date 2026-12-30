@@ -346,25 +346,8 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
     internal bool IsVisible(Rectangle controlArea, float zoom, float offsetX, float offsetY) => Visible && ControlPosition(zoom, offsetX, offsetY).IntersectsWith(controlArea);
 
     /// <summary>
-    /// Gemeinsame Logik für den Start einer Zell-Editierung direkt über
-    /// TableView.BeginEdit. Wird von RowTableElement
-    /// (mit echter Row) und NewRowTableElement (mit <c>null</c>)
-    /// aus ihrem HandleDoubleClick aufgerufen.
-    /// Übernimmt Editability-Prüfung, LinkedCell-Auflösung, Bestimmung des
-    /// Edit-Typs, Positions-/Größen-Berechnung und startet das Edit über
-    /// TableView.BeginEdit. Die Auswahllisten-Ermittlung für
-    /// Strategien mit NeedsSuggestions übernimmt die TableView
-    /// dort einheitlich.
+    /// Öffnet die Zelle nach Prüfung der Rechte und der verknüpften Zielzelle zur Bearbeitung.
     /// </summary>
-    /// <param name="tableView"></param>
-    /// <param name="viewItem"></param>
-    /// <param name="row">Die Row, in der editiert wird — <c>null</c> für
-    /// "neue Zeile".</param>
-    /// <param name="chunkValue"></param>
-    /// <param name="rowContainer">Das sichtbare Item (RowListItem oder
-    /// NewRowTableElement), das für die Positionsberechnung herangezogen wird.</param>
-    /// <returns><c>true</c>, wenn ein Edit gestartet wurde (oder die Zelle
-    /// bewusst nicht editierbar ist, der Klick also verarbeitet wurde).</returns>
     protected internal bool BeginCellEdit(TableView tableView, ColumnViewItem? viewItem, TableElement rowContainer, RowItem? row, string? chunkValue) {
         var notEditableReason = tableView.IsCellEditableInView(viewItem, rowContainer as RowTableElement, chunkValue, true);
         if (notEditableReason is { Length: > 0 } f) {
@@ -377,14 +360,15 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
             return true;
         }
 
-        // LinkedCell-Auflösung nur bei echter Row und Relations-Spalte.
-        // Position, Style und Commit basieren weiterhin auf der Original-Spalte;
-        // nur der ControlStrategy und das Dropdown werden über die Ziel-Spalte bestimmt.
+        // Position und Stil stammen aus der sichtbaren Spalte, Werte und Strategie aus der Zielzelle.
         var contentHolderCellColumn = originalColumn;
         var contentHolderCellRow = row;
-        var linkedCellInfo = string.Empty;
         if (contentHolderCellRow is { IsDisposed: false } cr && originalColumn.RelationType == RelationType.CellValues) {
-            (contentHolderCellColumn, contentHolderCellRow, linkedCellInfo, _) = cr.LinkedCellData(contentHolderCellColumn, true, true, false);
+            (contentHolderCellColumn, contentHolderCellRow, var linkedCellInfo, _) = cr.LinkedCellData(contentHolderCellColumn, true, true, false);
+            if (linkedCellInfo.Length > 0) {
+                TableView.NotEditableInfo(linkedCellInfo);
+                return true;
+            }
         }
 
         if (contentHolderCellColumn is not { IsDisposed: false }) {
@@ -404,10 +388,7 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
             return true;
         }
 
-        // Ab hier wird wirklich editiert: Den Chunk der Ziel-Zeile claimen,
-        // damit fremde Instanzen ab Bearbeitungsbeginn gesperrt sind —
-        // nicht erst mit dem nächsten Speichern. Bei einer neuen Zeile
-        // gibt es noch keinen Chunk.
+        // Die Zielzeile während der Eingabe gegen fremde Schreibzugriffe sperren.
         if (contentHolderCellRow is { IsDisposed: false, Table: { } editTable } editRow) {
             var claimError = editTable.PrepareEdit(editRow.ChunkValue);
 
@@ -417,17 +398,30 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
             }
         }
 
+        if (row is not null && (row.IsDisposed || contentHolderCellColumn.IsDisposed || contentHolderCellRow is not { IsDisposed: false })) {
+            TableView.NotEditableInfo("Die Zelle wurde während des Ladens verworfen.");
+            return true;
+        }
+
+        var cellText = contentHolderCellRow?.CellGetString(contentHolderCellColumn) ?? string.Empty;
+
+        // Zellwert und Bearbeitungsziel bis zur Übernahme festhalten.
+        void ApplyCellValue(string value) {
+            var target = rowContainer as RowTableElement;
+            if (target?.Row != row || viewItem.Column != originalColumn) {
+                TableView.NotEditableInfo("Das Bearbeitungsziel wurde geändert.");
+                return;
+            }
+
+            TableView.NotEditableInfo(TableView.UserEdited(tableView, value, viewItem, target,
+                contentHolderCellRow is null ? null : (contentHolderCellRow, contentHolderCellColumn, cellText)));
+        }
+
         if (strategy.SupportsSuggestions && !strategy.SupportsTextEdit) {
             // Dropdown benötigt ein echtes RowListItem als Container.
             if (rowContainer is not RowTableElement rli) { return true; }
 
-            // Bei LinkedCell-Spalten (column != originalColumn) kann für
-            // eine neue Zeile kein Dropdown erstellt werden.
-            if (contentHolderCellColumn != originalColumn && contentHolderCellRow is null) {
-                TableView.NotEditableInfo(linkedCellInfo is { Length: > 0 } li ? li : "Bei Zellverweisen kann keine neue Zeile erstellt werden.");
-                return true;
-            }
-
+            // Ein Dropdown für eine verknüpfte Spalte benötigt die aufgelöste Zielzeile.
             contentHolderCellColumn.AddSystemInfo("Edit in Table", UserName);
 
             // Aktuell ausgewählte Werte der Zelle als Startwert für das
@@ -453,7 +447,7 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
                 dia,
                 new Rectangle(ddLocation, ddSize),
                 ddValue,
-                v => ApplyCellValue(tableView, viewItem, rli, v),
+                ApplyCellValue,
                 originalColumn,
                 contentHolderCellColumn,
                 contentHolderCellRow,
@@ -465,13 +459,12 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
 
         contentHolderCellColumn.AddSystemInfo("Edit in Table", UserName);
 
-        // Position / Size — entspricht der früheren GetEditBounds + ConfigureAndActivateCellEdit-Logik.
+        // Position und Größe des Eingabefelds.
         var zoom = tableView.Zoom;
         var offsetX = tableView.OffsetX;
         var offsetY = tableView.OffsetY;
 
         var controlPos = rowContainer.ControlPosition(zoom, offsetX, offsetY);
-        var cellText = row?.CellGetString(originalColumn) ?? string.Empty;
 
         // Spalte erlaubt Mehrzeiler, wird aber einzeilig angezeigt ->
         // Edit-Feld vergrößern, damit mehrzeilig getippt werden kann.
@@ -497,7 +490,7 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
             dia,
             new Rectangle(location, size),
             cellText,
-            v => ApplyCellValue(tableView, viewItem, rowContainer as RowTableElement, v),
+            ApplyCellValue,
             originalColumn,
             null,
             null,
@@ -528,30 +521,29 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
         // Indent auf die Spalten-Position anwenden — sonst würde der in Draw
         // berechnete controlIndented-Bereich für die Spalten ignoriert.
         var indentOffset = IndentWidth.CanvasToControl(zoom) * Indent;
+        var items = Arrangement.RenderingItems;
+        using var backcolor = this is RowTableElement { Row: { IsDisposed: false, Table.ChangesRowColor: true } r } && r.CheckRow().RowColor is { } rowColor
+            ? new SolidBrush(rowColor)
+            : null;
 
         for (var du = 0; du < 2; du++) {
-            foreach (var viewItem in Arrangement.RenderingItems) {
+            foreach (var viewItem in items) {
                 if (DoSpezialOrder && (viewItem.Permanent && du == 0 || !viewItem.Permanent && du == 1)) { continue; }
                 if (!viewItem.IsOk()) { continue; }
 
                 var left = viewItem.ControlColumnLeft((int)offsetX) + indentOffset;
 
                 if (left > visibleAreaControl.Width) { continue; }
-                if (left + viewItem.ControlColumnWidth() < 0) { continue; }
+                var width = viewItem.ControlColumnWidth();
+                if (left + width < 0) { continue; }
 
-                var area = new Rectangle(left, (int)positionControl.Top, viewItem.ControlColumnWidth(), (int)positionControl.Height);
-
-                var t = viewItem.Column?.DoOpticalTranslation ?? TranslationType.Original_Anzeigen;
-                if (!translate) { t = TranslationType.Original_Anzeigen; }
+                var area = new Rectangle(left, (int)positionControl.Top, width, (int)positionControl.Height);
+                var t = translate && viewItem.Column is { } column ? column.DoOpticalTranslation : TranslationType.Original_Anzeigen;
 
                 if (!DoSpezialOrder) {
                     if (!viewItem.Permanent) {
                         area.X = Math.Max(area.X, Arrangement.ControlColumnsPermanentWidth() + indentOffset);
                     }
-                }
-                Brush? backcolor = null;
-                if (this is RowTableElement rli && rli.Row is { IsDisposed: false } r && r.Table is { ChangesRowColor: true }) {
-                    if (r.CheckRow().RowColor is { } rowColor) { backcolor = new SolidBrush(rowColor); }
                 }
 
                 gr.SmoothingMode = SmoothingMode.None;
@@ -576,7 +568,8 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
         if (indentOffset > 0) {
             var effectiveOffsetX = (int)offsetX;
             var fillX = positionControl.X - indentOffset - effectiveOffsetX;
-            gr.FillRectangle(new SolidBrush(Skin.Color_Back(Design.Table_And_Pad, States.Standard)), new RectangleF(fillX, positionControl.Y, indentOffset, positionControl.Height));
+            var fb = BackgroundFill.GetBrush(Skin.Color_Back(Design.Table_And_Pad, States.Standard));
+            lock (fb) { gr.FillRectangle(fb, fillX, positionControl.Y, indentOffset, positionControl.Height); }
         }
 
         // Bereich RECHTS neben den Spalten mit der Control-Backcolor füllen
@@ -586,7 +579,8 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
         // eingerückte Body-Zeilen. Der Spalt auf der rechten Seite wird
         // hier gefüllt.
         if (positionControl.Right < visibleAreaControl.Right) {
-            gr.FillRectangle(new SolidBrush(Skin.Color_Back(Design.Table_And_Pad, States.Standard)), new RectangleF(positionControl.Right, positionControl.Y, visibleAreaControl.Right - positionControl.Right, positionControl.Height));
+            var fb = BackgroundFill.GetBrush(Skin.Color_Back(Design.Table_And_Pad, States.Standard));
+            lock (fb) { gr.FillRectangle(fb, positionControl.Right, positionControl.Y, visibleAreaControl.Right - positionControl.Right, positionControl.Height); }
         }
     }
 
@@ -606,14 +600,6 @@ public abstract class TableElement : IStyleable, IComparable, IHasKeyName, IHasQ
     }
 
     protected void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-
-    /// <summary>
-    /// Schreibt den übergebenen Wert als neuen Zellinhalt — inkl. Formatprüfung
-    /// und Rückmeldung bei Fehler (über TableView.UserEdited).
-    /// Commit-Callback aus BeginCellEdit, der an
-    /// TableView.BeginEdit übergeben wird.
-    /// </summary>
-    private void ApplyCellValue(TableView tableView, ColumnViewItem? column, RowTableElement? row, string value) => TableView.NotEditableInfo(TableView.UserEdited(tableView, value, column, row, true));
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);
 

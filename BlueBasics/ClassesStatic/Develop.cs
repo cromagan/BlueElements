@@ -496,7 +496,7 @@ public static class Develop {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.DefaultThreadCurrentUICulture = ci;
 
-        TraceLogging_Start(TempFile(string.Empty, AppName() + "-Trace.html"));
+        TraceLogging_Start(TempFile(string.Empty, AppName() + "-Trace.html"), true);
 
         // WICHTIG: Timer muss im statischen Field _shutdownTimer gehalten werden.
         // System.Threading.Timer wird sonst vom GC eingesammelt und der
@@ -509,6 +509,7 @@ public static class Develop {
             if (!string.IsNullOrEmpty(_currentTraceLogFile)) {
                 // Trace-Log soll umgeleitet werden
                 Trace.WriteLine("    </table>");
+                Trace.WriteLine("  </font>");
                 Trace.WriteLine("  </body>");
                 Trace.WriteLine(" </html>");
 
@@ -527,10 +528,9 @@ public static class Develop {
         _deleteTraceLog = true;
     }
 
-    public static void TraceLogging_Start(string traceFileName) {
+    public static void TraceLogging_Start(string traceFileName, bool deleteIfEmpty) {
         TraceLogging_End();
-        _deleteTraceLog = true;
-        if (FileExists(_currentTraceLogFile)) { DeleteFile(_currentTraceLogFile, false); }
+        _deleteTraceLog = deleteIfEmpty;
         _currentTraceLogFile = TempFile(traceFileName);
         _traceListener = new TextWriterTraceListener(_currentTraceLogFile);
         Trace.Listeners.Add(_traceListener);

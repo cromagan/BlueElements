@@ -25,7 +25,6 @@ public class TextBoxControlStrategy : ControlStrategy {
     public const string TextFormatingAllowedKey = "textformatingallowed";
 
     private TextBox? _control;
-    private EventHandler<NavigationDirectionEventArgs>? _navigateHandler;
 
     #endregion
 
@@ -81,58 +80,44 @@ public class TextBoxControlStrategy : ControlStrategy {
 
     public override async Task HighlightWordsAsync(IReadOnlyList<string> words, string ownWord, CancellationToken cancellationToken) {
         if (_control is not { IsDisposed: false } txb) { return; }
-
-        var initT = await Develop.GetSafePropertyValueAsync(() => txb.Text);
-        if (string.IsNullOrEmpty(initT)) { return; }
-
         cancellationToken.ThrowIfCancellationRequested();
 
-        await Task.Run(async () => {
-            bool processSuccessful;
-            do {
-                processSuccessful = true;
-                try {
-                    await Develop.InvokeAsync(() => {
-                        if (!txb.IsDisposed) {
-                            txb.Unmark(MyOwnMarkRenderer.Type);
-                            txb.Unmark(OtherRowMarkRenderer.Type);
-                            txb.Invalidate();
-                        }
-                    });
+        string ReadText() => txb.Text;
+        var initT = txb.InvokeRequired ? await txb.InvokeAsync(ReadText, cancellationToken) : txb.Text;
+        List<(string Type, int First, int Last)> matches = [];
 
+        void FindMatches() {
+            foreach (var thisWord in words) {
+                var cap = 0;
+                while (cap < initT.Length) {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var fo = initT.IndexOfWord(thisWord, cap, RegexOptions.IgnoreCase);
+                    if (fo < 0) { break; }
 
-                    foreach (var thisWord in words) {
-                        var cap = 0;
-                        do {
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            var currentText = await Develop.GetSafePropertyValueAsync(() => txb.Text);
-                            if (initT is null || currentText != initT) { return; }
-
-                            var fo = initT.IndexOfWord(thisWord, cap, RegexOptions.IgnoreCase);
-                            if (fo < 0) { break; }
-
-                            await Develop.InvokeAsync(() => {
-                                if (!txb.IsDisposed) {
-                                    if (string.Equals(thisWord, ownWord, StringComparison.OrdinalIgnoreCase)) {
-                                        txb.Mark(MyOwnMarkRenderer.Type, fo, fo + thisWord.Length - 1);
-                                    } else {
-                                        txb.Mark(OtherRowMarkRenderer.Type, fo, fo + thisWord.Length - 1);
-                                    }
-                                    txb.Invalidate();
-                                }
-                            });
-
-                            cap = fo + thisWord.Length;
-                        } while (true);
-                    }
-                } catch {
-                    processSuccessful = false;
-                    await Task.Delay(100, cancellationToken);
+                    cap = fo + thisWord.Length;
+                    var type = string.Equals(thisWord, ownWord, StringComparison.OrdinalIgnoreCase) ? MyOwnMarkRenderer.Type : OtherRowMarkRenderer.Type;
+                    matches.Add((type, fo, cap - 1));
                 }
-            } while (!processSuccessful && !cancellationToken.IsCancellationRequested);
-        }, cancellationToken);
+            }
+        }
+
+        void ApplyMatches() {
+            if (cancellationToken.IsCancellationRequested || txb.IsDisposed || txb != _control || txb.Text != initT) { return; }
+
+            txb.Unmark(MyOwnMarkRenderer.Type);
+            txb.Unmark(OtherRowMarkRenderer.Type);
+            foreach (var match in matches) {
+                txb.Mark(match.Type, match.First, match.Last);
+            }
+            txb.Invalidate();
+        }
+
+        if (initT.Length > 0 && words.Count > 0) { await Task.Run(FindMatches, cancellationToken); }
+        if (txb.InvokeRequired) {
+            await txb.InvokeAsync(ApplyMatches, cancellationToken);
+        } else {
+            ApplyMatches();
+        }
     }
 
     /// <summary>
@@ -167,8 +152,7 @@ public class TextBoxControlStrategy : ControlStrategy {
 
     public override void SubscribeEvents() {
         _control?.TextChanged += ValueChanged_TextBox;
-        _navigateHandler = (_, e) => OnNavigateToNext(e.Direction);
-        _control?.NavigateToNext += _navigateHandler;
+        _control?.NavigateToNext += Control_NavigateToNext;
         _control?.EnterKey += Control_EnterKey;
         _control?.EscKey += Control_EscKey;
         _control?.TabKey += Control_TabKey;
@@ -179,7 +163,7 @@ public class TextBoxControlStrategy : ControlStrategy {
 
     public override void UnsubscribeEvents() {
         _control?.TextChanged -= ValueChanged_TextBox;
-        _control?.NavigateToNext -= _navigateHandler;
+        _control?.NavigateToNext -= Control_NavigateToNext;
         _control?.EnterKey -= Control_EnterKey;
         _control?.EscKey -= Control_EscKey;
         _control?.TabKey -= Control_TabKey;
@@ -223,6 +207,8 @@ public class TextBoxControlStrategy : ControlStrategy {
     private void Control_EscKey(object? sender, System.EventArgs e) => OnEscKey();
 
     private void Control_LostFocus(object? sender, System.EventArgs e) => OnLostFocus();
+
+    private void Control_NavigateToNext(object? sender, NavigationDirectionEventArgs e) => OnNavigateToNext(e.Direction);
 
     private void Control_TabKey(object? sender, System.EventArgs e) => OnTabKey();
 

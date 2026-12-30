@@ -1,110 +1,102 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Buffers;
+
 namespace BlueBasics.ClassesStatic;
 
 public static class MathFormulaParser {
+
+    private static readonly SearchValues<char> AllowedChars = SearchValues.Create(Char_Numerals + ".,()+-/*^");
 
     #region Methods
 
     public static double? Ergebnis(string formel) {
         formel = formel.Replace(" ", string.Empty);
-        return string.IsNullOrEmpty(formel)
-            ? null
-            : formel != formel.ReduceToChars(Char_Numerals + ".,()+-/*^") ? null : ErgebnisCore(formel);
+        return formel.Length == 0 || formel.AsSpan().ContainsAnyExcept(AllowedChars) ? null : ErgebnisCore(formel);
     }
 
     public static int LastMinusIndex(string formel) {
-        if (!formel.Contains('-')) { return -1; }
-        var lastMin = 1;
-        var okMin = -1;
-        while (true) {
-            lastMin = formel.IndexOf('-', lastMin);
-            if (lastMin < 1) { break; }
-            var vorZ = formel[lastMin - 1];
-            if (char.IsDigit(vorZ) || vorZ == ')') { okMin = lastMin; } // FIX: auch schließende Klammer vor Minus zulassen
-            lastMin++;
+        for (var i = formel.Length - 1; i > 0; i--) {
+            // Binäres Minus nach einer Ziffer oder schließenden Klammer.
+            if (formel[i] == '-' && (char.IsDigit(formel[i - 1]) || formel[i - 1] == ')')) { return i; }
         }
-        return okMin;
+        return -1;
     }
 
     private static double? ErgebnisCore(string formel) {
-        formel = formel.Trim();
-
-        // Umschließende Klammern nur entfernen, wenn sie wirklich das Ganze umschließen
-        while (formel.IsEnclosedBy('(', ')')) {
-            formel = formel[1..^1].Trim();
-        }
-
-        formel = NormalisiereVorzeichen(formel);
-
-        // Führendes + entfernen
-        if (formel.StartsWith('+')) { formel = formel[1..]; }
-
-        // Klammern auflösen
-        if (formel.Contains(')')) {
-            var a = formel.LastIndexOf('(');
-            var e = formel.IndexOf(')', a);
-            if (a < 0 || e < 0 || a >= e) { return null; }
-            var inner = formel[(a + 1)..e];
-            var replacer = ErgebnisCore(inner);
-            if (replacer is null) { return null; }
-            // Kulturunabhängig mit InvariantCulture (statt Komma/Punkt Turnerei)
-            var repString = ((double)replacer).ToString("0.#############################", CultureInfo.InvariantCulture);
-            formel = formel[..a] + repString + formel[(e + 1)..];
-            formel = NormalisiereVorzeichen(formel);
-            return ErgebnisCore(formel);
-        }
-
-        // Numerisch?
-        if (formel.Replace('.', ',').IsNumeral()) { return DoubleParse(formel.Replace('.', ',')); }
-
-        // Operator-Suche nach Priorität: + - (letztes binäres), dann * /, dann ^ (rechtsassoziativ)
-        // Ebene 1: + -
-        var tmp = Math.Max(formel.LastIndexOf('+'), LastMinusIndex(formel));
-        if (tmp > 0) {
-            var sep = formel[tmp];
-            var w1 = ErgebnisCore(formel[..tmp]);
-            if (w1 is null) { return null; }
-            var w2 = ErgebnisCore(formel[(tmp + 1)..]);
-            if (w2 is null) { return null; }
-            return sep == '+' ? w1 + w2 : w1 - w2;
-        }
-
-        // Ebene 2: * /
-        var mul = formel.LastIndexOf('*');
-        var div = formel.LastIndexOf('/');
-        tmp = Math.Max(mul, div);
-        if (tmp > 0) {
-            var sep = formel[tmp];
-            var w1 = ErgebnisCore(formel[..tmp]);
-            if (w1 is null) { return null; }
-            var w2 = ErgebnisCore(formel[(tmp + 1)..]);
-            if (w2 is null) { return null; }
-            if (sep == '/') {
-                if (w2 == 0) { return null; }
-                return w1 / w2;
+        while (true) {
+            // Nur Klammern um den gesamten Ausdruck entfernen.
+            while (formel.IsEnclosedBy('(', ')')) {
+                formel = formel[1..^1];
             }
-            return w1 * w2;
+
+            formel = NormalisiereVorzeichen(formel);
+            // Führendes + entfernen
+            if (formel.StartsWith('+')) { formel = formel[1..]; }
+
+            // Klammern von innen nach außen auflösen.
+            var a = formel.LastIndexOf('(');
+            if (a < 0) { break; }
+            var e = formel.IndexOf(')', a);
+            if (e < 0 || ErgebnisCore(formel[(a + 1)..e]) is not { } replacer) { return null; }
+            // Zwischenergebnisse kulturunabhängig runden.
+            var repString = replacer.ToString("0.#############################", CultureInfo.InvariantCulture);
+            formel = string.Concat(formel.AsSpan(0, a), repString, formel.AsSpan(e + 1));
         }
 
-        // Ebene 3: ^ (rechtsassoziativ => wir suchen das erste von rechts, aber splitten so, dass rechts rekursiv weiter aufgelöst wird)
-        var pow = formel.LastIndexOf('^');
-        if (pow > 0) {
-            var w1 = ErgebnisCore(formel[..pow]);
-            if (w1 is null) { return null; }
-            var w2 = ErgebnisCore(formel[(pow + 1)..]);
-            if (w2 is null) { return null; }
-            return Math.Pow((double)w1, (double)w2); // FIX
+        // Pro Priorität von links nach rechts rechnen, auch bei Potenzen.
+        double? sum = null;
+        double? product = null;
+        double? power = null;
+        var add = '+';
+        var mult = '*';
+        var start = 0;
+        for (var i = 0; i <= formel.Length; i++) {
+            var op = i == formel.Length ? '\0' : formel[i];
+            // Ein negatives Zahlliteral beginnt direkt am Anfang des Operanden.
+            if (char.IsAsciiDigit(op) || op is '.' or ',' || (op == '-' && i == start)) { continue; }
+            if (i == start || (op == '-' && !char.IsAsciiDigit(formel[i - 1])) ||
+                !DoubleTryParse(formel.AsSpan(start, i - start), out var value)) { return null; }
+            start = i + 1;
+
+            // Ebene 3: ^
+            power = power is { } basis ? Math.Pow(basis, value) : value;
+            if (op == '^') { continue; }
+
+            // Ebene 2: * /
+            if (product is null) {
+                product = power;
+            } else if (mult == '*') {
+                product *= power;
+            } else {
+                if (power == 0) { return null; }
+                product /= power;
+            }
+            power = null;
+            if (op is '*' or '/') {
+                mult = op;
+                continue;
+            }
+
+            // Ebene 1: + -
+            if (sum is null) {
+                sum = product;
+            } else if (add == '+') {
+                sum += product;
+            } else {
+                sum -= product;
+            }
+            product = null;
+            if (op == '\0') { return sum; }
+            if (op is not ('+' or '-')) { return null; }
+            add = op;
         }
-
-        // Führendes negatives Zahlliteral? (z.B. -3)
-        if (formel.StartsWith('-') &&
-            DoubleTryParse(formel[1..].Replace('.', ','), out var result)) { return -result; }
-
         return null;
     }
 
     private static string NormalisiereVorzeichen(string f) {
+        var first = f.AsSpan().IndexOfAny('+', '-');
+        if (first < 0 || f.AsSpan(first + 1).IndexOfAny('+', '-') < 0) { return f; }
         // Wiederholen bis stabil
         while (true) {
             var alt = f;

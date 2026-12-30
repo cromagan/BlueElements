@@ -1,7 +1,9 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Buffers;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace BlueScript.ScriptVariables;
 
@@ -46,7 +48,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
     private static readonly ConcurrentCache<Type, ScriptVariable> _instanceCache = new(30);
 
-    private static HashSet<string>? _commandNames;
+    private static readonly SearchValues<char> NameChars = SearchValues.Create(AllowedCharsVariableName);
 
     private static long _dummyCount;
     private string _comment = string.Empty;
@@ -71,12 +73,14 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public static string Any_Plain => "any";
     public abstract int CheckOrder { get; }
 
+    public bool ValueAssigned { get; protected set; }
+
     public string Comment {
         get => _comment;
         set {
             if (_comment == value) { return; }
             _comment = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Comment, value, "Property intern geändert"));
+            if (FragmentChanged is not null) { OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Comment, value, "Property intern geändert")); }
         }
     }
 
@@ -111,7 +115,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
             }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.KeyName, field, "Variable umbenannt"));
+            if (FragmentChanged is not null) { OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.KeyName, field, "Variable umbenannt")); }
         }
     }
 
@@ -129,7 +133,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
             if (field == value) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value, "Property intern geändert"));
+            if (FragmentChanged is not null) { OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.ReadOnly, value, "Property intern geändert")); }
         }
     }
 
@@ -159,6 +163,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
                 Develop.DebugError($"Variablenfehler({MyClassId}): {value}");
             }
             SetValue(result);
+            if (!IsEventsSuppressed) { ValueAssigned = true; }
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, value, "Property intern geändert"));
         }
     }
@@ -167,20 +172,14 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
     #region Methods
 
-    public static string DummyName() {
-        if (_dummyCount >= long.MaxValue) { _dummyCount = 0; }
-        _dummyCount++;
-        return "DUMMY" + _dummyCount;
-    }
+    public static string DummyName() => "DUMMY" + Interlocked.Increment(ref _dummyCount);
 
     public static bool IsValidName(string v) {
-        v = v.ToLowerInvariant();
-        var vo = v;
-        v = v.ReduceToChars(AllowedCharsVariableName);
-        if (v != vo || string.IsNullOrEmpty(v)) { return false; }
+        if (string.IsNullOrEmpty(v)) { return false; }
+        if (!System.Text.Ascii.IsValid(v.AsSpan())) { v = v.ToLowerInvariant(); }
+        if (v.AsSpan().ContainsAnyExcept(NameChars)) { return false; }
 
-        _commandNames ??= new HashSet<string>(ScriptCommand.AllMethods.Instances.Select(m => m.Command), StringComparer.OrdinalIgnoreCase);
-        return !_commandNames.Contains(v);
+        return !ScriptCommand.AllMethodByCommand.ContainsKey(v);
     }
 
     public static bool TryParseValue<T>(string txt, out object? result) where T : ScriptVariable, new() {
@@ -193,6 +192,10 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
 
     public int CompareTo(object? obj) {
         if (obj is ScriptVariable v) {
+            if (CheckOrder is >= 0 and <= 999 && v.CheckOrder is >= 0 and <= 999) {
+                var order = CheckOrder.CompareTo(v.CheckOrder);
+                return order != 0 ? order : string.Compare(KeyName, v.KeyName, StringComparison.Ordinal);
+            }
             return string.Compare(CompareKey, v.CompareKey, StringComparison.Ordinal);
         }
 
@@ -271,9 +274,8 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
             return false;
         }
 
-        // Neue Instanz des gleichen Typs mit NewByTypeName erstellen
-        var newVar = NewByTypeName<ScriptVariable>(MyClassId);
-        if (newVar is null) {
+        // Neue Instanz des gleichen Typs erstellen
+        if (Activator.CreateInstance(GetType()) is not ScriptVariable newVar) {
             succesVar = null;
             return false;
         }
@@ -402,6 +404,7 @@ public abstract class ScriptVariable : ParseableItem, IComparable, IParseable, I
     public void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsEventsSuppressed) { return; }
 
+        if (e.TypeSelector == (byte)VariableFragmentType.Value) { ValueAssigned = true; }
         FragmentChanged?.Invoke(this, e);
     }
 

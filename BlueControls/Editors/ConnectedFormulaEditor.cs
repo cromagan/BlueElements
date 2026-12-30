@@ -18,27 +18,17 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     public ConnectedFormulaEditor(string? filename) {
         InitializeComponent();
 
-        btnFeldHinzu.SetFormulaButtonInfo(new EditFieldPadItem());
-
-        btnButton.SetFormulaButtonInfo(new ScriptButtonPadItem());
-
-        btnRegionAdd.SetFormulaButtonInfo(new RegionFormulaPadItem());
-
-        btnFileExplorer.SetFormulaButtonInfo(new FileExplorerPadItem());
-
-        btnBild.SetFormulaButtonInfo(new EasyPicPadItem());
-
-        btnTextfeld.SetFormulaButtonInfo(new EasyTextPadItem());
-
-        btnTable.SetFormulaButtonInfo(new TableViewPadItem());
-
-        btnDropdownmenu.SetFormulaButtonInfo(new DropDownSelectRowPadItem());
-
-        btnFilterConverter.SetFormulaButtonInfo(new FilterConverterPadItem());
-
-        btnTabControlAdd.SetFormulaButtonInfo(new TabFormulaPadItem());
-
-        btnBenutzerFilterWahl.SetFormulaButtonInfo(new OutputFilterPadItem());
+        using (var item = new EditFieldPadItem()) { btnFeldHinzu.SetFormulaButtonInfo(item); }
+        using (var item = new ScriptButtonPadItem()) { btnButton.SetFormulaButtonInfo(item); }
+        using (var item = new RegionFormulaPadItem()) { btnRegionAdd.SetFormulaButtonInfo(item); }
+        using (var item = new FileExplorerPadItem()) { btnFileExplorer.SetFormulaButtonInfo(item); }
+        using (var item = new EasyPicPadItem()) { btnBild.SetFormulaButtonInfo(item); }
+        using (var item = new EasyTextPadItem()) { btnTextfeld.SetFormulaButtonInfo(item); }
+        using (var item = new TableViewPadItem()) { btnTable.SetFormulaButtonInfo(item); }
+        using (var item = new DropDownSelectRowPadItem()) { btnDropdownmenu.SetFormulaButtonInfo(item); }
+        using (var item = new FilterConverterPadItem()) { btnFilterConverter.SetFormulaButtonInfo(item); }
+        using (var item = new TabFormulaPadItem()) { btnTabControlAdd.SetFormulaButtonInfo(item); }
+        using (var item = new OutputFilterPadItem()) { btnBenutzerFilterWahl.SetFormulaButtonInfo(item); }
 
         FormulaSet(filename);
 
@@ -127,8 +117,8 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        FormulaSet(null as ConnectedFormula);
         base.OnFormClosing(e);
+        if (!e.Cancel) { FormulaSet(null as ConnectedFormula); }
     }
 
     /// <summary>
@@ -137,7 +127,11 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     /// </summary>
     protected override void OnNotEditableReasonChanged() {
         base.OnNotEditableReasonChanged();
-        UpdateEditingControlsEnabled();
+        var editable = Formula is { IsDisposed: false } && Pad.CanEditItems;
+        grpFelder.Enabled = editable;
+        grpOptik.Enabled = editable;
+        groupBox1.Enabled = editable;
+        grpAllgemein.Enabled = editable;
     }
 
     protected override void Pad_GotNewItemCollection(object sender, System.EventArgs e) {
@@ -152,6 +146,7 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     private void AddCentered(PadItem x) {
+        if (Formula is not { IsDisposed: false } || !Pad.CanEditItems) { return; }
         var l = Pad.LastClickedItem;
 
         Pad.AddCentered(x);
@@ -180,7 +175,7 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     private void btnArbeitsbereich_Click(object sender, System.EventArgs e) {
-        if (Pad?.Items is not { IsDisposed: false } pi) { return; }
+        if (!Pad.CanEditItems || Pad.Items is not { } pi) { return; }
 
         var oldw = pi.CanvasUsedArea.Width / AutosizableExtension.GridSize;
 
@@ -194,9 +189,9 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
 
         if (string.IsNullOrEmpty(he)) { return; }
 
-        var op = MessageBox.Show("Vorhanden Steuerelemente:", ImageCode.Textfeld2, "Anpassen", "nix machen", "Abbruch");
+        var op = MessageBox.Show("Vorhandene Steuerelemente", ImageCode.Textfeld2, "Anpassen", "Unverändert lassen", "Abbruch");
 
-        if (op == 2) { return; }
+        if (op is not (0 or 1) || !Pad.CanEditItems || Pad.Items != pi) { return; }
 
         pi.Resize(FloatParse(wi) * AutosizableExtension.GridSize, FloatParse(he) * AutosizableExtension.GridSize, op == 0, string.Empty);
     }
@@ -251,26 +246,29 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
                 return;
             }
 
-            SaveTab.ShowDialog();
-            if (!DirectoryExists(SaveTab.FileName.FilePath())) { return; }
-            if (string.IsNullOrEmpty(SaveTab.FileName)) { return; }
+            if (SaveTab.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrEmpty(SaveTab.FileName)) { return; }
 
-            if (FileExists(SaveTab.FileName)) { DeleteFile(SaveTab.FileName, true); }
-
-            _ = Formula.SaveAs(SaveTab.FileName);
+            var result = Formula.SaveAs(SaveTab.FileName);
+            if (result.IsFailed) {
+                MessageBox.Show(result.FailedReason);
+                return;
+            }
             FormulaSet(SaveTab.FileName);
             return;
         }
 
         if (sender == btnNeuDB) {
             // Neues leeres Formular anlegen
-            SaveTab.ShowDialog();
-            if (!DirectoryExists(SaveTab.FileName.FilePath())) { return; }
-            if (string.IsNullOrEmpty(SaveTab.FileName)) { return; }
+            if (SaveTab.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrEmpty(SaveTab.FileName)) { return; }
 
-            if (FileExists(SaveTab.FileName)) { DeleteFile(SaveTab.FileName, true); }
-
-            if (ConnectedFormula.Get(SaveTab.FileName) is null) { return; }
+            if (FileExists(SaveTab.FileName) || DirectoryExists(System.IO.Path.ChangeExtension(SaveTab.FileName, null))) {
+                MessageBox.Show("Zieldatei oder Datenordner bereits vorhanden: " + SaveTab.FileName);
+                return;
+            }
+            if (ConnectedFormula.Get(SaveTab.FileName) is null) {
+                MessageBox.Show("Formular konnte nicht angelegt werden: " + SaveTab.FileName);
+                return;
+            }
 
             FormulaSet(SaveTab.FileName);
         }
@@ -293,10 +291,10 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     private void btnRegisterKarte_Click(object sender, System.EventArgs e) {
-        if (Formula is not { IsDisposed: false } cf) { return; }
+        if (!Pad.CanEditItems || Formula is not { IsDisposed: false } cf) { return; }
 
         var n = InputBox.Show("Formular-Name:");
-        if (string.IsNullOrEmpty(n)) { return; }
+        if (string.IsNullOrWhiteSpace(n) || !Pad.CanEditItems || Formula != cf || cf.IsDisposed) { return; }
 
         var p = cf.AddPage(n);
         Pad.Items = p;
@@ -340,45 +338,49 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
     }
 
     private void DoPages() {
+        if (IsDisposed || lstPages.IsDisposed) { return; }
         if (InvokeRequired) {
-            Invoke(new Action(DoPages));
+            BeginInvoke(new Action(DoPages));
             return;
         }
 
-        try {
-            if (IsDisposed) { return; }
-
-            var currentPageCaption = Pad?.Items?.Caption;
-
-            lstPages.ItemClear();
-
-            if (Formula is not { IsDisposed: false }) { return; }
-
-            foreach (var icpi in Formula.Pages) {
-                if (icpi is not CollectionPadItem { IsDisposed: false, HasItems: true } page) { continue; }
-
-                var item = new LayoutPreviewListItem(page);
-                lstPages.ItemAdd(item);
-
-                if (page.Caption == currentPageCaption) {
-                    lstPages.Check(item);
+        var pages = new List<ListItem>();
+        if (Formula is { IsDisposed: false } cf) {
+            foreach (var item in cf.Pages) {
+                if (item is not CollectionPadItem { IsDisposed: false } page) { continue; }
+                if (lstPages[page.KeyName] is LayoutPreviewListItem preview && preview.Page == page && preview.Caption == page.Caption) {
+                    pages.Add(preview);
+                } else {
+                    pages.Add(new LayoutPreviewListItem(page));
                 }
             }
-        } catch { }
+        }
+
+        if (!lstPages.Items.SequenceEqual(pages, ReferenceEqualityComparer.Instance)) {
+            var previous = new List<ListItem>(lstPages.Items);
+            lstPages.ItemClear();
+            lstPages.ItemAddRange(pages);
+            for (var i = 0; i < previous.Count; i++) {
+                if (!ReferenceEquals(lstPages[previous[i].KeyName], previous[i])) { previous[i].Dispose(); }
+            }
+        }
+        if (Pad.Items is { IsDisposed: false } current) { lstPages.Check(current.KeyName); }
+        lstPages.Invalidate();
     }
 
     /// <summary>
-    /// Reagiert auf ConnectedFormula.Invalidated (Hintergrund der Datei-Verwaltung):
-    /// Bearbeitbarkeits-Prüfung auffrischen und im schreibgeschützten Modus die
-    /// Datei neu anzeigen, damit Änderungen anderer Benutzer sichtbar werden.
+    /// Aktualisiert nach dem Laden die Bearbeitbarkeit und die angezeigte Seite.
     /// </summary>
     private void Formula_Invalidated(object? sender, System.EventArgs e) {
-        if (IsHandleCreated) { BeginInvoke(new Action(OnInvalidated)); }
+        if (IsDisposed || Disposing || !IsHandleCreated || sender != Formula) { return; }
+        try {
+            BeginInvoke(new Action(OnInvalidated));
+        } catch (InvalidOperationException) when (IsDisposed || Disposing || !IsHandleCreated) {
+            // Der Editor wurde während der Benachrichtigung geschlossen.
+        }
     }
 
     private bool FormulaSet(string? filename) {
-        FormulaSet(null as ConnectedFormula);
-
         if (!IsAdministrator()) { return false; }
 
         if (filename is null || !FileExists(filename)) {
@@ -386,11 +388,11 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             return false;
         }
 
-        btnLetzteFormulare.AddFileName(filename, string.Empty);
-        LoadTab.FileName = filename;
         var tmpFormula = ConnectedFormula.Get(filename);
         if (tmpFormula is null) { return false; }
 
+        btnLetzteFormulare.AddFileName(filename, string.Empty);
+        LoadTab.FileName = filename;
         FormulaSet(tmpFormula);
 
         return true;
@@ -404,7 +406,11 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         AddCentered(x);
     }
 
-    private void LoadTab_FileOk(object sender, CancelEventArgs e) => FormulaSet(LoadTab.FileName);
+    private void LoadTab_FileOk(object sender, CancelEventArgs e) {
+        if (FormulaSet(LoadTab.FileName)) { return; }
+        e.Cancel = true;
+        MessageBox.Show("Formular konnte nicht geladen werden: " + LoadTab.FileName);
+    }
 
     private void lstPages_AddClicked(object sender, AddItemEventArgs e) {
         // Auto-Erstellung eines TextItem unterbinden - die Page wird hier angelegt.
@@ -434,13 +440,19 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         if (Ending || IsDisposed || Disposing) { return; }
         if (Formula is not { IsDisposed: false } cf) { return; }
 
-        // Die Bearbeitbarkeits-Prüfung wird auffrischen: Freeze, Lade-Zustand
-        // und Schreibrechte der Datei-Verwaltung entscheiden.
+        // Schreibrechte und Sperren können sich während der Bearbeitung ändern.
         NotEditableReason = cf.IsNowEditable();
+        if (NotEditableReason.Length == 0) { return; }
 
-        if (string.IsNullOrEmpty(NotEditableReason)) { return; }
-
-        ShowPage(Pad?.Items?.Caption);
+        foreach (var item in lstPages.Items) {
+            if (item is LayoutPreviewListItem preview) { preview.RemovePic(); }
+        }
+        var current = Pad.Items;
+        ShowPage(current?.Caption);
+        if (current == Pad.Items) {
+            DoPages();
+            Pad.Invalidate();
+        }
     }
 
     /// <summary>
@@ -460,15 +472,6 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
         Pad.Items = null;
     }
 
-    private void UpdateEditingControlsEnabled() {
-        var editable = Formula is not null && string.IsNullOrEmpty(NotEditableReason);
-
-        grpFelder.Enabled = editable;
-        grpOptik.Enabled = editable;
-        groupBox1.Enabled = editable;
-        grpAllgemein.Enabled = editable;
-    }
-
     private void UpdateFromFormula() {
         if (Formula is not { IsDisposed: false }) {
             Pad.Items = null;
@@ -476,12 +479,9 @@ public partial class ConnectedFormulaEditor : PadEditor, IIsEditor {
             return;
         }
 
-        ShowPage(null);
-
-        // Die dateirelevanten Prüfungen der Datei-Verwaltung entscheiden: ist die
-        // Datei gesperrt oder nur lesbar (z. B. Legacy), wird das Formular
-        // trotzdem geladen - nur schreibgeschützt.
+        // Gesperrte und ältere Formulare werden schreibgeschützt angezeigt.
         NotEditableReason = Formula.IsNowEditable();
+        ShowPage(null);
     }
 
     #endregion

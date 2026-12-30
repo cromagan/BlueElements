@@ -72,23 +72,13 @@ public partial class RowAdder : GenericControlReciverSender // System.Windows.Fo
     public static ScriptEndedFeedback ExecuteScript(string scripttext, bool produktivPhase, string mode, string entitiId, RowItem rowIn, bool isMenuGeneration) {
         var generatedentityID = rowIn.ReplaceVariables(entitiId, true, null);
 
-        VariableCollection vars =
-        [
-            new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."),
-            new StringScriptVariable("User", UserName, true,
-                "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."),
-
-            new StringScriptVariable("Usergroup", UserGroup, true,
-                "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."),
-            //vars.Add(new ListString("CurrentlySelected", selected, true, "Was der Benutzer aktuell angeklickt hat."));
-            new StringScriptVariable("EntityId", generatedentityID, true, "Dies ist die Eingangsvariable."),
-            new StringScriptVariable("Mode", mode, true, "In welchem Modus die Formulare angezeigt werden."),
-            new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt")
-        ];
+        // Der Zeileneingang liefert die Entity-ID für das Skript.
+        var vars = IHasFieldVariableExtension.CreateVariables(mode);
+        vars.Add(new StringScriptVariable("EntityId", generatedentityID, true, "Dies ist die Eingangsvariable."), ChangeFlags.None);
 
         if (isMenuGeneration) {
-            vars.Add(new ListOfStringsScriptVariable("Menu", null, false, "Diese Variable muss das Rückgabemenü enthalten."));
-            vars.Add(new ListOfStringsScriptVariable("Infos", null, false, "Diese Variable kann Zusatzinfos zum Menu enthalten."));
+            vars.Add(new ListOfStringsScriptVariable("Menu", null, false, "Diese Variable muss das Rückgabemenü enthalten."), ChangeFlags.None);
+            vars.Add(new ListOfStringsScriptVariable("Infos", null, false, "Diese Variable kann Zusatzinfos zum Menü enthalten."), ChangeFlags.None);
         }
 
         var m = ScriptCommand.GetMethods(ScriptCommandType.Sub); // Ja, Sub/Longtime... andere Tabellen müssen geladen werden.

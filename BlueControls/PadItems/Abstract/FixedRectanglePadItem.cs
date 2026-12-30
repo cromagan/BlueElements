@@ -58,14 +58,14 @@ public abstract class FixedRectanglePadItem : PadItem {
             _pl.MoveYByMouse = false;
             _pr.MoveYByMouse = false;
 
-            MovablePoint.Add(_pLo);
-            MovablePoint.Add(_pRo);
-            MovablePoint.Add(_pLu);
-            MovablePoint.Add(_pRu);
-            MovablePoint.Add(_pl);
-            MovablePoint.Add(_pr);
-            MovablePoint.Add(_pu);
-            MovablePoint.Add(_po);
+            MovablePoint.Add(_pLo, ChangeFlags.None);
+            MovablePoint.Add(_pRo, ChangeFlags.None);
+            MovablePoint.Add(_pLu, ChangeFlags.None);
+            MovablePoint.Add(_pRu, ChangeFlags.None);
+            MovablePoint.Add(_pl, ChangeFlags.None);
+            MovablePoint.Add(_pr, ChangeFlags.None);
+            MovablePoint.Add(_pu, ChangeFlags.None);
+            MovablePoint.Add(_po, ChangeFlags.None);
             PointsForSuccessfullyMove.Add(_pLo);
         } finally { EndInit(); }
     }
@@ -200,59 +200,17 @@ public abstract class FixedRectanglePadItem : PadItem {
     #endregion
 
     /// <summary>
-    /// Koppelt die Eck- und Kantenpunkte an den bewegten Punkt, damit das Rechteck
-    /// seine feste Größe behält, und rechnet die Kantenpunkte sowie die Mitte neu.
+    /// Richtet das Rechteck am verschobenen Griff aus und erhält seine feste Größe.
     /// </summary>
     protected override void OnPointChanged(PointM point) {
-        var x = point.X;
-        var y = point.Y;
+        if (point == _pl || point == _pLu) { _pLo.X = point.X; }
+        if (point == _po || point == _pRo) { _pLo.Y = point.Y; }
+        if (point == _pr || point == _pRo || point == _pRu) { _pLo.X = point.X - _canvassize.Width; }
+        if (point == _pu || point == _pLu || point == _pRu) { _pLo.Y = point.Y - _canvassize.Height; }
 
-        if (point == _pLo) {
-            _pRu.Y = y + _canvassize.Height;
-            _po.Y = y;
-
-            _pRu.X = x + _canvassize.Width;
-            _pl.X = x;
-        }
-
-        if (point == _pRu) {
-            _pLo.X = x - _canvassize.Width;
-            _pr.X = x;
-
-            _pLo.Y = y - _canvassize.Height;
-            _pu.Y = y;
-        }
-
-        if (point == _pRo) {
-            _po.Y = y;
-            _pr.X = x;
-        }
-
-        if (point == _pLu) {
-            _pl.X = x;
-            _pu.Y = y;
-        }
-
-        if (point == _po) {
-            _pLo.Y = y;
-            _pRo.Y = y;
-        }
-
-        if (point == _pu) {
-            _pLu.Y = y;
-            _pRu.Y = y;
-        }
-
-        if (point == _pl) {
-            _pLo.X = x;
-            _pLu.X = x;
-        }
-
-        if (point == _pr) {
-            _pRo.X = x;
-            _pRu.X = x;
-        }
-
+        _pRu.SetTo(_pLo.X + _canvassize.Width, _pLo.Y + _canvassize.Height, false);
+        _pRo.SetTo(_pRu.X, _pLo.Y, false);
+        _pLu.SetTo(_pLo.X, _pRu.Y, false);
         SizeChanged();
     }
 

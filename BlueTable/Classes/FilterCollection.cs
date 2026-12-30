@@ -2,6 +2,7 @@
 
 using BlueTable.EventArgs;
 using System.Collections.ObjectModel;
+using System.Threading;
 
 namespace BlueTable.Classes;
 
@@ -14,7 +15,9 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     #region Fields
 
-    private List<RowItem>? _rows;
+    private readonly Lock _rowsLock = new();
+    private ReadOnlyCollection<RowItem>? _rows;
+    private int _rowVersion;
     private Table? _table;
 
     #endregion
@@ -41,14 +44,14 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         Table = tb;
 
         if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) {
-            _ = Add(new FilterItem(spc, FilterType.Istgleich, r.CellGetString(spc)));
+            _ = Add(new FilterItem(spc, FilterType.Istgleich, r.CellGetString(spc)), ChangeFlags.None);
         }
 
-        _ = Add(new FilterItem(tb, FilterType.RowKey, r.KeyName));
+        _ = Add(new FilterItem(tb, FilterType.RowKey, r.KeyName), ChangeFlags.None);
     }
 
     public FilterCollection(FilterItem? fi, string coment) : this(fi?.Table, coment) {
-        if (fi is not null) { _ = Add(fi); }
+        if (fi is not null) { _ = Add(fi, ChangeFlags.None); }
     }
 
     #endregion
@@ -69,6 +72,11 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     /// kommen aus dem nachfolgenden Block. Ohne Tabelle auch für AlwaysFalse-Filter.
     /// </summary>
     protected override FilterItem? Create(string keyName, string typeName) => new(keyName, Table, string.Empty);
+
+    protected override void UnregisterItem(FilterItem item) {
+        base.UnregisterItem(item);
+        Invalidate_FilteredRows();
+    }
 
     #endregion
 
@@ -97,15 +105,22 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     public string Coment { get; }
 
-    public string RowFilterText {
+    private FilterItem? RowFilter {
         get {
-            var f = this[null as ColumnItem];
-            return f?.SearchValue[0] ?? string.Empty;
+            var filters = Snapshot(useOrder: false);
+            for (var i = 0; i < filters.Count; i++) {
+                if (IsRowFilter(filters[i]) && filters[i].IsOk()) { return filters[i]; }
+            }
+            return null;
         }
+    }
+
+    public string RowFilterText {
+        get => RowFilter?.SearchValue[0] ?? string.Empty;
         set {
             if (IsDisposed || Table is not { IsDisposed: false }) { return; }
 
-            if (this[null as ColumnItem] is { } f) {
+            if (RowFilter is { } f) {
                 if (f.SearchValue.Count == 1 && f.SearchValue[0] == value) { return; }
                 Remove(f);
             }
@@ -117,19 +132,14 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     public ReadOnlyCollection<RowItem> Rows {
         get {
-            if (IsDisposed || Table is not { IsDisposed: false }) { return new List<RowItem>().AsReadOnly(); }
-            _rows ??= CalculateFilteredRows(_table, false, [.. this]);
-            return _rows.AsReadOnly();
+            if (IsDisposed || Table is not { IsDisposed: false }) { return ReadOnlyCollection<RowItem>.Empty; }
+            if (Volatile.Read(ref _rows) is { } cached) { return cached; }
+            _ = EnsureRowsCalculated(false, out var rows);
+            return rows;
         }
     }
 
-    public RowItem? RowSingleOrNull {
-        get {
-            if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
-            _rows ??= CalculateFilteredRows(_table, false, [.. this]);
-            return _rows.Count != 1 ? null : _rows[0];
-        }
-    }
+    public RowItem? RowSingleOrNull => Rows is { Count: 1 } rows ? rows[0] : null;
 
     public Table? Table {
         get => _table; 
@@ -153,9 +163,10 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     public FilterItem? this[ColumnItem? column] {
         get {
-            // LINQ ist hübscher, aber foreach performanter
-            foreach (var fi in this) {
-                if (fi.Column == column && fi.IsOk()) { return fi; }
+            // Die Indexsuche vermeidet einen zusätzlichen Enumerator.
+            var filters = Snapshot(useOrder: false);
+            for (var i = 0; i < filters.Count; i++) {
+                if (filters[i].Column == column && filters[i].IsOk()) { return filters[i]; }
             }
             return null;
         }
@@ -169,44 +180,47 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     /// Berechnet die gefilterten Zeilen vor, falls noch nicht geschehen.
     /// </summary>
     /// <param name="trustProcessedFile">True: bereits verarbeitete Chunk-Dateien werden als aktuell vertraut.</param>
-    public void EnsureRowsCalculated(bool trustProcessedFile) {
-        if (IsDisposed || _table is not { IsDisposed: false }) { return; }
-        _rows ??= CalculateFilteredRows(_table, trustProcessedFile, [.. this]);
+    /// <param name="rows">Nur vollständig berechnete Treffer.</param>
+    public OperationResult EnsureRowsCalculated(bool trustProcessedFile, out ReadOnlyCollection<RowItem> rows) {
+        rows = ReadOnlyCollection<RowItem>.Empty;
+        if (IsDisposed || _table is not { IsDisposed: false } tb) { return OperationResult.Failed("Tabelle verworfen."); }
+        if (Volatile.Read(ref _rows) is { } cached) {
+            rows = cached;
+            return OperationResult.Success;
+        }
+
+        // Das Nachladen kann selbst eine Änderung auslösen. Dann einmal mit dem aktuellen Stand rechnen.
+        for (var attempt = 0; attempt < 2; attempt++) {
+            var version = Volatile.Read(ref _rowVersion);
+            FilterItem[] filter = [.. this];
+            var load = LoadFilterChunk(tb, trustProcessedFile, filter);
+            if (load.IsFailed) { return load; }
+            if (version != Volatile.Read(ref _rowVersion)) { continue; }
+
+            var calculated = tb.Row.MatchingRows(filter, false).AsReadOnly();
+            if (IsDisposed || _table != tb || tb.IsDisposed) { return OperationResult.Failed("Tabelle verworfen oder gewechselt."); }
+            lock (_rowsLock) {
+                if (version != _rowVersion) { continue; }
+                rows = _rows ?? calculated;
+                Volatile.Write(ref _rows, rows);
+                return OperationResult.Success;
+            }
+        }
+        return OperationResult.FailedRetryable("Filter oder Daten wurden während der Berechnung geändert.");
     }
 
     public static List<RowItem> CalculateFilteredRows(Table? tb, bool trustProcessedFile, params FilterItem[] filter) {
-        if (tb?.IsDisposed != false) { return []; }
+        if (tb is not { IsDisposed: false } || LoadFilterChunk(tb, trustProcessedFile, filter).IsFailed) { return []; }
+        return tb.Row.MatchingRows(filter, false);
+    }
 
-        if (tb.Column.ChunkValueColumn is { IsDisposed: false } spc) {
-            if (InitValue(spc, true, true, filter) is { } i) {
-                // Chunk immer laden — auch im PowerEdit-Modus. Ohne Laden können
-                // die Zeilen des neu ausgewählten Chunks nicht angezeigt werden.
-                if (tb.BeSureRowIsLoaded(i, trustProcessedFile).IsFailed) { return []; }
-            } else if (!tb.PowerEdit) {
-                // Ohne PowerEdit ist ein Chunk-Filter zwingend erforderlich.
-                return [];
-            }
-        } else {
-            // Chunk-Tabelle ohne Chunk-Spalte: Alle Zeilen tragen den "leeren" Chunk-Wert.
-            // Dieser wird immer geladen, damit die Zeilen stets angezeigt werden.
-            if (tb.BeSureRowIsLoaded(string.Empty, trustProcessedFile).IsFailed) { return []; }
-        }
-
-        if (filter.Length == 0) { return [.. tb.Row]; }
-
-        try {
-            return tb.Row
-                .AsParallel()
-                .AsUnordered()
-                // Sorgt dafür, dass die Threads in größeren Paketen arbeiten.
-                // Bei komplexer Logik reduziert das den Synchronisationsaufwand enorm.
-                .WithExecutionMode(ParallelExecutionMode.ForceParallelism)
-                .Where(thisRowItem => thisRowItem is { IsDisposed: false } && thisRowItem.MatchesTo(filter))
-                .ToList();
-        } catch {
-            Develop.AbortAppIfStackOverflow();
-            return CalculateFilteredRows(tb, trustProcessedFile, filter);
-        }
+    internal static OperationResult LoadFilterChunk(Table tb, bool trustProcessedFile, FilterItem[] filter) {
+        if (filter is [{ FilterType: FilterType.AlwaysFalse }]) { return OperationResult.Success; }
+        // Auch ohne Chunk-Spalte den leeren Chunk berücksichtigen.
+        if (tb.Column.ChunkValueColumn is not { IsDisposed: false } spc) { return tb.BeSureRowIsLoaded(string.Empty, trustProcessedFile); }
+        // Auch im PowerEdit-Modus muss ein ausgewählter Chunk geladen werden.
+        if (InitValue(spc, true, true, filter) is { } i) { return tb.BeSureRowIsLoaded(i, trustProcessedFile); }
+        return tb.PowerEdit ? OperationResult.Success : OperationResult.Failed("Chunk-Wert Filter fehlt.");
     }
 
     /// <summary>
@@ -227,6 +241,14 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
         if (!firstToo && tb.Column.First == column) { return null; }
 
+        FilterItem? fi = null;
+        foreach (var candidate in filter) {
+            if (candidate?.Column != column || !candidate.IsOk()) { continue; }
+            fi = candidate;
+            break;
+        }
+        if (fi is null) { return null; }
+
         if (column == tb.Column.SysCorrect ||
             column == tb.Column.SysRowChangeDate ||
             column == tb.Column.SysRowChanger ||
@@ -236,8 +258,6 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
             column == tb.Column.SysRowChangeComment ||
             column == tb.Column.SysLocked ||
             column == tb.Column.SysRowState) { return null; }
-
-        var fi = filter.FirstOrDefault(thisFilterItem => thisFilterItem?.IsOk() == true && thisFilterItem.Column == column);
 
         if (fi is not {
             FilterType: not (not FilterType.Istgleich
@@ -251,7 +271,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
                 and not FilterType.Istgleich_GroßKleinEgal_MultiRowIgnorieren)
         }) { return null; }
 
-        var value = string.Join('\r', fi.SearchValue.SortedDistinctList());
+        var value = fi.SearchValue.Count == 1 ? fi.SearchValue[0] : string.Join('\r', fi.SearchValue.SortedDistinctList());
 
         if (isForSerach) { return value; }
 
@@ -272,9 +292,8 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
         var fi = FilterForCollection(item);
 
-        // Immer-falsch-Filter nur einmal vorhalten; inhalts gleiche Filter verwerfen.
-        if (fi.FilterType == FilterType.AlwaysFalse && HasAlwaysFalse()) { return OperationResult.SuccessFalse; }
-        if (Exists(fi)) { return OperationResult.SuccessFalse; }
+        // Gleichwertige Filter und Immer-falsch-Filter nur einmal vorhalten.
+        if (Count > 0 && (fi.FilterType == FilterType.AlwaysFalse ? HasAlwaysFalse() : Exists(fi))) { return OperationResult.SuccessFalse; }
 
         var result = base.Add(fi, reason, comment);
 
@@ -285,25 +304,16 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         return result;
     }
 
-    public void AddIfNotExists(FilterItem fi) {
-        if (Exists(fi)) { return; }
-        _ = Add(fi);
-    }
 
     public void AddIfNotExists(IEnumerable<FilterItem> filterItems) {
-        if (IsDisposed || !filterItems.Any()) { return; }
-
-        foreach (var item in filterItems.Where(item => !Exists(item))) {
+        if (IsDisposed) { return; }
+        foreach (var item in filterItems) {
             _ = Add(item);
         }
     }
 
     /// <summary>
-    /// Gleicht die Sammlung ereignisstumm an die Quelle an: Eine Quell-Sammlung wird
-    /// komplett übernommen (die Tabelle folgt der Quelle, vorberechnete Zeilen werden
-    /// weitergegeben), ein einzelner Quell-Filter ersetzt den Bestand. Die Filter
-    /// kommen jeweils als eigene Instanzen herein, nicht geteilt. Die Übernahme wird
-    /// abschließend über FilterChanged gemeldet, nicht über FragmentChanged.
+    /// Übernimmt eigene Filterinstanzen und gültige Treffer der Quelle. Meldet Änderungen über FilterChanged.
     /// </summary>
     public override string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed) { return "Sammlung ist verworfen"; }
@@ -312,17 +322,13 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         if (source is FilterItem fi) {
             if (fi.Table == _table && Count == 1 && Exists(fi)) { return string.Empty; }
 
-            if (_table != fi.Table) {
-                UnRegisterTableEvents();
-                _table = fi.Table;
-                RegisterTableEvents();
-            }
+            Table = fi.Table;
 
             var singleFehler = Update([fi], ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
 
+            Invalidate_FilteredRows();
             if (singleFehler is { Length: > 0 }) { return singleFehler; }
 
-            Invalidate_FilteredRows();
             OnFilterChanged();
             return string.Empty;
         }
@@ -330,32 +336,34 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         if (source is not FilterCollection fc) { return "Quelltyp ungültig"; }
         if (fc.IsDisposed) { return "Quellsammlung ist verworfen"; }
 
-        // Tabellewechsel nur bei Unterschieden durchführen
-        if (_table != fc.Table) {
-            UnRegisterTableEvents();
-            _table = fc.Table;
-            RegisterTableEvents();
-        }
+        // Beim Tabellenwechsel dürfen gleichnamige Filter keine alte Zuordnung behalten.
+        Table = fc.Table;
 
-        var quellRows = fc._rows;
+        var sourceVersion = Volatile.Read(ref fc._rowVersion);
+        var quellRows = Volatile.Read(ref fc._rows);
 
-        // Die Filter kommen als eigene Instanzen herein, nicht geteilt: Typische
-        // Quellen sind temporäre Sammlungen, die sich nach dem Update mitsamt
-        // ihren Filtern verwerfen.
-        var fehler = Update(fc.Where(f => f.IsOk()).Select(f => new FilterItem(fc.Table, f.ToJson())).ToList(), ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
+        // Die Basissammlung übernimmt die Werte in eigene Filterinstanzen.
+        var fehler = Update(fc, ChangeFlags.None, comment is { Length: > 0 } ? comment : Coment);
 
         if (fehler is { Length: > 0 }) {
             Invalidate_FilteredRows();
             return fehler;
         }
 
-        // Vorberechnete Zeilen direkt übernehmen, statt neu zu rechnen
-        if (quellRows is not null) {
-            _rows = [.. quellRows];
-            OnRowsChanged();
-        } else {
-            Invalidate_FilteredRows();
+        // Die eigene Übernahme ändert die Zielversion. Erst den fertigen Filter mit der Quelle vergleichen.
+        var version = Volatile.Read(ref _rowVersion);
+        if (quellRows is not null && !fc.HasFilters(Snapshot(useOrder: false))) { quellRows = null; }
+        bool rowsChanged;
+        lock (_rowsLock) {
+            if (version != _rowVersion || sourceVersion != Volatile.Read(ref fc._rowVersion) || IsDisposed || fc.IsDisposed ||
+                _table != fc._table || !ReferenceEquals(quellRows, Volatile.Read(ref fc._rows))) {
+                quellRows = null;
+            }
+            _rowVersion++;
+            rowsChanged = _rows is not null || quellRows is not null;
+            Volatile.Write(ref _rows, quellRows);
         }
+        if (rowsChanged) { OnRowsChanged(); }
 
         OnFilterChanged();
 
@@ -377,6 +385,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         if (IsDisposed || EventSuppressor.IsSuppressed) { return; }
 
+        Invalidate_FilteredRows();
         base.OnFragmentChanged(e);
         OnFilterChanged();
     }
@@ -426,11 +435,32 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         return string.Empty;
     }
 
+    public bool IsForRow(RowItem row) {
+        if (IsDisposed || row.IsDisposed || _table is not { IsDisposed: false } tb || row.Table != tb) { return false; }
+        if (Volatile.Read(ref _rows) is { } rows && (rows.Count != 1 || rows[0] != row)) { return false; }
+
+        var chunk = tb.Column.ChunkValueColumn;
+        if (chunk is { IsDisposed: true }) { return false; }
+        if (Count != (chunk is null ? 1 : 2)) { return false; }
+
+        var found = false;
+        var hasChunk = chunk is null;
+        foreach (var filter in this) {
+            if (filter.Table != tb || filter.Origin.Length != 0 || filter.SearchValue.Count != 1) { return false; }
+            if (!found && filter.FilterType == FilterType.RowKey && filter.Column is null && filter.SearchValue[0] == row.KeyName) {
+                found = true;
+            } else if (!hasChunk && chunk is not null && filter.Column == chunk && filter.FilterType == FilterType.Istgleich && filter.SearchValue[0] == row.CellGetString(chunk)) {
+                hasChunk = true;
+            } else {
+                return false;
+            }
+        }
+        return found && hasChunk;
+    }
+
     /// <summary>
     /// Prüft, ob der Filter sinngemäß vorhanden ist.
     /// </summary>
-    /// <param name="filter"></param>
-    /// <returns></returns>
     public bool Exists(FilterItem filter) {
         foreach (var thisFilter in this) {
             if (filter.Equals(thisFilter)) { return true; }
@@ -454,9 +484,21 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     }
 
     public void Invalidate_FilteredRows() {
-        if (_rows is null) { return; }
-        _rows = null;
+        lock (_rowsLock) {
+            _rowVersion++;
+            if (_rows is null) { return; }
+            Volatile.Write(ref _rows, null);
+        }
         OnRowsChanged();
+    }
+
+    internal bool HasFilters(IReadOnlyList<FilterItem> filters) {
+        if (IsDisposed || Count != filters.Count) { return false; }
+        for (var i = 0; i < filters.Count; i++) {
+            var item = filters[i];
+            if (item.IsDisposed || GetByKey(item.KeyName) is not { } current || item.Table != current.Table || !item.Equals(current)) { return false; }
+        }
+        return true;
     }
 
     public bool IsDifferentTo(FilterCollection? fc) {
@@ -471,14 +513,16 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
             if (!fc.Exists(thisf)) { return true; }
         }
 
-        // Zweite Schleife obosolet, wenn alle vorhanden sind und Count gleich.
+        // Bei gleicher Anzahl genügt ein Durchlauf.
 
         return false;
     }
 
     public override string IsNowEditable() => string.Empty;
 
-    public bool IsRowFilterActiv() => this[null as ColumnItem]?.FilterType.HasFlag(FilterType.Instr) ?? false;
+    public bool IsRowFilterActiv() => RowFilter is not null;
+
+    private static bool IsRowFilter(FilterItem item) => item.Column is null && item.FilterType.HasFlag(FilterType.Instr);
 
     public bool MayHaveRowFilter(ColumnItem? column) => column is { IsDisposed: false, IgnoreAtRowFilter: false } && IsRowFilterActiv();
 
@@ -498,7 +542,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     public void OnRowsChanged() {
         if (IsDisposed) { return; }
-        //if(_rows is null) { return;}
+        // Auch das Verwerfen der Treffer melden.
         RowsChanged?.Invoke(this, System.EventArgs.Empty);
     }
 
@@ -547,32 +591,25 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     public void Remove(FilterType filterType) => RemoveRange(this.Where(thisFilter => thisFilter.FilterType.HasFlag(filterType)));
 
     /// <summary>
-    /// Entfernt alle inhalts gleichen Filter; die Entfernung läuft über den
-    /// Schlüssel der gefundenen Instanzen und journalt je Satz.
+    /// Entfernt alle inhaltsgleichen Filter und protokolliert jede Entfernung im Journal.
     /// </summary>
     public override OperationResult Remove(FilterItem? filter) {
         if (IsDisposed) { return OperationResult.Failed("Sammlung ist verworfen"); }
 
-        var did = false;
         OperationResult? lastResult = null;
-
-        foreach (var thisItem in this.Where(thisFilter => thisFilter.Equals(filter)).ToList()) {
-            var result = base.Remove(thisItem.KeyName);
-            lastResult = result;
-            did |= result.ValueTrue;
-        }
-
-        if (did) {
-            Invalidate_FilteredRows();
+        var items = Snapshot(useOrder: true);
+        for (var i = 0; i < items.Count; i++) {
+            var thisItem = items[i];
+            if (thisItem.Equals(filter)) { lastResult = base.Remove(thisItem); }
         }
 
         return lastResult ?? OperationResult.SuccessFalse;
     }
 
-    public void Remove_RowFilter() => Remove(null as ColumnItem);
+    public void Remove_RowFilter() => RemoveRange(this.Where(IsRowFilter));
 
     public void RemoveOtherAndAdd(FilterItem fi, string? newOrigin) {
-        RemoveOtherAndAdd(new FilterItem(fi.Table, fi.Column, fi.FilterType, fi.SearchValue, newOrigin ?? fi.Origin));
+        RemoveOtherAndAdd(newOrigin is null || newOrigin == fi.Origin ? fi : new FilterItem(newOrigin, fi));
     }
 
     /// <summary>
@@ -597,7 +634,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         }
 
         // Eigene Instanz statt geteilter Referenz: Das Verwerfen der Quelle darf den Bestand nicht treffen
-        _ = Add(new FilterItem(fi.Table, fi.Column, fi.FilterType, fi.SearchValue, fi.Origin));
+        _ = Add(new FilterItem(null, fi));
         Invalidate_FilteredRows();
     }
 
@@ -611,7 +648,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
             if (!thisFi.IsOk()) { continue; }
 
             // Eigene Instanz statt geteilter Referenz: Das Verwerfen der Quelle darf den Bestand nicht treffen
-            filtersToAdd.Add(new FilterItem(thisFi.Table, thisFi.Column, thisFi.FilterType, thisFi.SearchValue, newOrigin ?? thisFi.Origin));
+            filtersToAdd.Add(new FilterItem(newOrigin, thisFi));
         }
 
         if (filtersToAdd.Count == 0) { return; }
@@ -647,18 +684,7 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     public void RemoveRange(IEnumerable<FilterItem> fi) {
         if (IsDisposed) { return; }
 
-        var did = false;
-
-        foreach (var thisItem in fi.ToList()) {
-            if (Exists(thisItem)) {
-                _ = Remove(thisItem);
-                did = true;
-            }
-        }
-
-        if (did) {
-            Invalidate_FilteredRows();
-        }
+        foreach (var thisItem in fi.ToList()) { _ = Remove(thisItem); }
     }
 
     //    foreach (var thisItem in _internal) {
@@ -696,14 +722,29 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
         return (existing.FilterType & ~modifiers) == (toAdd.FilterType & ~modifiers);
     }
     private void _Table_CellValueChanged(object? sender, CellEventArgs e) {
-        if (_rows is null) { return; }
+        if (Volatile.Read(ref _rows) is not { } rows) {
+            Invalidate_FilteredRows();
+            return;
+        }
         if (e.Row.IsDisposed || e.Column.IsDisposed) { return; }
 
-        if (this[e.Column] is null && !MayHaveRowFilter(e.Column)) { return; }
-
-        if (e.Row.MatchesTo([.. this]) != _rows.Contains(e.Row)) {
-            Invalidate_FilteredRows();
+        var filters = Snapshot(useOrder: false);
+        var affected = false;
+        for (var i = 0; i < filters.Count; i++) {
+            var filter = filters[i];
+            // Berechnete Spalten können von jeder gespeicherten Zelle der Zeile abhängen.
+            if (filter.Column is { SaveContent: false }) {
+                Invalidate_FilteredRows();
+                return;
+            }
+            if (filter.Column == e.Column || (!e.Column.IgnoreAtRowFilter && IsRowFilter(filter))) { affected = true; }
         }
+        if (!affected) { return; }
+
+        var matches = filters.Count == 1 && e.Row.Table?.Column.ChunkValueColumn is null
+            ? e.Row.MatchesTo(filters[0])
+            : e.Row.MatchesTo([.. filters]);
+        if (matches != rows.Contains(e.Row)) { Invalidate_FilteredRows(); }
     }
 
     private void _table_Disposed(object? sender, System.EventArgs e) => Dispose();
@@ -717,9 +758,11 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
     private FilterItem FilterForCollection(FilterItem fi) {
         if (fi.FilterType == FilterType.AlwaysFalse) { return fi; }
 
-        foreach (var internalFilter in this) {
-            if (internalFilter.FilterType != FilterType.AlwaysFalse && internalFilter.Table != fi.Table) {
-                return new FilterItem(null, "AddInternal");
+        if (Count != 0) {
+            foreach (var internalFilter in this) {
+                if (internalFilter.FilterType != FilterType.AlwaysFalse && internalFilter.Table != fi.Table) {
+                    return new FilterItem(null, "AddInternal");
+                }
             }
         }
 
@@ -752,14 +795,12 @@ public sealed class FilterCollection : KeyedItemCollection<FilterItem>, IHasTabl
 
     private void Row_Added(object? sender, RowItem e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
-        if (_rows is null) { return; }
-        if (e.MatchesTo([.. this])) { Invalidate_FilteredRows(); }
+        if (Volatile.Read(ref _rows) is null || e.MatchesTo([.. this])) { Invalidate_FilteredRows(); }
     }
 
     private void Row_RowRemoved(object? sender, RowItem e) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return; }
-        if (_rows is null) { return; }
-        if (_rows.Contains(e)) { Invalidate_FilteredRows(); }
+        if (Volatile.Read(ref _rows) is not { } rows || rows.Contains(e)) { Invalidate_FilteredRows(); }
     }
 
     private void UnRegisterTableEvents() {

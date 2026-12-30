@@ -151,17 +151,14 @@ public sealed partial class RowCleanUp : FormWithStatusBar, IHasTable {
             return;
         }
 
-        // Combine/RemoveYoungest feuern pro Duplikat-Gruppe mehrere Events
-        // (CellSet + Remove). Bei vielen Gruppen baut sich die UI wiederholt
-        // auf. ChangeFlags.None hält die Einzel-Schritte stumm, ReloadViews
-        // frischt die Ansichten einmalig am Ende auf.
+        // Jede Änderung ins Journal schreiben und die Ansichten am Ende gesammelt aktualisieren.
         try {
             foreach (var rows in RowCollection.DuplicateGroups(tb, columns, r, chkGroßKlein.Checked)) {
                 string error;
                 if (optFülle.Checked) {
-                    error = tb.Row.Combine(rows, ChangeFlags.None).FailedReason;
+                    error = tb.Row.Combine(rows, ChangeFlags.UserCommand).FailedReason;
                 } else {
-                    error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.None, "Duplikat im Zeilenbereinigungs-Dialog entfernt").FailedReason;
+                    error = tb.Row.RemoveYoungest(rows, false, ChangeFlags.UserCommand, "Duplikat im Zeilenbereinigungs-Dialog entfernt").FailedReason;
                 }
 
                 if (!string.IsNullOrEmpty(error)) {

@@ -38,14 +38,7 @@ public class CallTableScriptCommand : TableGenericScriptCommand {
 
         if (!scp.ProduktivPhase) { return DoItFeedback.TestModusInaktiv(); }
 
-        #region Attributliste erzeugen
-
-        var a = new List<string>();
-        for (var z = 2; z < attvar.Attributes.Count; z++) {
-            if (attvar.Attributes[z] is StringScriptVariable vs1) { a.Add(vs1.ValueString); }
-        }
-
-        #endregion
+        var a = attvar.StringArguments(2);
 
         var scx = tb.ExecuteScript(null, attvar.ValueStringGet(1), scp.ProduktivPhase, null, a, true, true, 0);
         scx.ConsumeBreakAndReturn();

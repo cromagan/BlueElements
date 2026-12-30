@@ -22,6 +22,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
 
     private string? _cachedFilterHash;
     private FilterCollection? _filterInput;
+    private bool _borrowedFilterInput;
     private bool _filterInputChangedHandling;
 
     #endregion
@@ -46,7 +47,15 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public virtual string Mode { get; set; } = string.Empty;
+    public virtual string Mode {
+        get;
+        set {
+            if (field == value) { return; }
+            field = value;
+            _cachedFilterHash = null;
+            Invalidate_RowsInput();
+        }
+    } = string.Empty;
 
     public List<GenericControlReciverSender> Parents { get; } = [];
 
@@ -115,7 +124,8 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
             if (_filterInput == value) { return; }
             UnRegisterFilterInputAndDispose();
             _filterInput = value;
-            _cachedFilterHash = null; // Cache invalidieren
+            _borrowedFilterInput = value is not null && Parents.Count == 1 && Parents[0].FilterOutput == value;
+            _cachedFilterHash = null; // Filter gewechselt
             RegisterEvents();
         }
     }
@@ -147,7 +157,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
     /// <param name="source"></param>
     /// <param name="mode"></param>
     public void DoDefaultSettings(ConnectedFormulaView? parentFormula, ReciverPadItem source, string mode) {
-        Name = source.DefaultItemToControlName(parentFormula?.Page?.UniqueId);
+        Name = source.DefaultItemToControlName(parentFormula?.PageNameHash);
         Mode = mode;
         if (source is PadItem ali) { GeneratedFrom = ali; }
 
@@ -178,8 +188,7 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
     }
 
     /// <summary>
-    /// Markiert den FilterInput als veraltet, sodass er beim nächsten
-    /// HandleChangesNow()-Aufruf aus den FilterOutputs der Parents neu berechnet wird.
+    /// Markiert den Eingangsfilter für die Neuberechnung.
     /// </summary>
     public virtual void Invalidate_FilterInput() {
         if (IsDisposed) { return; }
@@ -192,18 +201,15 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
                 FilterInputChangedHandled = false;
             }
         }
-        Invalidate_RowsInput();
+        RowsInputChangedHandled = false;
         if (!IsUpdating) { Invalidate(); }
     }
 
     public RowItem? RowSingleOrNull() {
-        if (IsDisposed || DesignMode) { return null; }
-
-        if (!FilterInputChangedHandled) { Develop.DebugError("FilterInput nicht gehandelt"); }
-
-        if (FilterInput?.Rows is not { Count: 1 } r) { return null; }
-        r[0].CheckRow();
-        return r[0];
+        if (IsDisposed || Disposing || DesignMode || !FilterInputChangedHandled) { return null; }
+        if (FilterInput?.RowSingleOrNull is not { IsDisposed: false } row) { return null; }
+        row.CheckRow();
+        return IsDisposed || Disposing || row.IsDisposed || !FilterInputChangedHandled || FilterInput?.RowSingleOrNull != row ? null : row;
     }
 
     public virtual void SetToRow(RowItem? row) {
@@ -217,44 +223,36 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
             Parents.Clear();
         }
 
-        // Row validieren
-        if (row is not null && TableInput is { IsDisposed: false } tb) {
-            if (row.Table != tb) { row = null; }
-        }
+        // Eine feste Eingangstabelle muss zur Zeile passen.
+        if (row is not null && !CanUseRow(row)) { row = null; }
 
-        if (row?.Table is { IsDisposed: false } tb2) {
-            var fc = new FilterCollection(tb2, "SetToRow Filter");
-            FilterInputChangedHandled = true;
-
-            // LastUsed-Stempel: Angezeigte Zeilen halten ihren Chunk im Refresh-Fenster.
+        if (row is { IsDisposed: false, Table: { IsDisposed: false } tb2 }) {
+            // Angezeigte Zeilen halten ihren Chunk im Refresh-Fenster.
             tb2.TouchChunk(row.ChunkValue);
-
-            // FilterInput direkt setzen
+            // Den Eingangsfilter direkt setzen, Skripte außerhalb der Sperre ausführen.
             lock (_filterInputLock) {
-                fc.Add(new FilterItem(tb2, FilterType.RowKey, row.KeyName));
-
-                if (tb2.Column.ChunkValueColumn is { } cvc) {
-                    fc.Add(new FilterItem(cvc, FilterType.Istgleich, row.ChunkValue));
+                if (_borrowedFilterInput || FilterInput is null || !FilterInput.IsForRow(row)) {
+                    FilterInput = new FilterCollection(row, "SetToRow Filter");
                 }
-
-                FilterInput = fc;
-                row.CheckRow();
+                FilterInputChangedHandled = true;
             }
+            row.CheckRow();
         } else {
             FilterInput = null;
+            FilterInputChangedHandled = true;
         }
 
-        Invalidate_RowsInput();
-        Invalidate();
+        Invalidate_FilterInput();
     }
+
+    protected virtual bool CanUseRow(RowItem row) => TableInput is not { IsDisposed: false } tb || row.Table == tb;
 
     protected override void Dispose(bool disposing) {
         base.Dispose(disposing);
 
         if (disposing) {
+            TableInput = null;
             UnRegisterFilterInputAndDispose();
-            Invalidate_RowsInput();
-            Invalidate_FilterInput();
 
             foreach (var thisParent in Parents) {
                 thisParent.Childs.Remove(this);
@@ -301,12 +299,13 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
         } finally {
             lock (_filterInputLock) {
                 _filterInputChangedHandling = false;
+            }
 
-                // Wenn während der Berechnung erneut invalidiert wurde
-                if (!FilterInputChangedHandled) {
-                    // Erneut aufrufen (außerhalb des Locks)
-                    System.Threading.Tasks.Task.Run(Invalidate_FilterInput);
-                }
+            // Eine zwischenzeitliche Änderung erst im nächsten UI-Durchlauf verarbeiten.
+            if (!FilterInputChangedHandled && IsHandleCreated && !Disposing && !IsDisposed) {
+                try {
+                    BeginInvoke(new Action(Invalidate_FilterInput));
+                } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
             }
         }
     }
@@ -346,6 +345,38 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
     /// eingebettetes Eingabe-Control weiter.
     /// </summary>
     protected virtual void FocusInput() => Focus();
+
+    protected bool MoveEditPanel(GroupBox panel, ref int direction, System.Timers.Timer timer) {
+        if (Ending || IsDisposed || Disposing || !IsHandleCreated || InvokeRequired || !Visible || !Enabled) { return false; }
+        if (direction == 0 && !panel.Visible) { return false; }
+
+        // Auch die Maus über einem untergeordneten Eingabefeld zählt.
+        if (direction >= 0 && !ClientRectangle.Contains(PointToClient(MousePosition))) { direction = -1; }
+        var moving = direction != 0;
+        if (direction > 0) {
+            if (!panel.Visible) {
+                panel.Top = -panel.Height;
+                panel.Visible = true;
+            } else {
+                panel.Top = Math.Min(0, panel.Top + 12);
+                if (panel.Top == 0) { direction = 0; }
+            }
+        } else if (direction < 0) {
+            panel.Top -= 12;
+            if (panel.Top <= -panel.Height) {
+                direction = 0;
+                panel.Visible = false;
+                return true;
+            }
+        }
+
+        if (!IsDisposed && !Disposing && panel.Visible) {
+            var interval = direction == 0 ? 100 : 15;
+            if ((int)timer.Interval != interval) { timer.Interval = interval; }
+            timer.Start();
+        }
+        return moving;
+    }
 
     /// <summary>
     /// Befüllt TableInput. Der Wert wird aus FilterInput generiert.
@@ -415,21 +446,13 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
         target.FocusInput();
     }
 
-    protected override void OnCreateControl() {
-        base.OnCreateControl();
-        RegisterEvents();
-    }
+
 
     protected override void OnVisibleChanged(System.EventArgs e) {
         base.OnVisibleChanged(e);
-        if (!Visible) { return; }
+        if (IsDisposed || Disposing || !Visible) { return; }
 
-        // Wenn das Control wieder sichtbar wird (z.B. nach Tab-Wechsel),
-        // müssen alle Eingaben komplett neu verarbeitet werden.
-        // Grund: Während der Unsichtbarkeit kann die Benachrichtigungskette
-        // unterbrochen gewesen sein — ein unsichtbarer GenericControlReciverSender
-        // aktualisiert sein FilterOutput nicht (HandleChangesNow wird nie aufgerufen),
-        // sodass dessen Kinder nie Invalidate_FilterInput() erhalten.
+        // Unsichtbare Eltern aktualisieren ihre Ausgangsfilter erst beim erneuten Anzeigen.
         Invalidate_FilterInput();
     }
 
@@ -451,7 +474,11 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
         return false;
     }
 
-    private void FilterInput_Disposed(object? sender, System.EventArgs e) => UnRegisterFilterInputAndDispose();
+    private void FilterInput_Disposed(object? sender, System.EventArgs e) {
+        if (sender != _filterInput) { return; }
+        UnRegisterFilterInputAndDispose();
+        Invalidate_RowsInput();
+    }
 
     private void FilterInput_RowsChanged(object? sender, System.EventArgs e) => Invalidate_RowsInput();
 
@@ -488,7 +515,11 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
                 fc ??= new FilterCollection(fi.Table, "filterofsender");
 
                 foreach (var thifi in fi) {
-                    fc.AddIfNotExists(thifi);
+                    var added = fc.Add(new FilterItem(null, thifi), BlueBasics.Enums.ChangeFlags.None);
+                    if (added.IsFailed) {
+                        fc.Dispose();
+                        return new FilterCollection(new FilterItem(mustbeTable, "Fehlerhafter Eingangsfilter"), "Fehlerhafter Eingangsfilter");
+                    }
                 }
             }
         }
@@ -503,22 +534,19 @@ public class GenericControlReciver : GenericControl, IBackgroundNone {
     }
 
     private void UnRegisterFilterInputAndDispose() {
-        if (_filterInput is not { IsDisposed: false }) { return; }
+        if (_filterInput is not { } filterToDispose) { return; }
 
-        // Events zuerst entfernen
-        _filterInput.RowsChanged -= FilterInput_RowsChanged;
-        _filterInput.Disposed -= FilterInput_Disposed;
-
-        var filterToDispose = _filterInput;
-
-        // Explizite Referenz löschen
+        // Zuerst die Referenz und die Ereignisverbindungen lösen.
         _filterInput = null;
+        _cachedFilterHash = null;
+        filterToDispose.RowsChanged -= FilterInput_RowsChanged;
+        filterToDispose.Disposed -= FilterInput_Disposed;
 
-        // Dispose durchführen, wenn wir dafür verantwortlich sind
-        if (!filterToDispose.Coment.StartsWith(_outputf, StringComparison.OrdinalIgnoreCase)) {
-            filterToDispose.Table = null;
+        // Den Ausgangsfilter eines einzelnen Parents nur ausleihen.
+        if (!_borrowedFilterInput && !filterToDispose.IsDisposed) {
             filterToDispose.Dispose();
         }
+        _borrowedFilterInput = false;
     }
 
     #endregion

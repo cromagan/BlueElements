@@ -524,7 +524,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
     private void btnNeuDB_Click(object sender, System.EventArgs e) {
         FormManager.SaveAllFiles();
 
-        SaveTab.ShowDialog();
+        if (SaveTab.ShowDialog() != System.Windows.Forms.DialogResult.OK) { return; }
         if (!DirectoryExists(SaveTab.FileName.FilePath())) { return; }
 
         if (string.IsNullOrEmpty(SaveTab.FileName)) { return; }
@@ -564,7 +564,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         if (TableView.Table is { IsDisposed: false } tbf && !string.IsNullOrEmpty(tbf.Filename)) {
             if (!string.IsNullOrEmpty(tbf.IsGenericEditable(false))) { return; }
 
-            SaveTab.ShowDialog();
+            if (SaveTab.ShowDialog() != System.Windows.Forms.DialogResult.OK) { return; }
             if (!DirectoryExists(SaveTab.FileName.FilePath())) { return; }
 
             if (string.IsNullOrEmpty(SaveTab.FileName)) { return; }
@@ -736,7 +736,7 @@ public partial class TableViewForm : FormWithStatusBar, IIsEditor {
         btnOeffnen.Enabled = true;
         btnDrucken.Enabled = combi;
 
-        btnTabellenSpeicherort.Enabled = combi && !string.IsNullOrEmpty(tb.Filename);
+        btnTabellenSpeicherort.Enabled = combi && tb?.Filename is { Length: > 0 };
 
         btnZeileLöschen.Enabled = combi;
         lstAufgaben.Enabled = combi;

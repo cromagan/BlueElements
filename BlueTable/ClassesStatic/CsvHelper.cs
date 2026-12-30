@@ -12,23 +12,15 @@ public static class CsvHelper {
     public static string EscapeCSVField(string field, char separator) {
         if (string.IsNullOrEmpty(field)) { return string.Empty; }
 
-        var needsQuoting = field.Contains(separator) ||
-                           field.Contains('"') ||
-                           field.Contains('\r') ||
-                           field.Contains('\n');
+        var needsQuoting = field.Contains(separator) || field.AsSpan().ContainsAny('"', '\r', '\n');
 
         if (!needsQuoting) { return field; }
 
         return "\"" + field.Replace("\"", "\"\"") + "\"";
     }
 
-    public static List<string> EscapeCSVFields(List<string> fields, char separator) =>
-        fields.Select(field => EscapeCSVField(field, separator)).ToList();
-
     /// <summary>
-    /// Serialisiert die Tabelle RFC-4180-konform: Felder mit Separator, Anführungszeichen
-    /// oder Zeilenumbrüchen werden in Anführungszeichen gesetzt, sodass der Round-Trip
-    /// mit SplitCsvRecords und ParseCSVLine verlustfrei ist.
+    /// Exportiert die ausgewählten Zeilen als CSV mit formatierten Zellwerten und optionaler Kopfzeile.
     /// </summary>
     public static string ExportCsv(Table tbl, FirstRow firstRow, IEnumerable<ColumnItem>? columnList, IEnumerable<RowItem> sortedRows) {
         var columns = columnList?.ToList() ?? [.. tbl.Column.Where(c => c is not null)];
@@ -39,11 +31,8 @@ public static class CsvHelper {
                 break;
 
             case FirstRow.ColumnCaption:
-                AppendCsvRow(sb, columns, c => c.ReadableText());
-                break;
-
             case FirstRow.ColumnInternalName:
-                AppendCsvRow(sb, columns, c => c.KeyName);
+                AppendCsvRow(sb, columns, ';', firstRow, null, true);
                 break;
 
             default:
@@ -53,24 +42,17 @@ public static class CsvHelper {
 
         foreach (var thisRow in sortedRows) {
             if (thisRow is not { IsDisposed: false }) { continue; }
-            AppendCsvRow(sb, columns, c => FormatCellForCsv(thisRow, c));
+            AppendCsvRow(sb, columns, ';', FirstRow.Without, thisRow, true);
         }
 
-        return sb.ToString().TrimEnd('\r', '\n');
+        while (sb.Length > 0 && sb[^1] is '\r' or '\n') { sb.Length--; }
+        return sb.ToString();
     }
 
     /// <summary>
-    /// Serialisiert die Tabelle zu einem CSV-String. Spalten- und Zeilenauswahl
-    /// erfolgen einheitlich über ColumnCollection.ViewZeroOrder bzw.
-    /// Table.RowsInSaveOrder; Spalten mit
-    /// ColumnItem.SaveContent == false werden ausgelassen.
-    /// Felder werden escapet (in Anführungszeichen gesetzt, wenn sie Separator,
-    /// ", \r oder \n enthalten), sodass der Round-Trip mit
-    /// SplitCsvRecords und ParseCSVLine verlustfrei ist.
-    /// Zeilentrenner ist Environment.NewLine.
+    /// Exportiert gespeicherte Spalten in Ansicht 0 und die Zeilen in Speicherreihenfolge.
+    /// Der CSV-Text enthält auf Wunsch die Spaltenschlüssel in der ersten Zeile.
     /// </summary>
-    /// <param name="firstLineIsHeader">Wenn true, wird als erste Zeile ein Header
-    /// mit den KeyName-Werten der Spalten geschrieben.</param>
     public static string ExportCSV(Table table, char separator, bool firstLineIsHeader) {
         var sb = new StringBuilder();
 
@@ -81,13 +63,11 @@ public static class CsvHelper {
         if (columns.Count == 0) { return string.Empty; }
 
         if (firstLineIsHeader) {
-            var headerFields = columns.Select(col => EscapeCSVField(col.KeyName, separator));
-            sb.AppendJoin(separator, headerFields).AppendLine();
+            AppendCsvRow(sb, columns, separator, FirstRow.ColumnInternalName, null, false);
         }
 
         foreach (var row in table.RowsInSaveOrder()) {
-            var escapedFields = EscapeCSVFields(columns.Select(row.CellGetString).ToList(), separator);
-            sb.AppendJoin(separator, escapedFields).AppendLine();
+            AppendCsvRow(sb, columns, separator, FirstRow.Without, row, false);
         }
 
         return sb.ToString();
@@ -164,15 +144,15 @@ public static class CsvHelper {
 
         #region Neue Werte in ein Dictionary schreiben (dictNeu)
 
-        var dictNeu = new Dictionary<string, List<string>>();
+        var dictNeu = new Dictionary<string, int>(zeil.Count - startZ);
 
         for (var rowNo = startZ; rowNo < zeil.Count; rowNo++) {
             if (zeileZuordnen) {
-                if (zeil[rowNo].Count > 0 && !string.IsNullOrEmpty(zeil[rowNo][0]) && !dictNeu.ContainsKey(zeil[rowNo][0].ToUpperInvariant())) {
-                    dictNeu.Add(zeil[rowNo][0].ToUpperInvariant(), zeil[rowNo]);
+                if (zeil[rowNo].Count > 0 && zeil[rowNo][0] is { Length: > 0 } key) {
+                    dictNeu.TryAdd(key.ToUpperInvariant(), rowNo);
                 }
             } else {
-                dictNeu.Add(rowNo.ToString1(), zeil[rowNo]);
+                dictNeu.Add(rowNo.ToString1(), rowNo);
             }
         }
 
@@ -180,7 +160,7 @@ public static class CsvHelper {
 
         #region Zeilen, die BEACHTET werden sollen, in ein Dictionary schreiben (dictVorhanden)
 
-        var dictVorhanden = new Dictionary<string, RowItem>();
+        var dictVorhanden = new Dictionary<string, RowItem>(zeileZuordnen ? table.Row.Count : 0);
 
         if (zeileZuordnen) {
             foreach (var thisR in table.Row) {
@@ -204,7 +184,8 @@ public static class CsvHelper {
 
             #region Spaltenanzahl zum Import ermitteln (maxColCount)
 
-            var maxColCount = Math.Min(thisD.Value.Count, columns.Count);
+            var values = zeil[thisD.Value];
+            var maxColCount = Math.Min(values.Count, columns.Count);
 
             if (maxColCount == 0) {
                 Develop.Message(ErrorType.Warning, table, ImageCode.Tabelle, "Abbruch, Leere Zeile im Import.");
@@ -215,11 +196,10 @@ public static class CsvHelper {
 
             #region Row zum schreiben ermitteln (row)
 
-            if (!dictVorhanden.TryGetValue(thisD.Key, out var row)) {
+            // Bereits zugeordnete Zeilen werden nicht erneut gesucht.
+            if (!dictVorhanden.Remove(thisD.Key, out var row)) {
                 neuZ++;
-                row = table.Row.Add(thisD.Value[0], "Import, fehlende Zeile", ChangeFlags.UserCommand);
-            } else {
-                dictVorhanden.Remove(thisD.Key); // Speedup
+                row = table.Row.Add(values[0], "Import, fehlende Zeile", ChangeFlags.UserCommand);
             }
 
             if (row is null) {
@@ -232,7 +212,11 @@ public static class CsvHelper {
             #region Werte in die Spalten schreiben
 
             for (var colNo = 0; colNo < maxColCount; colNo++) {
-                row.CellSet(columns[colNo], thisD.Value[colNo], "CSV-Import", ChangeFlags.UserCommand);
+                if (row.CellSet(columns[colNo], values[colNo], "CSV-Import", ChangeFlags.UserCommand) is { Length: > 0 } error) {
+                    var message = $"CSV-Import bei Datensatz {thisD.Value + 1}, Spalte '{columns[colNo].KeyName}' abgebrochen. {error}";
+                    Develop.Message(ErrorType.Warning, table, ImageCode.Tabelle, message);
+                    return message;
+                }
             }
 
             #endregion
@@ -254,45 +238,42 @@ public static class CsvHelper {
     }
 
     /// <summary>
-    /// Teilt einen CSV-Text in Datensätze auf; Zeilentrenner sind \r, \n oder \r\n.
-    /// Zeilenumbrüche innerhalb von Anführungszeichen bleiben erhalten (RFC 4180).
+    /// Teilt CSV-Daten an Zeilenumbrüchen außerhalb von Anführungszeichen.
     /// </summary>
     public static List<string> SplitCsvRecords(string text) {
         List<string> records = [];
-        var current = new StringBuilder();
+        var start = 0;
         var inQuotes = false;
-
         for (var i = 0; i < text.Length; i++) {
             var c = text[i];
-
-            if (inQuotes) {
-                current.Append(c);
-                if (c == '"') {
-                    if (i + 1 < text.Length && text[i + 1] == '"') {
-                        current.Append('"');
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
+            if (c == '"') {
+                if (inQuotes && i + 1 < text.Length && text[i + 1] == '"') {
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
                 }
-            } else if (c == '"') {
-                inQuotes = true;
-                current.Append(c);
-            } else if (c is '\r' or '\n') {
+            } else if (!inQuotes && c is '\r' or '\n') {
+                records.Add(text[start..i]);
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') { i++; }
-                records.Add(current.ToString());
-                current.Clear();
-            } else {
-                current.Append(c);
+                start = i + 1;
             }
         }
 
-        if (current.Length > 0 || records.Count == 0) { records.Add(current.ToString()); }
-
+        if (start < text.Length || records.Count == 0) { records.Add(text[start..]); }
         return records;
     }
 
     public static IEnumerable<string> ParseCSVLine(string line, char separator) {
+        if (!line.Contains('"')) {
+            var start = 0;
+            for (var end = line.IndexOf(separator); end >= 0; end = line.IndexOf(separator, start)) {
+                yield return line[start..end];
+                start = end + 1;
+            }
+            yield return line[start..];
+            yield break;
+        }
+
         var currentField = new StringBuilder();
         var inQuotes = false;
 
@@ -325,24 +306,21 @@ public static class CsvHelper {
         yield return currentField.ToString();
     }
 
-    private static void AppendCsvRow(StringBuilder sb, List<ColumnItem> columns, Func<ColumnItem, string> formatter) {
+    private static void AppendCsvRow(StringBuilder sb, List<ColumnItem> columns, char separator, FirstRow firstRow, RowItem? row, bool plainText) {
         for (var colNr = 0; colNr < columns.Count; colNr++) {
-            if (columns[colNr] is { } col) {
-                sb.Append(EscapeCSVField(formatter(col), ';'));
-                if (colNr < columns.Count - 1) { sb.Append(';'); }
+            if (columns[colNr] is not { } col) { continue; }
+            string value;
+            if (row is null) {
+                value = firstRow == FirstRow.ColumnCaption ? col.ReadableText() : col.KeyName;
+            } else {
+                value = row.CellGetString(col);
+                if (plainText && col.TextFormatingAllowed) { value = value.HtmlToPlain(); }
             }
+
+            sb.Append(EscapeCSVField(value, separator));
+            if (colNr < columns.Count - 1) { sb.Append(separator); }
         }
-        sb.Append("\r\n");
-    }
-
-    private static string FormatCellForCsv(RowItem row, ColumnItem column) {
-        var tmp = row.CellGetString(column);
-
-        if (column.TextFormatingAllowed) {
-            tmp = tmp.HtmlToPlain();
-        }
-
-        return tmp;
+        sb.Append(plainText ? "\r\n" : Environment.NewLine);
     }
 
     #endregion

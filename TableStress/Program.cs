@@ -83,29 +83,23 @@ internal static class Program {
 
         Develop.StartService();
 
-        // Das von StartService in Temp gestartete Debug-Protokoll beenden.
-        Develop.TraceLogging_End();
-
         var user = "B" + userNummer;
         Generic.UserName = user;
         RowCollection.AllowProcessingAborts = false;
         Develop.DiagFlag = true;
 
-        // Debug-Protokoll neu starten, im Stress-Ordner des Temp-Bereichs.
-        var traceName = $"Trace-{user}-{DateTime.Now:HH-mm-ss}";
-        var traceFile = Path.Combine(StressOrdner(), traceName + ".html");
-        if (File.Exists(traceFile)) { traceFile = Path.Combine(StressOrdner(), $"{traceName}-{DateTime.Now:fff}.html"); }
-        Develop.TraceLogging_Start(traceFile);
-
-        // Protokoll im Stress-Ordner des Temp-Bereichs anlegen: Benutzer-Uhrzeit.txt.
+        // Text- und Debug-Protokoll gemeinsam im Stress-Ordner anlegen.
         using var prot = StressProtocol.Create(user);
-        prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Tabelle={tablePath} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
 
         CrashDiagnosticsRegistrieren(prot);
 
-        var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
-        prot.Write("START", watchdog is null ? "Watchdog konnte nicht gestartet werden" : $"Watchdog gestartet PID={watchdog.Id}");
+        using var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
+        if (watchdog is null) {
+            prot.Write("FEHLER", "Watchdog konnte nicht gestartet werden");
+            return 1;
+        }
+        prot.Write("START", $"Watchdog gestartet PID={watchdog.Id}");
 
         try {
             var tbl = Table.Get(tablePath);
@@ -127,40 +121,36 @@ internal static class Program {
                 return 1;
             }
 
-            // Chunk-Modus prüfen: Ohne Chunk-Spalte laufen alle Zeilen als
-            // Kopf-Fragmente; --nochunk verlangt genau das, --chunk die
-            // umgekehrte Phase mit Chunk-Spalte.
-            var chunkSpalte = tbl.Column.ChunkValueColumn;
-            if (chunkSpalte is not { IsDisposed: false }) { chunkSpalte = tbl.Column["CHUNK"]; }
+            tbl.WaitDiskOperationFinished();
+            if (!tbl.LoadTableRows(false, -1)) {
+                prot.Write("FEHLER", $"Tabelle {tbl.KeyName} konnte vor dem Start nicht vollständig geladen werden");
+                tbl.Dispose();
+                return 1;
+            }
 
+            // Für --nochunk müssen alle Zeilen im Kopf liegen. Der Spaltenname allein legt den Modus nicht fest.
             if (chunkModus < 0) {
-                if (chunkSpalte is { IsDisposed: false } vorhanden) {
-                    prot.Write("FEHLER", $"--nochunk verlangt eine Tabelle ohne Chunk-Spalte, gefunden: {vorhanden.KeyName}");
+                if (tbl.Column.ChunkValueColumn is { IsDisposed: false } || tbl.IsChunked) {
+                    prot.Write("FEHLER", $"--nochunk verlangt eine Tabelle ohne Chunk-Spalte, gefunden: {tbl.Column.ChunkValueColumn?.KeyName} IsChunked={tbl.IsChunked}");
                     tbl.Dispose();
                     return 1;
                 }
 
                 prot.Write("CHUNKSPALTE", "Keine Chunk-Spalte vorhanden (--nochunk ok)");
             } else if (chunkModus > 0) {
-                if (chunkSpalte is not { IsDisposed: false }) {
-                    var neueSpalte = tbl.Column.Add("CHUNK", "Chunk", null, string.Empty);
-
-                    if (neueSpalte is { IsDisposed: false } chunkSpalteNeu) {
-                        chunkSpalteNeu.Value_for_Chunk = ChunkType.ByName;
-                        tbl.Column.GetSystems();
-                        prot.Write("CHUNKSPALTE", "Spalte CHUNK angelegt (ChunkType.ByName)");
-                    } else {
-                        prot.Write("FEHLER", "--chunk: Anlegen der Spalte CHUNK fehlgeschlagen");
-                        tbl.Dispose();
-                        return 1;
-                    }
-                } else {
-                    prot.Write("CHUNKSPALTE", $"Chunk-Spalte vorhanden ({chunkSpalte.KeyName}) (--chunk ok)");
+                var (erfolg, meldung) = ChunkSpalteSicherstellen(tbl);
+                if (!erfolg) {
+                    prot.Write("FEHLER", "--chunk: " + meldung);
+                    tbl.Dispose();
+                    return 1;
                 }
+                prot.Write("CHUNKSPALTE", meldung + " (--chunk ok)");
             }
 
             var runner = new StressRunner(tbl, prot, user);
-            return runner.Run();
+            var result = runner.Run();
+            if (watchdog.HasExited) { prot.Write("FEHLER", "Watchdog vorzeitig beendet"); }
+            return prot.HasErrors ? 1 : result;
         } catch (Exception ex) {
             prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;
@@ -168,8 +158,23 @@ internal static class Program {
     }
 
     /// <summary>
-    /// Legt die Chunk-Spalte CHUNK (ChunkType.ByName) an und speichert sofort;
-    /// existiert sie bereits, wird das gemeldet. Rückgabe ist der Exit-Code.
+    /// Aktiviert bei Bedarf die Spalte CHUNK und prüft die tatsächliche Verteilung der Tabelle.
+    /// </summary>
+    private static (bool Erfolg, string Meldung) ChunkSpalteSicherstellen(Table tbl) {
+        if (tbl.Column.ChunkValueColumn is not { IsDisposed: false }) {
+            var spalte = tbl.Column["CHUNK"] ?? tbl.Column.Add("CHUNK", "Chunk", null, string.Empty);
+            if (spalte is not { IsDisposed: false }) { return (false, "Anlegen der Spalte CHUNK fehlgeschlagen"); }
+            if (tbl.SetChunkColumn(spalte) is { Length: > 0 } fehler) { return (false, fehler); }
+        }
+
+        if (!tbl.IsChunked || tbl.Column.ChunkValueColumn is not { IsDisposed: false, Value_for_Chunk: not ChunkType.None } aktiv) {
+            return (false, "Keine aktive Chunk-Spalte nach der Einrichtung");
+        }
+        return (true, $"Chunk-Spalte vorhanden: {aktiv.KeyName} (Value_for_Chunk={aktiv.Value_for_Chunk})");
+    }
+
+    /// <summary>
+    /// Richtet die Chunk-Spalte vor dem Lauf ein und speichert die Tabelle.
     /// </summary>
     private static int ChunkSetup(string tablePath) {
         if (!Path.IsPathRooted(tablePath)) { tablePath = Path.GetFullPath(tablePath); }
@@ -179,7 +184,7 @@ internal static class Program {
         RowCollection.AllowProcessingAborts = false;
 
         try {
-            var tbl = Table.Get(tablePath);
+            using var tbl = Table.Get(tablePath);
 
             if (tbl is not { IsDisposed: false }) {
                 Console.Error.WriteLine("Tabelle nicht gefunden oder unbrauchbar: " + tablePath);
@@ -188,31 +193,21 @@ internal static class Program {
 
             if (!BeSureUpToDateMitWiederholung(tbl, 30)) {
                 Console.Error.WriteLine("Tabelle konnte nicht auf den aktuellen Stand gebracht werden: " + tablePath);
-                tbl.Dispose();
                 return 1;
             }
 
-            _ = tbl.LoadTableRows(false, -1);
-
-            var chunkSpalte = tbl.Column.ChunkValueColumn;
-
-            if (chunkSpalte is not { IsDisposed: false }) { chunkSpalte = tbl.Column["CHUNK"]; }
-
-            if (chunkSpalte is { IsDisposed: false } vorhanden) {
-                Console.Out.WriteLine($"Chunk-Spalte vorhanden: {vorhanden.KeyName} (Value_for_Chunk={vorhanden.Value_for_Chunk})");
-            } else {
-                var neueSpalte = tbl.Column.Add("CHUNK", "Chunk", null, string.Empty);
-
-                if (neueSpalte is not { IsDisposed: false } cvc) {
-                    Console.Error.WriteLine("Anlegen der Spalte CHUNK fehlgeschlagen");
-                    tbl.Dispose();
-                    return 1;
-                }
-
-                cvc.Value_for_Chunk = ChunkType.ByName;
-                tbl.Column.GetSystems();
-                Console.Out.WriteLine("Spalte CHUNK angelegt (ChunkType.ByName)");
+            tbl.WaitDiskOperationFinished();
+            if (tbl.Column.Count == 0 || !tbl.LoadTableRows(false, -1)) {
+                Console.Error.WriteLine("Tabelle vor der Chunk-Einrichtung unvollständig: " + tablePath);
+                return 1;
             }
+
+            var (erfolg, meldung) = ChunkSpalteSicherstellen(tbl);
+            if (!erfolg) {
+                Console.Error.WriteLine(meldung);
+                return 1;
+            }
+            Console.Out.WriteLine(meldung);
 
             RowCollection.InvalidatedRowsManager.DoAllInvalidatedRows(null, true, null);
 
@@ -238,12 +233,10 @@ internal static class Program {
 
             if (opr.IsFailed) {
                 Console.Error.WriteLine("Speichern fehlgeschlagen: " + opr.FailedReason);
-                tbl.Dispose();
                 return 1;
             }
 
             Console.Out.WriteLine($"Gespeichert: Zeilen={tbl.Row.Count} Spalten={tbl.Column.Count}");
-            tbl.Dispose();
             return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine($"ChunkSetup fehlgeschlagen: {ex.GetType().Name} {ex.Message}");
@@ -404,9 +397,6 @@ internal static class Program {
 
         Develop.StartService();
 
-        // Das von StartService in Temp gestartete Debug-Protokoll beenden.
-        Develop.TraceLogging_End();
-
         var user = "B" + userNummer;
         Generic.UserName = user;
         Develop.DiagFlag = true;
@@ -414,21 +404,18 @@ internal static class Program {
         // Legacy-Dateien (.cfo/.bcr) ohne Rückfrage ins Fragment-Format übernehmen.
         ConnectedFormula.ConvertLegacyAutomatically = true;
 
-        // Debug-Protokoll neu starten, im Stress-Ordner des Temp-Bereichs.
-        var traceName = $"Trace-{user}-{DateTime.Now:HH-mm-ss}";
-        var traceFile = Path.Combine(StressOrdner(), traceName + ".html");
-        if (File.Exists(traceFile)) { traceFile = Path.Combine(StressOrdner(), $"{traceName}-{DateTime.Now:fff}.html"); }
-        Develop.TraceLogging_Start(traceFile);
-
-        // Protokoll im Stress-Ordner des Temp-Bereichs anlegen.
+        // Text- und Debug-Protokoll gemeinsam im Stress-Ordner anlegen.
         using var prot = StressProtocol.Create(user);
-        prot.Write("DEBUGLOG", traceFile);
         prot.Write("START", $"Benutzer={user} Formular={path} PID={Environment.ProcessId} EXE={Environment.ProcessPath}");
 
         CrashDiagnosticsRegistrieren(prot);
 
-        var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
-        prot.Write("START", watchdog is null ? "Watchdog konnte nicht gestartet werden" : $"Watchdog gestartet PID={watchdog.Id}");
+        using var watchdog = Watchdog.Start(Environment.ProcessId, prot.FullPath);
+        if (watchdog is null) {
+            prot.Write("FEHLER", "Watchdog konnte nicht gestartet werden");
+            return 1;
+        }
+        prot.Write("START", $"Watchdog gestartet PID={watchdog.Id}");
 
         try {
             // Sicherungskopie der Kopf-Datei; die Daten-Dateien des Arbeitsordners sind
@@ -449,7 +436,9 @@ internal static class Program {
             }
 
             var runner = new FormulaStressRunner(cf, prot, user);
-            return runner.Run();
+            var result = runner.Run();
+            if (watchdog.HasExited) { prot.Write("FEHLER", "Watchdog vorzeitig beendet"); }
+            return prot.HasErrors ? 1 : result;
         } catch (Exception ex) {
             prot.Write("FEHLER", $"Fatal Typ={ex.GetType().Name} Meldung={ex.Message} Aufrufstack={Develop.DiagStack()}");
             return 1;

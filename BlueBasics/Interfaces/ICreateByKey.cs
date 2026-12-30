@@ -19,9 +19,7 @@ public interface ICreateByKey<T> where T : class {
     /// <summary>
     /// Erzeugt eine neue Instanz von <typeparamref name="T" /> für den
     /// angegebenen Schlüssel. Wird von
-    /// LiveInstanceCache{T}.GetOrCreate{TDerived} nur bei einem
-    /// Cache-Miss aufgerufen. Der Konstruktor trägt sich selbst in
-    /// LiveInstanceCache{T}.LiveInstances ein.
+    /// LiveInstanceCache{T}.GetOrCreate{TDerived} nur für fehlende Schlüssel aufgerufen.
     /// </summary>
     /// <param name="key">Schlüssel (z. B. Dateipfad oder Tabellenname), für den
     /// eine Instanz erzeugt werden soll.</param>

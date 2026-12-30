@@ -7,9 +7,7 @@ using BlueTable.ColumnFormats;
 namespace BeCreativeCLI.CliCommands;
 
 /// <summary>
-/// Tabellen: Legt eine neue Tabellendatei mit deterministischen Testdaten an —
-/// Muss-Spalten 'Erstspalte' und 'Unique', keine Chunk-Spalte; Inhalte mit
-/// Sonderzeichen, Unicode, Umbrüchen und varianter Länge.
+/// Erstellt eine leere Tabelle mit eigenen Spalten oder eine Tabelle mit Testdaten.
 /// </summary>
 public class TableCreateCliCommand : CliCommand {
 
@@ -58,14 +56,17 @@ public class TableCreateCliCommand : CliCommand {
     public override string Command => "table-create";
 
     public override string? HelpDetails =>
-            "Legt eine neue, leere Tabellendatei im Format der Ziel-Endung an und füllt sie mit deterministischen Testdaten. " +
+            "Mit --columns ART,TITEL,TEXT entsteht eine leere Tabelle mit Textspalten. Die erste Spalte ist Pflicht. " +
+            "--editable erlaubt bei dieser Neuanlage das Hinzufügen von Zeilen und Ändern der Zellwerte per CLI. " +
+            "Ohne --columns erzeugt der Befehl deterministische Testdaten. " +
             "Spalten: Erstspalte (erste Spalte), Unique (Unique-Definition) — beides Muss-Spalten — sowie Name, Anzahl, Preis, " +
             "Datum, Notiz und Langtext. Bewusst keine Chunk-Spalte. --rows steuert die Zeilenzahl (Standard 750, max 100000), " +
             "--seed den Daten-Zufall (Standard 1234): gleicher Seed liefert gleiche Inhalte. " +
-            "Beispiel: bcr table-create Test.bdb --rows 800";
+            "Beispiel: bcr table-create C:\\Daten\\Test.btb --rows 800";
 
-    public override List<string> Options => ["rows", "seed"];
-    public override string Syntax => "bcr table-create <zieldatei> [--rows <anzahl>] [--seed <zahl>]";
+    public override List<string> Flags => ["editable"];
+    public override List<string> Options => ["rows", "seed", "columns"];
+    public override string Syntax => "bcr table-create <zieldatei> [--columns <liste> [--editable] | [--rows <anzahl>] [--seed <zahl>]]";
 
     #endregion
 
@@ -85,6 +86,21 @@ public class TableCreateCliCommand : CliCommand {
 
         if (!Path.IsPathRooted(targetPath)) {
             targetPath = Path.GetFullPath(targetPath);
+        }
+
+        var names = new List<string>();
+        if (args.HasOption("columns")) {
+            if (args.HasOption("rows") || args.HasOption("seed")) {
+                return UsageError("--columns ist nicht mit --rows oder --seed kombinierbar.");
+            }
+            foreach (var name in (args.Option("columns") ?? string.Empty).Split(',', StringSplitOptions.TrimEntries)) {
+                if (!ColumnItem.IsValidColumnKey(name) || name.StartsWith("SYS_", StringComparison.OrdinalIgnoreCase) || names.Contains(name, StringComparer.OrdinalIgnoreCase)) {
+                    return UsageError("Ungültige, reservierte oder doppelte Spalte: " + name);
+                }
+                names.Add(name);
+            }
+        } else if (args.Flag("editable")) {
+            return UsageError("--editable benötigt --columns.");
         }
 
         var rowCount = 750;
@@ -118,12 +134,19 @@ public class TableCreateCliCommand : CliCommand {
             return 1;
         }
 
-        var columns = CreateColumns(tbl);
+        var columns = CreateColumns(tbl, names);
 
         if (columns is null) {
             Console.Error.WriteLine("Spalten konnten nicht angelegt werden.");
             tbl.Dispose();
             return 1;
+        }
+
+        if (names.Count > 0) {
+            if (args.Flag("editable")) {
+                tbl.CliRights = new([CliRights.AddRow, CliRights.ChangeAllCellValues]);
+            }
+            return SaveTable(tbl);
         }
 
         var failed = FillRows(tbl, columns, rowCount, new Random(seed));
@@ -174,12 +197,10 @@ public class TableCreateCliCommand : CliCommand {
     }
 
     /// <summary>
-    /// Legt alle Spalten samt Muss-Markierungen an: 'Erstspalte' als erste Spalte,
-    /// 'Unique' in einer Unique-Definition. Bewusst keine Chunk-Spalte.
-    /// Liefert null, wenn eine Spalte nicht anlegbar war.
+    /// Legt die gewünschten Textspalten oder das Schema für Testdaten an.
     /// </summary>
-    private static List<ColumnItem>? CreateColumns(Table tbl) {
-        List<(string Key, string Caption, string Format, string QuickInfo)> definition = [
+    private static List<ColumnItem>? CreateColumns(Table tbl, List<string> names) {
+        List<(string Key, string Caption, string Format, string QuickInfo)> definition = names.Count > 0 ? [] : [
             ("Erstspalte", "Erstspalte", "TextOneLine", "Muss-Spalte: Erste Spalte"),
             ("Unique", "Unique", "TextOneLine", "Muss-Spalte: eindeutiger Wert"),
             ("Name", "Name", "TextOneLine", string.Empty),
@@ -189,6 +210,10 @@ public class TableCreateCliCommand : CliCommand {
             ("Notiz", "Notiz", "TextMultiline", "Umbrüche, Unicode, Pipes, leer"),
             ("Langtext", "Langtext", "TextMultiline", "Texte mit varianter Länge"),
         ];
+
+        foreach (var name in names) {
+            definition.Add((name, name, "TextMultiline", string.Empty));
+        }
 
         List<ColumnItem> result = [];
 
@@ -207,8 +232,11 @@ public class TableCreateCliCommand : CliCommand {
             first.IsFirst = true;
         }
 
-        // Die Unique-Spalte in eine Unique-Definition aufnehmen: Ab dann ist sie
-        // Muss-Spalte beim Zeilen-Anlegen (Unique-Prüfung inklusive).
+        if (names.Count > 0) {
+            return result;
+        }
+
+        // Testdaten benötigen zusätzlich eine eindeutige Pflichtspalte.
         var unique = tbl.Column["Unique"];
 
         if (unique is not { IsDisposed: false }) {

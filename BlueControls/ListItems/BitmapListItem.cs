@@ -1,7 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueBasics.ImageFilters;
-using static BlueBasics.ClassesStatic.IO;
+using System.Threading.Tasks;
 
 namespace BlueControls.ListItems;
 
@@ -15,6 +15,9 @@ public class BitmapListItem : ListItem {
     private List<string> _captiontmp = [];
 
     private string _imageFilename = string.Empty;
+    private bool _loading;
+    private long _retryAfter;
+    private float _captionWidth;
 
     #endregion
 
@@ -44,17 +47,22 @@ public class BitmapListItem : ListItem {
 
     public Bitmap? Bitmap {
         get {
-            GetImage();
+            if (_bitmap is null && _imageFilename.Length > 0 && !IsDisposed) {
+                _bitmap = Image_FromFile(_imageFilename) as Bitmap;
+                Invalidate_UntrimmedCanvasSize();
+            }
             return _bitmap;
         }
         set {
             _imageFilename = string.Empty;
             _bitmap = value;
+            Invalidate_UntrimmedCanvasSize();
             OnPropertyChanged();
         }
     }
 
     public string Caption { get; }
+    internal bool IsDirectory { get; init; }
 
     //public int CaptionLines {
     //    get => _captionlines;
@@ -84,29 +92,24 @@ public class BitmapListItem : ListItem {
             return 110 + _captionlines * ConstMy;
         }
 
-        if (_bitmap is null) { return (int)(columnWidth * 0.8); }
-
-        var sc = (float)_bitmap.Height / _bitmap.Width;
-
-        if (sc > 1) { sc = 1; }
-
-        return (int)(sc * columnWidth);
+        var size = _imageFilename.Length > 0 && style == ListBoxAppearance.Gallery ? Size.Empty : BitmapSize();
+        var height = size.IsEmpty ? (int)(columnWidth * 0.8) : (int)(Math.Min(1f, (float)size.Height / size.Width) * columnWidth);
+        return Math.Max((_captionlines + 1) * ConstMy + 4 * Padding, height);
     }
 
-
     protected override Size ComputeUntrimmedCanvasSize(Design itemdesign) {
+        var size = BitmapSize();
+        if (size.IsEmpty) { return new Size(300, 300); }
+        return new Size(300, (int)(Math.Min(1f, (float)size.Height / size.Width) * 300));
+    }
+
+    private Size BitmapSize() {
+        if (_bitmap is not { } bmp) { return Size.Empty; }
         try {
-            if (_bitmap is null) { return new Size(300, 300); }
-
-            var sc = (float)_bitmap.Height / _bitmap.Width;
-
-            if (sc > 1) { sc = 1; }
-
-            return new Size(300, (int)(sc * 300));
-        } catch {
-            //... wird an anderer Stelle verwendet...
-            Develop.AbortAppIfStackOverflow();
-            return ComputeUntrimmedCanvasSize(itemdesign);
+            lock (bmp) { return bmp.Size; }
+        } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException) {
+            // Ein belegtes oder freigegebenes Bild darf den Layout-Durchlauf nicht blockieren.
+            return Size.Empty;
         }
     }
 
@@ -125,64 +128,54 @@ public class BitmapListItem : ListItem {
 
         var drawingCoordinates = positionControl;
         drawingCoordinates.Inflate(-Padding, -Padding);
-        var scaledImagePosition = RectangleF.Empty;
-        var areaOfWholeImage = RectangleF.Empty;
-        var bFont = Skin.GetBlueFont(itemdesign, state);
-        GetImage();
-        if (!string.IsNullOrEmpty(Caption) && _captiontmp.Count == 0) { _captiontmp = BlueFont.SplitByWidth(bFont, Caption, drawingCoordinates.Width, _captionlines); }
-
-        //Point trp;
-
-        bool ok;
-        do {
-            ok = true;
-            if (_bitmap is not null) {
-                try {
-                    lock (_bitmap) {
-                        areaOfWholeImage = new RectangleF(0, 0, _bitmap.Width, _bitmap.Height);
-                        zoom = (float)Math.Min((drawingCoordinates.Width - Padding * 2) / (double)_bitmap.Width,
-                            (drawingCoordinates.Height - Padding * 2 - _captionlines * ConstMy) / (double)_bitmap.Height);
-                        scaledImagePosition = new RectangleF((drawingCoordinates.Width - _bitmap.Width.CanvasToControl(zoom)) / 2 + drawingCoordinates.Left,
-                            (drawingCoordinates.Height - _bitmap.Height.CanvasToControl(zoom)) / 2 + drawingCoordinates.Top - _captionlines * ConstMy / 2f,
-                            _bitmap.Width.CanvasToControl(zoom),
-                            _bitmap.Height.CanvasToControl(zoom));
-                    }
-                } catch {
-                    ok = false;
-                }
+        if (_bitmap is null && _imageFilename.Length > 0 && !_loading && Environment.TickCount64 >= _retryAfter) {
+            if (System.Threading.SynchronizationContext.Current is System.Windows.Forms.WindowsFormsSynchronizationContext) {
+                _ = GetImage();
+            } else {
+                _ = Bitmap;
             }
-        } while (!ok);
+        }
+
+        var captionHeight = drawingCoordinates.Height > Padding * 2 + _captionlines * ConstMy ? _captionlines * ConstMy : 0;
+        var bFont = Skin.GetBlueFont(itemdesign, state);
+        if (captionHeight > 0 && !string.IsNullOrEmpty(Caption) && (_captiontmp.Count == 0 || Math.Abs(_captionWidth - drawingCoordinates.Width) > DefaultTolerance)) {
+            _captionWidth = drawingCoordinates.Width;
+            _captiontmp = BlueFont.SplitByWidth(bFont, Caption, _captionWidth, _captionlines);
+        }
 
         var trp = drawingCoordinates.PointOf(Alignment.Horizontal_Vertical_Center);
-        scaledImagePosition = scaledImagePosition with { X = scaledImagePosition.Left - trp.X, Y = scaledImagePosition.Top - trp.Y };
-
+        var scaledImagePosition = new RectangleF(-trp.X, -trp.Y, 0, 0);
         gr.TranslateTransform(trp.X, trp.Y);
+        try {
+            if (_bitmap is { } bmp && drawingCoordinates.Width > Padding * 2 && drawingCoordinates.Height > Padding * 2) {
+                lock (bmp) {
+                    var size = bmp.Size;
+                    var areaOfWholeImage = new RectangleF(0, 0, size.Width, size.Height);
+                    zoom = (float)Math.Min((drawingCoordinates.Width - Padding * 2) / (double)size.Width,
+                        (drawingCoordinates.Height - Padding * 2 - captionHeight) / (double)size.Height);
+                    var width = size.Width.CanvasToControl(zoom);
+                    var height = size.Height.CanvasToControl(zoom);
+                    scaledImagePosition = new RectangleF((drawingCoordinates.Width - width) / 2 + drawingCoordinates.Left - trp.X,
+                        (drawingCoordinates.Height - height) / 2 + drawingCoordinates.Top - captionHeight / 2f - trp.Y,
+                        width, height);
 
-        bool ok2;
-        do {
-            ok2 = true;
-            try {
-                if (_bitmap is not null) {
                     if (state.HasFlag(States.Standard_Disabled)) {
-                        var bmpDisabled = _bitmap.CloneFromBitmap();
+                        using var bmpDisabled = bmp.CloneFromBitmap();
                         bmpDisabled.ApplyFilter(WindowsXPDisabledImageFilter.Instance);
                         gr.DrawImage(bmpDisabled, scaledImagePosition, areaOfWholeImage, GraphicsUnit.Pixel);
-                        bmpDisabled.Dispose();
                     } else {
-                        gr.DrawImage(_bitmap, scaledImagePosition, areaOfWholeImage, GraphicsUnit.Pixel);
+                        gr.DrawImage(bmp, scaledImagePosition, areaOfWholeImage, GraphicsUnit.Pixel);
                     }
                 }
-                foreach (var thisQi in Overlays) {
-                    gr.DrawImageUnscaled(thisQi, (int)(scaledImagePosition.Left + 8), (int)(scaledImagePosition.Top + 8));
-                }
-            } catch {
-                //Trotz lock kommt "Das Objekt wird an anderer Stelle verwendent.
-                // Ein Bitmap?
-                ok2 = false;
             }
-        } while (!ok2);
+            foreach (var thisQi in Overlays) {
+                gr.DrawImageUnscaled(thisQi, (int)(scaledImagePosition.Left + 8), (int)(scaledImagePosition.Top + 8));
+            }
+        } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException) {
+            // Bei belegtem Bitmap erst im nächsten Zeichendurchlauf erneut versuchen.
+        }
 
-        if (!string.IsNullOrEmpty(Caption)) {
+        if (captionHeight > 0 && !string.IsNullOrEmpty(Caption)) {
             var c = _captiontmp.Count;
             var ausgl = (c - _captionlines) * ConstMy / 2;
             foreach (var thisCap in _captiontmp) {
@@ -200,7 +193,6 @@ public class BitmapListItem : ListItem {
             }
         }
         gr.TranslateTransform(-trp.X, -trp.Y);
-        gr.ResetTransform();
         if (drawBorderAndBack) {
             Skin.Draw_Border(gr, itemdesign, state, positionControl.ToRect());
         }
@@ -208,15 +200,25 @@ public class BitmapListItem : ListItem {
 
     protected override string GetCompareKey() => KeyName;
 
-    private void GetImage() {
-        if (string.IsNullOrEmpty(_imageFilename)) { return; }
-        if (_bitmap is not null) { return; }
+    private async Task GetImage() {
+        _loading = true;
+        var filename = _imageFilename;
         try {
-            if (FileExists(_imageFilename)) {
-                _bitmap = Image_FromFile(_imageFilename) as Bitmap;
+            var bmp = await Task.Run(() => Image_FromFile(filename) as Bitmap);
+            if (IsDisposed || filename != _imageFilename || _bitmap is not null) {
+                bmp?.Dispose();
+                return;
             }
-        } catch (Exception ex) {
-            Develop.DebugPrint("Fehler beim laden des Bildes", ex);
+            if (bmp is null) {
+                _retryAfter = Environment.TickCount64 + 3000;
+                return;
+            }
+
+            _bitmap = bmp;
+            Invalidate_UntrimmedCanvasSize();
+            OnPropertyChanged(nameof(Bitmap));
+        } finally {
+            _loading = false;
         }
     }
 

@@ -12,6 +12,7 @@ public partial class EditorEasy : System.Windows.Forms.UserControl, IIsEditor {
     #region Fields
 
     private bool _itemChangedWhileHidden;
+    private object? _inputItem;
 
     #endregion
 
@@ -39,33 +40,15 @@ public partial class EditorEasy : System.Windows.Forms.UserControl, IIsEditor {
 
     [DefaultValue(null)]
     public object? InputItem {
-        get;
+        get => _inputItem;
         set {
-            if (field == value) { return; }
-
-            if (!Visible || Disposing || IsDisposed) {
-                field = value;
+            if (_inputItem == value || Disposing || IsDisposed) { return; }
+            if (!Visible) {
+                _inputItem = value;
                 _itemChangedWhileHidden = true;
                 return;
             }
-
-            field = null;
-
-            if (!DefaultValuesInitialized) {
-                DefaultValuesInitialized = true;
-                InitializeComponentDefaultValues();
-            }
-
-            Clear();
-
-            Error = string.Empty;
-            if (!SetValuesToFormula(value)) {
-                Error = "Objekt konnte nicht initialisiert werden.";
-            }
-
-            field = value;
-            SetEnabledState();
-            Invalidate();
+            LoadInputItem(value);
         }
     }
 
@@ -139,14 +122,26 @@ public partial class EditorEasy : System.Windows.Forms.UserControl, IIsEditor {
     protected override void OnVisibleChanged(System.EventArgs e) {
         base.OnVisibleChanged(e);
 
-        if (!Visible || Disposing || IsDisposed) { return; }
+        if (Visible && !Disposing && !IsDisposed && _itemChangedWhileHidden) { LoadInputItem(_inputItem); }
+    }
 
-        if (DefaultValuesInitialized && !_itemChangedWhileHidden) { return; }
-
+    private void LoadInputItem(object? value) {
         _itemChangedWhileHidden = false;
-        var merk = InputItem;
-        InputItem = null; // Keine Steuerelement Änderungen auffangen
-        InputItem = merk;
+        _inputItem = null; // Während des Aufbaus keine Änderungen zurückschreiben.
+        SuspendLayout();
+        try {
+            if (!DefaultValuesInitialized) {
+                InitializeComponentDefaultValues();
+                DefaultValuesInitialized = true;
+            }
+            Clear();
+            Error = SetValuesToFormula(value) ? string.Empty : "Objekt konnte nicht initialisiert werden.";
+            _inputItem = value;
+            SetEnabledState();
+        } finally {
+            ResumeLayout(true);
+        }
+        Invalidate();
     }
 
     protected void SetEnabledState() {

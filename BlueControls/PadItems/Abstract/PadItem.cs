@@ -19,6 +19,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     private static readonly Pen TinyItemPen = new(Color.Gray, 3);
 
     private RectangleF _canvasUsedArea;
+    private bool _aligningPoints;
 
     /// <summary>
     /// Fester Bezugspunkt, aus dem zusammen mit dem zweiten Punkt die Mitte des Objekts berechnet wird.
@@ -134,6 +135,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             }
 
             field = value;
+            (Collection as PadItemCollection)?.InvalidateOrder();
             OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.KeyName, field, "Objekt umbenannt"));
         }
     }
@@ -190,6 +192,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
             if (IsDisposed) { return; }
             if (field == value) { return; }
             field = value;
+            (Collection as PadItemCollection)?.InvalidateOrder();
             OnFragmentChanged(new FragmentChangedEventArgs(this, PadItemFragmentType.ZOrder, field, "Objekt neu angeordnet"));
         }
     }
@@ -224,9 +227,15 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     public virtual void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed || IsEventsSuppressed) { return; }
 
-        // Nur MovablePoint ist als Fragment-Kind verdrahtet; der Nav-Satz der Sammlung
-        // nennt den Punkt-Schlüssel als SourceKey.
-        if (MovablePoint.GetByKey(e.SourceKey) is { } point) { OnPointChanged(point); }
+        // Gekoppelte Punkte einzeln journalisieren, die Geometrie nur am auslösenden Punkt berechnen.
+        if (!_aligningPoints && MovablePoint.GetByKey(e.SourceKey) is { } point) {
+            _aligningPoints = true;
+            try {
+                OnPointChanged(point);
+            } finally {
+                _aligningPoints = false;
+            }
+        }
 
         OnFragmentChanged(e.WithNavigation(PadItemFragmentType.Points, string.Empty));
     }
@@ -305,6 +314,7 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
                 break;
 
             case PadItemFragmentType.Points:
+                ResetCanvasUsedArea();
                 if (record.StringContent is { Length: > 0 } pointKey) {
                     if (MovablePoint.GetByKey(pointKey) is not { } point) {
                         // Punkt unbekannt: den Block dennoch konsumieren, damit der
@@ -356,9 +366,9 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     #region Methods
 
-    public static void DrawPoints(Graphics gr, IEnumerable<PointM> points, float zoom, float offsetX, float offsetY, Design design, States state, bool showName) {
+    public static void DrawPoints(Graphics gr, IEnumerable<PointM> points, float zoom, float offsetX, float offsetY, Design design, States state, bool showName, int radius) {
         foreach (var p in points) {
-            p.Draw(gr, zoom, offsetX, offsetY, design, state);
+            p.Draw(gr, zoom, offsetX, offsetY, design, state, radius);
 
             if (showName) {
                 var t = p.CanvasToControl(zoom, offsetX, offsetY);
@@ -376,9 +386,8 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     /// </summary>
     /// <remarks></remarks>
     public virtual bool CanvasContains(PointF value, float zoom) {
-        var tmp = CanvasUsedArea; // Umwandlung, um den Bezug zur Klasse zu zerstören
-
-        var ne = 6.ControlToCanvas(zoom) + 1;
+        var tmp = CanvasUsedArea; // Nur die Kopie für die Treffertoleranz vergrößern.
+        var ne = 7.ControlToCanvas(zoom);
         tmp.Inflate(ne, ne);
         return tmp.Contains(value);
     }
@@ -393,48 +402,49 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
     }
 
     public void Draw(Graphics gr, Rectangle visibleAreaControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
-        if (forPrinting && !Bei_Export_sichtbar && !ShowAlways || zoom < 0.00001) { return; }
+        if (IsDisposed || !float.IsFinite(zoom) || zoom < 0.00001f || forPrinting && !Bei_Export_sichtbar && !ShowAlways) { return; }
 
         var positionControl = CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false);
 
-        // Linien genau Waagerecht oder Senkrecht
-        //if (positionControl.Width < 1 || positionControl.Height < 1) { return; }
+        // Auch waagerechte und senkrechte Linien können sichtbar sein.
 
         if (ShowAlways || IsInDrawingArea(positionControl, visibleAreaControl)) {
             DrawExplicit(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting);
 
-            if (!forPrinting) {
-                if (zoom > 1) {
-                    var bp = BorderDraw.GetPen(Color.Gray, zoom);
-                    lock (bp) { gr.DrawRectangle(bp, positionControl); }
-                } else {
-                    lock (ZoomPad.PenGray) { gr.DrawRectangle(ZoomPad.PenGray, positionControl); }
-                }
+            if (!forPrinting) { DrawFrame(gr, positionControl, zoom); }
+        }
+    }
 
-                if (positionControl is { Width: < 1, Height: < 1 }) {
-                    lock (TinyItemPen) { gr.DrawEllipse(TinyItemPen, positionControl.Left - 5, positionControl.Top - 5, 10, 10); }
-                    lock (ZoomPad.PenGray) { gr.DrawLine(ZoomPad.PenGray, positionControl.PointOf(Alignment.Top_Left), positionControl.PointOf(Alignment.Bottom_Right)); }
-                }
+    internal void DrawFrame(Graphics gr, Rectangle positionControl, float zoom) {
+        if (zoom > 1) {
+            var bp = BorderDraw.GetPen(Color.Gray, zoom);
+            lock (bp) { gr.DrawRectangle(bp, positionControl); }
+        } else {
+            lock (ZoomPad.PenGray) { gr.DrawRectangle(ZoomPad.PenGray, positionControl); }
+        }
 
-                if (!Bei_Export_sichtbar) {
-                    var q = QuickImage.Get("Drucker|16||1");
-                    var qBmp = (Bitmap)q;
-                    lock (qBmp) { gr.DrawImageUnscaled(qBmp, positionControl.X, positionControl.Y); }
-                }
+        if (positionControl is { Width: < 1, Height: < 1 }) {
+            lock (TinyItemPen) { gr.DrawEllipse(TinyItemPen, positionControl.Left - 5, positionControl.Top - 5, 10, 10); }
+            lock (ZoomPad.PenGray) { gr.DrawLine(ZoomPad.PenGray, positionControl.PointOf(Alignment.Top_Left), positionControl.PointOf(Alignment.Bottom_Right)); }
+        }
 
-                if (this is IErrorCheckable iec) {
-                    var r = iec.ErrorReason();
+        if (!Bei_Export_sichtbar) {
+            var q = QuickImage.Get("Drucker|16||1");
+            var qBmp = (Bitmap)q;
+            lock (qBmp) { gr.DrawImageUnscaled(qBmp, positionControl.X, positionControl.Y); }
+        }
 
-                    if (!string.IsNullOrEmpty(r)) {
-                        lock (RedStripesBrush) { gr.FillRectangle(RedStripesBrush, positionControl); }
-                        var q = QuickImage.Get("Kritisch|32||1");
-                        var qBmp = (Bitmap)q;
-                        lock (qBmp) { gr.DrawImageUnscaled(qBmp, positionControl.X, positionControl.Y); }
-                    }
-                }
-                //if (CreativePad.Highlight == this) { gr.DrawRectangle(new Pen(Color.Red, 5), positionControl); }
+        if (this is IErrorCheckable iec) {
+            var r = iec.ErrorReason();
+
+            if (!string.IsNullOrEmpty(r)) {
+                lock (RedStripesBrush) { gr.FillRectangle(RedStripesBrush, positionControl); }
+                var q = QuickImage.Get("Kritisch|32||1");
+                var qBmp = (Bitmap)q;
+                lock (qBmp) { gr.DrawImageUnscaled(qBmp, positionControl.X, positionControl.Y); }
             }
         }
+        //if (CreativePad.Highlight == this) { gr.DrawRectangle(new Pen(Color.Red, 5), positionControl); }
     }
 
     public void DrawToBitmap(Bitmap? bmp, float scale, float offsetX, float offsetY, bool forPrinting) {
@@ -578,33 +588,23 @@ public abstract class PadItem : ParseableItem, IReadableTextWithKey, IMoveable, 
 
     public Bitmap? ToBitmap(float scale) {
         var r = CanvasUsedArea;
-        if (r.Width == 0) { return null; }
+        if (IsDisposed || !float.IsFinite(scale) || scale <= 0 ||
+            !float.IsFinite(r.Width) || !float.IsFinite(r.Height) || r.Width <= 0 || r.Height <= 0) { return null; }
 
-        CollectGarbage();
+        while (r.Width * scale > 15000 || r.Height * scale > 15000 ||
+               (long)r.Width.CanvasToControl(scale) * r.Height.CanvasToControl(scale) > 90000000) {
+            scale *= 0.8f;
+        }
 
-        do {
-            if (r.Width.CanvasToControl(scale) > 15000) {
-                scale *= 0.8f;
-            } else if (r.Height.CanvasToControl(scale) > 15000) {
-                scale *= 0.8f;
-            } else if (r.Width.CanvasToControl(scale) * r.Height.CanvasToControl(scale) > 90000000) {
-                scale *= 0.8f;
-            } else {
-                break;
-            }
-        } while (true);
-
-        var bmp = new Bitmap(r.Width.CanvasToControl(scale), r.Height.CanvasToControl(scale));
-
-        DrawToBitmap(bmp, scale, -r.Left.CanvasToControl(scale), -r.Top.CanvasToControl(scale), true);
-
-        //using var gr = Graphics.FromImage(I);
-        //gr.Clear(BackColor);
-        //if (!DrawToBitmap(gr, r.Left.CanvasToControl(scale), r.Top.CanvasToControl(scale), I.CanvasSize, true, false, States.Standard)) {
-        //    return ToBitmap(scale);
-        //}
-
-        return bmp;
+        var bmp = new Bitmap(Math.Max(1, r.Width.CanvasToControl(scale)), Math.Max(1, r.Height.CanvasToControl(scale)));
+        try {
+            DrawToBitmap(bmp, scale, -r.Left.CanvasToControl(scale), -r.Top.CanvasToControl(scale), true);
+            return bmp;
+        } catch {
+            // Auch nach abgebrochenem Zeichnen die Bildressourcen freigeben.
+            bmp.Dispose();
+            throw;
+        }
     }
 
     internal virtual void GetNewIdsForEverything() => KeyName = GetUniqueKey();

@@ -23,7 +23,7 @@ internal class ForScriptCommand : ScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
         if (attvar.Failed) { return DoItFeedback.AttributFehler(attvar); }
 
         var varnam = attvar.Attributes[0] is UnknownScriptVariable vkn ? vkn.Value : string.Empty;
@@ -40,11 +40,13 @@ internal class ForScriptCommand : ScriptCommand {
         var max = attvar.ValueNumGet(2);
 
         ScriptEndedFeedback? scx = null;
-        var scp2 = new ScriptProperties(scp, [.. scp.AllowedMethods, BreakScriptCommand.Method], scp.Stufe + 1, scp.Chain);
+        var scp2 = new ScriptProperties(scp, scp.LoopMethods, scp.Stufe + 1, scp.Chain);
 
         var v = min;
+        var addme = new List<ScriptVariable>(1);
         while (step > 0 ? v <= max : v >= max) {
-            var addme = new List<ScriptVariable>() { new DoubleScriptVariable(varnam, v, true, "Iterations-Variable") };
+            addme.Clear();
+            addme.Add(new DoubleScriptVariable(varnam, v, true, "Iterations-Variable"));
 
             scx = CallByFilenameScriptCommand.CallSub(varCol, scp2, infos.CodeBlockAfterText, infos.Line - 1, infos.Subname, addme, null, "For");
             if (scx.Failed || scx.BreakFired || scx.ReturnFired) { break; }

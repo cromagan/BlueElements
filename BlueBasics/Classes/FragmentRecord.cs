@@ -35,7 +35,7 @@ public sealed class FragmentRecord {
     public const byte StandardStorageType = 1;
 
     private const byte UnitSeparatorByte = 0x1F;
-    private const long MaxFieldLength = 256L * 256 * 256 * 256 - 1;
+    private static readonly int MaxFieldLength = Array.MaxLength - 6;
 
     /// <summary>
     /// Obergrenze für klasseneigene Empfänger-Typen; darüber beginnt der geschützte
@@ -278,7 +278,7 @@ public sealed class FragmentRecord {
         get {
             CheckDataType(FragmentDataType.Padding);
             return ByteContent is { Length: 16 } bytes
-                ? new Padding(ToInt(bytes), ToInt(bytes[4..]), ToInt(bytes[8..]), ToInt(bytes[12..]))
+                ? new Padding(ToInt(bytes), ToInt(bytes.AsSpan(4)), ToInt(bytes.AsSpan(8)), ToInt(bytes.AsSpan(12)))
                 : default;
         }
     }
@@ -289,7 +289,7 @@ public sealed class FragmentRecord {
     public SizeF SizeFContent {
         get {
             CheckDataType(FragmentDataType.SizeF);
-            return ByteContent is { Length: 8 } bytes ? new SizeF(ToFloat(bytes), ToFloat(bytes[4..])) : SizeF.Empty;
+            return ByteContent is { Length: 8 } bytes ? new SizeF(ToFloat(bytes), ToFloat(bytes.AsSpan(4))) : SizeF.Empty;
         }
     }
 
@@ -618,15 +618,16 @@ public sealed class FragmentRecord {
     /// Liefert null bei zu langen Einträgen.
     /// </summary>
     internal static byte[]? EncodeListPayload(IReadOnlyList<string> content) {
+        if (content.Count == 0) { return []; }
         var encodedEntries = new byte[content.Count][];
         var length = 0;
 
-        for (var i = 0; i < content.Count; i++) {
-            encodedEntries[i] = Encoding.UTF8.GetBytes(content[i]);
+        for (var i = 0; i < encodedEntries.Length; i++) {
+            var bytes = Encoding.UTF8.GetBytes(content[i]);
+            if (bytes.Length > MaxListEntryLength || length > MaxFieldLength - 8 - bytes.Length) { return null; }
 
-            if (encodedEntries[i].Length > MaxListEntryLength) { return null; }
-
-            length += 2 + encodedEntries[i].Length;
+            encodedEntries[i] = bytes;
+            length += 2 + bytes.Length;
         }
 
         var payload = new byte[length];
@@ -686,11 +687,11 @@ public sealed class FragmentRecord {
         return [.. IntBytes(bits[0]), .. IntBytes(bits[1]), .. IntBytes(bits[2]), .. IntBytes(bits[3])];
     }
 
-    private static int ToInt(byte[] bytes) => bytes[0] | bytes[1] << 8 | bytes[2] << 16 | bytes[3] << 24;
+    private static int ToInt(ReadOnlySpan<byte> bytes) => bytes[0] | bytes[1] << 8 | bytes[2] << 16 | bytes[3] << 24;
 
     private static uint ToUInt(byte[] bytes) => unchecked((uint)ToInt(bytes));
 
-    private static long ToLong(byte[] bytes) => bytes[0]
+    private static long ToLong(ReadOnlySpan<byte> bytes) => bytes[0]
         | (long)bytes[1] << 8
         | (long)bytes[2] << 16
         | (long)bytes[3] << 24
@@ -699,11 +700,11 @@ public sealed class FragmentRecord {
         | (long)bytes[6] << 48
         | (long)bytes[7] << 56;
 
-    private static float ToFloat(byte[] bytes) => BitConverter.Int32BitsToSingle(ToInt(bytes));
+    private static float ToFloat(ReadOnlySpan<byte> bytes) => BitConverter.Int32BitsToSingle(ToInt(bytes));
 
     private static double ToDouble(byte[] bytes) => BitConverter.Int64BitsToDouble(ToLong(bytes));
 
-    private static decimal ToDecimal(byte[] bytes) => new decimal([ToInt(bytes[0..4]), ToInt(bytes[4..8]), ToInt(bytes[8..12]), ToInt(bytes[12..16])]);
+    private static decimal ToDecimal(ReadOnlySpan<byte> bytes) => new decimal([ToInt(bytes[..4]), ToInt(bytes[4..8]), ToInt(bytes[8..12]), ToInt(bytes[12..16])]);
 
     /// <summary>
     /// Kern des Steuer-Satz-Schreibens: Tag an der valueId-Position, gefolgt vom
@@ -719,77 +720,56 @@ public sealed class FragmentRecord {
     /// Empfänger-Typ darf 1–255 sein: Werte ab 200 (FragmentTagType) werden beim
     /// Lesen als Tag geroutet.
     /// </summary>
-    private static bool AppendData(Stream stream, int depth, byte leafType, FragmentDataType dataType, byte[] contentBytes, byte[]? metaBytes) {
+    internal static bool AppendData(Stream stream, int depth, byte leafType, FragmentDataType dataType, byte[] contentBytes, byte[]? metaBytes) {
         if (depth is < 0 or > byte.MaxValue || leafType == 0 || (byte)dataType > MaxUserTypeValue) { return false; }
 
         // Empfänger-Typ + valueId + len2-Feld + Content + Meta
-        var len1 = 2 + 4 + contentBytes.Length + (metaBytes?.Length ?? 0);
+        var len1 = 6L + contentBytes.Length + (metaBytes?.Length ?? 0);
 
         if (len1 > MaxFieldLength) { return false; }
 
-        WriteRecord(stream, depth, [leafType, (byte)dataType], contentBytes, metaBytes, len1);
+        WriteRecord(stream, depth, [leafType, (byte)dataType], contentBytes, metaBytes, (int)len1);
         return true;
     }
 
     /// <summary>
-    /// Liest den nächsten Satz aus dem Stream (bei jeder Einrücktiefe); null bei
-    /// Datei-Ende oder Lesefehler.
+    /// Liest den nächsten Satz in der angegebenen Tiefe oder bei null in jeder Tiefe.
+    /// Bei abweichender Tiefe oder unvollständigen Daten bleibt die Position erhalten und die Methode liefert null.
     /// </summary>
-    public static FragmentRecord? TryReadNext(Stream stream) {
-        long start = stream.Position;
+    public static FragmentRecord? TryReadNext(Stream stream, int? depth) {
+        var start = stream.Position;
+        if (stream.Length - start < 6) { return null; }
 
-        if (!TryReadRawRecord(stream, start, out var buffer)) {
+        if (stream is MemoryStream ms && ms.TryGetBuffer(out var segment) && segment.Array is { } data) {
+            var pos = segment.Offset + (int)start;
+            if (depth.HasValue && data[pos + 1] != depth.Value) { return null; }
+            // Freie Kapazität und benachbarte Segmente gehören nicht zum lesbaren Bereich.
+            if (segment.Count != data.Length && ToInt(data.AsSpan(pos + 2, 4)) > segment.Count - start - 6) { return null; }
+            if (!TryParse(data, pos, out var record, out var next, false)) { return null; }
+            stream.Position = next - segment.Offset;
+            return record;
+        }
+
+        Span<byte> header = stackalloc byte[6];
+        if (stream.ReadAtLeast(header, header.Length, false) != header.Length || (depth.HasValue && header[1] != depth.Value)) {
             stream.Position = start;
             return null;
         }
 
-        if (!TryParse(buffer, 0, out var parsed, out _)) {
+        var len1 = ToInt(header[2..]);
+        if (len1 < 1 || len1 > stream.Length - stream.Position || len1 > Array.MaxLength - header.Length) {
             stream.Position = start;
             return null;
         }
 
+        var buffer = GC.AllocateUninitializedArray<byte>(header.Length + len1);
+        header.CopyTo(buffer);
+        if (stream.ReadAtLeast(buffer.AsSpan(header.Length), len1, false) != len1 ||
+            !TryParse(buffer, 0, out var parsed, out _, false)) {
+            stream.Position = start;
+            return null;
+        }
         return parsed;
-    }
-
-    /// <summary>
-    /// Liest den nächsten Satz und liefert ihn nur, wenn er genau die geforderte
-    /// Tiefe hat — das Block-Lese-Prinzip des tiefenbasierten Formats: Stimmt die
-    /// Tiefe nicht mehr (geringerer oder tieferer Satz), bleibt der Stream am
-    /// Satzanfang stehen und es wird null geliefert — das Zeichen, dass keine
-    /// Daten mehr da sind. Datei-Ende und unlesbare Sätze liefern ebenfalls null.
-    /// </summary>
-    public static FragmentRecord? TryReadNext(Stream stream, int depth) {
-        long start = stream.Position;
-
-        if (!TryReadRawRecord(stream, start, out var buffer)) { return null; }
-
-        if (!TryParse(buffer, 0, out var parsed, out _) || parsed is null || parsed.Depth != depth) {
-            stream.Position = start;
-            return null;
-        }
-
-        // Satz der geforderten Tiefe gelesen: der Block geht weiter.
-        return parsed;
-    }
-
-    /// <summary>
-    /// Liest einen kompletten Roh-Satz (SpeicherTyp, Tiefe, len1, Rest) aus dem Stream.
-    /// Liefert false bei Datei-Ende vor dem Satz oder abgeschnittener Struktur.
-    /// </summary>
-    private static bool TryReadRawRecord(Stream stream, long start, out byte[] buffer) {
-        buffer = [];
-        var header = new byte[6];
-        if (stream.Read(header, 0, header.Length) != header.Length) { stream.Position = start; return false; }
-
-        var len1 = header[2] | (header[3] << 8) | (header[4] << 16) | (header[5] << 24);
-        var rest = new byte[Math.Max(len1, 0)];
-        if (len1 < 1 || stream.Read(rest, 0, len1) != len1) { stream.Position = start; return false; }
-
-        buffer = new byte[header.Length + rest.Length];
-        Array.Copy(header, buffer, header.Length);
-        Array.Copy(rest, 0, buffer, header.Length, rest.Length);
-
-        return true;
     }
 
     /// <summary>
@@ -798,27 +778,26 @@ public sealed class FragmentRecord {
     /// Bei strukturiert erkennbarem Satzende wird nextPosition über das Satzende gesetzt, sonst
     /// auf das Puffer-Ende. Bei Verletzung der Format-Regeln liefert die Methode false und record
     /// bleibt null.
+    /// Bei validateOnly wird nur die Gültigkeit geprüft und record bleibt null.
     /// </summary>
-    public static bool TryParse(byte[] buffer, int startPosition, out FragmentRecord? record, out int nextPosition) {
+    public static bool TryParse(byte[] buffer, int startPosition, out FragmentRecord? record, out int nextPosition, bool validateOnly) {
         record = null;
-        nextPosition = startPosition;
         var pos = startPosition;
 
-        if (pos + 6 > buffer.Length) { nextPosition = buffer.Length; return false; }
+        if (pos < 0 || pos > buffer.Length - 6) { nextPosition = buffer.Length; return false; }
 
         var storageType = buffer[pos++];
         var depth = buffer[pos++];
 
-        var len1 = buffer[pos] | (buffer[pos + 1] << 8) | (buffer[pos + 2] << 16) | (buffer[pos + 3] << 24);
+        var len1 = ToInt(buffer.AsSpan(pos, 4));
         pos += 4;
 
-        var recordEnd = pos + len1;
-
-        if (len1 < 1 || recordEnd > buffer.Length) {
+        if (len1 < 1 || len1 > buffer.Length - pos) {
             nextPosition = buffer.Length;
             return false;
         }
 
+        var recordEnd = pos + len1;
         nextPosition = recordEnd;
 
         // Empfänger-Typ bzw. Tag: das erste Byte des Payloads ist bei klasseneigenen
@@ -834,18 +813,21 @@ public sealed class FragmentRecord {
         var dataType = (FragmentDataType)buffer[pos];
         pos++;
 
-        byte[] contentBytes;
+        if (recordEnd - pos < 4) { return false; }
 
-        if (pos + 4 > recordEnd) { return false; }
-
-        var len2 = buffer[pos] | (buffer[pos + 1] << 8) | (buffer[pos + 2] << 16) | (buffer[pos + 3] << 24);
+        var len2 = ToInt(buffer.AsSpan(pos, 4));
         pos += 4;
 
         // len2 kann durch das High-Bit des letzten Längen-Bytes negativ werden; der Vergleich
         // ohne Addition vermeidet den int-Überlauf bei absurden Längen.
         if (len2 < 0 || len2 > recordEnd - pos) { return false; }
 
-        contentBytes = buffer[pos..(pos + len2)];
+        if (validateOnly) {
+            var end = pos + len2;
+            return end == recordEnd || ParseMeta(buffer, end, recordEnd - end, null);
+        }
+
+        var contentBytes = len2 == 0 ? Array.Empty<byte>() : buffer[pos..(pos + len2)];
         pos += len2;
 
         // Rest ist die optionale Meta-Sektion (Längen-Arithmetik, kein Marker).
@@ -861,7 +843,7 @@ public sealed class FragmentRecord {
         };
 
         if (metaLength > 0) {
-            if (!result.ParseMeta(buffer, pos, metaLength)) { return false; }
+            if (!ParseMeta(buffer, pos, metaLength, result)) { return false; }
         }
 
         record = result;
@@ -869,10 +851,7 @@ public sealed class FragmentRecord {
     }
 
     /// <summary>
-    /// Prüft, ob Byte-Daten (ggf. gezippt) einen gültigen EOF-Marker im binären
-    /// Fragment-Format enthalten: Der EOF-Satz ist der 12-Byte-Abschluss
-    /// (Storage-Type, Tiefe, len1=6, Tag Eof, Content-Typ, len2=0); geprüft wird
-    /// der Tag an der valueId-Position.
+    /// Prüft die Satzgrenzen einschließlich Meta-Daten und den abschließenden EOF-Satz.
     /// </summary>
     public static bool HasValidEofMarker(byte[] rawBytes) {
         try {
@@ -881,9 +860,17 @@ public sealed class FragmentRecord {
                 rawBytes = unzipped;
             }
 
-            return rawBytes is { Length: >= 12 }
-                && rawBytes[^12] == StandardStorageType
-                && rawBytes[^6] == (byte)FragmentTagType.Eof;
+            var eof = rawBytes.Length - 12;
+            if (eof < 0 || rawBytes[^6] != (byte)FragmentTagType.Eof || rawBytes[^11] != 0) { return false; }
+
+            var pos = 0;
+            while (pos <= eof) {
+                if (rawBytes[pos] != StandardStorageType ||
+                    !TryParse(rawBytes, pos, out _, out var next, true)) { return false; }
+                if (pos == eof) { return next == rawBytes.Length; }
+                pos = next;
+            }
+            return false;
         } catch {
             return false;
         }
@@ -898,7 +885,7 @@ public sealed class FragmentRecord {
         var endsOnEof = false;
 
         while (true) {
-            if (TryReadNext(stream) is not { } record) {
+            if (TryReadNext(stream, null) is not { } record) {
                 // Müll nach dem letzten gültigen Satz oder Datei-Ende
                 return stream.Position >= stream.Length && endsOnEof;
             }
@@ -934,24 +921,30 @@ public sealed class FragmentRecord {
     /// Das Zeitfeld fester Breite (8 Bytes) wird positionsbasiert gelesen, da Tick-Bytes den
     /// US-Trenner zufällig enthalten können.
     /// </summary>
-    private bool ParseMeta(byte[] buffer, int start, int length) {
+    private static bool ParseMeta(byte[] buffer, int start, int length, FragmentRecord? record) {
         var first = Array.IndexOf(buffer, UnitSeparatorByte, start, length);
         if (first < 0) { return false; }
 
         var dateStart = first + 1;
 
-        if (dateStart + 9 > start + length || buffer[dateStart + 8] != UnitSeparatorByte) { return false; }
+        if (start + length - dateStart < 9 || buffer[dateStart + 8] != UnitSeparatorByte) { return false; }
 
-        User = Encoding.UTF8.GetString(buffer, start, first - start);
-        DateTimeUtc = new DateTime(ToLong(buffer[dateStart..(dateStart + 8)]), DateTimeKind.Utc);
-        Comment = Encoding.UTF8.GetString(buffer, dateStart + 9, start + length - dateStart - 9);
-        HasMeta = true;
+        var ticks = ToLong(buffer.AsSpan(dateStart, 8));
+        if (ticks < 0 || ticks > DateTime.MaxValue.Ticks) { return false; }
+        if (record is not null) {
+            record.User = Encoding.UTF8.GetString(buffer, start, first - start);
+            record.DateTimeUtc = new DateTime(ticks, DateTimeKind.Utc);
+            record.Comment = Encoding.UTF8.GetString(buffer, dateStart + 9, start + length - dateStart - 9);
+            record.HasMeta = true;
+        }
 
         return true;
     }
 
-    private static void WriteRecord(Stream stream, int depth, byte[] typeBytes, byte[] contentBytes, byte[]? metaBytes, int len1) {
-        var record = new byte[2 + 4 + typeBytes.Length + 4 + contentBytes.Length + (metaBytes?.Length ?? 0)];
+    private static void WriteRecord(Stream stream, int depth, ReadOnlySpan<byte> typeBytes, byte[] contentBytes, byte[]? metaBytes, int len1) {
+        var size = 6 + len1;
+        var bufferSize = size > 512 && stream is MemoryStream ? 10 + typeBytes.Length : size;
+        Span<byte> record = bufferSize <= 512 ? stackalloc byte[bufferSize] : GC.AllocateUninitializedArray<byte>(bufferSize);
         var pos = 0;
 
         record[pos++] = StandardStorageType;
@@ -960,17 +953,23 @@ public sealed class FragmentRecord {
         record[pos++] = (byte)((len1 >> 8) & 0xFF);
         record[pos++] = (byte)((len1 >> 16) & 0xFF);
         record[pos++] = (byte)((len1 >> 24) & 0xFF);
-        Array.Copy(typeBytes, 0, record, pos, typeBytes.Length);
+        typeBytes.CopyTo(record[pos..]);
         pos += typeBytes.Length;
         record[pos++] = (byte)(contentBytes.Length & 0xFF);
         record[pos++] = (byte)((contentBytes.Length >> 8) & 0xFF);
         record[pos++] = (byte)((contentBytes.Length >> 16) & 0xFF);
         record[pos++] = (byte)((contentBytes.Length >> 24) & 0xFF);
-        Array.Copy(contentBytes, 0, record, pos, contentBytes.Length);
+        if (record.Length < size) {
+            stream.Write(record);
+            stream.Write(contentBytes);
+            if (metaBytes is not null) { stream.Write(metaBytes); }
+            return;
+        }
+        contentBytes.CopyTo(record[pos..]);
         pos += contentBytes.Length;
 
         if (metaBytes is not null) {
-            Array.Copy(metaBytes, 0, record, pos, metaBytes.Length);
+            metaBytes.CopyTo(record[pos..]);
         }
 
         stream.Write(record);
@@ -1075,7 +1074,7 @@ public sealed class FragmentRecord {
         while (true) {
             var pos0 = stream.Position;
 
-            if (TryReadNext(stream) is not { } inner) {
+            if (TryReadNext(stream, null) is not { } inner) {
                 stream.Position = pos0;
                 break;
             }

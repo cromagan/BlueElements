@@ -176,7 +176,7 @@ public class EasyTextPadItem : ReciverPadItem, IItemToControl, IAutosizable, IHa
     /// </summary>
     public void SetValueFromVariable(ScriptVariable v) {
         _runtimeValue = v.ValueForCell;
-        this.RaiseVersion();
+        this.RaiseVersion(ref _version);
     }
 
     public override string ErrorReason() {

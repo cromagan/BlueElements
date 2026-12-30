@@ -5,8 +5,7 @@ using BlueScript.Classes;
 namespace BlueScript.ScriptCommands;
 
 /// <summary>
-/// Löscht die gefundenen Zeilen.
-/// Gibt leer zurück, wenn erfolgreich. Anderfalls den Grund des Fehlschlagens.
+/// Löscht die gefilterten Zeilen und meldet Fehler.
 /// </summary>
 public class RowDeleteFilterScriptCommand : TableGenericScriptCommand {
 
@@ -27,21 +26,22 @@ public class RowDeleteFilterScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
-        var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 0, MyTable(scp), scp.ScriptName, true);
-        if (allFi is null || !string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
+        var (filters, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 0, MyTable(scp), scp.ScriptName, true);
+        if (filters is null) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
 
-        var rows = allFi.Rows;
-        allFi.Dispose();
+        using (filters) {
+            if (filters.Table is not { IsDisposed: false } tb) { return new DoItFeedback("Tabelle verworfen", false); }
+            if (tb != MyTable(scp)) { return new DoItFeedback("Der Löschfilter gehört zu einer anderen Tabelle.", true); }
+            if (!scp.ProduktivPhase) { return DoItFeedback.TestModusInaktiv(); }
 
-        if (!scp.ProduktivPhase) { return DoItFeedback.TestModusInaktiv(); }
+            var load = filters.EnsureRowsCalculated(false, out var rows);
+            if (load.IsFailed) { return new DoItFeedback($"Filter-Fehler: {load.FailedReason}", false); }
+            if (BlockedRow(scp) is { } mr && rows.Contains(mr)) {
+                return new DoItFeedback("Der Löschen-Befehl würde die eigene Zeile löschen. Evtl. RowDelete benutzen", false);
+            }
 
-        if (BlockedRow(scp) is { } mr && rows.Contains(mr)) {
-            return new DoItFeedback($"Der Löschen-Befehl würde die eigene Zeile löschen. Evtl. RowDelete benutzen", needsScriptFix);
+            return new DoItFeedback(tb.Row.RemoveMatchingRows(rows, [.. filters], filters, "Script Command: RowDelete").FailedReason);
         }
-
-        if (MyTable(scp) is not { IsDisposed: false } tb) { return new DoItFeedback("Tabelle nicht gefunden", needsScriptFix); }
-
-        return new DoItFeedback(tb.Row.RemoveRange(rows, "Script Command: RowDelete").FailedReason);
     }
 
     #endregion

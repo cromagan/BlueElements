@@ -49,7 +49,12 @@ public static class TableAccess {
             return null;
         }
 
-        _ = tbl.LoadTableRows(false, -1);
+        tbl.WaitDiskOperationFinished();
+        if (!tbl.LoadTableRows(false, -1) || tbl.IsFreezed || tbl.ReadOnly) {
+            problems.Add($"Tabellenzeilen nicht vollständig geladen oder schreibgeschützt: {path} {tbl.FreezedReason}");
+            tbl.Dispose();
+            return null;
+        }
         return tbl;
     }
 

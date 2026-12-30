@@ -33,7 +33,6 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
         ControlStrategy = LineControlStrategy.ClassId;
 
         Size = new Size(200, 8);
-        CreateSubControls();
     }
 
     /// <summary>
@@ -300,19 +299,26 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
                 return;
             }
 
+            var changeEnabled = string.IsNullOrEmpty(field) != string.IsNullOrEmpty(value);
             field = value;
-            DoEnabledState();
+            if (changeEnabled) {
+                DoEnabledState();
+            } else if (ShowInfoWhenDisabled) {
+                DoInfoTextCaption();
+            }
         }
     } = string.Empty;
 
     /// <summary>
-    /// DisabledReason befüllen, um das Steuerelement zu disablen
+    /// Berücksichtigt die eigene Sperre und die des übergeordneten Steuerelements.
     /// </summary>
     [DefaultValue(true)]
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public new bool Enabled => !DesignMode && string.IsNullOrEmpty(DisabledReason);
+    public new bool Enabled => base.Enabled && InputEnabled;
+
+    private bool InputEnabled => !DesignMode && string.IsNullOrEmpty(DisabledReason);
 
     [DefaultValue("")]
     public string ForbiddenChars {
@@ -345,7 +351,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             }
 
             field = value;
-            DoInfoTextCaption(DisabledReason);
+            DoInfoTextCaption();
         }
     } = string.Empty;
 
@@ -462,6 +468,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
     public ReadOnlyCollection<string> OpticalReplace {
         get;
         set {
+            if (ReferenceEquals(field, value)) { return; }
             var v = LanguageTool.SortReplaceRules(value);
             if (!field.IsDifferentTo(v)) { return; }
 
@@ -473,7 +480,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             field = v;
             _strategy?.OpticalReplace = v;
         }
-    } = new([]);
+    } = ReadOnlyCollection<string>.Empty;
 
     [DefaultValue(1)]
     [Browsable(false)]
@@ -538,7 +545,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             }
 
             field = value;
-            Invalidate();
+            DoInfoTextCaption();
         }
     }
 
@@ -628,7 +635,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
                 return;
             }
 
-            field = value; // Value muss hier gespeichtert werden, ansonsten verlieren Controls beim stragie-Wechsel den Wert
+            field = value; // Wert beim Strategiewechsel erhalten.
             _strategy?.Value = value;
             OnValueChanged();
         }
@@ -656,6 +663,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
                 _strategy = null;
 
                 _captionObject = null;
+                _infoCaption = null;
 
                 Allinitialized = false;
 
@@ -677,14 +685,15 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
         if (IsDisposed) { return; }
         base.DrawControl(gr, state);
 
-        // Enabled wurde verdeckt!
-        if (!Enabled) { state = States.Standard_Disabled; }
         Skin.Draw_Back_Transparent(gr, ClientRectangle, this);
         if (!Allinitialized) { CreateSubControls(); }
-        if (!string.IsNullOrEmpty(DisabledReason)) {
-            DoInfoTextCaption(DisabledReason);
-        } else {
-            DoInfoTextCaption(state.HasFlag(States.Standard_Disabled) ? "Übergeordnetes Steuerlement ist deaktiviert." : string.Empty);
+    }
+
+    protected override void OnEnabledChanged(System.EventArgs e) {
+        base.OnEnabledChanged(e);
+        // WinForms vererbt die Sperre des übergeordneten Steuerelements.
+        if ((ShowInfoWhenDisabled || InfoText is { Length: > 0 }) && string.IsNullOrEmpty(DisabledReason) && !InvokeRequired) {
+            DoInfoTextCaption();
         }
     }
 
@@ -728,35 +737,26 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
 
     private void Control_Create_Caption() {
         if (CaptionPosition == CaptionPosition.ohne) { return; }
-        if (_captionObject is null) {
-            _captionObject = new Caption();
-            Controls.Add(_captionObject);
-        }
-        _captionObject.Enabled = Enabled;
-
-        _captionObject.Left = 0;
-        _captionObject.Top = 0;
-        _captionObject.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
-        _captionObject.Visible = true;
+        _captionObject ??= new Caption { Enabled = InputEnabled };
         _captionObject.Translate = Translate;
 
-        // nicht SteuerelementVerhalten.Steuerelement_Anpassen! weil sonst beim einem Resize die Koordinaten geändert werden und das kann zum Ping Pong führen
-        // Text_abschneiden, wäre Cool, weil dann der Quickmode verfügbar ist
+        // Die Beschriftung darf beim Zeichnen keine weitere Größenänderung auslösen.
 
         _captionObject.Text = CaptionPosition is CaptionPosition.Links_neben_dem_Feld_unsichtbar
                      or CaptionPosition.Über_dem_Feld_unsichtbar
             ? " "
             : Caption;
 
-        _captionObject.FitSize(-1);
+        _captionObject.Size = BlueControls.Controls.Caption.RequiredTextSize(_captionObject.Text, Design.Caption, Translate, -1);
+        if (_captionObject.Parent != this) { Controls.Add(_captionObject); }
+        _captionObject.Visible = true;
         _captionObject.BringToFront();
     }
 
     /// <summary>
-    /// Erstellt die Steuerelemente zur Bearbeitung und auch die Caption und alles was gebrauch wird.
-    /// Die Events werden Registriert und auch der Wert gesetzt.
+    /// Erstellt Beschriftung und Eingabefeld mit dem aktuellen Wert.
     /// </summary>
-    private void CreateSubControls() {
+    internal void CreateSubControls() {
         if (InvokeRequired) {
             Invoke(new Action(CreateSubControls));
             return;
@@ -764,15 +764,11 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
         if (IsDisposed) { return; }
         if (Allinitialized || Initializing) { return; }
 
+        if (Width < 5 || Height < 5) { return; }
         Initializing = true;
+        SuspendLayout();
 
         try {
-            if (Width < 5 || Height < 5) {
-                Develop.DebugPrint("Width / Height zu klein");
-                Allinitialized = true;
-                return;
-            }
-
             _strategy = ControlStrategies.ControlStrategy.CreateNew(ControlStrategy);
 
             _strategy.BeginInit();
@@ -804,8 +800,11 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             var _strategyControl = _strategy.CreateControl();
 
             Control_Create_Caption();
-            PositionStrategyControl();
-            Controls.Add(_strategyControl);
+            if (_strategyControl is { IsDisposed: false }) {
+                PositionStrategyControl(_strategyControl);
+                if (!InputEnabled) { _strategyControl.Enabled = false; }
+                Controls.Add(_strategyControl);
+            }
 
             Allinitialized = true;
             _strategy.EndInit();
@@ -814,11 +813,7 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             // muss am Control ankommen, bevor der Text (HTML vs. Plain) geparst wird.
             _strategy.Value = Value;
 
-            // Value-Setter abonniert Events nur bei Wertänderung (Überspringt "" == "").
-            // Daher hier sicherstellen, dass die Strategy-Events immer genau einmal abonniert sind.
-            _strategy.UnsubscribeEvents();
-            _strategy.SubscribeEvents();
-
+            // Der Value-Setter verdrahtet die Strategie auch bei leerem Wert.
             DoEnabledState();
 
             _strategy.ValueChanged += Strategy_ValueChanged;
@@ -831,108 +826,79 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             _strategy = null;
             Allinitialized = true;
         } finally {
-            Invalidate();
             Initializing = false;
+            ResumeLayout(true);
         }
     }
 
     private void DoEnabledState() {
-        var enabled = Enabled;
-
-        foreach (System.Windows.Forms.Control thisControl in Controls) {
-            thisControl.Enabled = thisControl == _infoCaption || enabled;
+        var enabled = InputEnabled;
+        var parentEnabled = base.Enabled;
+        for (var i = 0; i < Controls.Count; i++) {
+            if (Controls[i] is { } child && child != _infoCaption && (!parentEnabled || child.Enabled != enabled)) {
+                child.Enabled = enabled;
+            }
         }
-        DoInfoTextCaption(DisabledReason);
-        Invalidate();
+        if (ShowInfoWhenDisabled || InfoText is { Length: > 0 }) { DoInfoTextCaption(); }
     }
 
-    private void DoInfoTextCaption(string disabledReason) {
-        if (InvokeRequired) {
-            Invoke(new Action(() => DoInfoTextCaption(disabledReason)));
+    private void DoInfoTextCaption() {
+        if (Disposing || IsDisposed) { return; }
+        var disabledReason = DisabledReason;
+        if (string.IsNullOrEmpty(disabledReason) && !base.Enabled) { disabledReason = "Übergeordnetes Steuerelement ist deaktiviert."; }
+
+        if (string.IsNullOrEmpty(disabledReason) ? string.IsNullOrEmpty(InfoText) : !ShowInfoWhenDisabled) {
+            _infoCaption?.Visible = false;
             return;
         }
 
         string txt;
         string symbol;
-        if (string.IsNullOrEmpty(disabledReason) && string.IsNullOrEmpty(InfoText)) {
-            txt = string.Empty;
-            symbol = string.Empty;
-        } else if (!string.IsNullOrEmpty(disabledReason) && string.IsNullOrEmpty(InfoText)) {
-            symbol = "  <imagecode=Schloss|10|||||150||20>";
-            txt = disabledReason;
-        } else if (string.IsNullOrEmpty(disabledReason) && !string.IsNullOrEmpty(InfoText)) {
+        if (string.IsNullOrEmpty(disabledReason)) {
             symbol = "<imagecode=Warnung|16>";
             txt = InfoText;
+        } else if (string.IsNullOrEmpty(InfoText)) {
+            symbol = "  <imagecode=Schloss|10|||||150||20>";
+            txt = disabledReason;
         } else {
             symbol = "<imagecode=Information|16>";
             txt = "<b>Der Wert kann nicht bearbeitet werden:</b><br>" + disabledReason + "<br><br><b>Enthält aber einen Fehler:</b><br>" + InfoText;
         }
-        if (!ShowInfoWhenDisabled && !string.IsNullOrEmpty(disabledReason)) { txt = string.Empty; }
-        if (!string.IsNullOrEmpty(txt) && _infoCaption is not null) {
-            _infoCaption.Left = Width - 18;
-            _infoCaption.Top = 0;
-            _infoCaption.QuickInfo = txt;
-            _infoCaption.Text = symbol;
-            _infoCaption.Visible = true;
-            _infoCaption.BringToFront();
-            return;
-        }
 
-        if (string.IsNullOrEmpty(txt) && _infoCaption is null) { return; }
-
-        if (string.IsNullOrEmpty(txt)) {
-            _infoCaption?.Visible = false;
-        } else {
+        if (_infoCaption is null) {
             _infoCaption = new Caption {
                 Name = "Info",
-                QuickInfo = txt,
-                Enabled = true,
-                Text = symbol,
-                Width = 18,
-                Height = 18,
-                Left = Width - 18,
-                Top = 0,
-                Anchor = System.Windows.Forms.AnchorStyles.Right | System.Windows.Forms.AnchorStyles.Top,
-                Visible = true
+                Bounds = new Rectangle(Width - 18, 0, 18, 18),
+                Anchor = System.Windows.Forms.AnchorStyles.Right | System.Windows.Forms.AnchorStyles.Top
             };
-            Controls.Add(_infoCaption);
-            _infoCaption.BringToFront();
             _infoCaption.Click += _InfoCaption_Click;
-            _infoCaption.BringToFront();
         }
+
+        _infoCaption.QuickInfo = txt;
+        _infoCaption.Text = symbol;
+        if (_infoCaption.Parent != this) { Controls.Add(_infoCaption); }
+        _infoCaption.Visible = true;
+        _infoCaption.BringToFront();
     }
 
-    private void PositionStrategyControl() {
-        if (_strategy is null) { return; }
+    private void PositionStrategyControl(System.Windows.Forms.Control control) {
+        var left = 0;
+        var top = 0;
+        if (CaptionPosition != CaptionPosition.ohne) {
+            var size = _captionObject is { IsDisposed: false } caption && caption.Text == Caption
+                ? caption.Size
+                : BlueControls.Controls.Caption.RequiredTextSize(Caption, Design.Caption, Translate, -1);
 
-        switch (CaptionPosition) {
-            case CaptionPosition.ohne:
-                _strategy.Left = 0;
-                _strategy.Top = 0;
-                _strategy.Width = Width;
-                _strategy.Height = Height;
-                break;
-
-            case CaptionPosition.Links_neben_dem_Feld_unsichtbar:
-            case CaptionPosition.Links_neben_dem_Feld:
-                var s1 = BlueControls.Controls.Caption.RequiredTextSize(Caption, Design.Caption, Translate, -1);
-
-                _strategy.Left = Math.Max(ControlX, s1.Width + Skin.PaddingSmal);
-                _strategy.Top = 0;
-                _strategy.Width = Width - _strategy.Left;
-                _strategy.Height = Height;
-                break;
-
-            default:
-                var s2 = BlueControls.Controls.Caption.RequiredTextSize(Caption, Design.Caption, Translate, -1);
-                _strategy.Left = 0;
-                _strategy.Top = Math.Max(ControlX, s2.Height);
-                _strategy.Width = Width;
-                _strategy.Height = Height - s2.Height;
-                break;
+            if (CaptionPosition is CaptionPosition.Links_neben_dem_Feld or CaptionPosition.Links_neben_dem_Feld_unsichtbar) {
+                left = Math.Max(ControlX, size.Width + Skin.PaddingSmal);
+            } else {
+                top = Math.Max(ControlX, size.Height);
+            }
         }
-        _strategy.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right | System.Windows.Forms.AnchorStyles.Bottom;
-        _strategy.Visible = true;
+
+        control.SetBounds(left, top, Math.Max(0, Width - left), Math.Max(0, Height - top));
+        control.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right | System.Windows.Forms.AnchorStyles.Bottom;
+        control.Visible = true;
     }
 
     /// <summary>
@@ -970,8 +936,9 @@ public partial class FlexiControl : GenericControl, IBackgroundNone, IInputForma
             _captionObject = null;
         }
 
+        if (_strategy is null && _captionObject is null) { return; }
         Control_Create_Caption();
-        PositionStrategyControl();
+        if (_strategy?.Control is { IsDisposed: false } control) { PositionStrategyControl(control); }
         Invalidate();
     }
 

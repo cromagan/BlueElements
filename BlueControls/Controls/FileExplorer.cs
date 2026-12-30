@@ -3,7 +3,8 @@
 using BlueControls.Controls.ConnectedFormula;
 using BlueControls.EventArgs;
 using Microsoft.Win32;
-using System.Diagnostics;
+using System.IO;
+using System.IO.Enumeration;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using static BlueBasics.ClassesStatic.IO;
@@ -11,15 +12,20 @@ using Formats = BlueBasics.Classes.Formats;
 
 namespace BlueControls.Controls;
 
-public sealed partial class FileExplorer : GenericControlReciver   //UserControl //
-{
+public sealed partial class FileExplorer : GenericControlReciver {
+
     #region Fields
 
-    private System.Threading.Timer? _chkFolder;
+    // Der UI-Thread verwaltet die Einträge und Warteschlangen. QuickImage-Symbole bleiben im gemeinsamen Cache.
+    private readonly Dictionary<string, (LinkedListNode<BitmapListItem> Node, Bitmap? Thumbnail)> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, WatcherChangeTypes> _changes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<BitmapListItem> _pendingThumbnails = [];
+    private System.Timers.Timer? _chkFolder;
+    private bool _directoryExists;
     private string _filter = "*";
-    private string _todel = string.Empty;
-    private System.IO.FileSystemWatcher? _watcher;
-    private string _workinDir = string.Empty;
+    private string _previousDirectory = string.Empty;
+    private FileSystemWatcher? _watcher;
+    private string _workingDirectory = string.Empty;
 
     #endregion
 
@@ -28,18 +34,13 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
     public FileExplorer() : base(false, false, false) {
         InitializeComponent();
         lsbFiles.CustomContextMenuItems = new([
-            ItemOf("Umbenennen",ImageCode.Stift, Contextmenu_Rename, true),
-            ItemOf("Löschen",ImageCode.Kreuz, Contextmenu_Delete, true),
+            ItemOf("Umbenennen", ImageCode.Stift, Contextmenu_Rename, true),
+            ItemOf("Löschen", ImageCode.Kreuz, Contextmenu_Delete, true),
             Separator(),
             ItemOf("Im Explorer öffnen", ImageCode.Ordner, Contextmenu_OpenExplorer, true)
-
         ]);
-        _chkFolder = new System.Threading.Timer(_ => {
-            if (IsHandleCreated && !IsDisposed) {
-                try { BeginInvoke(new Action(ChkFolder_Tick)); } catch { }
-            }
-        }, null, 100, 500); // Startet nach 100ms, prüft alle 500ms
-        OnVisibleChanged(System.EventArgs.Empty);
+        _chkFolder = CreateTimer(50, ChkFolder_Tick);
+        ThumbGenerator.RunWorkerCompleted += ThumbGenerator_RunWorkerCompleted;
     }
 
     #endregion
@@ -78,8 +79,7 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
 
             value = value.NormalizePath();
 
-            if (value == field) { return; }
-
+            if (value.Equals(field, StringComparison.OrdinalIgnoreCase)) { return; }
             field = value;
             txbPfad.Text = field;
 
@@ -98,7 +98,9 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
 
             value = value.NormalizePath();
 
+            if (value == field) { return; }
             field = value;
+            CheckButtons(_directoryExists);
         }
     } = string.Empty;
 
@@ -111,7 +113,7 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         set {
             if (IsDisposed) { return; }
 
-            if (string.IsNullOrEmpty(value)) { value = "*"; }
+            if (string.IsNullOrWhiteSpace(value)) { value = "*"; }
 
             value = value.ToLowerInvariant();
             if (value == _filter) { return; }
@@ -122,9 +124,7 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         }
     }
 
-    public string Sort {
-        get;
-    } = "Name";
+    public string Sort { get; } = "Name";
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Var_Directory { get; init; } = string.Empty;
@@ -137,38 +137,23 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
     #region Methods
 
     public static string GetStandardCommand(string extension) {
-        if (!SubKeyExist(extension)) { return string.Empty; }
-        var mainkey = Registry.ClassesRoot.OpenSubKey(extension);
-        var type = mainkey?.GetValue(string.Empty); // GetValue(string.Empty) read the standard value of a key
-        if (type is null) { return string.Empty; }
-        var typeStr = type.ToString();
-        if (typeStr is null) { return string.Empty; }
-        mainkey = Registry.ClassesRoot.OpenSubKey(typeStr);
-
-        var shellKey = mainkey?.OpenSubKey("shell");
-        if (shellKey is null) { return string.Empty; }
-
-        var shellCommand = shellKey.GetValue(string.Empty);
-        if (shellCommand is null) { return string.Empty; }
-
-        var shellCommandStr = shellCommand.ToString();
-        if (shellCommandStr is null) { return string.Empty; }
-        RegistryKey? exekey = shellKey.OpenSubKey(shellCommandStr);
-        if (exekey is null) { return string.Empty; }
-
-        exekey = exekey.OpenSubKey("command");
-        if (exekey is null) { return string.Empty; }
-        var result = exekey.GetValue(string.Empty);
-        return result?.ToString() ?? string.Empty;
+        // Standardwerte der Dateiendung und der zugehörigen Shell-Aktion.
+        using var mainkey = Registry.ClassesRoot.OpenSubKey(extension);
+        if (mainkey?.GetValue(string.Empty)?.ToString() is not { Length: > 0 } typeStr) { return string.Empty; }
+        using var type = Registry.ClassesRoot.OpenSubKey(typeStr);
+        using var shellKey = type?.OpenSubKey("shell");
+        if (shellKey?.GetValue(string.Empty)?.ToString() is not { } shellCommandStr) { return string.Empty; }
+        using var action = shellKey.OpenSubKey(shellCommandStr);
+        using var exekey = action?.OpenSubKey("command");
+        return exekey?.GetValue(string.Empty)?.ToString() ?? string.Empty;
     }
 
     /// <summary>
-    /// Verwendete Ressourcen bereinigen.
+    /// Beendet die Ordnerüberwachung und gibt die Vorschaubilder frei.
     /// </summary>
-    /// <param name="disposing">True, wenn verwaltete Ressourcen gelöscht werden sollen; andernfalls False.</param>
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            // Timer unbedingt stoppen und entsorgen!
+            // Ein Ordnerwechsel darf den Timer beim Schließen nicht neu starten.
             _chkFolder?.Dispose();
             _chkFolder = null;
 
@@ -208,7 +193,12 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
 
     protected override void OnEnabledChanged(System.EventArgs e) {
         base.OnEnabledChanged(e);
-        CheckButtons(DirectoryExists(Directory));
+        CheckButtons(_directoryExists);
+    }
+
+    protected override void OnHandleCreated(System.EventArgs e) {
+        base.OnHandleCreated(e);
+        if (Visible) { _chkFolder?.Start(); }
     }
 
     protected override void OnVisibleChanged(System.EventArgs e) {
@@ -216,179 +206,161 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         ReloadDirectory();
     }
 
-    private static bool AddThis(System.IO.FileInfo? fi) {
-        if (fi is null) { return false; }
-        if (fi.Attributes.HasFlag(System.IO.FileAttributes.System)) { return false; }
-        //if (fi.Attributes.HasFlag(FileAttributes.Hidden)) { return false; }
+    private static BitmapListItem? ReadChangedItem(string path, WatcherChangeTypes change, string filter, string sort) {
+        if (change == WatcherChangeTypes.Deleted) { return null; }
+        switch (GetFileSystemInfo(path)) {
+            case DirectoryInfo:
+                return CreateFolderItem(path);
 
-        if (fi.Exists) {
-            return fi.DirectoryName is not null && fi.DirectoryName.FilePath() != "C:\\";
+            case FileInfo file when FileSystemName.MatchesSimpleExpression(filter, file.Name, true):
+                return CreateFileItem(file, sort);
+
+            default:
+                return null;
         }
-
-        return AddThisFolder(fi.DirectoryName);
     }
 
-    private static bool AddThisFolder(string? filename) {
-        if (filename is null) { return false; }
-        var tmp = filename.Trim("\\").ToLowerInvariant();
+    private static BitmapListItem? CreateFileItem(FileInfo fi, string sort) {
+        // Versteckte Dateien bleiben sichtbar, Systemdateien und Thumbs.db nicht.
+        if (!fi.Exists || fi.Attributes.HasFlag(FileAttributes.System) || fi.DirectoryName is not { } directory ||
+            directory.FilePath() == "C:\\" || fi.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)) { return null; }
 
-        if (tmp.EndsWith("\\$getcurrent", StringComparison.Ordinal)) { return false; }
-        if (tmp.EndsWith("\\$recycle.bin", StringComparison.Ordinal)) { return false; }
-        if (tmp.EndsWith("\\$recycle", StringComparison.Ordinal)) { return false; }
-        if (tmp.EndsWith("\\system volume information", StringComparison.Ordinal)) { return false; }
+        var item = new BitmapListItem(QuickImage.Get(fi.FullName.FileType(), 64), fi.FullName, fi.FullName.FileNameWithoutSuffix(), string.Empty) {
+            Padding = 6
+        };
+        switch (sort) {
+            case "Größe":
+                item.UserDefCompareKey = fi.Length.ToString("D20", System.Globalization.CultureInfo.InvariantCulture);
+                break;
 
-        return true;
+            case "Erstelldatum":
+                item.UserDefCompareKey = fi.CreationTime.ToString9();
+                break;
+
+            default:
+                item.UserDefCompareKey = SecondSortChar + item.Caption.ToUpperInvariant();
+                break;
+        }
+        return item;
     }
 
-    private static bool SubKeyExist(string subkey) {
-        // Check if a Subkey exist
-        var myKey = Registry.ClassesRoot.OpenSubKey(subkey);
-        return myKey is not null;
+    private static BitmapListItem? CreateFolderItem(string path) {
+        if (path.EndsWith("\\$getcurrent", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("\\$recycle.bin", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("\\$recycle", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("\\system volume information", StringComparison.OrdinalIgnoreCase)) { return null; }
+
+        return new BitmapListItem(QuickImage.Get("Ordner|64"), path, path.FileNameWithoutSuffix(), string.Empty) {
+            Padding = 10,
+            IsDirectory = true,
+            UserDefCompareKey = FirstSortChar + path.ToUpperInvariant()
+        };
     }
 
     private void btnAddScreenShot_Click(object sender, System.EventArgs e) {
-        if (!AllowScreenshots) { return; }
-
+        if (!AllowScreenshots || Develop.AllReadOnly || !_directoryExists) { return; }
+        var dir = Directory;
         var i = ScreenShot.GrabArea(ParentForm);
+        i.Screen?.Dispose();
+        using var bmp = i.Area;
+        if (bmp is null || IsDisposed || dir != Directory) { return; }
 
-        if (i.Area is not { } bmp) { return; }
-
-        var dateiPng = TempFile(Directory, "Screenshot " + DateTime.Now.ToString4(), "PNG");
-        bmp.Save(dateiPng, ImageFormat.Png);
-
-        CollectGarbage();
-
-        ReloadDirectory();
+        var dateiPng = TempFile(dir, "Screenshot " + DateTime.Now.ToString4(), "PNG");
+        using var memory = new MemoryStream();
+        bmp.Save(memory, ImageFormat.Png);
+        var result = WriteAllBytes(dateiPng, memory.ToArray(), false, false);
+        if (result.IsFailed) {
+            Forms.MessageBox.Show("Screenshot konnte nicht gespeichert werden.<br>" + result.FailedReason, ImageCode.Warnung, "Ok");
+            return;
+        }
+        QueueChange(dateiPng, WatcherChangeTypes.Created);
     }
 
     private void btnExplorerÖffnen_Click(object sender, System.EventArgs e) => ExecuteFile(Directory);
 
     private void btnZurück_Click(object sender, System.EventArgs e) => Directory = Directory.PathParent(1);
 
-    private void CheckButtons(bool pfadexists) {
-        txbPfad.Enabled = string.IsNullOrEmpty(DirectoryMin) && Enabled && string.IsNullOrEmpty(Var_Directory);
-        lsbFiles.Enabled = Enabled && pfadexists;
-        btnAddScreenShot.Enabled = AllowScreenshots && Enabled && pfadexists;
-
-        btnExplorerÖffnen.Enabled = pfadexists && Enabled;
-
-        if (string.IsNullOrEmpty(DirectoryMin)) {
-            btnZurück.Enabled = Enabled && pfadexists;
-        } else {
-            if (string.Equals(Directory, DirectoryMin, StringComparison.OrdinalIgnoreCase)) {
-                btnZurück.Enabled = false;
-            } else {
-                btnZurück.Enabled = Enabled && pfadexists;
-            }
-        }
+    private void CheckButtons(bool directoryExists) {
+        _directoryExists = directoryExists;
+        var available = Enabled && directoryExists;
+        txbPfad.Enabled = Enabled && DirectoryMin.Length == 0 && Var_Directory.Length == 0;
+        lsbFiles.Enabled = available;
+        btnAddScreenShot.Enabled = available && AllowScreenshots;
+        btnExplorerÖffnen.Enabled = available;
+        btnZurück.Enabled = available && !Directory.Equals(DirectoryMin, StringComparison.OrdinalIgnoreCase);
     }
 
-    private string CheckCode() {
-        if (IsDisposed) { return string.Empty; }
-
-        try {
-            if (InvokeRequired) {
-                return Invoke(new Func<string>(CheckCode));
-            }
-
-            return Directory + "?" + Visible + "?" + _filter + "?" + Sort + "?" + FilterInputChangedHandled + "?" + RowsInputChangedHandled;
-        } catch {
-            // Manchmal verworfen
-            return CheckCode();
-        }
-    }
-
-    private void ChkFolder_Tick() {
-        if (Ending) { return; }
-        if (IsDisposed) {
-            _chkFolder?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+    private void ChkFolder_Tick(object? sender, System.EventArgs e) {
+        if (Ending || IsDisposed || Disposing || _chkFolder is not { Enabled: false } || !IsHandleCreated || InvokeRequired || !Visible) { return; }
+        if (ThumbGenerator.IsBusy) { return; }
+        if (_directoryExists) {
+            StartNextBatch();
             return;
         }
+        if (!Directory.IsValidFilePath()) { return; }
 
-        if (ThumbGenerator.IsBusy || !Visible) { return; }
-
-        if (ThumbGenerator.CancellationPending) { return; }
-
-        if (_workinDir == CheckCode()) { return; }
-
-        ThumbGenerator.RunWorkerAsync();
+        _workingDirectory = Directory;
+        var create = CreateDir && Enabled && RowsInputChangedHandled && FilterInputChangedHandled;
+        ThumbGenerator.RunWorkerAsync((Directory, _filter, Sort, create, DeleteDir && Enabled));
     }
 
     private void Contextmenu_Delete(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not BitmapListItem it) { return; }
-        if (!AllowEdit) { return; }
-
-        var I = GetFileInfo(it.KeyName);
-        if (I is null) {
-            ReloadDirectory();
-            return;
-        }
-
-        var silent = !I.Attributes.HasFlag(System.IO.FileAttributes.ReadOnly);
-        if (FileDialogs.DeleteFile(I.FullName, !silent)) {
-            ReloadDirectory();
-        }
+        if (!AllowEdit || Develop.AllReadOnly || e.HotItem is not BitmapListItem { IsDirectory: false } it || lsbFiles[it.KeyName] != it) { return; }
+        if (FileDialogs.DeleteFile(it.KeyName, true)) { QueueChange(it.KeyName, WatcherChangeTypes.Deleted); }
     }
 
-    private void Contextmenu_OpenExplorer(object? sender, ContextMenuEventArgs e) {
+    private static void Contextmenu_OpenExplorer(object? sender, ContextMenuEventArgs e) {
         if (e.HotItem is not BitmapListItem it) { return; }
 
         ExecuteFile(it.KeyName);
     }
 
     private void Contextmenu_Rename(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not BitmapListItem it) { return; }
-        if (!AllowEdit) { return; }
+        if (!AllowEdit || Develop.AllReadOnly || e.HotItem is not BitmapListItem { IsDirectory: false } it || lsbFiles[it.KeyName] != it) { return; }
 
         var n = it.KeyName;
-
         var nn = InputBox.Show("Neuer Name:", n.FileNameWithoutSuffix(), Formats.TextFormat.Instance);
-
-        if (n.FileNameWithoutSuffix() == n) { return; }
-
-        nn = n.FilePath() + nn + "." + n.FileSuffix();
-
-        MoveFile(it.KeyName, nn, true);
-
-        ReloadDirectory();
-    }
-
-    private void CreateWatcher() {
-        if (Disposing || IsDisposed) { return; }
-
-        if (InvokeRequired) {
-            try {
-                Invoke(new Action(CreateWatcher));
-                return;
-            } catch {
-                // Kann dank Multitasking disposed sein
-                Develop.AbortAppIfStackOverflow();
-                CreateWatcher();
-                return;
-            }
+        if (string.IsNullOrWhiteSpace(nn) || nn == n.FileNameWithoutSuffix() || IsDisposed || lsbFiles[n] != it) { return; }
+        if (nn.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || nn is "." or "..") {
+            Forms.MessageBox.Show("Der Dateiname ist ungültig.", ImageCode.Warnung, "Ok");
+            return;
         }
 
-        if (!string.IsNullOrEmpty(Directory) && DirectoryExists(Directory)) {
-            _watcher = new System.IO.FileSystemWatcher(Directory) {
+        nn = n.FilePath() + nn + Path.GetExtension(n);
+        if (!MoveFile(n, nn, false)) {
+            Forms.MessageBox.Show("Die Datei konnte nicht umbenannt werden.", ImageCode.Warnung, "Ok");
+            return;
+        }
+
+        QueueChange(n, WatcherChangeTypes.Deleted);
+        QueueChange(nn, WatcherChangeTypes.Created);
+    }
+
+    private FileSystemWatcher? CreateWatcher(string dir) {
+        FileSystemWatcher? watcher = null;
+        try {
+            watcher = new FileSystemWatcher(dir) {
                 InternalBufferSize = 64 * 1024,
                 IncludeSubdirectories = false,
-                EnableRaisingEvents = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes,
+                SynchronizingObject = this
             };
-
-            _watcher.Changed += Watcher_Changed;
-            _watcher.Created += Watcher_Created;
-            _watcher.Deleted += Watcher_Deleted;
-            _watcher.Renamed += Watcher_Renamed;
-            _watcher.Error += Watcher_Error;
+            watcher.Changed += Watcher_Changed;
+            watcher.Created += Watcher_Changed;
+            watcher.Deleted += Watcher_Changed;
+            watcher.Renamed += Watcher_Changed;
+            watcher.Error += Watcher_Error;
+            watcher.EnableRaisingEvents = true;
+            return watcher;
+        } catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) {
+            watcher?.Dispose();
+            Develop.Message(ErrorType.Warning, this, ImageCode.Ordner, ex.Message);
+            return null;
         }
     }
 
     private DragDropEffects CurrentState(DragEventArgs e) {
-        if (!AllowDragDrop) { return DragDropEffects.None; }
-        if (!DirectoryExists(Directory)) { return DragDropEffects.None; }
-
-        var opr = CanWriteInDirectory(Directory);
-        if (opr.IsFailed) { return DragDropEffects.None; }
+        if (!AllowDragDrop || Develop.AllReadOnly || !_directoryExists) { return DragDropEffects.None; }
 
         if ((ModifierKeys & Keys.Shift) == Keys.Shift && e.AllowedEffect.HasFlag(DragDropEffects.Move)) { return DragDropEffects.Move; }
 
@@ -401,38 +373,44 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         var tmp = CurrentState(e);
 
         if (tmp == DragDropEffects.None) { return; }
+        e.Effect = DragDropEffects.None;
+        var dir = Directory;
+        if (CanWriteInDirectory(dir).IsFailed) {
+            Forms.MessageBox.Show("Der Zielordner ist nicht beschreibbar.", ImageCode.Warnung, "Ok");
+            return;
+        }
 
-        List<string> files;
+        string[] files;
 
         try {
             if (e.Data?.GetData(DataFormats.FileDrop) is not string[] dropped || dropped.Length == 0) {
                 Forms.MessageBox.Show("Fehler bei Drag/Drop,<br>nichts wurde verändert.", ImageCode.Warnung, "Ok");
                 return;
             }
-            files = [.. dropped];
+            files = dropped;
         } catch {
             Forms.MessageBox.Show("Fehler bei Drag/Drop,<br>nichts wurde verändert.", ImageCode.Warnung, "Ok");
             return;
         }
 
+        if (!Array.TrueForAll(files, FileExists)) {
+            Forms.MessageBox.Show("Fehler bei Drag/Drop,<br>nichts wurde verändert.", ImageCode.Warnung, "Ok");
+            return;
+        }
+
         foreach (var thisfile in files) {
-            if (!FileExists(thisfile)) {
-                Forms.MessageBox.Show("Fehler bei Drag/Drop,<br>nichts wurde verändert.", ImageCode.Warnung, "Ok");
+            var f = TempFile(dir, thisfile.FileNameWithoutSuffix(), thisfile.FileSuffix());
+            var transferred = tmp == DragDropEffects.Copy ? FileCopy(thisfile, f, false) : MoveFile(thisfile, f, false);
+            QueueChange(f, WatcherChangeTypes.Created);
+            if (tmp == DragDropEffects.Move) {
+                QueueChange(thisfile, transferred ? WatcherChangeTypes.Deleted : WatcherChangeTypes.Changed);
+            }
+            if (!transferred) {
+                Forms.MessageBox.Show("Übertragung fehlgeschlagen. Bitte Quelle und Ziel prüfen.", ImageCode.Warnung, "Ok");
                 return;
             }
         }
-
-        foreach (var thisfile in files) {
-            var f = TempFile(Directory, thisfile.FileNameWithoutSuffix(), thisfile.FileSuffix());
-
-            if (tmp == DragDropEffects.Copy) {
-                FileCopy(thisfile, f, true);
-            }
-
-            if (tmp == DragDropEffects.Move) {
-                MoveFile(thisfile, f, true);
-            }
-        }
+        e.Effect = tmp;
     }
 
     private void lsbFiles_DragEnter(object sender, DragEventArgs e) {
@@ -451,263 +429,281 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
     private void lsbFiles_ItemClicked(object sender, ListItemEventArgs e) {
         OnItemClicked(e);
 
-        if (!DoDefaultHandling) { return; }
-
-        if (FileExists(e.Item.KeyName)) {
-            switch (e.Item.KeyName.FileType()) {
-                case FileFormat.Link:
-                    Process.Start(new ProcessStartInfo(e.Item.KeyName) { UseShellExecute = true });
-                    return;
-
-                case FileFormat.Image:
-                    var l = new List<string>();
-                    foreach (var thisS in lsbFiles.Items) {
-                        if (thisS.KeyName.FileType() == FileFormat.Image && FileExists(thisS.KeyName)) {
-                            l.Add(thisS.KeyName);
-                        }
-                    }
-
-                    var no = l.IndexOf(e.Item.KeyName);
-                    if (no > -1) {
-                        var d = new PictureView(l, true, e.Item.KeyName.FilePath(), no) {
-                            WindowState = FormWindowState.Maximized
-                        };
-                        d.Show();
-                    }
-
-                    return;
-
-                case FileFormat.Textdocument:
-                    ExecuteFile("Notepad.exe", e.Item.KeyName);
-                    return;
-            }
-
-            var tmp = e.Item.KeyName;
-
-            var x = GetStandardCommand("." + tmp.FileSuffix());
-
-            if (string.IsNullOrEmpty(x)) { return; }
-
-            x = x.Replace("%1", e.Item.KeyName);
-            var process = new Process();
-            var startInfo = new ProcessStartInfo {
-                WindowStyle = ProcessWindowStyle.Hidden,
-                FileName = "cmd.exe",
-                Arguments = "/C \"" + x + "\""
-            };
-            process.StartInfo = startInfo;
-            process.Start();
-
+        if (!DoDefaultHandling || IsDisposed || e.Item is not BitmapListItem it || lsbFiles[it.KeyName] != it) { return; }
+        if (it.IsDirectory) {
+            Directory = it.KeyName;
             return;
         }
 
-        Directory = e.Item.KeyName;
-    }
-
-    private void OnItemClicked(ListItemEventArgs e) => ItemClicked?.Invoke(this, e);
-
-    private void ReloadDirectory() {
-        if (InvokeRequired) {
-            try {
-                Invoke(new Action(ReloadDirectory));
+        switch (it.KeyName.FileType()) {
+            case FileFormat.Image:
+                var l = new List<string>();
+                foreach (var thisS in lsbFiles.Items) {
+                    if (thisS is BitmapListItem { IsDirectory: false } && thisS.KeyName.FileType() == FileFormat.Image) {
+                        l.Add(thisS.KeyName);
+                    }
+                }
+                var no = l.IndexOf(it.KeyName);
+                if (no > -1) {
+                    var d = new PictureView(l, true, it.KeyName.FilePath(), no) {
+                        WindowState = FormWindowState.Maximized
+                    };
+                    d.Show();
+                }
                 return;
-            } catch {
-                // Kann dank Multitasking disposed sein
-                Develop.AbortAppIfStackOverflow();
-                ReloadDirectory();
+
+            case FileFormat.Textdocument:
+                ExecuteFile("Notepad.exe", $"\"{it.KeyName}\"");
                 return;
-            }
+
+            case FileFormat.Link:
+                ExecuteFile(it.KeyName);
+                return;
         }
 
-        try {
-            if (_watcher is not null) {
-                _watcher.EnableRaisingEvents = false;
-                _watcher.Changed -= Watcher_Changed;
-                _watcher.Created -= Watcher_Created;
-                _watcher.Deleted -= Watcher_Deleted;
-                _watcher.Renamed -= Watcher_Renamed;
-                _watcher.Error -= Watcher_Error;
+        if (GetStandardCommand("." + it.KeyName.FileSuffix()).Length > 0) { ExecuteFile(it.KeyName); }
+    }
 
-                var watcherToDispose = _watcher;
-                _watcher = null;
+    private void OnItemClicked(ListItemEventArgs e) {
+        if (!IsDisposed) { ItemClicked?.Invoke(this, e); }
+    }
 
-                Task.Run(watcherToDispose.Dispose);
+    private void QueueChange(string path, WatcherChangeTypes change) {
+        if (_chkFolder is null || IsDisposed || Disposing || !_directoryExists || !IsHandleCreated || _workingDirectory.Length == 0 ||
+            !path.StartsWith(_workingDirectory, StringComparison.OrdinalIgnoreCase)) { return; }
+        var name = path.AsSpan(_workingDirectory.Length);
+        if (name.IsEmpty || name.ContainsAny('\\', '/') || name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)) { return; }
+
+        // Die letzte Meldung bestimmt auch die Schreibweise bei einer Umbenennung.
+        if (!_changes.Remove(path) && _entries.TryGetValue(path, out var entry)) {
+            entry.Node.List?.Remove(entry.Node);
+        }
+        _changes.Add(path, change);
+        if (_chkFolder.Enabled) { return; }
+        _chkFolder.Interval = 120;
+        _chkFolder.Start();
+    }
+
+    private void StartNextBatch() {
+        // Zwischen zwei Vorschaupaketen haben Änderungen Vorrang.
+        if (_changes.Count > 0 && _chkFolder is { Enabled: false }) {
+            var changes = _changes.ToArray();
+            _changes.Clear();
+            ThumbGenerator.RunWorkerAsync((changes, _filter, Sort));
+            return;
+        }
+
+        if (_pendingThumbnails.Count == 0) { return; }
+        var batch = new BitmapListItem[Math.Min(16, _pendingThumbnails.Count)];
+        for (var i = 0; i < batch.Length && _pendingThumbnails.First is { } first; i++) {
+            batch[i] = first.Value;
+            _pendingThumbnails.RemoveFirst();
+        }
+        ThumbGenerator.RunWorkerAsync(batch);
+    }
+
+    private void ApplyChanges(List<(string Path, BitmapListItem? Item)> updates, bool prioritizeThumbnails) {
+        List<ListItem> removed = [];
+        List<Bitmap>? release = null;
+        List<ListItem> added = [];
+        foreach (var (path, item) in updates) {
+            if (_changes.ContainsKey(path)) { continue; }
+            if (_entries.TryGetValue(path, out var existing)) {
+                var previous = existing.Node.Value;
+                existing.Node.List?.Remove(existing.Node);
+                if (item is not null && previous.KeyName == item.KeyName && previous.IsDirectory == item.IsDirectory) {
+                    previous.UserDefCompareKey = item.UserDefCompareKey;
+                    if (!previous.IsDirectory) { _pendingThumbnails.AddFirst(existing.Node); }
+                    continue;
+                }
+
+                _entries.Remove(path);
+                removed.Add(previous);
+                if (existing.Thumbnail is { } image) { (release ??= []).Add(image); }
             }
-        } catch { }
+            if (item is null) { continue; }
+
+            var node = new LinkedListNode<BitmapListItem>(item);
+            _entries.Add(path, (node, null));
+            if (!item.IsDirectory) {
+                if (prioritizeThumbnails) { _pendingThumbnails.AddFirst(node); } else { _pendingThumbnails.AddLast(node); }
+            }
+            added.Add(item);
+        }
+        lsbFiles.Remove(removed);
+        if (release is not null) {
+            foreach (var image in release) { image.Dispose(); }
+        }
+        lsbFiles.ItemAddRange(added);
+    }
+
+    private void ReloadDirectory() {
+        if (IsDisposed) { return; }
+        if (InvokeRequired) {
+            // Der Handle kann während des Ordnerwechsels verworfen werden.
+            try { BeginInvoke(ReloadDirectory); } catch (InvalidOperationException) { }
+            return;
+        }
+        if (_watcher is { } watcherToDispose) {
+            _watcher = null;
+            _ = Task.Run(watcherToDispose.Dispose);
+        }
 
         if (ThumbGenerator is { IsBusy: true, CancellationPending: false }) { ThumbGenerator.CancelAsync(); }
+        _changes.Clear();
+        _pendingThumbnails.Clear();
         lsbFiles.ItemClear();
+        foreach (var entry in _entries.Values) { entry.Thumbnail?.Dispose(); }
+        _entries.Clear();
+        _workingDirectory = string.Empty;
+        if (_chkFolder is null) { return; }
 
-        _workinDir = string.Empty;
+        CheckButtons(false);
+        _chkFolder.Stop();
+        if (IsHandleCreated && Visible) {
+            _chkFolder.Interval = 50;
+            _chkFolder.Start();
+        }
         Invalidate();
     }
 
-    private void ThumbGenerator_DoWork(object sender, DoWorkEventArgs e) {
-        if (IsDisposed) { return; }
-
-        var newCheckCode = CheckCode();
-
-        if (newCheckCode == _workinDir) { return; }
-
-        _workinDir = newCheckCode;
-
-        var dir = Directory;
-
-        if (!dir.IsValidFilePath()) { return; }
-
-        if (!Visible) { return; }
-
-        #region  Buttons ausschalten
-
-        List<object?> feedBack = ["Buttons&Watcher", false];
-        ThumbGenerator.ReportProgress(0, feedBack);
-
-        #endregion
-
-        #region  Leeres Verzeichnis löschen
-
-        if (DeleteDir && Enabled && _todel != dir) {
-            if (DirectoryExists(_todel)) {
-                var emd = GetDirectories(_todel, "*", System.IO.SearchOption.TopDirectoryOnly);
-                if (emd.Length == 0) {
-                    var emf = GetFiles(_todel, "*", System.IO.SearchOption.TopDirectoryOnly);
-                    if (emf.Length == 0) {
-                        DeleteDir(_todel, false);
-                    }
+    private List<(string Path, BitmapListItem? Item)> ReadChanges(KeyValuePair<string, WatcherChangeTypes>[] changes, string filter, string sort) {
+        var updates = new List<(string Path, BitmapListItem? Item)>(changes.Length);
+        for (var attempt = 0; attempt < 2; attempt++) {
+            List<KeyValuePair<string, WatcherChangeTypes>>? retry = null;
+            foreach (var change in changes) {
+                if (ThumbGenerator.CancellationPending) { return updates; }
+                try {
+                    updates.Add((change.Key, ReadChangedItem(change.Key, change.Value, filter, sort)));
+                } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
+                    if (attempt == 0) { (retry ??= []).Add(change); }
                 }
             }
+            if (retry is null || ThumbGenerator.CancellationPending) { break; }
+
+            // Für alle gesperrten Einträge nur einmal gemeinsam warten.
+            System.Threading.Thread.Sleep(120);
+            changes = [.. retry];
+        }
+        return updates;
+    }
+
+    private void ThumbGenerator_DoWork(object sender, DoWorkEventArgs e) {
+        if (ThumbGenerator.CancellationPending) { return; }
+        if (e.Argument is BitmapListItem[] batch) {
+            GenerateThumbnails(batch);
+            return;
+        }
+        if (e.Argument is (KeyValuePair<string, WatcherChangeTypes>[] changes, string pattern, string order)) {
+            e.Result = ReadChanges(changes, pattern, order);
+            return;
         }
 
-        #endregion
+        if (e.Argument is not (string dir, string filter, string sort, bool create, bool delete)) { return; }
 
-        _todel = dir;
-
-        #region Verzeichnis erstellen oder raus hier
-
-        if (!DirectoryExists(dir)) {
-            if (CreateDir && Enabled && RowsInputChangedHandled && FilterInputChangedHandled &&
-                 dir.IsValidFilePath()) {
-                CreateDirectory(dir);
-            } else {
-                return;
-            }
-            if (!DirectoryExists(dir)) { return; }
+        // Nur leere Verzeichnisse löschen. Die Leere wird beim Löschen selbst geprüft.
+        if (delete && _previousDirectory.Length > 0 && !_previousDirectory.Equals(dir, StringComparison.OrdinalIgnoreCase)) {
+            DeleteEmptyDir(_previousDirectory);
         }
+        _previousDirectory = dir;
 
-        #endregion
+        if (create && CreateDirectory(dir).IsFailed) { return; }
+        if (!DirectoryExists(dir) || ThumbGenerator.CancellationPending) { return; }
 
-        var allF = GetFiles(dir, _filter, System.IO.SearchOption.TopDirectoryOnly);
+        // Änderungen bereits während des ersten Einlesens erfassen.
+        ThumbGenerator.ReportProgress(0, CreateWatcher(dir));
+        var allF = GetFileInfos(dir, filter);
+        if (allF is null) { e.Result = false; return; }
+        if (ThumbGenerator.CancellationPending) { return; }
 
-        if (ThumbGenerator.CancellationPending || newCheckCode != CheckCode()) { return; }
-
-        #region  Buttons und Watcher einschalten
-
-        feedBack = ["Buttons&Watcher", true];
-        ThumbGenerator.ReportProgress(0, feedBack);
-
-        #endregion
-
-        #region  Datei Objekte selbst flott erstellen
-
-        foreach (var fileName in allF) {
-            var fi = GetFileInfo(fileName);
-
-            if (!AddThis(fi)) { continue; }
-            if (fi is null) { continue; }
-            if (ThumbGenerator.CancellationPending || newCheckCode != CheckCode()) { return; }
-
-            var bli = new BitmapListItem(QuickImage.Get(fileName.FileType(), 64), fileName, fileName.FileNameWithoutSuffix(), string.Empty) {
-                Padding = 6
-            };
-
-            switch (Sort) {
-                case "Größe":
-                    bli.UserDefCompareKey = ((int)fi.Length).ToString10();
-                    break;
-
-                case "Erstelldatum":
-                    bli.UserDefCompareKey = fi.CreationTime.ToString9();
-                    break;
-
-                default:
-                    bli.UserDefCompareKey = SecondSortChar + bli.Caption.ToUpperInvariant();
-                    break;
-            }
-
-            feedBack = ["Add", bli];
-            ThumbGenerator.ReportProgress(1, feedBack);
-        }
-
-        #endregion
-
-        #region Verzeichnis objekte Flott erstellen
-
-        var allD = GetDirectories(dir, "*", System.IO.SearchOption.TopDirectoryOnly);
-        foreach (var thisString in allD) {
-            if (AddThisFolder(thisString)) {
-                var bli = new BitmapListItem(QuickImage.Get("Ordner|64"), thisString, thisString.FileNameWithoutSuffix(), string.Empty);
-                bli.Padding = 10;
-                bli.UserDefCompareKey = FirstSortChar + thisString.ToUpperInvariant();
-                feedBack = ["Add", bli];
-                ThumbGenerator.ReportProgress(1, feedBack);
+        // Die ersten Dateiobjekte sofort, die übrigen gemeinsam übergeben.
+        List<(string Path, BitmapListItem? Item)> updates = [];
+        var firstBatch = true;
+        foreach (var fi in allF) {
+            if (ThumbGenerator.CancellationPending) { return; }
+            if (CreateFileItem(fi, sort) is not { } item) { continue; }
+            updates.Add((fi.FullName, item));
+            if (firstBatch && updates.Count == 64) {
+                ThumbGenerator.ReportProgress(1, updates);
+                updates = new List<(string Path, BitmapListItem? Item)>(allF.Length - 64);
+                firstBatch = false;
             }
         }
 
-        #endregion
+        // Verzeichnisobjekte ergänzen.
+        foreach (var path in GetDirectories(dir)) {
+            if (ThumbGenerator.CancellationPending) { return; }
+            if (CreateFolderItem(path) is { } folder) { updates.Add((path, folder)); }
+        }
+        if (updates.Count > 0) { ThumbGenerator.ReportProgress(1, updates); }
+    }
 
-        #region  Vorschau Bilder erstellen
-
-        foreach (var thisString in allF) {
-            if (ThumbGenerator.CancellationPending || newCheckCode != CheckCode()) { return; }
-            var fi = GetFileInfo(thisString);
-            if (AddThis(fi)) {
-                feedBack = ["Image", thisString, WindowsThumbnailProvider.GetThumbnail(thisString, 64, 64, ThumbnailOptions.BiggerSizeOk)];
-                if (ThumbGenerator.CancellationPending || newCheckCode != CheckCode()) { return; }
-                ThumbGenerator.ReportProgress(2, feedBack);
-            }
+    private void GenerateThumbnails(BitmapListItem[] batch) {
+        // Vorschaubilder im Hintergrund erstellen.
+        var images = new Bitmap?[batch.Length];
+        try {
+            Parallel.For(0, batch.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, GenerateThumbnail);
+            if (ThumbGenerator.CancellationPending) { return; }
+            ThumbGenerator.ReportProgress(2, (batch, images));
+            images = [];
+        } finally {
+            foreach (var image in images) { image?.Dispose(); }
         }
 
-        #endregion
+        void GenerateThumbnail(int i) {
+            if (ThumbGenerator.CancellationPending) { return; }
+            try {
+                images[i] = WindowsThumbnailProvider.GetThumbnail(batch[i].KeyName, 64, 64, ThumbnailOptions.BiggerSizeOk);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.ExternalException) {
+                // Bei einer fehlenden Vorschau bleibt das Dateisymbol sichtbar.
+            }
+        }
     }
 
     private void ThumbGenerator_ProgressChanged(object sender, ProgressChangedEventArgs e) {
-        if (IsDisposed) { return; }
-
-        if (e.UserState is not List<object> gb || gb.Count == 0) { return; }
-
-        var com = ((string)gb[0]).ToLowerInvariant();
-
-        switch (com) {
-            case "buttons&watcher":
-
-                if ((bool)gb[1]) {
-                    CheckButtons(true);
-                    CreateWatcher();
-                } else {
-                    CheckButtons(false);
-                }
-
-                break;
-
-            case "add":
-                var ob = (BitmapListItem)gb[1];
-                if (_workinDir != CheckCode()) { return; }
-
-                lsbFiles.Remove(ob.KeyName);
-
-                lsbFiles.ItemAdd(ob);
+        var current = !IsDisposed && !Disposing && _chkFolder is not null && !ThumbGenerator.CancellationPending &&
+                      _workingDirectory.Length > 0 && _workingDirectory == Directory;
+        if (e.ProgressPercentage == 0) {
+            var watcher = e.UserState as FileSystemWatcher;
+            if (!current) {
+                watcher?.Dispose();
                 return;
-
-            case "image":
-                var file = (string)gb[1];
-                if (lsbFiles[file] is not BitmapListItem bItem) { return; }
-                if (gb[2] is Bitmap bmp) {
-                    bItem.Bitmap = bmp;
-                    return;
+            }
+            _watcher = watcher;
+            CheckButtons(true);
+        } else if (e.UserState is List<(string Path, BitmapListItem? Item)> updates) {
+            if (current) { ApplyChanges(updates, false); }
+        } else if (e.UserState is (BitmapListItem[] batch, Bitmap?[] images)) {
+            for (var i = 0; i < batch.Length; i++) {
+                var item = batch[i];
+                var image = images[i];
+                if (!current || item.IsDisposed || _changes.ContainsKey(item.KeyName) ||
+                    !_entries.TryGetValue(item.KeyName, out var entry) || entry.Node.Value != item) {
+                    image?.Dispose();
+                    continue;
                 }
-                bItem.Bitmap = null;
-                break;
+                if (image is null && entry.Thumbnail is null) { continue; }
+                _entries[item.KeyName] = (entry.Node, image);
+                item.Bitmap = image ?? QuickImage.Get(item.KeyName.FileType(), 64);
+                entry.Thumbnail?.Dispose();
+            }
         }
+    }
+
+    private void ThumbGenerator_RunWorkerCompleted(object? sender, RunWorkerCompletedEventArgs e) {
+        if (Ending || IsDisposed || Disposing || _chkFolder is null || !IsHandleCreated || !Visible) { return; }
+        if (_workingDirectory.Length == 0) {
+            _chkFolder.Start();
+            return;
+        }
+        if (e.Error is { } error) { Develop.Message(ErrorType.Warning, this, ImageCode.Ordner, error.Message); }
+        if (e.Error is not null || e.Cancelled || e.Result is false || !_directoryExists) {
+            ReloadDirectory();
+            if (_chkFolder is not null) { _chkFolder.Interval = 5000; }
+            return;
+        }
+        if (e.Result is List<(string Path, BitmapListItem? Item)> updates) { ApplyChanges(updates, true); }
+        StartNextBatch();
     }
 
     private void txbPfad_EnterKey(object sender, System.EventArgs? e) {
@@ -715,27 +711,18 @@ public sealed partial class FileExplorer : GenericControlReciver   //UserControl
         Directory = txbPfad.Text;
     }
 
-    private void Watcher_Changed(object sender, System.IO.FileSystemEventArgs e) {
-        if (e.Name is null) { return; }
-        var fi = GetFileInfo(e.Name);
-        AddThis(fi);
-
-        //if (e.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)) { return; }
-        //if(e.ChangeType == WatcherChangeTypes.Changed) { return; }
+    private void Watcher_Changed(object sender, FileSystemEventArgs e) {
+        if (sender != _watcher) { return; }
+        if (e is RenamedEventArgs renamed) { QueueChange(renamed.OldFullPath, WatcherChangeTypes.Deleted); }
+        QueueChange(e.FullPath, e.ChangeType);
     }
 
-    private void Watcher_Created(object sender, System.IO.FileSystemEventArgs e) => ReloadDirectory();
-
-    private void Watcher_Deleted(object sender, System.IO.FileSystemEventArgs e) => ReloadDirectory();
-
     /// <summary>
-    /// Im Verzeichnis wurden zu viele Änderungen gleichzeitig vorgenommen...
+    /// Nach einem Überwachungsfehler können Änderungen fehlen.
     /// </summary>
-    /// <param name="sender"></param>
-    /// <param name="e"></param>
-    private void Watcher_Error(object sender, System.IO.ErrorEventArgs e) => ReloadDirectory();
-
-    private void Watcher_Renamed(object sender, System.IO.RenamedEventArgs e) => ReloadDirectory();
+    private void Watcher_Error(object sender, System.IO.ErrorEventArgs e) {
+        if (sender == _watcher) { ReloadDirectory(); }
+    }
 
     #endregion
 }

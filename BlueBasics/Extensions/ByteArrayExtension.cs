@@ -16,21 +16,17 @@ public static partial class Extensions {
             using var zipArchive = new ZipArchive(originalFileStream);
             if (zipArchive.GetEntry("Main.bin") is { } entry) {
                 //Generic.EnsureMemoryAvailable(entry.Length);
-                var result = new byte[entry.Length];
+                var result = GC.AllocateUninitializedArray<byte>(checked((int)entry.Length));
                 using var stream = entry.Open();
-                var offset = 0;
-                int read;
-                while (offset < result.Length && (read = stream.Read(result, offset, result.Length - offset)) > 0) {
-                    offset += read;
-                }
-                return result;
+                stream.ReadExactly(result);
+                return stream.ReadByte() == -1 ? result : null;
             }
         } catch { /* Decompression fehlgeschlagen */ }
         return null;
     }
 
     /// <summary>
-    /// Gibt die Bytes aus Main.bin zurück
+    /// Komprimiert die Daten als Main.bin.
     /// </summary>
     /// <param name="data"></param>
     /// <returns></returns>
@@ -38,12 +34,10 @@ public static partial class Extensions {
         try {
             // https://stackoverflow.com/questions/17217077/create-zip-file-from-byte
             using var compressedFileStream = new System.IO.MemoryStream();
-            using var zipArchive = new ZipArchive(compressedFileStream, ZipArchiveMode.Create, true);
-            var zipEntry = zipArchive.CreateEntry("Main.bin");
-            using var originalFileStream = new System.IO.MemoryStream(data);
-            using var zipEntryStream = zipEntry.Open();
-            originalFileStream.CopyTo(zipEntryStream);
-            zipArchive.Dispose(); // Wichtig: Erzwingt das Schreiben des Central Directory vor ToArray()
+            using (var zipArchive = new ZipArchive(compressedFileStream, ZipArchiveMode.Create, true)) {
+                using var zipEntryStream = zipArchive.CreateEntry("Main.bin").Open();
+                zipEntryStream.Write(data);
+            } // Central Directory vor ToArray() abschließen.
             return compressedFileStream.ToArray();
         } catch { /* Kompression fehlgeschlagen */ }
         return null;

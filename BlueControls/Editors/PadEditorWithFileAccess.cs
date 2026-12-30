@@ -37,27 +37,27 @@ public partial class PadEditorWithFileAccess : PadEditor {
     public static System.Windows.Forms.Form Start() => new PadEditorWithFileAccess();
 
     /// <summary>
-    ///
+    /// Lädt die erste Seite eines Layouts zum Bearbeiten.
     /// </summary>
-    /// <param name="fileName"></param>
     public void LoadFile(string fileName) {
-        CheckSave();
-        Pad.Enabled = true;
+        if (!CheckSave()) { return; }
 
         // Die Datei-Verwaltung läuft über die ConnectedFormula; die erste Seite
         // wird direkt bearbeitet — Änderungen laufen über das Fragment-Journal der Datei.
-        var cf = ConnectedFormula.Get(fileName);
-
-        if (cf is null || cf.IsReadOnly) {
-            // Legacy-Datei ohne Konvertierung: nur lesen, keine Bearbeitung.
-            Pad.Items = null;
-            _lastFileName = string.Empty;
-            Pad.ZoomFit();
-            _ = MessageBox.Show("Die Datei liegt im Legacy-Format vor und wird nur gelesen.\r\nZum Bearbeiten im Formular-Editor öffnen und konvertieren.", ImageCode.Warnung, "Nur Lesen", "OK");
+        var cf = FileExists(fileName) ? ConnectedFormula.Get(fileName) : null;
+        if (cf is null || cf.Pages is not { Count: > 0 } pages || pages[0] is not CollectionPadItem { IsDisposed: false } page) {
+            MessageBox.Show("Layout konnte nicht geladen werden: " + fileName);
             return;
         }
 
-        Pad.Items = cf.Pages is { Count: > 0 } pages && pages[0] is CollectionPadItem { IsDisposed: false } page ? page : null;
+        // Legacy-Dateien können erst nach der Konvertierung bearbeitet werden.
+        if (cf.IsNowEditable() is { Length: > 0 } reason) {
+            MessageBox.Show(reason);
+            return;
+        }
+
+        Pad.Enabled = true;
+        Pad.Items = page;
 
         btnLastFiles.AddFileName(fileName, fileName.FileNameWithSuffix());
         _lastFileName = fileName;
@@ -65,10 +65,10 @@ public partial class PadEditorWithFileAccess : PadEditor {
     }
 
     /// <summary>
-    /// löscht den kompletten Inhalt des Pads auch die ID und setzt es auf Disabled
+    /// Hält das Layout bei einem Speicherfehler geöffnet.
     /// </summary>
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        CheckSave();
+        if (!e.Cancel && !CheckSave()) { e.Cancel = true; }
         base.OnFormClosing(e);
     }
 
@@ -113,7 +113,7 @@ public partial class PadEditorWithFileAccess : PadEditor {
     private void btnLastFiles_ItemClicked(object sender, ListItemEventArgs e) => LoadFile(e.Item.KeyName);
 
     private void btnNeu_Click(object sender, System.EventArgs e) {
-        CheckSave();
+        if (!CheckSave()) { return; }
         _lastFileName = string.Empty;
         Pad?.Items = null;
         Pad?.ZoomFit();
@@ -144,31 +144,29 @@ public partial class PadEditorWithFileAccess : PadEditor {
         Pad.AddCentered(api);
     }
 
-    private void CheckSave() {
-        if (string.IsNullOrWhiteSpace(_lastFileName)) { return; }
+    private bool CheckSave() {
+        if (string.IsNullOrWhiteSpace(_lastFileName) || Pad?.Items?.GetConnectedFormula() is not { SaveRequired: true } cf) { return true; }
 
-        var cf = ConnectedFormula.Get(_lastFileName);
+        var choice = MessageBox.Show("Die Änderungen sind nicht gespeichert.\r\nJetzt speichern?", ImageCode.Diskette, "Speichern", "Abbrechen", "Später");
+        return choice == 2 || choice == 0 && SaveFile(cf, cf.Filename);
+    }
 
-        if (cf is not { SaveRequired: true }) { return; }
-
-        if (MessageBox.Show("Die Änderungen sind nicht gespeichert.\r\nJetzt speichern?", ImageCode.Diskette, "Speichern", "Verwerfen") != 0) { return; }
-
-        _ = cf.Save();
+    private static bool SaveFile(ConnectedFormula cf, string fileName) {
+        var result = cf.SaveAs(fileName);
         cf.WaitDiskOperationFinished();
+        if (result.IsSuccessful && !cf.SaveRequired && !cf.ReadOnly && !cf.IsDisposed) { return true; }
+
+        MessageBox.Show(result.IsFailed ? result.FailedReason : "Speichern nicht abgeschlossen: " + fileName);
+        return false;
     }
 
     private void LoadTab_FileOk(object sender, CancelEventArgs e) => LoadFile(LoadTab.FileName);
 
     private void SaveTab_FileOk(object sender, CancelEventArgs e) {
-        if (Pad?.Items?.GetConnectedFormula() is not { IsDisposed: false } cf) { return; }
-
-        if (string.Equals(cf.Filename, SaveTab.FileName, StringComparison.OrdinalIgnoreCase)) {
-            _ = cf.Save();
-        } else {
-            _ = cf.SaveAs(SaveTab.FileName);
+        if (Pad?.Items?.GetConnectedFormula() is not { IsDisposed: false } cf || !SaveFile(cf, SaveTab.FileName)) {
+            e.Cancel = true;
+            return;
         }
-
-        cf.WaitDiskOperationFinished();
 
         btnLastFiles.AddFileName(cf.Filename, string.Empty);
         _lastFileName = cf.Filename;

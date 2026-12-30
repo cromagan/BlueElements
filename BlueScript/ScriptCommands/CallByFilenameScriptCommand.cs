@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Enums;
 using System.Text;
 using static BlueBasics.ClassesStatic.IO;
 
@@ -46,12 +47,11 @@ public class CallByFilenameScriptCommand : ScriptCommand {
 
         var scp2 = new ScriptProperties(scp, scp.AllowedMethods, scp.Stufe + 1, $"{scp.Chain}\\[{lineadd + 1}] {chainlog}");
 
-        var tmpv = new VariableCollection();
-        tmpv.AddRange(varCol);
+        var tmpv = new VariableCollection(varCol, (addMe?.Count ?? 0) + (args?.Count ?? 0));
         if (addMe is not null) {
             foreach (var thisV in addMe) {
-                tmpv.Remove(thisV.KeyName);
-                tmpv.Add(thisV);
+                if (tmpv.Contains(thisV.KeyName)) { tmpv.Remove(thisV.KeyName, ChangeFlags.None, string.Empty); }
+                tmpv.Add(thisV, ChangeFlags.None);
             }
         }
         Script.AddAttributes(tmpv, args); // Args übergeben, weil es auch keine neuen sein dürfen
@@ -67,7 +67,7 @@ public class CallByFilenameScriptCommand : ScriptCommand {
             #region Kritische Variablen Disposen
 
             foreach (var thisVar in tmpv) {
-                if (varCol.GetByKey(thisVar.KeyName) is null) {
+                if (thisVar.Collection == tmpv && varCol.GetByKey(thisVar.KeyName) is null) {
                     thisVar.DisposeContent();
                 }
             }
@@ -89,37 +89,23 @@ public class CallByFilenameScriptCommand : ScriptCommand {
             return new DoItFeedback($"Nicht als Datei erkannt: {file} ", true);
         }
 
-        if (!FileExists(file)) {
-            return new DoItFeedback($"Datei nicht gefunden: {file}", true);
+        var read = ReadAllBytes(file, 10);
+        if (read.IsFailed || read.Value is not byte[] bytes) {
+            return new DoItFeedback(read.FailedReason == FileMissing
+                ? $"Datei nicht gefunden: {file}"
+                : $"Fehler beim Lesen der Datei {file}: {read.FailedReason}", true);
         }
 
-        string scripttxt;
-
-        try {
-            scripttxt = ReadAllText(file, Encoding.UTF8);
-        } catch {
-            return new DoItFeedback($"Fehler beim Lesen der Datei: {file}", true);
-        }
-
-        var nr = Script.NormalizedText(scripttxt);
+        var nr = Script.NormalizedText(DecodeText(bytes, Encoding.UTF8));
         if (nr.IsFailed) {
             return new DoItFeedback($"Fehler in Datei {file}: {nr.FailedReason}", true);
         }
-        scripttxt = nr.Value as string ?? string.Empty;
-
-        #region Attributliste erzeugen
-
-        var a = new List<string>();
-        for (var z = 1; z < attvar.Attributes.Count; z++) {
-            if (attvar.Attributes[z] is StringScriptVariable vs1) { a.Add(vs1.ValueString); }
-        }
-
-        #endregion
-
-        var scx = CallSub(varCol, scp, scripttxt, 0, file.FileNameWithSuffix(), null, a, file.FileNameWithSuffix());
+        var scripttxt = nr.Value as string ?? string.Empty;
+        var name = file.FileNameWithSuffix();
+        var scx = CallSub(varCol, scp, scripttxt, 0, name, null, attvar.StringArguments(1), name);
         scx.ConsumeBreakAndReturn();// Aus der Subroutine heraus dürden keine Breaks/Return erhalten bleiben
         if (scx.NeedsScriptFix) {
-            return new DoItFeedback($"Unterskript '{file.FileNameWithSuffix()}':\r\n{scx.ProtocolText}", true);
+            return new DoItFeedback($"Unterskript '{name}':\r\n{scx.ProtocolText}", true);
         }
         return scx;
     }

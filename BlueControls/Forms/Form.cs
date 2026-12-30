@@ -36,7 +36,6 @@ public partial class Form : System.Windows.Forms.Form {
         CheckMemory();
         Design = design;
         if (!Skin.Inited) { Skin.LoadSkin(); }
-        BackColor = Skin.Color_Back(Design, States.Standard);
         InitializeComponent();
         BackColor = Skin.Color_Back(Design, States.Standard);
     }
@@ -76,6 +75,9 @@ public partial class Form : System.Windows.Forms.Form {
     protected override CreateParams CreateParams {
         get {
             var oParam = base.CreateParams;
+            if (BufferFirstPaint) {
+                oParam.ExStyle |= (int)Cs.WS_EX_COMPOSITED;
+            }
             if (!CloseButtonEnabled) {
                 oParam.ClassStyle |= (int)Cs.NOCLOSE;
             }
@@ -84,6 +86,8 @@ public partial class Form : System.Windows.Forms.Form {
     }
 
     protected override bool ScaleChildren => false;
+
+    private bool BufferFirstPaint { get => field && !DesignMode && !AllowTransparency && this is not FloatingForm; set; } = true;
 
     #endregion
 
@@ -155,6 +159,22 @@ public partial class Form : System.Windows.Forms.Form {
 
     protected override void OnResizeEnd(System.EventArgs e) {
         if (!IsClosed) { base.OnResizeEnd(e); }
+    }
+
+    protected override void OnShown(System.EventArgs e) {
+        base.OnShown(e);
+        if (!BufferFirstPaint || !IsHandleCreated || IsDisposed || Disposing) {
+            BufferFirstPaint = false;
+            return;
+        }
+
+        // Nur den ersten Aufbau der Kindfenster gemeinsam zeichnen.
+        try {
+            Update();
+        } finally {
+            BufferFirstPaint = false;
+            if (IsHandleCreated && !IsDisposed && !Disposing) { UpdateStyles(); }
+        }
     }
 
     protected override void OnSizeChanged(System.EventArgs e) {

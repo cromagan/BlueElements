@@ -75,15 +75,17 @@ public class Script {
             // Ansonsten werden bei Try / If / For diese gelöscht
             vars.RemoveByCommentText("Attribut");
             for (var z = 0; z < args.Count; z++) {
-                vars.Add(new StringScriptVariable("Attribut" + z, args[z], true, "Attribut"));
+                vars.Add(new StringScriptVariable("Attribut" + z, args[z], true, "Attribut"), ChangeFlags.None);
             }
         }
 
+        if (args is { Count: >= 10 }) { return; }
+        Span<char> nam = stackalloc char[9];
+        "ATTRIBUT".AsSpan().CopyTo(nam);
         for (var z = args?.Count ?? 0; z < 10; z++) {
-            var nam = "Attribut" + z;
-
+            nam[^1] = (char)('0' + z);
             if (vars.GetByKey(nam) is null) {
-                vars.Add(new StringScriptVariable("Attribut" + z, string.Empty, true, "Attribut"));
+                vars.Add(new StringScriptVariable(nam.ToString(), string.Empty, true, "Attribut"), ChangeFlags.None);
             }
         }
     }
@@ -101,63 +103,37 @@ public class Script {
         #region Bezeichner an Position extrahieren
 
         var idEnd = pos;
-        while (idEnd < scriptText.Length && AllowedCharsVariableName.Contains(scriptText[idEnd])) {
+        while (idEnd < scriptText.Length && (char.IsAsciiLetterOrDigit(scriptText[idEnd]) || scriptText[idEnd] == '_')) {
             idEnd++;
         }
 
         #endregion
+        #region Befehle prüfen und den ersten erfolgreichen Kandidaten ausführen
 
-        #region Befehle prüfen mit Lookup - CanDo und DoIt kombiniert (erster erfolgreiche Kandidat gewinnt)
-
-        DoItFeedback? firstResult = null;
-        var firstResultPos = pos;
-
-        if (idEnd > pos && scp.MethodLookup.TryGetValue(scriptText[pos..idEnd], out var matchingMethods)) {
-            foreach (var thisC in matchingMethods) {
+        DoItWithEndedPosFeedback? TryCommands(List<ScriptCommand> methods, bool checkPrefix) {
+            DoItWithEndedPosFeedback? firstResult = null;
+            foreach (var thisC in methods) {
+                if (checkPrefix && !scriptText.AsSpan(pos).StartsWith(thisC.Command, StringComparison.OrdinalIgnoreCase)) { continue; }
                 var f = thisC.CanDo(scriptText, pos, expectedvariablefeedback, subname, line);
                 if (f.NeedsScriptFix) { return new DoItWithEndedPosFeedback(f.FailedReason, true); }
                 if (!string.IsNullOrEmpty(f.FailedReason)) { continue; }
 
-                // CanDo erfolgreich → sofort DoIt ausführen
+                // Passende Befehle sofort ausführen, bei Fehlern das erste Ergebnis behalten.
                 var scx = thisC.DoIt(varCol, f, scp);
-                if (firstResult is null) {
-                    firstResult = scx;
-                    firstResultPos = f.ContinueOrErrorPosition;
-                }
-
                 if (!scx.NeedsScriptFix && string.IsNullOrEmpty(scx.FailedReason)) {
                     return new DoItWithEndedPosFeedback(scx, f.ContinueOrErrorPosition);
                 }
+                firstResult ??= new DoItWithEndedPosFeedback(scx, f.ContinueOrErrorPosition);
             }
+            return firstResult;
         }
 
-        // Fallback für Methoden mit leerer StartSequence (z.B. 'var'):
-        // Da die Normalisierung Leerzeichen entfernt, wird aus 'var t="hallo"' → 'vart="hallo"'.
-        // Der Dictionary-Lookup findet dann 'var' nicht mehr unter dem Schlüssel 'vart'.
-        // Methoden mit leerer StartSequence müssen per CanDo direkt auf den Text geprüft werden,
-        // da sie kein Trennzeichen zwischen Befehl und Argument haben.
-        if (firstResult is null) {
-            foreach (var thisC in scp.AllowedMethods) {
-                if (thisC.StartSequence != string.Empty) { continue; }
-                var f = thisC.CanDo(scriptText, pos, expectedvariablefeedback, subname, line);
-                if (f.NeedsScriptFix) { return new DoItWithEndedPosFeedback(f.FailedReason, true); }
-                if (!string.IsNullOrEmpty(f.FailedReason)) { continue; }
+        List<ScriptCommand>? matchingMethods = null;
+        if (idEnd > pos && scp.MethodLookup.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(scriptText.AsSpan(pos, idEnd - pos), out matchingMethods) &&
+            TryCommands(matchingMethods, false) is { } result) { return result; }
 
-                var scx = thisC.DoIt(varCol, f, scp);
-                if (firstResult is null) {
-                    firstResult = scx;
-                    firstResultPos = f.ContinueOrErrorPosition;
-                }
-
-                if (!scx.NeedsScriptFix && string.IsNullOrEmpty(scx.FailedReason)) {
-                    return new DoItWithEndedPosFeedback(scx, f.ContinueOrErrorPosition);
-                }
-            }
-        }
-
-        if (firstResult is not null) {
-            return new DoItWithEndedPosFeedback(firstResult, firstResultPos);
-        }
+        // Die Normalisierung verbindet z. B. „var“ direkt mit dem Variablennamen.
+        if (TryCommands(scp.EmptyStartMethods, true) is { } prefixResult) { return prefixResult; }
 
         #endregion
 
@@ -176,13 +152,13 @@ public class Script {
                 }
             }
 
-            if (assignPos > 0 && varCol.GetByKey(scriptText[pos..idEnd]) is { } thisV) {
+            if (assignPos > 0 && varCol.GetByKey(scriptText.AsSpan(pos, idEnd - pos)) is { } thisV) {
                 var f = ScriptCommand.GetEnd(scriptText, assignPos, 1, ";");
                 if (f.Failed) {
                     return new DoItWithEndedPosFeedback("Ende der Variableberechnung von '" + thisV.KeyName + "' nicht gefunden.", true);
                 }
 
-                var scx = ScriptCommand.VariablenBerechnung(varCol, scp, scriptText[pos..assignPos] + "=" + f.NormalizedText + ";", false);
+                var scx = ScriptCommand.VariablenBerechnung(varCol, scp, idEnd == assignPos ? thisV.KeyName : scriptText[pos..assignPos], f.NormalizedText, false);
                 return new DoItWithEndedPosFeedback(scx, f.ContinuePosition);
             }
         }
@@ -191,8 +167,8 @@ public class Script {
 
         #region Prüfen für bessere Fehlermeldung, ob der Rückgabetyp falsch gesetzt wurde
 
-        if (idEnd > pos && scp.MethodLookup.TryGetValue(scriptText[pos..idEnd], out var errorMethods)) {
-            foreach (var thisC in errorMethods) {
+        if (matchingMethods is not null) {
+            foreach (var thisC in matchingMethods) {
                 var f = thisC.CanDo(scriptText, pos, !expectedvariablefeedback, subname, line);
                 if (f.NeedsScriptFix) {
                     return new DoItWithEndedPosFeedback(f.FailedReason, true);
@@ -212,7 +188,7 @@ public class Script {
 
         #region Prüfen für bessere Fehlermeldung, alle Befehle prüfen
 
-        if (idEnd > pos && ScriptCommand.AllMethodByCommand.TryGetValue(scriptText[pos..idEnd], out var allCandidates)) {
+        if (idEnd > pos && ScriptCommand.AllMethodByCommand.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(scriptText.AsSpan(pos, idEnd - pos), out var allCandidates)) {
             foreach (var thisC in allCandidates) {
                 var f = thisC.CanDo(scriptText, pos, expectedvariablefeedback, subname, line);
                 if (string.IsNullOrEmpty(f.FailedReason)) {
@@ -251,15 +227,15 @@ public class Script {
             // Special (break/return) stört nicht und zählt nicht mit.
             if (thisC.ScriptCommandLevel is not (ScriptCommandType.ManipulatesUser or ScriptCommandType.GUI)) { continue; }
 
-            if (normalized.IndexOfWord(thisC.Command + thisC.StartSequence, 0, RegexOptions.IgnoreCase) >= 0) { return true; }
+            if (normalized.IndexOfWord(thisC.CommandStart, 0, RegexOptions.IgnoreCase) >= 0) { return true; }
         }
 
         return false;
     }
 
     public static ScriptEndedFeedback Parse(VariableCollection varCol, ScriptProperties scp, string normalizedScriptText, int lineadd, string subname, AbortReason? abort) {
-        var ifFound = scp.AllowedMethods.Any(thisC => string.Equals(thisC.Command, "if", StringComparison.Ordinal));
-        var stringFound = varCol.Any(thisV => thisV is StringScriptVariable);
+        var ifFound = scp.MethodLookup.ContainsKey("if");
+        var stringFound = varCol.GetByKey("Attribut0") is StringScriptVariable || varCol.Any(thisV => thisV is StringScriptVariable);
 
         if (!ifFound || !stringFound) {
             return new ScriptEndedFeedback("Interner Fehler: Programm nicht korrekt gestartet, bitte neu starten!", false, false, scp.ScriptName);
@@ -270,16 +246,11 @@ public class Script {
 
         Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain} START");
 
-        var t = Stopwatch.StartNew();
-        var syntaxErrors = new List<string>();
+        var start = abort is null ? 0 : Stopwatch.GetTimestamp();
 
         do {
             if (pos >= normalizedScriptText.Length) {
                 Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\[{pos + 1}] ENDE (Regulär)");
-
-                if (syntaxErrors.Count > 0) {
-                    return new ScriptEndedFeedback(varCol, subname, line, true, false, false, string.Join("\r\n", syntaxErrors), null);
-                }
 
                 return new ScriptEndedFeedback(varCol, subname, line, false, false, false, string.Empty, null);
             }
@@ -288,7 +259,7 @@ public class Script {
                 pos++;
                 line++;
             } else {
-                var previousPos = pos; // KRITISCHE ÄNDERUNG: Vorherige Position speichern
+                var previousPos = pos; // Beginn des aktuellen Befehls
                 var scx = CommandOrVarOnPosition(varCol, scp, normalizedScriptText, pos, false, subname, line);
                 if (scx.Failed) {
                     // Echte Ausführung: Bei jedem Fehler stoppen.
@@ -302,13 +273,13 @@ public class Script {
 
                 pos = scx.Position;
 
-                // KRITISCHE ÄNDERUNG: Fortschrittsvalidierung
-                if (pos <= previousPos) {
-                    Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\[{pos + 1}] FEHLER - Keine Fortschritt in der Parsing-Position");
-                    return new ScriptEndedFeedback(varCol, subname, line, true, false, false, "Parsing-Fehler: Position wurde nicht vorwärts bewegt", null);
+                // Jeder Befehl muss den Parser voranbringen.
+                if (pos <= previousPos || pos > normalizedScriptText.Length) {
+                    Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\[{pos + 1}] FEHLER - Ungültige Parsing-Position");
+                    return new ScriptEndedFeedback(varCol, subname, line, true, false, false, "Parsing-Fehler: Ungültige Position", null);
                 }
 
-                line = normalizedScriptText.CountChar('¶', pos) + 1 + lineadd;
+                line += normalizedScriptText.AsSpan(previousPos, pos - previousPos).Count('¶');
                 if (scx.BreakFired) {
                     Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\[{pos + 1}] BREAK");
                     return new ScriptEndedFeedback(varCol, subname, line, false, true, false, string.Empty, null);
@@ -320,9 +291,9 @@ public class Script {
                 }
             }
 
-            if (t.ElapsedMilliseconds > 2000) {
-                t.Restart();
-                var f = abort?.Invoke() ?? string.Empty;
+            if (abort is not null && Stopwatch.GetElapsedTime(start).TotalMilliseconds > 2000) {
+                start = Stopwatch.GetTimestamp();
+                var f = abort();
 
                 if (!string.IsNullOrEmpty(f)) {
                     Develop.Message(ErrorType.DevelopInfo, null, ImageCode.Skript, $"Parsen: {scp.Chain}\\[{pos + 1}] Abbruch: {f}");
@@ -333,9 +304,11 @@ public class Script {
     }
 
     public ScriptEndedFeedback Parse(int lineadd, string subname, AbortReason? abort) {
-        var nr = NormalizedText(ScriptText);
-        if (nr.IsFailed) { return new ScriptEndedFeedback(nr.FailedReason, false, true, subname); }
-        NormalizedScriptText = nr.Value as string ?? string.Empty;
+        if (NormalizedScriptText.Length == 0 && ScriptText.Length != 0) {
+            var nr = NormalizedText(ScriptText);
+            if (nr.IsFailed) { return new ScriptEndedFeedback(nr.FailedReason, false, true, subname); }
+            NormalizedScriptText = nr.Value as string ?? string.Empty;
+        }
         return Parse(Variables, Properties, NormalizedScriptText, lineadd, subname, abort);
     }
 

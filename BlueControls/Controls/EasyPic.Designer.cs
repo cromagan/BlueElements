@@ -81,7 +81,6 @@ namespace BlueControls.Controls
             this.OpenDia.DefaultExt = "jpg";
             this.OpenDia.Filter = "Bild-Dateien|*.jpg;*.jpeg;*.png;*.bmp|Alle Dateien|*.*";
             this.OpenDia.Title = "Wählen sie ein Bild, das sie verwenden wollen:";
-            this.OpenDia.FileOk += new CancelEventHandler(this.OpenDia_FileOk);
             // 
             // EasyPic
             // 

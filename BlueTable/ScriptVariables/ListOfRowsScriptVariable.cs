@@ -55,7 +55,7 @@ public class ListOfRowsScriptVariable : ScriptVariable {
         set {
             if (ReadOnly) { return; }
             if (!value.IsDifferentTo(_list)) { return; }
-            _list = value;
+            _list = [.. value];
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }

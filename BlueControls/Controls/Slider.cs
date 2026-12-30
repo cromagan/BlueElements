@@ -41,9 +41,7 @@ public partial class Slider : GenericControl, IBackgroundNone {
     #region Constructors
 
     public Slider() : base(false, false, true) {
-        // Dieser Aufruf ist für den Designer erforderlich.
-        InitializeComponent();
-        // Fügen Sie Initialisierungen nach dem InitializeComponent()-Aufruf hinzu.
+        Name = nameof(Slider);
         IsSelectable = false;
         SetStyle(ControlStyles.ContainerControl, true);
     }
@@ -154,10 +152,7 @@ public partial class Slider : GenericControl, IBackgroundNone {
         set {
             lock (_lock) {
                 value = CheckMinMax(value);
-            }
-
-            lock (_lock) {
-                // Beim ersten Init noch keinen Raise starten
+                // Beim ersten Setzen noch kein Ereignis auslösen.
                 if (_lastFiredValue is null) {
                     _lastFiredValue = value;
                     return;
@@ -178,7 +173,7 @@ public partial class Slider : GenericControl, IBackgroundNone {
     #region Methods
 
     protected override void DrawControl(Graphics gr, States state) {
-        if (IsDisposed) { return; }
+        if (IsDisposed || But1 is null) { return; }
         base.DrawControl(gr, state);
 
         var stateBack = state;
@@ -238,6 +233,16 @@ public partial class Slider : GenericControl, IBackgroundNone {
     protected override void OnEnabledChanged(System.EventArgs e) {
         base.OnEnabledChanged(e);
         CheckButtonEnabledState();
+    }
+
+    protected override void OnHandleCreated(System.EventArgs e) {
+        // Verdeckte Scrollleisten benötigen keine Pfeiltasten.
+        if (But1 is null) {
+            InitializeComponent();
+            GenerateButtons();
+            CheckButtonEnabledState();
+        }
+        base.OnHandleCreated(e);
     }
 
     protected override void OnMouseDown(MouseEventArgs e) {
@@ -329,6 +334,7 @@ public partial class Slider : GenericControl, IBackgroundNone {
     }
 
     private void CheckButtonEnabledState() {
+        if (But1 is null || But2 is null) { return; }
         if (!Enabled) {
             But1.Enabled = false;
             But2.Enabled = false;
@@ -393,6 +399,7 @@ public partial class Slider : GenericControl, IBackgroundNone {
     }
 
     private void GenerateButtons() {
+        if (But1 is null || But2 is null) { return; }
         if (_orientation == Orientation.Waagerecht) {
             _backStyle = Design.Slider_Background_Horizontal;
             _sliderStyle = Design.Button_Slider_Horizontal;
@@ -423,7 +430,9 @@ public partial class Slider : GenericControl, IBackgroundNone {
         Invalidate();
     }
 
-    private void OnValueChanged() => ValueChanged?.Invoke(this, System.EventArgs.Empty);
+    protected virtual void OnValueChanged() {
+        if (!IsDisposed) { ValueChanged?.Invoke(this, System.EventArgs.Empty); }
+    }
 
     #endregion
 }

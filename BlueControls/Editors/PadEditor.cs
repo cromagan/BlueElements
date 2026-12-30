@@ -18,7 +18,9 @@ public partial class PadEditor : FormWithStatusBar {
     public PadEditor() : base() {
         // Dieser Aufruf ist für den Designer erforderlich.
         InitializeComponent();
-        // Fügen Sie Initialisierungen nach dem InitializeComponent()-Aufruf hinzu.
+        // Die Lupe ändert nur den Bildausschnitt.
+        btnZoomIn.CheckedChanged += ZoomTool_CheckedChanged;
+        btnZoomOut.CheckedChanged += ZoomTool_CheckedChanged;
 
         PadDesign.ItemClear();
         PadDesign.ItemAddRange(ItemsOf(Skin.AllStyles()));
@@ -55,10 +57,25 @@ public partial class PadEditor : FormWithStatusBar {
     #region Methods
 
     /// <summary>
-    /// Wird aufgerufen, nachdem sich NotEditableReason geändert hat.
-    /// Ableitungen können hier z.B. Bearbeitungs-Buttons (de)aktivieren.
+    /// Passt die Bearbeitungswerkzeuge an den Schreibschutz der aktuellen Seite an.
     /// </summary>
-    protected virtual void OnNotEditableReasonChanged() { }
+    protected virtual void OnNotEditableReasonChanged() {
+        var editable = Pad.CanEditItems;
+        ckbRaster.Enabled = editable;
+        txbRasterAnzeige.Enabled = editable;
+        txbRasterFangen.Enabled = editable;
+        grpDesign.Enabled = editable;
+        tabElementEigenschaftenPanel.Enabled = editable;
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) {
+            _currentItemsForSideMenu?.DoUpdateSideOptionMenu -= LastClickedItem_DoUpdateSideOptionMenu;
+            Pad?.LastClickedItem?.DoUpdateSideOptionMenu -= LastClickedItem_DoUpdateSideOptionMenu;
+            _currentItemsForSideMenu = null;
+        }
+        base.Dispose(disposing);
+    }
 
     /// <summary>
     /// Wenn true, werden bei nicht angewähltem Item die Eigenschaften des
@@ -70,16 +87,13 @@ public partial class PadEditor : FormWithStatusBar {
 
     protected virtual void Pad_ClickedItemChanged(object sender, System.EventArgs e) {
         Pad.LastClickedItem?.DoUpdateSideOptionMenu += LastClickedItem_DoUpdateSideOptionMenu;
-
-        LastClickedItem_DoUpdateSideOptionMenu(this, System.EventArgs.Empty);
+        if (_currentItemsForSideMenu == Pad.Items) { LastClickedItem_DoUpdateSideOptionMenu(this, System.EventArgs.Empty); }
     }
 
     protected virtual void Pad_GotNewItemCollection(object sender, System.EventArgs e) {
         btnVorschauModus.SetChecked(() => Pad.ShowInPrintMode);
 
-        ckbRaster.Enabled = Pad.Items is not null;
-        txbRasterAnzeige.Enabled = Pad.Items is not null;
-        txbRasterFangen.Enabled = Pad.Items is not null;
+        OnNotEditableReasonChanged();
 
         if (Pad.Items is not null) {
             ckbRaster.SetChecked(() => Pad.Items.SnapMode == SnapMode.SnapToGrid);
@@ -98,23 +112,23 @@ public partial class PadEditor : FormWithStatusBar {
     private void btnDruckerDialog_Click(object sender, System.EventArgs e) => Pad.Print();
 
     private void btnHintergrundFarbe_Click(object sender, System.EventArgs e) {
-        if (Pad?.Items is null) { return; }
+        if (!Pad.CanEditItems || Pad.Items is not { } page) { return; }
 
-        ColorDia.Color = Pad.Items.BackColor;
-        ColorDia.ShowDialog();
-        Pad.Items.BackColor = ColorDia.Color;
+        ColorDia.Color = page.BackColor;
+        if (ColorDia.ShowDialog() != DialogResult.OK || !Pad.CanEditItems || Pad.Items != page) { return; }
+        page.BackColor = ColorDia.Color;
         Pad.Invalidate();
     }
 
     private void btnKeinHintergrund_Click(object sender, System.EventArgs e) {
-        if (Pad?.Items is null) { return; }
+        if (!Pad.CanEditItems || Pad.Items is null) { return; }
 
         Pad.Items.BackColor = Color.Transparent;
         Pad.Invalidate();
     }
 
     private void btnNoArea_Click(object sender, System.EventArgs e) {
-        if (Pad?.Items is null) { return; }
+        if (!Pad.CanEditItems || Pad.Items is null) { return; }
 
         Pad.Items.Endless = true;
         Pad.Invalidate();
@@ -131,7 +145,7 @@ public partial class PadEditor : FormWithStatusBar {
     private void btnZoomFit_Click(object sender, System.EventArgs e) => Pad.ZoomFit();
 
     private void ckbRaster_CheckedChanged(object sender, System.EventArgs e) {
-        if (Pad?.Items is null) { return; }
+        if (!Pad.CanEditItems || Pad.Items is null || Pad.Items != _currentItemsForSideMenu) { return; }
         Pad.Items.SnapMode = ckbRaster.Checked ? SnapMode.SnapToGrid : SnapMode.Ohne;
     }
 
@@ -151,12 +165,11 @@ public partial class PadEditor : FormWithStatusBar {
     private void Pad_ClickedItemChanging(object sender, System.EventArgs e) => Pad.LastClickedItem?.DoUpdateSideOptionMenu -= LastClickedItem_DoUpdateSideOptionMenu;
 
     /// <summary>
-    /// Abonniert das DoUpdateSideOptionMenu-Event der aktuellen
-    /// ItemCollection, damit Änderungen (z.B. Referenztabelle) die
-    /// Seitenleiste aktualisieren, wenn kein Item angewählt ist.
+    /// Aktualisiert die Seitenleiste bei Änderungen der aktiven Seite.
     /// </summary>
     private void SubscribeItemsForSideMenu() {
-        if (_currentItemsForSideMenu is { IsDisposed: false } old && !ReferenceEquals(old, Pad.Items)) {
+        if (ReferenceEquals(_currentItemsForSideMenu, Pad.Items)) { return; }
+        if (_currentItemsForSideMenu is { IsDisposed: false } old) {
             old.DoUpdateSideOptionMenu -= LastClickedItem_DoUpdateSideOptionMenu;
         }
 
@@ -171,29 +184,32 @@ public partial class PadEditor : FormWithStatusBar {
 
     private void Pad_DrawModChanged(object sender, System.EventArgs e) => btnVorschauModus.SetChecked(() => Pad.ShowInPrintMode);
 
+    private void ZoomTool_CheckedChanged(object? sender, System.EventArgs e) {
+        Pad.ZoomToolActive = btnZoomIn.Checked || btnZoomOut.Checked;
+        Pad.Cursor = Pad.ZoomToolActive ? Cursors.Cross : Cursors.Default;
+    }
+
     private void Pad_MouseUp(object sender, MouseEventArgs e) {
-        if (btnZoomIn.Checked) { Pad.ZoomIn(e); }
-        if (btnZoomOut.Checked) { Pad.ZoomOut(e); }
+        if (e.Button != MouseButtons.Left) { return; }
+        if (btnZoomIn.Checked) { Pad.ZoomIn(e); } else if (btnZoomOut.Checked) { Pad.ZoomOut(e); }
     }
 
     private void PadDesign_ItemClicked(object sender, ListItemEventArgs e) {
-        if (Pad?.Items is not null && Skin.HasStyles) {
+        if (Pad.CanEditItems && Pad.Items is not null && Skin.HasStyles) {
             Pad.Items.SheetStyle = e.Item.KeyName;
         }
     }
 
     private void txbRasterAnzeige_TextChanged(object sender, System.EventArgs e) {
-        if (!txbRasterAnzeige.Text.IsNumeral()) { return; }
-        if (!txbRasterAnzeige.Visible) { return; }
-        if (Pad?.Items is null) { return; }
-        Pad.Items.GridShow = FloatParse(txbRasterAnzeige.Text);
+        if (!Pad.CanEditItems || Pad.Items is null || Pad.Items != _currentItemsForSideMenu || !txbRasterAnzeige.Visible || !txbRasterAnzeige.Text.IsNumeral()) { return; }
+        var grid = FloatParse(txbRasterAnzeige.Text);
+        if (float.IsFinite(grid) && grid >= 0) { Pad.Items.GridShow = grid; }
     }
 
     private void txbRasterFangen_TextChanged(object sender, System.EventArgs e) {
-        if (!txbRasterFangen.Text.IsNumeral()) { return; }
-        if (!txbRasterFangen.Visible) { return; }
-        if (Pad?.Items is null) { return; }
-        Pad.Items.GridSnap = FloatParse(txbRasterFangen.Text);
+        if (!Pad.CanEditItems || Pad.Items is null || Pad.Items != _currentItemsForSideMenu || !txbRasterFangen.Visible || !txbRasterFangen.Text.IsNumeral()) { return; }
+        var grid = FloatParse(txbRasterFangen.Text);
+        if (float.IsFinite(grid) && grid > 0) { Pad.Items.GridSnap = grid; }
     }
 
     #endregion

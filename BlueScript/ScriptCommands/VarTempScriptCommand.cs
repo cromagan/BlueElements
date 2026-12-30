@@ -20,7 +20,7 @@ internal class VarTempScriptCommand : ScriptCommand {
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
         var attributes = SplitAttributeToString(infos.AttributText);
-        if (CheckArgumentCount(Command, attributes, Args.Count, LastArgMinCount) is { Length: > 0 } countError) { return new DoItFeedback(countError, true); }
+        if (CheckArgumentCount(Command, attributes, ArgumentTypes.Count, LastArgMinCount) is { Length: > 0 } countError) { return new DoItFeedback(countError, true); }
         if (attributes is not { Count: 2 }) { return DoItFeedback.InternerFehler(); }
 
         var varnam = attributes[0];
@@ -29,7 +29,7 @@ internal class VarTempScriptCommand : ScriptCommand {
         // Variable bereits vorhanden: Befehl ignorieren.
         if (varCol.GetByKey(varnam) is not null) { return DoItFeedback.Null(); }
 
-        return VariablenBerechnung(varCol, scp, varnam + "=" + attributes[1] + ";", true);
+        return VariablenBerechnung(varCol, scp, varnam, attributes[1], true);
     }
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {

@@ -9,17 +9,20 @@ using BlueScript.ScriptVariables;
 namespace BlueControls.Controls;
 
 [Designer(typeof(BasicDesigner))]
-public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFieldVariable // System.Windows.Forms.UserControl //
-    {
+public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFieldVariable {
     #region Fields
 
     [ThreadStatic]
     private static int _createControlDepth;
 
-    private readonly System.Threading.Timer? _updater;
+    private System.Timers.Timer? _updater;
+    private Dictionary<string, System.Windows.Forms.Control?>? _controlsByName;
+    private int _viewVersion;
     private bool _generated;
     private bool _generating;
     private RowItem? _lastRow;
+    private (string File, string Assets)? _headPageSource;
+    private (string Chunk, string Reason, long CheckedAt)? _displayLock;
 
     #endregion
 
@@ -27,13 +30,9 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
     public ConnectedFormulaView() : this(string.Empty, null) { }
 
-    public ConnectedFormulaView(string mode, CollectionPadItem? page) : base(false, false, false) {
+    public ConnectedFormulaView(string mode, CollectionPadItem? page) : base(true, false, false) {
         InitializeComponent();
         IsSelectable = false;
-
-        _updater = new System.Threading.Timer(_ => {
-            if (IsHandleCreated) { BeginInvoke(new Action(Updater_Tick)); }
-        }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
 
         base.Mode = mode;
         Page = page;
@@ -47,6 +46,8 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
     public bool Detachable { get; init; }
 
     public string FieldName => "Field_EntryRow";
+
+    internal string? PageNameHash { get => field ?? Page?.UniqueId.GetMD5Hash(); private set; }
 
     [DefaultValue("")]
     public string FilenameForEditor {
@@ -64,7 +65,7 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         set {
             if (field == value) { return; }
             field = value;
-            Invalidate();
+            InvalidateView();
         }
     } = GroupBoxStyle.Normal;
 
@@ -85,47 +86,45 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
             var oldFormula = field?.GetConnectedFormula();
 
-            if (field is not null) {
-                //_page.Loaded -= _cf_Loaded;
-                field.FragmentChanged -= _page_FragmentChanged;
-
-                if (field.GetRowEntryItem()?.TableOutput is { IsDisposed: false } tb) {
-                    tb.Disposed -= _table_Disposed;
-                }
-            }
+            // Änderungen der bisherigen Seite abmelden.
+            field?.FragmentChanged -= _page_FragmentChanged;
             field = value;
-
-            FilenameForEditor = field?.GetConnectedFormula()?.Filename ?? string.Empty;
-
-            if (field is not null) {
-                //_page.Loaded += _cf_Loaded;
-                field.FragmentChanged += _page_FragmentChanged;
-                if (field.GetRowEntryItem()?.TableOutput is { IsDisposed: false } tb) {
-                    tb.Disposed += _table_Disposed;
-                }
-            }
+            _headPageSource = null;
+            PageNameHash = null;
 
             var newFormula = field?.GetConnectedFormula();
+            FilenameForEditor = newFormula?.Filename ?? string.Empty;
+
+            // Neue Seite und ihre Eingangstabelle beobachten.
+            field?.FragmentChanged += _page_FragmentChanged;
+            PageTable = field?.GetRowEntryItem()?.TableOutput;
 
             if (!ReferenceEquals(oldFormula, newFormula)) {
                 oldFormula?.Invalidated -= Page_FormulaInvalidated;
                 newFormula?.Invalidated += Page_FormulaInvalidated;
             }
 
-            _updater?.Change(2000, 2000);
-
             InvalidateView();
             Invalidate_FilterOutput();
-            Invalidate_RowsInput();
         }
     }
 
-    //        _connectedFormula = value;
+    private Table? PageTable {
+        get;
+        set {
+            if (value == field) { return; }
+            field?.Disposed -= _table_Disposed;
+            field = value;
+            field?.Disposed += _table_Disposed;
+        }
+    }
+
+    // Die Eingangszeile des Formulars.
     public RowItem? ShowingRow {
         // Used: Only BZL
         get {
             HandleChangesNow();
-            return RowSingleOrNull();
+            return _lastRow is not null && RowSingleOrNull() is { } row && row == _lastRow ? row : null;
         }
     }
 
@@ -134,21 +133,28 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
     #region Methods
 
     public void GenerateView() {
-        if (IsDisposed) { return; }
-        if (_generated) { return; }
-        if (!Visible) { return; }
+        if (IsDisposed || Disposing || _generated || _generating || !Visible) { return; }
+        var page = Page;
+        var version = _viewVersion;
+        if (page is { IsDisposed: false }) {
+            if (Width < 30 || Height < 10) {
+                _generated = true;
+                return;
+            }
 
-        if (Page is null || Width < 30 || Height < 10) {
-            _generated = true;
-            return;
+            // Eine eigenständige Seite darf auch ohne Formular aufgebaut werden.
+            if (page.GetConnectedFormula() is { } pageFormula && pageFormula.IsEditing()) { return; }
         }
 
-        // Nur ein tatsächlich in Bearbeitung befindliches Formular blockiert;
-        // eine Seite ohne Formular-Anbindung (z. B. eigenständige Kopie) darf aufbauen.
-        if (Page.GetConnectedFormula() is { } pageFormula && pageFormula.IsEditing()) { return; }
-
-        if (_generating) { return; }
         _generating = true;
+        var redrawHandle = IntPtr.Zero;
+
+        void SuspendDrawing() {
+            if (redrawHandle != IntPtr.Zero || !IsHandleCreated || !Visible) { return; }
+            redrawHandle = Handle;
+            var suspend = System.Windows.Forms.Message.Create(redrawHandle, (int)Enums.WndProc.WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            DefWndProc(ref suspend);
+        }
 
         SuspendLayout();
 
@@ -156,18 +162,25 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
             #region Zuerst alle Controls als unused markieren
 
-            var unused = new List<System.Windows.Forms.Control>();
-            foreach (var thisco in Controls) {
-                if (thisco is System.Windows.Forms.Control c) {
-                    unused.Add(c);
-                }
+            var unused = new HashSet<System.Windows.Forms.Control>(Controls.Count);
+            _controlsByName = new(Controls.Count, StringComparer.Ordinal);
+            foreach (System.Windows.Forms.Control c in Controls) {
+                if (c == btnScript || c == btnDetach || c == btnEdit) { continue; }
+                unused.Add(c);
+                if (!c.IsDisposed && c.Name is { Length: > 0 } name) { _controlsByName.TryAdd(name, c); }
             }
 
-            unused.Remove(btnScript);
-            unused.Remove(btnDetach);
-            unused.Remove(btnEdit);
+            if (page is not { IsDisposed: false }) {
+                foreach (var c in unused) { c.Dispose(); }
+                _generated = true;
+                return;
+            }
 
             #endregion
+
+            // Neue Felder brauchen den aktuellen Ausgangsfilter vor dem ersten Einblenden.
+            HandleChangesNow();
+            if (version != _viewVersion || page != Page || page.IsDisposed || IsDisposed || Disposing) { return; }
 
             var x1 = 0;
             var x2 = 0;
@@ -181,42 +194,55 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
                 y2 = Skin.Padding;
             }
 
-            var l = CollectionPadItem.ResizeControls(Page, Width - x1 - x2, Height - y1 - y2, Mode);
+            PageNameHash = page.UniqueId.GetMD5Hash();
+            var l = CollectionPadItem.ResizeControls(page, Width - x1 - x2, Height - y1 - y2, Mode);
 
             var posLookup = new Dictionary<IAutosizable, RectangleF>(l.Count);
             foreach (var (item, pos) in l) { posLookup[item] = pos; }
 
-            var autoc = new List<FlexiControlForCell>();
+            if (l.Count > 0 && _controlsByName.Count == 0) { SuspendDrawing(); }
 
-            // Sichtbare Elemente zuerst: erst deren Controls erzeugen. CreateControl
-            // lädt dabei die jeweils benötigte Tabelle — Elemente anderer Ansichten
-            // dürfen hier keine Tabellen nachladen.
-            foreach (var thisit in Page) {
-                if (Page is null) { break; }
+            var autoc = new List<FlexiControlForCell>();
+            List<IItemToControl>? hidden = null;
+            List<FlexiControlForCell>? show = null;
+
+            // Nur sichtbare Elemente dürfen beim Erzeugen ihrer Controls Tabellen nachladen.
+            foreach (var thisit in page) {
+                if (page != Page || page.IsDisposed) { return; }
                 if (thisit is not IItemToControl thisitco) { continue; }
-                if (thisit is ReciverPadItem rp && !rp.IsVisibleForMe(Mode, true)) { continue; }
+                var newpos = RectangleF.Empty;
+                var positioned = thisit is IAutosizable autoItem && posLookup.TryGetValue(autoItem, out newpos);
+                if (!positioned && thisit is ReciverPadItem rp && !rp.IsVisibleForMe(Mode, true)) {
+                    (hidden ??= []).Add(thisitco);
+                    continue;
+                }
 
                 if (SearchOrGenerate(thisitco, Mode, true) is { } con) {
                     unused.Remove(con);
 
-                    con.Visible = true;
-
-                    if (thisit is IAutosizable autoItem && posLookup.TryGetValue(autoItem, out var newpos)) {
-                        con.Left = (int)newpos.Left + x1;
-                        con.Top = (int)newpos.Top + y1;
-                        con.Width = (int)newpos.Width;
-                        con.Height = (int)newpos.Height;
+                    if (con is GenericControlReciver receiver) { receiver.Mode = Mode; }
+                    if (con is FormulaTimer timer) { timer.Mode = Mode; }
+                    if (positioned) {
+                        var bounds = new Rectangle((int)newpos.Left + x1, (int)newpos.Top + y1, (int)newpos.Width, (int)newpos.Height);
+                        if (con.Bounds != bounds) {
+                            if (con.IsHandleCreated) { SuspendDrawing(); }
+                            con.Bounds = bounds;
+                        }
                     }
 
-                    if (thisit is RowEntryPadItem rep) {
-                        DoDefaultSettings(null, rep, Mode);
+                    if (!con.Visible) {
+                        if (con is FlexiControlForCell field) {
+                            (show ??= []).Add(field);
+                        } else {
+                            con.Visible = true;
+                        }
                     }
 
                     if (thisit is TabFormulaPadItem tabItem) {
                         tabItem.CreateTabs((TabControl)con, this, Mode);
                     }
 
-                    if (con.Visible && con is FlexiControlForCell fo &&
+                    if (con is FlexiControlForCell fo &&
                         thisit is EditFieldPadItem {
                             AutoX: true, CaptionPosition: CaptionPosition.Links_neben_dem_Feld or
                             CaptionPosition.Links_neben_dem_Feld_unsichtbar
@@ -224,117 +250,151 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
                 }
             }
 
-            // Unsichtbare Elemente: vorhandene Controls weiterverwenden, aber keines
-            // erzeugen — unsichtbare Elemente bleiben auch außen vor bei Filter-Übergaben.
-            foreach (var thisit in Page) {
-                if (Page is null) { break; }
-                if (thisit is not IItemToControl thisitco) { continue; }
-                if (thisit is not ReciverPadItem rp || rp.IsVisibleForMe(Mode, true)) { continue; }
-
-                if (SearchOrGenerate(thisitco, Mode, false) is { } con) {
-                    unused.Remove(con);
-                    con.Visible = false;
+            // Unsichtbare Elemente nur ausblenden. Als Eingänge können sie beim Aufbau entstanden sein.
+            if (hidden is not null) {
+                foreach (var thisitco in hidden) {
+                    if (page != Page || page.IsDisposed) { return; }
+                    if (SearchOrGenerate(thisitco, Mode, false) is { } con) {
+                        unused.Remove(con);
+                        if (con.Visible) { con.Visible = false; }
+                    }
                 }
             }
 
             DoAutoX(autoc);
+            // Überlappungen vermeiden und die Felder erst an der endgültigen Position einblenden.
+            if (show is not null) {
+                SuspendDrawing();
+                BeginUpdate();
+                try {
+                    foreach (var field in show) {
+                        if (version != _viewVersion || IsDisposed || Disposing) { return; }
+                        if (!field.IsDisposed && field.Parent == this) { field.Visible = true; }
+                    }
+                } finally {
+                    EndUpdate();
+                }
+            }
+
+            if (page != Page || page.IsDisposed || version != _viewVersion) { return; }
 
             _generated = true;
 
             foreach (var thisc in unused) {
                 Controls.Remove(thisc);
-                thisc?.Dispose();
+                thisc.Dispose();
             }
-
-            Invalidate_RowsInput();
         } catch (Exception ex) {
-            // Ein Abbruch darf nicht aus DrawControl/Updater_Tick in OnPaint
-            // durchreichen — jede Meldung pro Paint koppelt über MessageDG in die
-            // Statusleiste zurück (Text → OnTextChanged → Invalidate → Paint …).
+            // Fehler dürfen keine neue Zeichenschleife über die Statusleiste auslösen.
             Develop.DebugPrint("Fehler beim Erzeugen der Formular-Ansicht", ex);
         } finally {
+            _controlsByName = null;
+            PageNameHash = null;
             _generating = false;
+            if (redrawHandle != IntPtr.Zero && !IsDisposed && !Disposing && IsHandleCreated && Handle == redrawHandle) {
+                var resume = System.Windows.Forms.Message.Create(redrawHandle, (int)Enums.WndProc.WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                DefWndProc(ref resume);
+                if (!Visible) { UpdateStyles(); }
+                Invalidate(true);
+            }
             ResumeLayout(true);
         }
     }
 
-    public ScriptVariable? GetFieldVariable() {
-        var fn = FieldName;
-
-        if (!string.IsNullOrEmpty(fn)) {
-            return new RowScriptVariable(fn, _lastRow, true, "Die Eingangszeile des Formulares");
-        }
-
-        return null;
-    }
+    public ScriptVariable? GetFieldVariable() => new RowScriptVariable(FieldName, ShowingRow, true, "Die Eingangszeile des Formulares");
 
     public void GetHeadPageFrom(Table? table) {
-        if (table is { IsDisposed: false }) {
-            if (table.FormulaFileName() is { } filename) {
-                var tmpFormula = ConnectedFormula.ConnectedFormula.Get(filename);
-                if (tmpFormula is { IsDisposed: false }) {
-                    Page = tmpFormula.Pages.GetByCaption("Head");
-                }
-                return;
-            }
+        if (table is not { IsDisposed: false, StandardFormulaFile.Length: > 0 }) {
+            Page = null;
+            return;
         }
 
-        Page = null;
+        var source = (table.StandardFormulaFile, table.AssetFolderWhole());
+        if (table == TableInput && _headPageSource == source && Page is { IsDisposed: false } &&
+            Page.GetConnectedFormula() is { IsDisposed: false } current && current.Filename == FilenameForEditor &&
+            current.Pages.GetByCaption("Head") == Page) { return; }
+
+        Page = table.FormulaFileName() is { Length: > 0 } filename &&
+               ConnectedFormula.ConnectedFormula.Get(filename) is { IsDisposed: false } formula
+            ? formula.Pages.GetByCaption("Head")
+            : null;
+        if (Page is not null) { _headPageSource = source; }
     }
 
     public override void Invalidate_FilterInput() {
-        base.Invalidate_FilterInput();
+        if (Parents.Count == 0 && _generated && !IsUpdating && Visible && !InvokeRequired) {
+            RowsInputChangedHandled = false;
+        } else {
+            base.Invalidate_FilterInput();
+            if (Parents.Count == 0) { return; }
+        }
         HandleChangesNow();
     }
 
     public void InvalidateView() {
         if (IsDisposed) { return; }
+        _viewVersion++;
         _generated = false;
-        Invalidate(); // Sonst wird es nie neu gezeichnet
+        Invalidate_RowsInput();
+        Invalidate(); // Neuaufbau beim nächsten Zeichnen.
     }
 
     public System.Windows.Forms.Control? SearchOrGenerate(IItemToControl? thisit, string mode, bool createIfMissing) {
-        if (thisit is null) { return null; }
-        if (Page is null) { return null; }
-
-        var pageId = Page.UniqueId;
+        if (thisit is null || Page is not { IsDisposed: false } page) { return null; }
 
         try {
-            foreach (var thisC in Controls) {
-                if (thisC is System.Windows.Forms.Control { Name: { } sx } cx && sx == thisit.DefaultItemToControlName(pageId) && !cx.IsDisposed) { return cx; }
+            var version = thisit.Version;
+            var name = thisit.DefaultItemToControlName(PageNameHash);
+            if (_controlsByName is { } controls) {
+                if (controls.TryGetValue(name, out var cx)) {
+                    // Ein noch nicht fertig erzeugtes Element darf sich nicht selbst anfordern.
+                    if (cx is null) { return null; }
+                    if (!cx.IsDisposed && cx.Parent == this && (cx is not GenericControlReciver receiver || receiver.GeneratedFrom == thisit)) { return cx; }
+                }
+            } else {
+                foreach (System.Windows.Forms.Control cx in Controls) {
+                    if (cx.Name == name && !cx.IsDisposed &&
+                        (cx is not GenericControlReciver receiver || receiver.GeneratedFrom == thisit)) { return cx; }
+                }
             }
 
-            // Nur weiterverwenden, nicht erzeugen: CreateControl lädt die Tabelle
-            // des Elements, was unsichtbaren Ansichten vorbehalten bleiben muss.
+            // Unsichtbare Elemente dürfen beim Suchen keine Tabellen nachladen.
             if (!createIfMissing) { return null; }
 
             if (_createControlDepth > 10) { return null; }
 
+            _controlsByName?[name] = null;
             _createControlDepth++;
             System.Windows.Forms.Control? c;
             try {
                 c = thisit.CreateControl(this, mode);
             } finally {
                 _createControlDepth--;
+                _controlsByName?.Remove(name);
             }
 
-            // Page kann während CreateControl (z.B. durch _table_Disposed) null geworden sein
-            if (Page is null) {
+            // Die Seite kann während der Erzeugung gewechselt haben.
+            if (page != Page || page.IsDisposed || IsDisposed || thisit.Version != version) {
                 c?.Dispose();
                 return null;
             }
 
-            if (c is not { Name: { } s } || s != thisit.DefaultItemToControlName(pageId)) {
+            if (c is not { Name: { } s } || s != name) {
+                c?.Dispose();
                 Develop.DebugPrint("Name muss intern mit Internal-Version beschrieben werden!");
                 return null;
             }
 
             if (c is GenericControlReciver gci && gci.GeneratedFrom != thisit) {
+                c.Dispose();
                 Develop.DebugPrint("Item muss gesetzt werden!");
                 return null;
             }
 
+            // Ohne Fensterhandle würde das Wiedereinblenden vorzeitig native Fenster erzeugen.
+            if (_generating && IsHandleCreated && c is FlexiControlForCell) { c.Visible = false; }
             Controls.Add(c);
+            if (_controlsByName is { } lookup) { lookup[s] = c; }
             return c;
         } catch {
             // Beim Beenden- Fehler beim Fenster-Handle erstellen
@@ -342,12 +402,24 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         }
     }
 
-    public override void SetToRow(RowItem? row) {
-        if (row is not null && Page?.GetRowEntryItem()?.TableOutput is { IsDisposed: false } expectedTable && row.Table != expectedTable) {
-            row = null;
+    protected override bool CanUseRow(RowItem row) {
+        var entry = Page?.GetRowEntryItem();
+        PageTable = entry?.TableOutput;
+        return PageTable is { IsDisposed: false } expected ? row.Table == expected : entry is not { HasTableOutputReference: true };
+    }
+
+    /// <summary>
+    /// Teilt die Ordnerabfrage kurz zwischen den Anzeigefeldern derselben Zeile.
+    /// </summary>
+    internal string ChunkErrorForDisplay(Table table, RowItem row, string chunk) {
+        if (row != _lastRow) { return table.IsValueEditable(chunk); }
+        if (_displayLock is { } cached && cached.Chunk == chunk && Environment.TickCount64 - cached.CheckedAt < 200) {
+            return table.IsGenericEditable(false) is { Length: > 0 } error ? error : cached.Reason;
         }
 
-        base.SetToRow(row);
+        var reason = table.IsValueEditable(chunk);
+        if (row == _lastRow) { _displayLock = (chunk, reason, Environment.TickCount64); }
+        return reason;
     }
 
     public void SetValueFromVariable(ScriptVariable v) { }
@@ -378,17 +450,17 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
         GenerateView();
 
         if (!_generated) {
-            _updater?.Change(2000, 2000);
+            _updater ??= CreateTimer(2000, Updater_Tick);
+            _updater.Start();
             return;
         }
 
+        _updater?.Stop();
         base.DrawControl(gr, state);
     }
 
     protected override void HandleChangesNow() {
-        base.HandleChangesNow();
-
-        if (IsDisposed) { return; }
+        if (IsDisposed || Disposing || FilterOutput.IsDisposed) { return; }
         if (RowsInputChangedHandled && FilterInputChangedHandled) { return; }
 
         SuspendLayout();
@@ -396,68 +468,78 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
         try {
             DoInputFilter(FilterOutput.Table, false);
+            base.HandleChangesNow();
             RowsInputChangedHandled = true;
 
             _lastRow = null;
+            _displayLock = null;
 
             if (RowSingleOrNull() is { IsDisposed: false } r) {
-                var rowEntryTable = Page?.GetRowEntryItem()?.TableOutput;
+                // Die Zeile erst nach erfolgreicher Übergabe an die Felder freigeben.
+                if (CanUseRow(r)) {
+                    var error = string.Empty;
+                    if (!FilterOutput.IsForRow(r)) {
+                        if (FilterInput is { } input && input.IsForRow(r)) {
+                            error = FilterOutput.Update(input, "ConnectedFormulaView");
+                        } else {
+                            using var nfc = new FilterCollection(r, "ConnectedFormulaView");
+                            error = FilterOutput.Update(nfc, nfc.Coment);
+                        }
+                    }
+                    if (error.Length == 0 && !r.IsDisposed && FilterInputChangedHandled && RowsInputChangedHandled) { _lastRow = r; }
+                }
 
-                // Ohne konfigurierte Ausgangs-Tabelle am RowEntry wird nicht eingeschränkt
-                // (die Zeile kommt über die Eltern-Kette); mit Tabelle muss sie passen.
-                if (Parents.Count == 0 || rowEntryTable is null || rowEntryTable == r.Table) {
-                    _lastRow = r;
-                    using var nfc = new FilterCollection(r, "ConnectedFormulaView");
-
-                    _ = FilterOutput.Update(nfc, nfc.Coment);
-
-                    btnScript.Visible = r.Table is { IsDisposed: false } tb && tb.IsAdministrator() && string.IsNullOrEmpty(tb.IsGenericEditable(false)) && !string.IsNullOrEmpty(tb.CheckScriptError()) && !ParentHasSameTable(tb);
-
-                    if (btnScript.Visible) { btnScript.BringToFront(); }
-
-                    btnDetach.Visible = Detachable;
-                    if (btnDetach.Visible) { btnDetach.BringToFront(); }
-                } else {
-                    _ = FilterOutput.Update(new FilterItem(FilterOutput.Table, FilterType.AlwaysFalse, string.Empty), string.Empty);
+                if (_lastRow is null) {
+                    using var blocked = new FilterItem(FilterOutput.Table, FilterType.AlwaysFalse, string.Empty);
+                    if (FilterOutput.Update(blocked, string.Empty) is { Length: > 0 }) { FilterOutput.Clear(); }
                 }
             } else {
                 FilterOutput.Clear();
             }
+
+            btnScript.Visible = _lastRow?.Table is { IsDisposed: false } tb && !ParentHasSameTable(tb) && tb.IsAdministrator() &&
+                                string.IsNullOrEmpty(tb.IsGenericEditable(false)) && !string.IsNullOrEmpty(tb.CheckScriptError());
+            if (btnScript.Visible) { btnScript.BringToFront(); }
+
+            btnDetach.Visible = _lastRow is not null && Detachable;
+            if (btnDetach.Visible) { btnDetach.BringToFront(); }
         } finally {
             EndUpdate();
             ResumeLayout(true);
         }
 
-        Invalidate();
-        InvalidateAllChilds();
+        if (_generated && !IsUpdating && IsHandleCreated && Visible && !InvokeRequired) {
+            FlexiControlForCell.UpdateVisibleFields(this);
+        } else if (_lastRow is not null) {
+            GenerateView();
+        }
     }
 
     protected override void OnSizeChanged(System.EventArgs e) {
         if (IsDisposed) { return; }
+        // Die nächste sichtbare Ansicht braucht die aktuellen Maße.
+        _viewVersion++;
+        _generated = false;
         base.OnSizeChanged(e);
-
-        // Größe hat sich geändert — Controls immer neu positionieren,
-        // solange das Formular geladen ist. GenerateView() hat alle nötigen
-        // Guards (Visible, Page, Mindestgröße), ein frühes `return' dort
-        // darf nicht verhindern, dass bei der nächsten Gelegenheit resized wird.
-        InvalidateView();
-        _updater?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
     }
 
     protected override void OnVisibleChanged(System.EventArgs e) {
-        if (Visible && !IsDisposed) {
-            BeginUpdate();
-            try {
-                base.OnVisibleChanged(e);
-                if (RowSingleOrNull() != _lastRow) {
-                    RowsInputChangedHandled = false;
-                    HandleChangesNow();
-                }
-            } finally {
-                EndUpdate();
-            }
-        } else {
+        if (IsDisposed || Disposing || !Visible || FilterOutput.IsDisposed) {
             base.OnVisibleChanged(e);
+            return;
+        }
+
+        BeginUpdate();
+        try {
+            base.OnVisibleChanged(e);
+            if (IsDisposed || Disposing || !Visible || FilterOutput.IsDisposed) { return; }
+            if (!FilterInputChangedHandled || FilterInput?.RowSingleOrNull != _lastRow) {
+                RowsInputChangedHandled = false;
+                HandleChangesNow();
+            }
+            if (IsHandleCreated && Page is { IsDisposed: false } page && page.GetRowEntryItem() is null) { GenerateView(); }
+        } finally {
+            EndUpdate();
         }
     }
 
@@ -468,36 +550,28 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
     private static void DoAutoX(List<FlexiControlForCell> autoc) {
         if (autoc.Count == 0) { return; }
 
-        var undone = new List<FlexiControlForCell>();
-        var dohere = new List<FlexiControlForCell>();
-
-        var left = autoc[0];
+        var widths = new Dictionary<(int Left, int Width), int>();
+        foreach (var thisIt in autoc) {
+            var key = (thisIt.Left, thisIt.Width);
+            var s1 = Caption.RequiredTextSize(thisIt.Caption, Design.Caption, false, -1);
+            widths[key] = Math.Max(widths.GetValueOrDefault(key), s1.Width + 1);
+        }
 
         foreach (var thisIt in autoc) {
-            if (thisIt.Left < left.Left) { left = thisIt; }
+            thisIt.ControlX = widths[(thisIt.Left, thisIt.Width)];
         }
-
-        var cx = -1;
-        foreach (var thisIt in autoc) {
-            if (thisIt.Left == left.Left && thisIt.Width == left.Width) {
-                var s1 = Caption.RequiredTextSize(thisIt.Caption, Design.Caption, false, -1);
-                cx = Math.Max(cx, s1.Width + 1);
-                dohere.Add(thisIt);
-            } else {
-                undone.Add(thisIt);
-            }
-        }
-
-        foreach (var thisIt in dohere) {
-            thisIt.ControlX = cx;
-        }
-
-        if (undone.Count > 0) { DoAutoX(undone); }
     }
 
     private void _page_FragmentChanged(object? sender, FragmentChangedEventArgs e) => InvalidateView();
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Page = null;
+    private void _table_Disposed(object? sender, System.EventArgs e) {
+        if (sender != PageTable) { return; }
+        if (Page?.GetRowEntryItem()?.TableOutput_WhenLoaded is { } current && current != sender) {
+            PageTable = current;
+        } else {
+            Page = null;
+        }
+    }
 
     private void btnAufklappen_Click(object sender, System.EventArgs e) {
         if (IsDisposed) { return; }
@@ -539,47 +613,37 @@ public partial class ConnectedFormulaView : GenericControlReciverSender, IHasFie
 
         if (InvokeRequired) {
             try {
-                Invoke(new Action(HandleTableStateChanged));
-                return;
-            } catch {
-                Develop.AbortAppIfStackOverflow();
-                HandleTableStateChanged();
-                return;
-            }
+                BeginInvoke(new Action(HandleTableStateChanged));
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
         }
 
         Invalidate_RowsInput();
     }
 
-    private void InvalidateAllChilds() {
-        GenerateView();
-        foreach (System.Windows.Forms.Control c in Controls) {
-            if (c is GenericControl gc && !gc.IsDisposed && c != btnScript && c != btnDetach && c != btnEdit) {
-                gc.Invalidate();
-            }
+    private bool ParentHasSameTable(Table table) {
+        foreach (var parent in Parents) {
+            if (!parent.IsDisposed && !parent.FilterOutput.IsDisposed && parent.FilterOutput.Table == table) { return true; }
         }
+        return false;
     }
 
-    private bool ParentHasSameTable(Table table) =>
-        Parents.Exists(p => !p.IsDisposed && !p.FilterOutput.IsDisposed && p.FilterOutput.Table == table);
+    private void Updater_Tick(object? sender, System.EventArgs e) {
+        if (Ending || IsDisposed || Disposing || !IsHandleCreated || InvokeRequired || !Visible) { return; }
 
-    private void Updater_Tick() {
-        if (Ending || IsDisposed || Disposing) { return; }
-
-        // Ansichtserzeugung nachholen, falls GenerateView() beim ersten Versuch
-        // übersprungen hat; Fremd-Änderungen meldet die Datei-Verwaltung alle
-        // 3 Minuten über Invalidated — die Ansicht erzeugt sich dann neu.
+        // Einen aufgeschobenen Aufbau beim nächsten Zeichnen nachholen.
         if (!_generated) { Invalidate(); }
-
-        _updater?.Change(2000, 2000);
     }
 
     /// <summary>
-    /// Die Datei-Verwaltung hat frische Daten eingespielt: die Ansicht neu erzeugen.
+    /// Baut die Ansicht nach dem Nachladen neu auf.
     /// </summary>
     private void Page_FormulaInvalidated(object? sender, System.EventArgs e) {
         if (Ending || IsDisposed || Disposing) { return; }
-        if (IsHandleCreated) { BeginInvoke(new Action(InvalidateView)); }
+        if (!IsHandleCreated) { return; }
+        try {
+            BeginInvoke(new Action(InvalidateView));
+        } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
     }
 
     #endregion

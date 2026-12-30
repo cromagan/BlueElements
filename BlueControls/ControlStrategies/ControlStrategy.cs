@@ -399,12 +399,13 @@ public abstract class ControlStrategy : IDisposableExtended, ISupportInitialize,
         get;
         set {
             if (IsDisposed) { return; }
+            if (ReferenceEquals(field, value)) { return; }
             var v = LanguageTool.SortReplaceRules(value);
             if (!field.IsDifferentTo(v)) { return; }
             field = v;
             if (!IsEventsSuppressed) { ApplyStyle(); }
         }
-    } = new([]);
+    } = ReadOnlyCollection<string>.Empty;
 
     /// <summary>
     /// Höhe des umgebenden Bereichs, z. B. der Tabellenzelle.

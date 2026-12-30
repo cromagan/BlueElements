@@ -10,15 +10,19 @@ internal static class Dictionary {
     #region Fields
 
     internal static readonly object _lockSpellChecking = new();
-    private static Dictionary<string, string>? _dictWords;
-    private static bool _initFailed;
+    private static volatile Dictionary<string, string>? _dictWords;
+    private static volatile bool _initFailed;
 
     #endregion
 
     #region Methods
 
     public static bool DictionaryRunning(bool trytoinit) {
-        if (trytoinit && _dictWords is null && !_initFailed) { Init(); }
+        if (trytoinit && _dictWords is null && !_initFailed) {
+            lock (_lockSpellChecking) {
+                if (_dictWords is null && !_initFailed) { Init(); }
+            }
+        }
         return _dictWords is not null;
     }
 
@@ -26,17 +30,14 @@ internal static class Dictionary {
     /// Prüft, ob ein Wort korrekt geschrieben ist.
     /// </summary>
     public static bool IsWordOk(string word, IReadOnlySet<string>? additionalWords) {
-        if (!DictionaryRunning(false) || _dictWords is null) { return true; }
-        if (string.IsNullOrEmpty(word)) { return true; }
-        if (word.Length == 1) { return true; }
-        if (Char_Numerals.Contains(word[0])) { return true; } // z.B. 00 oder 1b oder 2L
+        // Einzelzeichen und Zahlen wie 00 oder 1b brauchen keine Prüfung.
+        if (_dictWords is not { } words || word is not { Length: > 1 } || Char_Numerals.Contains(word[0])) { return true; }
 
-        if (_dictWords.TryGetValue(word, out var stored)) {
-            // Klein geschriebene Wörter müssen exakt im Wörterbuch stehen
-#pragma warning disable CA1862 // "StringComparison"-Methodenüberladungen verwenden, um Zeichenfolgenvergleiche ohne Beachtung der Groß-/Kleinschreibung durchzuführen
-            if (stored != stored.ToLowerInvariant()) { return stored == word; }            // Groß/title-case Wörter: case-insensitive Match reicht
-#pragma warning restore CA1862 // "StringComparison"-Methodenüberladungen verwenden, um Zeichenfolgenvergleiche ohne Beachtung der Groß-/Kleinschreibung durchzuführen
-            return true;
+        if (words.TryGetValue(word, out var stored)) {
+            // Großgeschriebene Wörter müssen genau mit dem Wörterbuch übereinstimmen.
+#pragma warning disable CA1862 // Die Kleinschreibung des Wörterbucheintrags ist hier entscheidend.
+            return stored == word || stored == stored.ToLowerInvariant();
+#pragma warning restore CA1862
         }
 
         if (additionalWords is not null) {
@@ -108,7 +109,7 @@ internal static class Dictionary {
                 return;
             }
 
-            _dictWords = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var words = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             // Wir arbeiten direkt auf dem byte-Array (Span)
             ReadOnlySpan<byte> span = unzipped;
@@ -121,11 +122,12 @@ internal static class Dictionary {
                     if (length > 0) {
                         var word = System.Text.Encoding.UTF8.GetString(span.Slice(start, length));
 
-                        _dictWords[word] = word;
+                        words[word] = word;
                     }
                     start = i + 1;
                 }
             }
+            _dictWords = words;
         } catch {
             _initFailed = true;
         }

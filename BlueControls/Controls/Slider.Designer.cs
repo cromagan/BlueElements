@@ -45,7 +45,6 @@ namespace BlueControls.Controls
             //
             this.Controls.Add(this.But2);
             this.Controls.Add(this.But1);
-            this.Name = "Slider";
             this.ResumeLayout(false);
         }
         internal Button But1;

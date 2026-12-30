@@ -3,6 +3,7 @@
 using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using System.Linq.Expressions;
+using System.Threading.Tasks;
 
 namespace BlueControls;
 
@@ -19,7 +20,7 @@ public static class GenericControlExtension {
     /// &lt;summary&gt; als QuickInfo.
     /// </summary>
     public static void Set<T>(this GenericControl control, Expression<Func<T>> property) {
-        control.Text = property.Compile().Invoke()?.ToString() ?? string.Empty;
+        control.Text = property.Compile(preferInterpretation: true).Invoke()?.ToString() ?? string.Empty;
         SetQuickInfo(control, property);
     }
 
@@ -28,7 +29,7 @@ public static class GenericControlExtension {
     /// und übernimmt deren &lt;summary&gt; als QuickInfo.
     /// </summary>
     public static void Set(this GenericControl control, Expression<Func<int>> property) {
-        control.Text = property.Compile().Invoke().ToString1();
+        control.Text = property.Compile(preferInterpretation: true).Invoke().ToString1();
         SetQuickInfo(control, property);
     }
 
@@ -37,7 +38,7 @@ public static class GenericControlExtension {
     /// und übernimmt deren &lt;summary&gt; als QuickInfo.
     /// </summary>
     public static void Set(this GenericControl control, Expression<Func<long>> property) {
-        control.Text = property.Compile().Invoke().ToString1();
+        control.Text = property.Compile(preferInterpretation: true).Invoke().ToString1();
         SetQuickInfo(control, property);
     }
 
@@ -96,8 +97,24 @@ public static class GenericControlExtension {
     /// &lt;summary&gt; als QuickInfo.
     /// </summary>
     public static void SetChecked(this Button control, Expression<Func<bool>> property) {
-        control.Checked = property.Compile().Invoke();
+        control.Checked = property.Compile(preferInterpretation: true).Invoke();
         SetQuickInfo(control, property);
+    }
+
+    internal static async Task LoadBitmapAsync(this System.Windows.Forms.Control control, string filename, Func<bool> current, Action<Bitmap?> apply) {
+        var bmp = await Task.Run(() => current() ? Image_FromFile(filename) as Bitmap : null).ConfigureAwait(false);
+        try {
+            if (!current() || !control.IsHandleCreated || control.IsDisposed || control.Disposing) { return; }
+            await control.InvokeAsync(() => {
+                if (!current() || control.IsDisposed || control.Disposing) { return; }
+                apply(bmp);
+                bmp = null;
+            }).ConfigureAwait(false);
+        } catch (InvalidOperationException) when (!control.IsHandleCreated || control.IsDisposed || control.Disposing) {
+            // Das Fenster wurde während des Ladens geschlossen.
+        } finally {
+            bmp?.Dispose();
+        }
     }
 
     /// <summary>
@@ -107,8 +124,10 @@ public static class GenericControlExtension {
     private static void SetQuickInfo<T>(GenericControl control, Expression<Func<T>> property) {
         if (property.Body is not MemberExpression memberExpression) { return; }
 
-        var summary = Summary(memberExpression.Member);
-        if (summary is { Length: > 0 }) { control.QuickInfo = summary; }
+        if (control.QuickInfoSource.Member != memberExpression.Member) {
+            control.QuickInfoSource = (memberExpression.Member, Summary(memberExpression.Member));
+        }
+        if (control.QuickInfoSource.Text is { Length: > 0 } summary) { control.QuickInfo = summary; }
     }
 
     #endregion

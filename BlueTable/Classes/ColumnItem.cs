@@ -1248,11 +1248,14 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             Table?.Column.GetSystems();
             Invalidate_ColumAndContent(true);
 
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk, "Property intern geändert"));
-
-            if (oldd != _value_for_Chunk) {
-                Table?.ReorganizeChunks();
+            if (oldd != _value_for_Chunk && Table is { IsDisposed: false, IsInitializing: false } tb &&
+                tb.ReorganizeChunks() is { Length: > 0 } error) {
+                tb.Freeze(error);
+                return;
             }
+
+            // Erst die vollständige Verteilung sichern, dann den Wechsel im Journal melden.
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ColumnFragmentType.Value_for_Chunk, (int)_value_for_Chunk, "Property intern geändert"));
 
         }
     }
@@ -1331,17 +1334,20 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         while (z > 0 && char.IsAsciiDigit(keyName[z - 1])) { z--; }
 
         if (z == keyName.Length) { return false; }
-        if (!int.TryParse(keyName[z..], out elementNr) || elementNr < 0) { return false; }
+        if (!int.TryParse(keyName.AsSpan(z), out elementNr) || elementNr < 0) { return false; }
 
         basename = keyName[..z];
         return ScriptVariable.IsValidName(basename);
     }
 
     public void AddSystemInfo(string type, string user) {
+        var entry = type + ": " + user;
+        if (ColumnSystemInfo == entry) { return; }
         var t = ColumnSystemInfo.SplitAndCutByCr().ToList();
-        t.Add(type + ": " + user);
+        if (t.Contains(entry)) { return; }
+        t.Add(entry);
 
-        //t.TagSet(type, user);
+        // Vorhandene Informationen beibehalten.
         ColumnSystemInfo = string.Join('\r', t.SortedDistinctList());
     }
 
@@ -1472,41 +1478,39 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         return true;
     }
 
-    public List<string> Contents() => Contents(Table?.Row.ToList());
+    public List<string> Contents() => Contents(Table?.Row);
 
     public List<string> Contents(FilterCollection fc, List<RowItem>? pinned) {
         if (IsDisposed || Table is not { IsDisposed: false }) { return []; }
-        var r = fc.Rows;
+        if (pinned is not { Count: > 0 }) { return Contents(fc.Rows); }
 
-        var r2 = new List<RowItem>();
-        r2.AddRange(r);
-
-        if (pinned is not null) { r2.AddIfNotExists(pinned); }
-
-        return Contents(r2);
+        var rows = new List<RowItem>(fc.Rows);
+        rows.AddIfNotExists(pinned);
+        return Contents(rows);
     }
 
-    public List<string> Contents(ICollection<RowItem>? rows) {
-        if (rows is null || rows.Count == 0) { return []; }
+    public List<string> Contents(IEnumerable<RowItem>? rows) {
+        if (rows is null || IsDisposed) { return []; }
 
-        var list = new List<string>();
-        foreach (var thisRowItem in rows) {
-            if (thisRowItem is not null) {
-                if (!_saveContent) { thisRowItem.CheckRow(); }
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows) {
+            if (row is not { IsDisposed: false }) { continue; }
+            if (!_saveContent) { row.CheckRow(); }
 
-                var t = thisRowItem.CellGetStringCore(this);
-
-                if (!string.IsNullOrWhiteSpace(t)) {
-                    if (_multiLine) {
-                        list.AddRange(t.SplitByCr());
-                    } else {
-                        list.Add(t);
-                    }
+            var value = row.CellGetStringCore(this);
+            if (string.IsNullOrWhiteSpace(value)) { continue; }
+            if (_multiLine) {
+                foreach (var part in value.SplitByCr()) {
+                    if (part.Length > 0) { unique.Add(part); }
                 }
+            } else {
+                unique.Add(value);
             }
         }
 
-        return list.SortedDistinctList();
+        var result = new List<string>(unique);
+        result.Sort(StringComparer.Ordinal);
+        return result;
     }
 
     /// <summary>
@@ -1734,7 +1738,8 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         if (IsDisposed || Table is not { IsDisposed: false }) { return string.Empty; }
 
         var ret = _caption;
-        if (Table.Column.Any(thisColumnItem => thisColumnItem is not null && thisColumnItem != this && string.Equals(thisColumnItem.Caption, _caption, StringComparison.OrdinalIgnoreCase))) {
+        if ((_captionGroup1.Length > 0 || _captionGroup2.Length > 0 || _captionGroup3.Length > 0) &&
+            Table.Column.Any(thisColumnItem => thisColumnItem is not null && thisColumnItem != this && string.Equals(thisColumnItem.Caption, _caption, StringComparison.OrdinalIgnoreCase))) {
             if (!string.IsNullOrEmpty(_captionGroup3)) {
                 ret = _captionGroup3 + "/" + ret;
             }
@@ -2145,7 +2150,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         return string.Join("\r\n", l);
     }
 
-    public double? Summe(FilterCollection fc) => Summe(fc.Rows);
+    public double? Summe(FilterCollection fc) => fc.EnsureRowsCalculated(false, out var rows).IsSuccessful ? Summe(rows) : null;
 
     public double? Summe(IEnumerable<RowItem>? rows) {
         if (rows is null) { return null; }
@@ -2153,14 +2158,13 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         double summ = 0;
         foreach (var thisrow in rows) {
             var val = thisrow.CellGetString(this);
-            if (!val.IsNumeral()) { return null; }
-            summ += DoubleParse(val);
+            if (!DoubleTryParse(val, out var value) && !val.IsLong()) { return null; }
+            summ += value;
         }
         return summ;
     }
 
     public QuickImage? SymbolForReadableText() {
-        if (IsDisposed) { return QuickImage.Get(ImageCode.Warnung); }
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return QuickImage.Get(ImageCode.Warnung); }
 
         if (this == tb.Column.SysRowChanger) { return QuickImage.Get(ImageCode.Person); }
@@ -2389,7 +2393,7 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
         if (_maxTextLineLength > 4000) { return MaxLengthTooLarge; }
         if (_minTextLength > _maxTextLineLength) { return MinLengthGreaterThanMax; }
 
-        if (tb.Column is { IsDisposed: false } col && col.Any(thisColumn => thisColumn != this && thisColumn is not null && string.Equals(_keyName, thisColumn._keyName, StringComparison.OrdinalIgnoreCase))) {
+        if (tb.Column.GetByKey(_keyName) is { } existing && existing != this) {
             return ColumnKeyDuplicate;
         }
 
@@ -2476,6 +2480,14 @@ public sealed class ColumnItem : IReadableTextWithKey, IColumnInputFormat, IErro
             if (_relationType == RelationType.CellValues) {
                 if (_scriptType is not ScriptType.Nicht_vorhanden) {
                     return LinkedCellScriptInvalid;
+                }
+
+                if (c.RelationType == RelationType.CellValues) {
+                    HashSet<ColumnItem> seen = [this];
+                    while (c is { RelationType: RelationType.CellValues }) {
+                        if (!seen.Add(c)) { return CircularReference; }
+                        c = c.LinkedTable?.Column[c.ColumnKeyOfLinkedTable];
+                    }
                 }
 
                 var linkCheck = CellCollection.ValidateLinkedCellFilterConfig(l_tb, this);

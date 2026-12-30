@@ -46,6 +46,8 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
 
     private int _raiseChangeDelay;
 
+    private BackgroundWorker? _spellChecker;
+
     #endregion
 
     #region Constructors
@@ -61,11 +63,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
 
         _eTxt = new ExtText(Design, States.Standard); // Design auf Standard setzen wegen Virtal member call
         _eTxt.PropertyChanged += _eTxt_PropertyChanged;
-        _blinker = new System.Threading.Timer(_ => {
-            if (!IsDisposed && IsHandleCreated) {
-                try { BeginInvoke(new Action(Blinker_Tick)); } catch { /* Control disposed */ }
-            }
-        }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
     }
 
     #endregion
@@ -95,7 +92,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     } = string.Empty;
 
@@ -120,6 +116,7 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
+            AbortSpellChecking();
             _mustCheck = true;
             Invalidate();
         }
@@ -131,7 +128,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     } = string.Empty;
 
@@ -141,7 +137,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     } = 4000;
 
@@ -151,7 +146,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     } = 4000;
 
@@ -161,7 +155,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     }
 
@@ -174,7 +167,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
             Invalidate_MaxBounds();
         }
     }
@@ -190,14 +182,20 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         get;
         set {
             if (IsDisposed) { return; }
+            if (ReferenceEquals(field, value)) { return; }
             var v = LanguageTool.SortReplaceRules(value);
             if (!field.IsDifferentTo(v)) { return; }
             field = v;
             _opticalRules = LanguageTool.ParseOpticalReplace([.. v]);
-            UpdateOpticalReplaceChars();
+            AbortSpellChecking();
+            if (_opticalRules.Count == 0) {
+                _eTxt.RemoveOpticalReplaceChars();
+            } else {
+                UpdateOpticalReplaceChars();
+            }
             Invalidate();
         }
-    } = new([]);
+    } = ReadOnlyCollection<string>.Empty;
 
     [DefaultValue(0)]
     public int RaiseChangeDelay {
@@ -222,7 +220,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     } = string.Empty;
 
@@ -233,6 +230,11 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
             if (IsDisposed || field == value) { return; }
             field = value;
             AbortSpellChecking();
+            if (value) {
+                _mustCheck = true;
+            } else {
+                Unmark(JigglyRedLineMarkRenderer.Type);
+            }
             Invalidate();
         }
     }
@@ -259,23 +261,27 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
             if (IsDisposed) { return; }
 
             var processedValue = value ?? string.Empty;
-            if (!string.IsNullOrEmpty(processedValue)) {
-                processedValue = processedValue.Replace("\n", string.Empty).Replace("\r", "\r\n");
+            if (processedValue.AsSpan().ContainsAny('\r', '\n')) {
+                processedValue = processedValue.Replace("\n", string.Empty);
+                if (!TextFormatingAllowed && processedValue == _eTxt.PlainText) { return; }
+                processedValue = processedValue.Replace("\r", "\r\n");
             }
 
-            if (TextFormatingAllowed) {
-                if (processedValue == _eTxt.HtmlText) { return; }
-            } else {
-                if (processedValue == _eTxt.PlainText) { return; }
-            }
+            if (processedValue == Text) { return; }
 
             AbortSpellChecking();
-            GenerateEtxt(true);
+            if (SpellCheckingEnabled) { Unmark(JigglyRedLineMarkRenderer.Type); }
+            GenerateEtxt();
 
-            if (TextFormatingAllowed) {
-                _eTxt.HtmlText = processedValue;
-            } else {
-                _eTxt.PlainText = processedValue;
+            _eTxt.PropertyChanged -= _eTxt_PropertyChanged;
+            try {
+                if (TextFormatingAllowed) {
+                    _eTxt.HtmlText = processedValue;
+                } else {
+                    _eTxt.PlainText = processedValue;
+                }
+            } finally {
+                _eTxt.PropertyChanged += _eTxt_PropertyChanged;
             }
 
             _mustCheck = true;
@@ -290,7 +296,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         set {
             if (IsDisposed || field == value) { return; }
             field = value;
-            GenerateEtxt(false);
         }
     }
 
@@ -561,21 +566,14 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     }
 
     /// <summary>
-    /// Liefert die Canvas-Grenze, die ZoomPad für die Slider-Berechnung verwendet.
-    /// Beim Verhalten SteuerelementVerhalten.Steuerelement_Anpassen
-    /// wächst das Control statt zu scrollen - dort wird eine leere Grenze geliefert.
-    /// In allen anderen Fällen entspricht die Grenze der zuletzt gemessenen
-    /// Textgröße (Canvas-Koordinaten).
+    /// Liefert die gemessene Textgröße oder bei automatischer Größenanpassung eine leere Grenze.
     /// </summary>
     protected override RectangleF CalculateCanvasMaxBounds() {
         if (IsDisposed) { return RectangleF.Empty; }
         if (Verhalten == SteuerelementVerhalten.Steuerelement_Anpassen) { return RectangleF.Empty; }
         if (_lastCanvasSize.IsEmpty) { return RectangleF.Empty; }
 
-        // Minimale rechte Reserve (2 * PaddingSmal): Ohne sie endet der
-        // OffsetX-Clamp (SliderX.Maximum) exakt am Textende und würde den
-        // letzten Scroll-Schritt abschneiden - der Cursor (steht rechts NEBEN
-        // dem letzten Zeichen, Textzeichnung bei +Padding) bliebe außen.
+        // Platz für den Cursor hinter dem letzten Zeichen lassen.
         var reserve = Skin.PaddingSmal * 2 / Zoom;
         return new RectangleF(0, 0, _lastCanvasSize.Width + reserve, _lastCanvasSize.Height);
     }
@@ -588,6 +586,8 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
             EscKey = null;
             NavigateToNext = null;
             TabKey = null;
+            AbortSpellChecking();
+            _spellChecker?.Dispose();
             _blinker?.Dispose();
             _blinker = null;
             _eTxt.Dispose();
@@ -646,9 +646,9 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
         }
         _eTxt.PropertyChanged += _eTxt_PropertyChanged;
 
-        // Gemessene Textgröße cachen und SliderX-Grenzen auffrischen,
-        // damit EnsureCursorVisible im selben Draw-Zyklus korrekt clampt.
+        // Die Scrollgrenzen vor der Cursorposition aktualisieren.
         RefreshCanvasBounds();
+        if (controlArea != AvailableControlPaintArea) { Invalidate(); }
         EnsureCursorVisible();
 
         var drawOffsetX = OffsetX + Skin.PaddingSmal;
@@ -673,7 +673,10 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
 
         Cursor_Show(gr, drawOffsetX, drawOffsetY);
         Skin.Draw_Border(gr, Design, state, DisplayRectangle);
-        if (_mustCheck && !IsSpellChecking && Dictionary.DictionaryRunning(!DesignMode) && SpellChecker is { CancellationPending: false, IsBusy: false }) { SpellChecker.RunWorkerAsync(); }
+        if (SpellCheckingEnabled && _mustCheck && !DesignMode && !IsSpellChecking && _eTxt.Count > 0 &&
+            (DateTime.UtcNow - _lastUserActionForSpellChecking).TotalSeconds >= 2) {
+            StartSpellChecking();
+        }
     }
 
     protected override bool IsInputKey(System.Windows.Forms.Keys keyData) {
@@ -720,7 +723,8 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
             _lastUserActionForSpellChecking = DateTime.UtcNow.AddSeconds(-30);
         }
         _blinkerEnabled = true;
-        _blinker?.Change(500, 500);
+        _blinker ??= new System.Threading.Timer(Blinker_Elapsed);
+        _blinker.Change(500, 500);
     }
 
     protected override void OnKeyDown(System.Windows.Forms.KeyEventArgs e) {
@@ -888,7 +892,16 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     private void _eTxt_PropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
 
     private void AbortSpellChecking() {
-        if (SpellChecker.IsBusy) { SpellChecker.CancelAsync(); }
+        if (_spellChecker is not { IsBusy: true }) { return; }
+        _mustCheck = true;
+        _spellChecker.CancelAsync();
+    }
+
+    private void Blinker_Elapsed(object? state) {
+        if (IsDisposed || Disposing || !IsHandleCreated) { return; }
+        try {
+            BeginInvoke(new Action(Blinker_Tick));
+        } catch (InvalidOperationException) when (IsDisposed || Disposing || !IsHandleCreated) { }
     }
 
     private void Blinker_Tick() {
@@ -950,7 +963,6 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     /// </summary>
     private List<(int Pos, string Text)> ComputeOpticalReplacePositions() {
         List<(int Pos, string Text)> result = [];
-        if (_opticalRules is not { Count: > 0 }) { return result; }
 
         var sb = new System.Text.StringBuilder(_eTxt.Count);
         var offsetToCharPos = new List<int>(_eTxt.Count);
@@ -1195,27 +1207,19 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     }
 
     /// <summary>
-    /// Wenn das Format, die Maxlänge oder Multiline sich geändert haben,
-    /// wird für das dementsprechende Format die Verbote/Erlaubnisse gesetzt.
-    /// z.B. wird beim Format Datum die Maxlänge auf 10 gesetzt und nur noch Ziffern und Punkt erlaubt.
+    /// Setzt beim Textwechsel die Scrollposition zurück.
     /// </summary>
-    /// <remarks></remarks>
-    private void GenerateEtxt(bool resetCoords) {
+    private void GenerateEtxt() {
         if (IsDisposed) { return; }
         if (InvokeRequired) {
-            Invoke(new Action(() => GenerateEtxt(resetCoords)));
+            Invoke(new Action(GenerateEtxt));
             return;
         }
 
-        if (resetCoords) {
-            // Slider und Offset zurücksetzen; ZoomPad kümmert sich um die Slider-Logik.
-            OffsetX = 0;
-            OffsetY = 0;
-            _eTxt.AreaControl = new Rectangle(0, 0, -1, -1);
-            _eTxt.TextDimensions = Size.Empty;
-            _lastCanvasSize = Size.Empty;
-            Invalidate_MaxBounds();
-        }
+        // Scrollbalken erst nach dem Messen des neuen Texts aktualisieren.
+        CancelSmoothScroll();
+        OffsetX = 0;
+        OffsetY = 0;
     }
 
     private int Insert(int pos, char c, bool raiseEvent) => c < 13 ? pos : Insert(pos, new AsciiChar(_eTxt, pos, c), raiseEvent);
@@ -1287,7 +1291,7 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
 
     private void RaiseEventIfTextChanged(bool doChangeNow) {
         if (IsDisposed) { return; }
-        UpdateOpticalReplaceChars();
+        if (_opticalRules.Count > 0) { UpdateOpticalReplaceChars(); }
 
         var newtext = Text;
         if (newtext == _lastCheckedText) {
@@ -1295,6 +1299,7 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
             return;
         }
 
+        AbortSpellChecking();
         if (doChangeNow || !_blinkerEnabled || _blinkCount >= _raiseChangeDelay) {
             _lastCheckedText = newtext;
             _blinkCount = 0;
@@ -1303,26 +1308,25 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     }
 
     /// <summary>
-    /// Misst die aktuelle Textgröße neu und aktualisiert die Slider-Grenzen,
-    /// damit OffsetX-Änderungen nicht an veralteten Canvas-Grenzen clampen.
+    /// Passt die Scrollgrenzen an die gemessene Textgröße an.
     /// </summary>
     private void RefreshCanvasBounds() {
         var measured = new Size(_eTxt.WidthControl, _eTxt.HeightControl);
         if (measured == _lastCanvasSize) { return; }
         _lastCanvasSize = measured;
-        Invalidate_MaxBounds();
+        CanvasMaxBounds = CalculateCanvasMaxBounds();
         UpdateSliderBounds();
     }
 
     private void ScheduleIncrementalSpellCheck() {
-        if (!SpellCheckingEnabled || IsDisposed || _eTxt.Count == 0 || SpellChecker.IsBusy) { return; }
+        if (!SpellCheckingEnabled || IsDisposed || _eTxt.Count == 0 || _spellChecker is { IsBusy: true }) { return; }
 
         var pos = Math.Clamp(_markStart, 0, _eTxt.Count - 1);
         var woStart = _eTxt.WordStart(pos);
         if (woStart < 0) { return; }
         var woEnd = _eTxt.WordEnd(pos);
         if (woEnd < 0) { return; }
-        var word = _eTxt.Word(pos);
+        var word = _eTxt.BuildPlainText(woStart, woEnd - 1);
         if (string.IsNullOrEmpty(word)) { return; }
 
         var startPos = woStart;
@@ -1402,63 +1406,55 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     /// </summary>
     private void ShowMaxLineLengthInfo() => QuickNote.Show(NoteSymbols.Warning, "Maximal " + MaxTextLineLength + " Zeichen");
 
-    private void SpellChecker_DoWork(object? sender, DoWorkEventArgs e) {
-        try {
-            if (IsSpellChecking || (DateTime.UtcNow - _lastUserActionForSpellChecking).TotalSeconds < 2) { return; }
-
-            IsSpellChecking = true;
-            if (!SpellCheckingEnabled || !Dictionary.DictionaryRunning(!DesignMode)) { return; }
-
-            var pos = 0;
-            var woEnd = -1;
-            bool ok;
-            do {
-                ok = true;
-                SpellChecker.ReportProgress(0, "Unmark");
-                try {
-                    while (true) {
-                        if (SpellChecker.CancellationPending) { return; }
-                        pos = Math.Max(woEnd + 1, pos + 1);
-                        if (pos >= _eTxt.Count) { break; }
-
-                        var woStart = _eTxt.WordStart(pos);
-                        if (woStart > -1) {
-                            woEnd = _eTxt.WordEnd(pos);
-                            var wort = _eTxt.Word(pos);
-                            if (!Dictionary.IsWordOk(wort, CustomVocabulary)) {
-                                if (SpellChecker.CancellationPending) { return; }
-                                SpellChecker.ReportProgress((int)(woEnd / (double)_eTxt.Count * 100), $"Mark;{woStart};{woEnd - 1}");
-                            }
-                        }
-                    }
-                } catch { ok = false; }
-            } while (!ok);
-        } catch { /* Error handling */ }
-        SpellChecker.ReportProgress(100, "Done");
-    }
-
-    private void SpellChecker_ProgressChanged(object? sender, ProgressChangedEventArgs e) {
-        if (SpellChecker.CancellationPending || e.UserState is not string us) { return; }
-
-        var x = us.SplitAndCutBy(";");
-        switch (x[0]) {
-            case "Unmark":
-                Unmark(JigglyRedLineMarkRenderer.Type);
-                Invalidate();
-                break;
-
-            case "Mark":
-                Mark(JigglyRedLineMarkRenderer.Type, IntParse(x[1]), IntParse(x[2]));
-                Invalidate();
-                break;
-
-            case "Done":
-                _mustCheck = false;
-                break;
+    private void StartSpellChecking() {
+        if (IsDisposed || Disposing || _spellChecker is { IsBusy: true }) { return; }
+        if (_spellChecker is null) {
+            _spellChecker = new BackgroundWorker { WorkerSupportsCancellation = true };
+            _spellChecker.DoWork += SpellChecker_DoWork;
+            _spellChecker.RunWorkerCompleted += SpellChecker_RunWorkerCompleted;
         }
+
+        // Der Hintergrundthread darf nicht auf den veränderlichen Text zugreifen.
+        var words = new List<(int Start, int End, string Word)>();
+        var pos = 0;
+        while (pos < _eTxt.Count) {
+            var end = _eTxt.WordEnd(pos);
+            if (end < 0) {
+                pos++;
+                continue;
+            }
+            words.Add((pos, end - 1, _eTxt.BuildPlainText(pos, end - 1)));
+            pos = end + 1;
+        }
+
+        _spellChecker.RunWorkerAsync((words, CustomVocabulary));
+        IsSpellChecking = true;
+        _mustCheck = false;
     }
 
-    private void SpellChecker_RunWorkerCompleted(object? sender, RunWorkerCompletedEventArgs e) => IsSpellChecking = false;
+    private static void SpellChecker_DoWork(object? sender, DoWorkEventArgs e) {
+        if (sender is not BackgroundWorker worker || worker.CancellationPending ||
+            e.Argument is not ValueTuple<List<(int Start, int End, string Word)>, IReadOnlySet<string>?> input ||
+            !Dictionary.DictionaryRunning(true)) { return; }
+
+        var (words, vocabulary) = input;
+        var errors = new List<(int Start, int End)>();
+        foreach (var word in words) {
+            if (worker.CancellationPending) { return; }
+            if (!Dictionary.IsWordOk(word.Word, vocabulary)) { errors.Add((word.Start, word.End)); }
+        }
+        e.Result = errors;
+    }
+
+    private void SpellChecker_RunWorkerCompleted(object? sender, RunWorkerCompletedEventArgs e) {
+        IsSpellChecking = false;
+        if (IsDisposed || Disposing || !SpellCheckingEnabled || _mustCheck || e.Cancelled || e.Error is not null ||
+            e.Result is not List<(int Start, int End)> errors) { return; }
+
+        Unmark(JigglyRedLineMarkRenderer.Type);
+        foreach (var (start, end) in errors) { Mark(JigglyRedLineMarkRenderer.Type, start, end); }
+        Invalidate();
+    }
 
     /// <summary>
     /// Gleicht die OpticalReplaceChar mit den aktuellen Regeln und dem Text ab.
@@ -1495,7 +1491,7 @@ public partial class TextBox : ZoomPad, IContextMenu, IInputFormat {
     }
 
     private void UpdateRingelchenZone(int startPos, int endPos, string expectedWord, bool markAsError) {
-        if (IsDisposed || SpellChecker.IsBusy) { return; }
+        if (IsDisposed || Disposing || !SpellCheckingEnabled || _spellChecker is { IsBusy: true }) { return; }
         if (!_eTxt.WordMatchesAt(expectedWord, startPos)) {
             _mustCheck = true;
             return;

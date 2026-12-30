@@ -45,82 +45,51 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
 
     public Control CreateControl(ConnectedFormulaView parent, string mode) {
         var con = new Controls.TabControl {
-            Name = this.DefaultItemToControlName(parent?.Page?.UniqueId)
+            Name = this.DefaultItemToControlName(parent?.PageNameHash)
         };
-        // Die Input-Settings werden direkt auf das erzeugte
-        //con.DoInputSettings(parent, this);
-        //con.DoOutputSettings(parent, this);
+        // Die Eingänge werden an den einzelnen Formularseiten eingerichtet.
         return con;
     }
 
     public void CreateTabs(Controls.TabControl tabctrl, ConnectedFormulaView parentView, string mode) {
-        // Eigentlich überpowert die Routine.
-        // Sie checkt und aktualisiert die Tabs.
-        // Da der Versioncheck aber verlangt, dass immer das tab-Control gelöscht und neu erstellt wird
-        // ist das eigentlich nicht nötig
+        // Beim Moduswechsel vorhandene Seiten weiterverwenden und verwaiste Tabs entfernen.
+        var existing = new Dictionary<string, TabPage>(tabctrl.TabPages.Count, StringComparer.Ordinal);
+        foreach (TabPage tab in tabctrl.TabPages) {
+            existing.TryAdd(tab.Name, tab);
+        }
 
-        var tmpc = ListOfChildsPages();
-
-        foreach (var thisPage in tmpc) {
-
-            #region Prüfen, ob der Tab schon vorhanden ist (existsTab)
-
-            TabPage? existTab = null;
-
-            foreach (var thisTab in tabctrl.TabPages) {
-                if (thisTab is TabPage tb) {
-                    if (tb.Name == thisPage.KeyName) {
-                        existTab = tb;
-                        break;
+        var index = 0;
+        foreach (var thisPage in ListOfChildsPages()) {
+            if (!thisPage.HasVisibleItemsForMe(mode)) { continue; }
+            if (existing.Remove(thisPage.KeyName, out var existTab)) {
+                if (existTab.Text != thisPage.Caption) { existTab.Text = thisPage.Caption; }
+                foreach (Control control in existTab.Controls) {
+                    if (control is ConnectedFormulaView { IsDisposed: false } child) {
+                        child.Page = thisPage;
+                        child.Mode = mode;
                     }
-                }
-            }
-
-            #endregion
-
-            if (thisPage.HasVisibleItemsForMe(mode)) {
-
-                if (existTab is null) {
-
-                    #region Neuen Tab und ConnectedFormulaView (cc) erstellen
-
-                    var t = new TabPage {
-                        Name = thisPage.KeyName,
-                        Text = thisPage.Caption,
-                    };
-                    tabctrl.TabPages.Add(t);
-
-                    var cc = new ConnectedFormulaView(mode, thisPage) {
-                        GroupBoxStyle = GroupBoxStyle.Nothing
-                    };
-                    t.Controls.Add(cc);
-                    //cc.InitFormula(thisPage, cc.TableInput);
-                    cc.Dock = DockStyle.Fill;
-                    cc.DoDefaultSettings(parentView, this, mode);
-
-                    //cc.HandleChangesNow();
-
-                    //cc.GenerateView();
-
-                    #endregion
                 }
             } else {
-                if (existTab is not null) {
+                var t = new TabPage {
+                    Name = thisPage.KeyName,
+                    Text = thisPage.Caption,
+                };
+                tabctrl.TabPages.Insert(index, t);
 
-                    #region Tab löschen
-
-                    foreach (var thisC in existTab.Controls) {
-                        if (thisC is IDisposable c) {
-                            c.Dispose();
-                        }
-                    }
-
-                    tabctrl.TabPages.Remove(existTab);
-                    existTab.Dispose();
-
-                    #endregion
-                }
+                // Die neue Ansicht initialisiert ihren Inhalt beim Zeichnen.
+                var cc = new ConnectedFormulaView(mode, thisPage) {
+                    GroupBoxStyle = GroupBoxStyle.Nothing,
+                    Dock = DockStyle.Fill
+                };
+                t.Controls.Add(cc);
+                cc.DoDefaultSettings(parentView, this, mode);
             }
+            index++;
+        }
+
+        foreach (var tab in existing.Values) {
+            tabctrl.TabPages.Remove(tab);
+            tab.Dispose();
         }
     }
 
@@ -345,7 +314,7 @@ public class TabFormulaPadItem : ReciverPadItem, IItemToControl, IAutosizable {
 
         //_childs.AddRange(((BlueControls.Controls.ListBox)sender).Checked);
         OnFragmentChanged(new FragmentChangedEventArgs(this, TabFormulaPadItemFragmentType.Childs, _childs, "Property intern geändert"));
-        this.RaiseVersion();
+        this.RaiseVersion(ref _version);
         OnDoUpdateSideOptionMenu();
     }
 

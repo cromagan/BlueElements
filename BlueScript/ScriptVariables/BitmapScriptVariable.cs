@@ -63,7 +63,15 @@ public class BitmapScriptVariable : ScriptVariable {
         if (ReadOnly) { return Schreibgschützt(); }
 
         // ValueBitmap meldet das Value-Fragment selbst
-        ValueBitmap = v.ValueBitmap;
+        if (v.ValueBitmap is not { } source) {
+            ValueBitmap = null;
+        } else if (OperatingSystem.IsWindowsVersionAtLeast(6, 1)) {
+            System.Drawing.Bitmap copy;
+            lock (source) { copy = (System.Drawing.Bitmap)source.Clone(); }
+            ValueBitmap = copy;
+        } else {
+            return "Das Bild kann auf dieser Plattform nicht kopiert werden.";
+        }
         return string.Empty;
     }
 

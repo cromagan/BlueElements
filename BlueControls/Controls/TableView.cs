@@ -49,6 +49,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     #region Fields
 
     private readonly Dictionary<string, TableElement> _allViewItems = [];
+    private readonly HashSet<RowItem> _changedRows = [];
 
     /// <summary>
     /// Pro Kapitel-Header alle Block-Zeilen (auch eingeklappte) - auch zum Auf- und Zuklappen.
@@ -72,6 +73,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     private readonly Dictionary<RowItem, RowTableElement> _rowLookup = [];
 
     private string _arrangement = string.Empty;
+    private ColumnViewCollection? _currentArrangement;
 
     private AutoFilter? _autoFilter;
 
@@ -108,6 +110,8 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     /// true während BeginEdit ein neues Edit aufbaut. Darin entstehende LostFocus-Events dürfen CloseAllComponents nicht auslösen.
     /// </summary>
     private bool _isBeginningEdit;
+
+    private int _fixedItemCount;
 
     /// <summary>
     /// true, sobald die Maus die DragSize-Schwelle überschritten hat und der Drag tatsächlich läuft (im Gegensatz zu _dragItem, das bereits bei MouseDown gesetzt wird).
@@ -249,17 +253,17 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         get {
             if (IsDisposed || Table is not { IsDisposed: false } tb) { return null; }
 
-            if (field is null) {
+            if (_currentArrangement is null) {
                 var quelle = tb.ColumnArrangements.GetByKey(_arrangement);
                 if (quelle is null && tb.ColumnArrangements.Count > 1) { quelle = tb.ColumnArrangements[1]; }
                 if (quelle is null && tb.ColumnArrangements.Count > 0) { quelle = tb.ColumnArrangements[0]; }
 
-                if (quelle is not null) { field = new ColumnViewCollection(tb, quelle); }
+                if (quelle is not null) { _currentArrangement = new ColumnViewCollection(tb, quelle); }
                 _pendingRowAddedRebuild = false;
             }
 
-            // Lokale Kopie: field kann zwischen den Zugriffen null werden (Table-Disposed, Refresh).
-            var ca = field;
+            // Die Ansicht kann während eines Reloads zurückgesetzt werden.
+            var ca = _currentArrangement;
 
             if (ca is { IsDisposed: false }) {
                 ca.Ansichtbearbeitung = Ansichtbearbeitung;
@@ -273,7 +277,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
                 ca.ReconcileVirtualColumns(needPin, needAdd, ca.Ähnliche_anzeigen && SimilarityColumnItem.HasScores(tb));
             } else if (ca is { IsDisposed: true }) {
-                field = null;
+                _currentArrangement = null;
                 return null;
             }
 
@@ -287,8 +291,6 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
             return ca;
         }
-
-        private set;
     }
 
     [Browsable(false)]
@@ -471,7 +473,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     /// <summary>
     /// Maximaler Indent aller sichtbaren Zeilen, für Breiten- und Höhenberechnung.
     /// </summary>
-    internal int MaxIndentOfRows => _sortedViewItems is { Count: > 0 } items ? items.Max(i => i.Indent) : 0;
+    internal int MaxIndentOfRows { get; private set; }
 
     /// <summary>
     /// Alle sortierten View-Items (Spaltenköpfe, Zeilen, Fußelemente). Löst
@@ -512,6 +514,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
             try {
                 _mustDoAllViewItems = false;
+                RemoveRowItems();
                 CalculateAllViewItems(_allViewItems);
 
                 OnVisibleRowsChanged();
@@ -597,35 +600,21 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     /// </summary>
     public static object ContextMenuItemGenerate(TableView tableView, ColumnViewItem? viewItem, ColumnItem? column, RowItem? row, IReadOnlyList<RowItem>? visibleRows) => new { Column = column, Row = row, VisibleRows = visibleRows, TableView = tableView, ViewItem = viewItem };
 
-    public static void CopyToClipboard(ColumnItem? column, RowItem? row, bool meldung, Point cellScreen = default) {
-        try {
-            if (row is not null && column is not null && column.Table is { IsDisposed: false }) {
-                var c = row.CellGetString(column);
-                c = c.Replace("\r\n", "\r");
-                c = c.Replace("\r", "\r\n");
-
-                var dataObject = new DataObject();
-
-                dataObject.SetText(c);// Als Plain Text (für externe Anwendungen)
-                Clipboard.SetDataObject(dataObject, true);
-
-                //_ = CopytoClipboard(c);
-                if (meldung) {
-                    QuickNote.Show(NoteSymbols.Ok, "Kopiert", cellScreen.X + 5, cellScreen.Y);
-                    //   Notification.Show(LanguageTool.DoTranslate("<b>{0}</b><br>ist nun in der Zwischenablage.", true, c), ImageCode.Kopieren);
-                }
-            } else {
-                if (meldung) {
-                    QuickNote.Show(NoteSymbols.Warning, "Nicht möglich", cellScreen.X + 5, cellScreen.Y);
-                    //Notification.Show(LanguageTool.DoTranslate("Bei dieser Zelle nicht möglich."), ImageCode.Warnung);
-                }
-            }
-        } catch {
-            if (meldung) {
-                QuickNote.Show(NoteSymbols.Critical, "Fehler", cellScreen.X + 5, cellScreen.Y);
-                //Notification.Show(LanguageTool.DoTranslate("Unerwarteter Fehler beim Kopieren."), ImageCode.Warnung);
-            }
+    public static string? CopyToClipboard(ColumnItem? column, RowItem? row, bool meldung, Point cellScreen = default) {
+        if (row is not { IsDisposed: false } || column is not { IsDisposed: false, Table: { IsDisposed: false } tb } || row.Table != tb) {
+            if (meldung) { QuickNote.Show(NoteSymbols.Warning, "Nicht möglich", cellScreen.X + 5, cellScreen.Y); }
+            return null;
         }
+
+        // Klartext mit Windows-Zeilenumbrüchen für externe Anwendungen.
+        var value = row.CellGetString(column);
+        if (!CopytoClipboard(value.Replace("\r\n", "\r").Replace("\r", "\r\n"))) {
+            if (meldung) { QuickNote.Show(NoteSymbols.Critical, "Fehler beim Kopieren", cellScreen.X + 5, cellScreen.Y); }
+            return null;
+        }
+
+        if (meldung) { QuickNote.Show(NoteSymbols.Ok, "Kopiert", cellScreen.X + 5, cellScreen.Y); }
+        return value;
     }
 
     public static void DoUndo(ColumnItem? column, RowItem? row) {
@@ -777,16 +766,43 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     }
 
     /// <summary>
-    /// Prüft auf Tabellen-Ebene (Rechte, Sperren, Verknüpfungen), ob die Zelle
-    /// bearbeitet werden kann — ohne Bezug zur Ansicht.
-    /// Gibt einen Fehlergrund oder einen leeren String zurück.
+    /// Prüft Rechte, Sperren und verknüpfte Zellen vor einer Bearbeitung.
     /// </summary>
     public static string IsCellEditable(ColumnItem? column, RowItem? row, string? newChunkValue) {
-        if (column?.Table is not { IsDisposed: false } tb) { return "Es ist keine Spalte ausgewählt."; }
+        HashSet<(ColumnItem Column, RowItem Row)>? visited = null;
+        while (true) {
+            if (column is not { IsDisposed: false, Table: { IsDisposed: false } tb }) { return "Es ist keine Spalte ausgewählt."; }
+            var error = CellPermissionError(tb, column, row, newChunkValue);
+            if (error.Length > 0) { return visited is null ? error : "Die verlinkte Zelle kann nicht bearbeitet werden: " + error; }
 
+            if (column.RelationType != RelationType.CellValues) {
+                // Bei einer neuen Zeile kann der Ziel-Chunk noch unbekannt sein.
+                if (row?.ChunkValue is { } oldChunk && oldChunk != newChunkValue && tb.IsValueEditable(oldChunk) is { Length: > 0 } oldError) { return oldError; }
+                error = tb.IsValueEditable(newChunkValue);
+                return visited is not null && error.Length > 0 ? "Die verlinkte Zelle kann nicht bearbeitet werden: " + error : error;
+            }
+
+            if (tb.IsGenericEditable(false) is { Length: > 0 } f) { return $"Tabellensperre: {f}"; }
+            if (row is null) { return "Verlinkungs-Fehler"; }
+            if (!(visited ??= []).Add((column, row))) { return "Zyklische Zellverknüpfung."; }
+
+            var (lcolumn, lrow, info, canrepair) = row.LinkedCellData(column, false, false, false);
+            if (!string.IsNullOrEmpty(info) && !canrepair) { return info; }
+            if (lcolumn?.Table is not { IsDisposed: false }) { return "Verknüpfte Tabelle verworfen."; }
+            if (lrow is null) { return canrepair ? string.Empty : "Allgemeiner Fehler."; }
+
+            column = lcolumn;
+            row = lrow;
+            newChunkValue = lrow.ChunkValue;
+        }
+    }
+
+    /// <summary>
+    /// Prüft die Berechtigungen der Zeile und Spalte ohne Zugriff auf den Chunk-Ordner.
+    /// </summary>
+    internal static string CellPermissionError(Table tb, ColumnItem column, RowItem? row, string? newChunkValue) {
         if (row is { IsDisposed: true }) { return "Die Zeile wurde verworfen."; }
-
-        var oldChunk = newChunkValue;
+        if (row is not null && row.Table != tb) { return "Die Zeile gehört zu einer anderen Tabelle."; }
 
         var strategy = ControlStrategy.Cached(column.ControlStrategy);
         if (!strategy.SupportsValueChange && !tb.PowerEdit) { return strategy.NotEditableReason; }
@@ -800,57 +816,16 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
                 return "Sie haben nicht die nötigen Rechte, um neue Zeilen anzulegen.";
             }
 
-            if (tb.Column.ChunkValueColumn is { } cvc && newChunkValue is not null) {
-                if (cvc != tb.Column.First && string.IsNullOrEmpty(newChunkValue)) { return "Chunk-Wert fehlt."; }
-            }
-        } else {
-            if (!tb.PowerEdit && tb.Column.SysLocked is not null) {
-                if (column != tb.Column.SysLocked && row.CellGetBoolean(tb.Column.SysLocked) && !column.EditAllowedDespiteLock) {
-                    return "Da die Zeile als abgeschlossen markiert ist, kann die Zelle nicht bearbeitet werden.";
-                }
-            }
-            oldChunk = row.ChunkValue;
+            if (tb.Column.ChunkValueColumn is { } cvc && cvc != firstcol && newChunkValue is { Length: 0 }) { return "Chunk-Wert fehlt."; }
+        } else if (!tb.PowerEdit && !column.EditAllowedDespiteLock && tb.Column.SysLocked is { } locked && column != locked && row.CellGetBoolean(locked)) {
+            return "Da die Zeile als abgeschlossen markiert ist, kann die Zelle nicht bearbeitet werden.";
         }
 
         if (!tb.PermissionCheck(column.PermissionGroupsChangeCell, row, true)) {
             return "Sie haben nicht die nötigen Rechte, um diesen Wert zu ändern.";
         }
 
-        var f = tb.IsGenericEditable(false);
-        if (!string.IsNullOrEmpty(f)) { return $"Tabellensperre: {f}"; }
-
-        if (column.RelationType == RelationType.CellValues) {
-            if (row is null) { return "Verlinkungs-Fehler"; }
-
-            var (lcolumn, lrow, info, canrepair) = row.LinkedCellData(column, false, false, false);
-
-            if (!string.IsNullOrEmpty(info) && !canrepair) { return info; }
-
-            if (lcolumn?.Table is not { IsDisposed: false } tb2) { return "Verknüpfte Tabelle verworfen."; }
-
-            tb2.PowerEdit = tb.PowerEdit;
-
-            if (lrow is not null) {
-                var tmp = IsCellEditable(lcolumn, lrow, lrow.ChunkValue);
-                return !string.IsNullOrEmpty(tmp) ? "Die verlinkte Zelle kann nicht bearbeitet werden: " + tmp : string.Empty;
-            }
-
-            if (canrepair) { return string.Empty; }
-
-            return "Allgemeiner Fehler.";
-        }
-
-        if (row is null && tb.Column.ChunkValueColumn == tb.Column.First && newChunkValue is null) {
-            // Es soll eine neue Zeile erstellt werden, und die erste Spalte ist die Chunk-Spalte.
-            // Wir wissen nicht, was das Ziel ist.
-            return string.Empty;
-        }
-
-        if (oldChunk != newChunkValue) {
-            if (tb.IsValueEditable(oldChunk) is { Length: > 0 } aadc) { return aadc; }
-        }
-
-        return tb.IsValueEditable(newChunkValue);
+        return string.Empty;
     }
 
     public static List<string> Permission_AllUsed(bool mitRowCreator) {
@@ -1135,7 +1110,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     public void CursorPos_Set(ColumnViewItem? column, TableElement? row, bool ensureVisible) {
         if (IsDisposed || Table is not { IsDisposed: false } || row is null || column is null ||
             CurrentArrangement is not { IsDisposed: false } ca2 || !ca2.Contains(column) ||
-            AllViewItems is not { } avi || !avi.ContainsValue(row)) {
+            AllViewItems is not { } avi || !avi.TryGetValue(row.KeyName, out var current) || current != row) {
             // Verwaiste Referenzen über die stabile RowItem-/ColumnItem-Identität migrieren.
             var oldRli = row as RowTableElement;
             var colItem = column?.Column;
@@ -1148,7 +1123,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
             if (freshCol is not null && freshRow is not null
                 && ca is { IsDisposed: false } && ca.Contains(freshCol)
-                && AllViewItems is { } avi2 && avi2.ContainsValue(freshRow)) {
+                && AllViewItems is { } avi2 && avi2.TryGetValue(freshRow.KeyName, out var refreshed) && refreshed == freshRow) {
                 column = freshCol;
                 row = freshRow;
             } else {
@@ -1425,7 +1400,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     }
 
     public void InvalidateCurrentArrangement() {
-        CurrentArrangement = null;
+        _currentArrangement = null;
         Invalidate_AllViewItems(false); // Spaltenbreite, Slider
         Invalidate();
     }
@@ -1444,12 +1419,12 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             cellInThisTableColumn = CurrentArrangement?[col];
         }
 
-        if (CurrentArrangement is not { IsDisposed: false } ca || !ca.Contains(cellInThisTableColumn)) {
-            return "Ansicht veraltet";
-        }
-
         if (cellInThisTableColumn is null) {
             return "Keine Spalte angekommen.";
+        }
+
+        if (CurrentArrangement is not { IsDisposed: false } ca || !ca.Contains(cellInThisTableColumn)) {
+            return "Ansicht veraltet";
         }
 
         //var visCanvasArea = AvailableControlPaintArea.ControlToCanvas(Zoom, OffsetX, OffsetY).ToRect();
@@ -1849,15 +1824,20 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         QuickNote.Show(NoteSymbols.Critical, "Nicht möglich");
     }
 
-    internal static string UserEdited(TableView table, string newValue, ColumnViewItem? cellInThisTableColumn, RowTableElement? cellInThisTableRow, bool formatWarnung) {
-        if (cellInThisTableColumn?.Column is not { IsDisposed: false } contentHolderCellColumn) { return "Spalte nicht vorhanden"; } // Dummy prüfung
+    internal static string UserEdited(TableView table, string newValue, ColumnViewItem? cellInThisTableColumn, RowTableElement? cellInThisTableRow,
+        (RowItem Row, ColumnItem Column, string Value)? initial) {
+        if (cellInThisTableColumn?.Column is not { IsDisposed: false } contentHolderCellColumn) { return "Spalte nicht vorhanden"; } // Zugehörigkeit prüfen.
+        if (table.Table is not { IsDisposed: false } source || contentHolderCellColumn.Table != source ||
+            cellInThisTableRow is not null && cellInThisTableRow.Row.Table != source) { return "Tabelle verworfen."; }
 
         #region Den wahren Zellkern finden contentHolderCellColumn, contentHolderCellRow
 
         var contentHolderCellRow = cellInThisTableRow?.Row;
         if (contentHolderCellRow is { IsDisposed: false } cellRow && contentHolderCellColumn.RelationType == RelationType.CellValues) {
-            (contentHolderCellColumn, contentHolderCellRow, _, _) = cellRow.LinkedCellData(contentHolderCellColumn, true, true, false);
-            if (contentHolderCellColumn is null || contentHolderCellRow is null) { return "Spalte/Zeile nicht vorhanden"; } // Dummy prüfung
+            var addRow = newValue.Length > 0 && (initial is null || initial.Value.Column == contentHolderCellColumn);
+            (contentHolderCellColumn, contentHolderCellRow, var info, _) = cellRow.LinkedCellData(contentHolderCellColumn, true, addRow, false);
+            if (info.Length > 0) { return info; }
+            if (contentHolderCellColumn is null || contentHolderCellRow is null) { return "Spalte/Zeile nicht vorhanden"; } // Verknüpfungsziel prüfen.
         }
 
         #endregion
@@ -1866,14 +1846,20 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             return "Abbruch";
         }
 
+        var oldval = contentHolderCellRow?.CellGetString(contentHolderCellColumn);
+        if (initial is { } start && (start.Value != oldval ||
+            (start.Row != contentHolderCellRow || start.Column != contentHolderCellColumn) &&
+            (start.Row != cellInThisTableRow?.Row || start.Column != cellInThisTableColumn.Column))) {
+            return "Die Zelle wurde während der Bearbeitung geändert.";
+        }
+        if (newValue == oldval) { return string.Empty; }
+
         #region Format prüfen
 
-        if (formatWarnung) {
-            var formatReason = newValue.IsFormat(contentHolderCellColumn, contentHolderCellColumn.MultiLine);
-            if (formatReason is { Length: > 0 }) {
-                if (Forms.MessageBox.Show("Ihre Eingabe entspricht<br><u>nicht</u> dem erwarteten Format:<br><b>" + formatReason + "</b><br><br>Trotzdem übernehmen?", ImageCode.Information, "Ja", "Nein") != 0) {
-                    return "Abbruch, da das erwartete Format nicht eingehalten wurde: " + formatReason;
-                }
+        var formatReason = newValue.IsFormat(contentHolderCellColumn, contentHolderCellColumn.MultiLine);
+        if (formatReason is { Length: > 0 }) {
+            if (Forms.MessageBox.Show("Ihre Eingabe entspricht<br><u>nicht</u> dem erwarteten Format:<br><b>" + formatReason + "</b><br><br>Trotzdem übernehmen?", ImageCode.Information, "Ja", "Nein") != 0) {
+                return "Abbruch, da das erwartete Format nicht eingehalten wurde: " + formatReason;
             }
         }
 
@@ -1886,14 +1872,13 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         if (tmpnewValue != newValue.Replace("\r\n", "\r")) {
             QuickNote.Show(NoteSymbols.Pencil, "Eingabe automatisch korrigiert");
         }
-        newValue = tmpnewValue;
 
         #endregion
 
         #region neue Zeile anlegen? (Das ist niemals in der ein LinkedCell-Tabelle)
 
         if (cellInThisTableRow is null) {
-            if (string.IsNullOrEmpty(newValue)) { return string.Empty; }
+            if (string.IsNullOrEmpty(tmpnewValue)) { return string.Empty; }
             if (cellInThisTableColumn.Column?.Table is not { IsDisposed: false } tb) { return "Tabelle verworfen"; }
             if (table.Table?.Column.First is not { IsDisposed: false } colfirst) { return "Keine Erstspalte definiert."; }
 
@@ -1903,10 +1888,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
             var newChunkVal = filterColNewRow.ChunkVal;
             var fe = table.IsCellEditableInView(cellInThisTableColumn, null, newChunkVal, true);
-            if (string.IsNullOrWhiteSpace(fe)) {
-                fe = Table.IsCellEditable(cellInThisTableColumn?.Column, null, newChunkVal, false);
-            }
-            if (!string.IsNullOrEmpty(fe)) { return fe; }
+            if (fe.Length > 0) { return fe; }
 
             var nr = tb.Row.Add([.. filterColNewRow], "Neue Zeile über Tabellen-Ansicht");
 
@@ -1926,32 +1908,34 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         #endregion
 
-        if (contentHolderCellRow is not null) {
-            var oldval = contentHolderCellRow.CellGetString(contentHolderCellColumn);
+        if (contentHolderCellRow is not null && oldval is not null) {
+            if (tmpnewValue == oldval) { return string.Empty; }
 
-            if (newValue == oldval) { return string.Empty; }
-
+            var chunk = contentHolderCellRow.ChunkValue;
             var newChunkVal = cellInThisTableRow.Row.ChunkValue;
-
             if (cellInThisTableColumn.Column == cellInThisTableColumn.Column.Table?.Column.ChunkValueColumn) {
-                newChunkVal = newValue;
+                newChunkVal = tmpnewValue;
             }
 
             var check1 = table.IsCellEditableInView(cellInThisTableColumn, cellInThisTableRow, newChunkVal, true);
-            if (string.IsNullOrWhiteSpace(check1)) {
-                check1 = Table.IsCellEditable(cellInThisTableColumn?.Column, cellInThisTableRow?.Row, newChunkVal, false);
-            }
-            if (!string.IsNullOrEmpty(check1)) { return check1; }
+            if (check1.Length > 0) { return check1; }
+            if (contentHolderCellRow != cellInThisTableRow.Row && source.IsValueEditable(newChunkVal) is { Length: > 0 } sourceError) { return sourceError; }
+
+            if (contentHolderCellRow.Table is not { IsDisposed: false } holder) { return "Tabelle verworfen."; }
+            if (holder.PrepareEdit(chunk) is { Length: > 0 } error) { return error; }
+            if (chunk != newChunkVal && contentHolderCellColumn == holder.Column.ChunkValueColumn &&
+                holder.PrepareEdit(newChunkVal) is { Length: > 0 } targetError) { return targetError; }
+            if (chunk != contentHolderCellRow.ChunkValue) { return "Die Zeile wurde während der Bearbeitung geändert."; }
 
             // SYS_ROWSORTINDEX: Das Nachschieben der Nachbar-Nummern übernimmt der Tabellen-Kern.
-
-            var cellResult = contentHolderCellRow.CellSet(contentHolderCellColumn, newValue, "Benutzerbearbeitung in Tabellenansicht");
+            var value = contentHolderCellColumn.RelationType == RelationType.None ? newValue : tmpnewValue;
+            var cellResult = contentHolderCellRow.CellSet(contentHolderCellColumn, value, "Benutzerbearbeitung in Tabellenansicht", ChangeFlags.UserCommand, UserName, DateTime.UtcNow, oldval);
             if (!string.IsNullOrEmpty(cellResult)) { return cellResult; }
 
             if (contentHolderCellColumn.SaveContent) {
                 contentHolderCellRow.UpdateRow(true, "Nach Benutzereingabe");
             } else {
-                // Variablen sind en nicht im Script enthalten, also nur die schnelle Berechnung
+                // Nicht gespeicherte Werte brauchen nur die schnelle Zeilenprüfung.
                 contentHolderCellRow.InvalidateCheckData();
                 contentHolderCellRow.CheckRow();
             }
@@ -2147,9 +2131,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             NotEditableInfo("Kein Text in der Zwischenablage.");
             return;
         }
+        var oldval = row.CellGetString(column);
         var ntxt = Clipboard.GetText();
-        if (row.CellGetString(column) == ntxt) { return; }
-        NotEditableInfo(UserEdited(this, ntxt, CursorPosColumn, CursorPosRow, true));
+        if (oldval == ntxt) { return; }
+        NotEditableInfo(UserEdited(this, ntxt, CursorPosColumn, CursorPosRow, (row, column, oldval)));
     }
 
     internal void CursorPos_Reset() => CursorPos_Set(null, null, false);
@@ -2223,28 +2208,16 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         _sortedViewItems = [];
+        _fixedItemCount = 0;
+        MaxIndentOfRows = 0;
         _cachedRowViewItems = [];
         _drawnRowViewItems = [];
         _rowLookup.Clear();
         if (andclear) {
             _allViewItems.Clear();
-        } else {
-            try {
-                var keysToRemove = new List<string>();
-                foreach (var kvp in _allViewItems) {
-                    if ((kvp.Value is RowTableElement rli && rli.Row.IsDisposed) || (kvp.Value is IDisposableExtended extendedRli && extendedRli.IsDisposed)) {
-                        keysToRemove.Add(kvp.Key);
-                    }
-                }
-                foreach (var key in keysToRemove) {
-                    _allViewItems.Remove(key);
-                }
-            } catch {
-                _allViewItems.Clear(); // Tja, geht wohl nicht anders.
-            }
+            _changedRows.Clear();
         }
         Invalidate_MaxBounds();
-        Invalidate();
     }
 
     /// <summary>
@@ -2270,16 +2243,16 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     internal int RowsAreaTop() {
         _ = AllViewItems; // _sortedViewItems sicherstellen, falls invalidated wurde
 
-        var maxBottom = 0;
-
-        if (_sortedViewItems is { Count: > 0 }) {
-            foreach (var thisItem in _sortedViewItems) {
-                if (thisItem.IgnoreYOffset) {
-                    maxBottom = Math.Max(thisItem.CanvasPosition.Bottom, maxBottom);
-                }
-            }
+        var items = _sortedViewItems;
+        if (_fixedItemCount == 0) { return 0; }
+        if (_fixedItemCount > 0 && _fixedItemCount <= items.Count) {
+            return items[_fixedItemCount - 1].CanvasPosition.Bottom.CanvasToControl(Zoom);
         }
 
+        var maxBottom = 0;
+        foreach (var thisItem in items) {
+            if (thisItem.IgnoreYOffset) { maxBottom = Math.Max(thisItem.CanvasPosition.Bottom, maxBottom); }
+        }
         return maxBottom.CanvasToControl(Zoom);
     }
 
@@ -2308,7 +2281,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         if (_sortedViewItems is { Count: > 0 }) {
             // Höhe aus den mit korrektem Zoom berechneten CanvasPosition-Werten.
-            y = _sortedViewItems.Max(i => i.CanvasPosition.Bottom);
+            y = _fixedItemCount < 0 ? _sortedViewItems.Max(i => i.CanvasPosition.Bottom) : _sortedViewItems[^1].CanvasPosition.Bottom;
         }
 
         return new RectangleF(0, 0, x + 8, y + 8);
@@ -2453,13 +2426,15 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             var availWidth = AvailableControlPaintArea.Width - TableElement.IndentWidth.CanvasToControl(Zoom) * MaxIndentOfRows;
             ca.ComputeAllColumnPositions(Math.Max(16, availWidth), Zoom);
 
-            // Haupt-Aufbau: Zeilen zeichnen, dann Kopfzeilen darüber. Lazy Where-Enumeratoren.
-            // Disposete Zeilen überspringen — im eingefrorenen Reload-Stand können sie noch enthalten sein.
-            List<TableElement> drawList = [.. _sortedViewItems.Where(i => i is not RowTableElement { Row.IsDisposed: true })];
+            // Sichtbare Zeilen zeichnen, dann Kopfzeilen darüber.
             var rowsTop = RowsAreaTop();
+            var drawList = _sortedViewItems;
+            var area = AvailableControlPaintArea;
+            var rows = ItemRange(drawList, false, Math.Max(area.Top, rowsTop), area.Bottom);
+            var head = ItemRange(drawList, true, area.Top, area.Bottom);
             _drawnRowViewItems.Clear();
-            DrawItems(drawList.Where(i => !i.IgnoreYOffset), gr, AvailableControlPaintArea, OffsetX, OffsetY, state, Design.Table_And_Pad, Design.Item_ListBox, Zoom, rowsTop);
-            DrawItems(drawList.Where(i => i.IgnoreYOffset), gr, AvailableControlPaintArea, OffsetX, OffsetY, state, Design.Table_And_Pad, Design.Item_ListBox, Zoom, 0);
+            DrawItems(drawList, rows, false, gr, area, OffsetX, OffsetY, state, Design.Table_And_Pad, Design.Item_ListBox, Zoom, rowsTop);
+            DrawItems(drawList, head, true, gr, area, OffsetX, OffsetY, state, Design.Table_And_Pad, Design.Item_ListBox, Zoom, 0);
 
             if (!string.IsNullOrEmpty(Table.FreezedReason)) {
                 var i = QuickImage.Get(ImageCode.Schloss, 48);
@@ -2776,18 +2751,15 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     }
 
     private static void CalculateAllViewItems_AddCaptions(Dictionary<string, TableElement> allItems, ColumnViewCollection arrangement, List<RowItem> filteredRows) {
+        if (arrangement.ColumnForChapter is not { IsDisposed: false } cap) { return; }
         HashSet<string> allCaps = [];
 
         // Einheitliche Behandlung: Kapitel-Pfade werden immer hierarchisch
         // ausgewertet — der Kapitel-Trenner '\' wird nie ignoriert. Aus jedem
         // Kapitel-Wert werden alle Vorfahren-Pfade abgeleitet, sodass für
         // "A\B\C" die Header "A", "A\B" und "A\B\C" erzeugt werden.
-        if (arrangement.ColumnForChapter is { IsDisposed: false } cap) {
-            var caps = cap.Contents(filteredRows);
-
-            foreach (var capValue in caps) {
-                allCaps.UnionWith(capValue.ChapterPathHierarchy());
-            }
+        foreach (var capValue in cap.Contents(filteredRows)) {
+            allCaps.UnionWith(capValue.ChapterPathHierarchy());
         }
 
         foreach (var thisCap in allCaps) {
@@ -2803,40 +2775,38 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
     private static List<RowTableElement> CalculateAllViewItems_Rows(Dictionary<string, TableElement> allItems, ColumnViewCollection arrangement, List<RowItem> allrows, List<RowItem> pinnedRows, RowSortDefinition sortused, List<RowItem> filteredRows) {
         var visibleRowListItems = new List<RowTableElement>(allrows.Count);
-        var pinnedSet = new HashSet<RowItem>(pinnedRows);
-        var filteredSet = new HashSet<RowItem>(filteredRows);
+        var pinnedSet = pinnedRows.Count == 0 ? null : new HashSet<RowItem>(pinnedRows);
+        var filteredSet = pinnedRows.Count == 0 ? null : new HashSet<RowItem>(filteredRows);
 
         // Kapitel einzigartig: Kapitel-Pfad als primären Sortierschlüssel voranstellen,
         // sodass alle Zeilen eines Kapitels (und ihrer Hierarchie) beieinander liegen.
         // Sonst erscheinen die Zeilen in der Reihenfolge der aktuellen Sortierung
         // und Kapitelüberschriften können sich wiederholen.
-        var chaptersUnique = arrangement.ChaptersUnique;
-
+        var order = sortused.Order;
+        List<string>? noChapter = arrangement.ColumnForChapter is { IsDisposed: false } ? null : [string.Empty];
+        var chapterPrefix = noChapter is null && arrangement.ChaptersUnique && (order is null || order.All(thisColumn => thisColumn.Column is not null));
+        var sortByKey = noChapter is not null && order is not { Count: > 0 };
         foreach (var thisRow in allrows) {
-            var isPinned = pinnedSet.Contains(thisRow);
-            var isFiltered = filteredSet.Contains(thisRow);
+            var isPinned = pinnedSet?.Contains(thisRow) == true;
+            var isFiltered = !isPinned || filteredSet?.Contains(thisRow) == true;
 
-            foreach (var thisCap in CapsOfRow(thisRow, isFiltered, isPinned, arrangement)) {
+            // Virtuelle Spalten liefern ihren Sortierwert über CellGetString.
+            var rowKey = sortByKey ? string.Empty : thisRow.CompareKey(order);
+            foreach (var thisCap in noChapter ?? CapsOfRow(thisRow, isFiltered, isPinned, arrangement)) {
                 var id = RowTableElement.Identifier(thisRow, thisCap);
 
-                if (!allItems.TryGetValue(id, out var it2) || it2 is not RowTableElement rowListItem) {
+                if (!allItems.TryGetValue(id, out var it2) || it2 is not RowTableElement { IsDisposed: false } rowListItem || rowListItem.Row != thisRow) {
                     rowListItem = new RowTableElement(thisRow, thisCap, arrangement);
-                    allItems.Add(rowListItem.KeyName, rowListItem);
+                    allItems[rowListItem.KeyName] = rowListItem;
                 }
                 rowListItem.Arrangement = arrangement;
-
-                // Sortierschlüssel über die Spalten der SortDefinition —
-                // virtuelle Spalten liefern ihren Zellwert generisch über CellGetString.
-                var rowKey = rowListItem.Row.CompareKey(sortused.Order);
 
                 // Kapitel-Gruppierung entfällt bei wiederholten Kapiteln und wenn die
                 // Sortierung virtuelle Spalten enthält — deren Werte sind nicht
                 // kapitelgebunden, der Sortierwert muss dominieren.
-                var chapterPrefix = chaptersUnique && sortused.Order.All(thisColumn => thisColumn.Column is not null);
                 rowListItem.UserDefCompareKey = chapterPrefix
                     ? thisCap.ChapterPathSortKey() + FirstSortChar + rowKey
                     : rowKey;
-                rowListItem.Visible = false;
                 rowListItem.MarkYellow = isPinned;
                 visibleRowListItems.Add(rowListItem);
             }
@@ -3192,10 +3162,9 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         // filteredRows wird nur iterativ konsumiert; die echte Sortierung passiert später über UserDefCompareKey.
         List<RowItem> filteredRows = [.. FilterCombined.Rows];
 
-        List<RowItem> allrows = [.. pinnedRows, .. filteredRows];
-        allrows = [.. allrows.Distinct()];
+        var allrows = pinnedRows.Count == 0 ? filteredRows : pinnedRows.Union(filteredRows).ToList();
 
-        var sortedItems = new List<TableElement>();
+        var sortedItems = new List<TableElement>(allrows.Count + 8);
 
         CalculateAllViewItems_AddHeadElements(allItems, arrangement, sortedItems, FilterCombined, sortused);
 
@@ -3228,12 +3197,28 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
 
         _rowsVisibleUnique = allrows;
-        _sortedViewItems = sortedItems;
-        _cachedRowViewItems = [.. sortedItems.OfType<RowTableElement>()];
+        _cachedRowViewItems = new List<RowTableElement>(visibleRowListItems.Count);
         _rowLookup.Clear();
-        foreach (var rli in _cachedRowViewItems) {
-            _rowLookup.TryAdd(rli.Row, rli);
+        var fixedItemCount = 0;
+        var maxIndent = 0;
+        var bottom = 0;
+        for (var i = 0; i < sortedItems.Count; i++) {
+            var item = sortedItems[i];
+            maxIndent = Math.Max(maxIndent, item.Indent);
+            // Bei überlappenden Kapitelköpfen bleibt die vollständige Suche nötig.
+            if (item.CanvasPosition.Y < bottom || item.CanvasPosition.Height < 0) { fixedItemCount = -1; }
+            if (item.IgnoreYOffset && fixedItemCount >= 0) {
+                fixedItemCount = i == fixedItemCount ? fixedItemCount + 1 : -1;
+            }
+            bottom = item.CanvasPosition.Bottom;
+            if (item is RowTableElement rli) {
+                _cachedRowViewItems.Add(rli);
+                _rowLookup.TryAdd(rli.Row, rli);
+            }
         }
+        _fixedItemCount = fixedItemCount;
+        MaxIndentOfRows = maxIndent;
+        _sortedViewItems = sortedItems;
 
         // ERST nach _cachedRowViewItems/_rowLookup: DoCursorPos benötigt die
         // aktuellen Collections, um verwaiste CursorPosRow-/CursorPosColumn-
@@ -3475,6 +3460,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
     private void CalculateAllViewItems_CalculateYPosition(List<TableElement> sortedItems, ColumnViewCollection arrangement) {
         var columnsWidth = (int)arrangement.ControlColumnsWidth().ControlToCanvas(Zoom);
+        var key = RowTableElement.BuildColumnWidthsKey(arrangement, columnsWidth);
 
         var y = 0;
 
@@ -3484,7 +3470,10 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
             // um IndentWidth * Indent nach rechts verschoben. Die CanvasPosition-
             // Breite muss das abdecken, sonst wird die Zeile zu früh abgeschnitten.
             var wi = columnsWidth + TableElement.IndentWidth * thisItem.Indent;
-            thisItem.CanvasPosition = new Rectangle(0, y, wi, thisItem.HeightInControl(ListBoxAppearance.Listbox, columnsWidth, Design.Item_ListBox));
+            var height = thisItem is RowTableElement row
+                ? row.HeightInControl(columnsWidth, key)
+                : thisItem.HeightInControl(ListBoxAppearance.Listbox, columnsWidth, Design.Item_ListBox);
+            thisItem.CanvasPosition = new Rectangle(0, y, wi, height);
             y = thisItem.CanvasPosition.Bottom;
         }
     }
@@ -3557,37 +3546,22 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     }
 
     private void Cell_CellValueChanged(object? sender, CellEventArgs e) {
-        // Skript-Threads feuern CellValueChanged synchron; ohne Marshalling konkurrieren UI- und Skript-Thread auf _allViewItems.
+        // Skripte können Zelländerungen außerhalb des UI-Threads auslösen.
+        if (IsDisposed || Disposing) { return; }
         if (InvokeRequired) {
             BeginInvoke(new Action(() => Cell_CellValueChanged(sender, e)));
             return;
         }
-        if (e.Row.IsDisposed || e.Column.IsDisposed) { return; }
+        if (e.Row.IsDisposed || e.Column.IsDisposed || e.Row.Table != Table) { return; }
 
-        RemoveRowItems(e.Row);
-
-        if (CurrentArrangement is { IsDisposed: false } ca) {
-            if (SortUsed() is { } rsd) {
-                // Kapitel-Spalte direkt geändert — die Hierarchie kann sich
-                // verändert haben (neue Unter-/Überkapitel, z. B. "Gerüst" →
-                // "Gerüst\111"). Full clear wie bei der Header-Umbenennung,
-                // damit stale Captions (veralteter IsExpanded-Zustand etc.)
-                // die neue Hierarchie nicht behindern.
-                if (e.Column == ca.ColumnForChapter) {
-                    Invalidate_AllViewItems(true);
-                } else if (rsd.UsedForRowSort(e.Column)) {
-                    Invalidate_AllViewItems(false);
-                }
-            }
-            if (ca[e.Column] is { IsDisposed: false } cv) {
-                if (e.Column.MultiLine) {
-                    Invalidate_AllViewItems(false); // Zeichenhöhe kann sich ändern...
-                }
-                cv.Invalidate_CanvasContentWidth(); // Kann auf sich selbst aufpassen
-            }
+        if (_allViewItems.Count > 0) { _changedRows.Add(e.Row); }
+        var ca = _currentArrangement;
+        if (ca is { IsDisposed: false } && ca[e.Column] is { IsDisposed: false } cv) {
+            cv.Invalidate_CanvasContentWidth();
         }
 
-        Invalidate();
+        // Änderungen der Kapitelspalte können die gesamte Hierarchie verschieben.
+        Invalidate_AllViewItems(ca is not { IsDisposed: false } || e.Column == ca.ColumnForChapter);
     }
 
     private (ColumnViewItem?, TableElement?) CellOnCoordinate(ColumnViewCollection? ca, CanvasMouseEventArgs e) {
@@ -3703,7 +3677,7 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
 
         // InputBox liefert bei Abbruch leer; eine Zelle wird über "Inhalt löschen" geleert.
         if (ntxt is not { Length: > 0 } neuerText || neuerText == oldval) { return; }
-        NotEditableInfo(UserEdited(this, neuerText, viewItem, rli, true));
+        NotEditableInfo(UserEdited(this, neuerText, viewItem, rli, (row, column, oldval)));
     }
 
     private void ContextMenu_HideOrDeleteColumn(object? sender, ContextMenuEventArgs e) {
@@ -4031,11 +4005,12 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
     /// <summary>
     /// Zeichnet die sichtbaren Elemente und sammelt gezeichnete Zeilen für RepairVisibleRowsAfterDraw.
     /// </summary>
-    private void DrawItems(IEnumerable<TableElement>? list, Graphics gr, Rectangle visControlArea, int offsetX, int offsetY, States controlState, Design controlDesign, Design itemDesign, float zoom, int clipTop) {
-        if (list is null) { return; }
-
+    private void DrawItems(List<TableElement> list, (int Start, int End) range, bool ignoreYOffset, Graphics gr, Rectangle visControlArea, int offsetX, int offsetY, States controlState, Design controlDesign, Design itemDesign, float zoom, int clipTop) {
         try {
-            foreach (var thisItem in list) {
+            for (var i = range.Start; i < range.End; i++) {
+                var thisItem = list[i];
+                // Im eingefrorenen Reload-Stand können bereits verworfene Zeilen stehen.
+                if (thisItem.IgnoreYOffset != ignoreYOffset || thisItem is RowTableElement { Row.IsDisposed: true }) { continue; }
                 if (!thisItem.IsVisible(visControlArea, zoom, offsetX, offsetY)) { continue; }
 
                 if (clipTop > 0 && thisItem.ControlPosition(zoom, offsetX, offsetY).Bottom <= clipTop) { continue; }
@@ -4275,11 +4250,18 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         return !rcli.IsExpanded;
     }
 
+    private (int Start, int End) ItemRange(List<TableElement> items, bool ignoreYOffset, int top, int bottom) {
+        if (_fixedItemCount < 0 || _fixedItemCount > items.Count) { return (0, items.Count); }
+        if (ignoreYOffset) { return (0, _fixedItemCount); }
+        return VisibleRange(items, _fixedItemCount, top, bottom, static item => item.CanvasPosition);
+    }
+
     private TableElement? ItemAtPosition(int controlY, bool ignoreYOffset) {
         // Snapshot: Das Feld wird beim Neuaufbau als neue Liste eingesetzt und kann
         // zwischen den Zugriffen kleiner werden — der Index muss gegen eine feste Instanz laufen.
         List<TableElement> items = _sortedViewItems;
-        for (var i = items.Count - 1; i >= 0; i--) {
+        var (start, end) = ItemRange(items, ignoreYOffset, controlY, controlY + 1);
+        for (var i = end - 1; i >= start; i--) {
             var thisItem = items[i];
             if (thisItem is { Visible: true } && thisItem.IgnoreYOffset == ignoreYOffset &&
                 thisItem.ControlPosition(Zoom, OffsetX, OffsetY).Contains(1, controlY)) {
@@ -4343,16 +4325,17 @@ public partial class TableView : ZoomPad, IContextMenu, ITranslateable, IHasTabl
         }
     }
 
-    private void RemoveRowItems(RowItem row) {
-        var toRemove = _allViewItems.Where(kvp => kvp.Value is RowTableElement rli && !rli.IsDisposed && rli.Row == row)
-                                     .Select(kvp => kvp.Key)
-                                     .ToList();
-
-        if (toRemove.Count == 0) { return; }
-        foreach (var key in toRemove) {
-            _allViewItems.Remove(key);
+    private void RemoveRowItems() {
+        try {
+            foreach (var (key, item) in _allViewItems) {
+                if (item.IsDisposed || item is RowTableElement rli && (rli.Row.IsDisposed || _changedRows.Contains(rli.Row))) {
+                    _allViewItems.Remove(key);
+                }
+            }
+        } catch (InvalidOperationException) {
+            _allViewItems.Clear(); // Bei gleichzeitigen Änderungen vollständig neu aufbauen.
         }
-        Invalidate_AllViewItems(false);
+        _changedRows.Clear();
     }
 
     /// <summary>

@@ -27,37 +27,29 @@ internal class SaveTextScriptCommand : ScriptCommand {
         #region  Dateinamen ermitteln (filn)
 
         var filn = attvar.ValueStringGet(0);
-        if (!filn.IsValidFilepathAndName()) { return new DoItFeedback("Dateinamen-Fehler!", true); }
-
-        var pf = filn.PathParent();
-        var opr = CanWriteInDirectory(pf);
+        var opr = CanCreateFile(filn);
         if (opr.IsFailed) { return new DoItFeedback(opr.FailedReason, true); }
-
-        if (FileExists(filn)) { return new DoItFeedback("Datei existiert bereits.", true); }
 
         #endregion
 
-        //if (!scp.ChangeValues) { return new DoItFeedback(ld, "Bild Speichern im Testmodus deaktiviert."); }
+        // UTF-8 enthält die Dateikennung, Windows-1252 keine.
 
+        Encoding encoding;
         switch (attvar.ValueStringGet(1).ToUpperInvariant()) {
             case "UTF8":
-                if (WriteAllText(filn, attvar.ValueStringGet(2), Encoding.UTF8, false).IsFailed) {
-                    return new DoItFeedback("Fehler beim Erzeugen der Datei.", true);
-                }
-
+                encoding = Encoding.UTF8;
                 break;
 
             case "WIN1252":
-                if (WriteAllText(filn, attvar.ValueStringGet(2), Win1252, false).IsFailed) {
-                    return new DoItFeedback("Fehler beim Erzeugen der Datei.", true);
-                }
+                encoding = Win1252;
                 break;
 
             default:
                 return new DoItFeedback("Export-Format unbekannt.", true);
         }
 
-        return DoItFeedback.Null();
+        var result = WriteNewFile(filn, attvar.ValueStringGet(2), encoding);
+        return result.IsFailed ? new DoItFeedback(result.FailedReason, true) : DoItFeedback.Null();
     }
 
     #endregion

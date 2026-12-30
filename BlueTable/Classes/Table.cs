@@ -6,6 +6,8 @@ using BlueScript.Interfaces;
 using BlueTable.ClassesStatic;
 using BlueTable.EventArgs;
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -112,6 +114,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private string _creator;
 
     private bool? _hasValueChangedScript;
+    private readonly Dictionary<(ScriptCommandType Level, bool Virtual), IReadOnlyCollection<ScriptCommand>> _allowedMethods = [];
+    private IReadOnlyCollection<ScriptCommand>? _availableMethods;
     private volatile int _isDisposedFlag;
 
     private bool? _mayAffectUser;
@@ -184,12 +188,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             _assetFolder = "Assets";
             _symbolFolder = "Symbole";
 
-            // Muss vor dem Laden der Daten in LiveInstances eingetragen werden,
-            // weil interne Logik (Passwort-Logik, Filter für den Export etc.)
-            // die Tabelle über das Register finden muss. Das Added-Event wird
-            // nicht mehr aus dem Konstruktor gefeuert — das übernimmt
-            // GetOrCreate bzw. der direkte Erzeuger.
-            LiveInstances[KeyName] = this;
+            // Dateigebundene Tabellen erst nach dem Verdrahten der Datei-Verwaltung eintragen.
+            // Das Added-Ereignis folgt nach Abschluss des Ladens.
         }
     }
 
@@ -216,6 +216,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         // ohne Chunk-Spalte läuft alles als Kopf-Fragment. Das Nachziehen und
         // Entfernen regelt SyncChunkPath anhand der aktuellen Spaltenlage.
         SyncChunkPath(false);
+        if (!LiveInstances.TryAdd(KeyName, this)) { Freeze($"Eine Tabelle '{KeyName}' ist bereits geöffnet."); }
     }
 
     /// <summary>
@@ -227,6 +228,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// <param name="loadRows">True: Die Quelle lädt alle ihre Zeilen nach (vollständige Kopie).
     /// False: Nur die bereits geladenen Zeilen werden übernommen — Row-Chunks bleiben ungeladen.</param>
     public Table(string filename, Table? source, SaveableFile saveable, bool loadRows) : this(filename, saveable) {
+        if (IsFreezed) { return; }
         // Developer-Safeguard: Der Dateiname muss bereits ein gültiger Systemname sein.
         var baseName = filename.FileNameWithoutSuffix();
         if (!string.Equals(baseName, BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(baseName), StringComparison.OrdinalIgnoreCase)) {
@@ -236,7 +238,10 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (source is not null) {
             // Vollständige Kopie: Die Quelle lädt alle Zeilen nach. Mit loadRows false
             // bleiben die Row-Chunks ungeladen (z. B. Tabellen-Konvertierung).
-            if (loadRows) { source.LoadTableRows(false, -1); }
+            if (loadRows && !source.LoadTableRows(false, -1)) {
+                Freeze("Übernehmen fehlgeschlagen: Nicht alle Zeilen der Quelle konnten geladen werden.");
+                return;
+            }
 
             // Update übernimmt die Ansichten und schaltet sie zum granularen Ändern frei.
             // Schlägt die Übernahme fehl, darf keine halbe Kopie als Erfolg gespeichert werden:
@@ -331,13 +336,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         get {
             if (_mayAffectUser is { } b) { return b; }
 
-            var l = EventScript.Get(ScriptEventTypes.value_changed);
-
-            var a = false;
-
-            if (l.Count == 1) {
-                a = l[0].MayAffectUser;
-            }
+            var a = EventScript.CountFor(ScriptEventTypes.value_changed, out var script) == 1 && script is { MayAffectUser: true };
 
             _mayAffectUser = a;
 
@@ -348,12 +347,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public bool ChangesRowColor {
         get {
             if (_changesRowColor is { } b) { return b; }
-            if (EventScript.Get(ScriptEventTypes.prepare_formula) is not { } sc || sc.Count != 1) {
+            if (EventScript.CountFor(ScriptEventTypes.prepare_formula, out var sc) != 1 || sc is null) {
                 _changesRowColor = false;
                 return false;
             }
 
-            var t = sc[0].Script?.IndexOfWord("rowcolor", 0, RegexOptions.IgnoreCase) >= 0;
+            var t = sc.Script?.IndexOfWord("rowcolor", 0, RegexOptions.IgnoreCase) >= 0;
             _changesRowColor = t;
             return t;
         }
@@ -410,9 +409,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             if (!_dictionaryWords.IsDifferentTo(value)) { return; }
             _dictionaryWords.Clear();
             _dictionaryWords.AddRange(value);
+            DictionaryWordSet = _dictionaryWords.ToFrozenSet(StringComparer.Ordinal);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TableFragmentType.DictionaryWords, value, "Wörterbuch ergänzt"));
         }
     }
+
+    public IReadOnlySet<string> DictionaryWordSet { get; private set; } = FrozenSet<string>.Empty;
 
     [DefaultValue(true)]
     public bool DropMessages { get; set; } = true;
@@ -442,9 +444,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         get {
             if (_hasValueChangedScript is { } b) { return b; }
 
-            var l = EventScript.Get(ScriptEventTypes.value_changed);
-
-            var a = l.Count == 1;
+            var a = EventScript.CountFor(ScriptEventTypes.value_changed, out _) == 1;
 
             _hasValueChangedScript = a;
             return a;
@@ -457,6 +457,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// in diesem Fenster keine Einträge endgültig entfernen und nicht neu berechnet werden.
     /// </summary>
     public bool IsDataReloading => Saveable?.IsDataReloading ?? false;
+
+    internal bool HasCompleteData => Saveable is not { DeleteAllowed: false };
 
     /// <summary>
     /// UTC-Stand der Chunk-Datei, die gerade eingespielt wird; MinValue außerhalb
@@ -473,7 +475,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// Die zugeordnete Datei-Verwaltung. Sie verwaltet alle Datei-Aktionen;
     /// bei Dummy-Instanzen (Table.Get()) null.
     /// </summary>
-    private SaveableFile? Saveable { get; }
+    internal SaveableFile? Saveable { get; }
 
     /// <summary>
     /// Dateiname der Hauptdatei — Abfrage an die Datei-Verwaltung; leer bei Dummy-Instanzen.
@@ -504,6 +506,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// True, sobald der erste Ladevorgang der Datei-Verwaltung abgeschlossen ist.
     /// </summary>
     public bool MainLoadDone => Saveable?.MainLoadDone ?? false;
+
+    protected override bool IsReady => Saveable is null || MainLoadDone && !Saveable.LoadInProgress || LoadingOnThisThread.Contains(this);
 
     /// <summary>
     /// Zahl der bekannten Chunk-Abage-Ordner; 0 bei Dummy-Instanzen.
@@ -720,8 +724,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     private static List<string> AdditionalSearchPathsOnThisThread => field ??= [];
 
     /// <summary>
-    /// Thread-static: Push/Pop des Ladens in CreateInstance, aber nie gelesen.
-    /// TODO: Unused
+    /// Nur der ladende Thread darf die Tabelle für interne Verweise vorzeitig auflösen.
     /// </summary>
     [field: ThreadStatic]
     private static Stack<Table> LoadingOnThisThread => field ??= new Stack<Table>();
@@ -735,39 +738,36 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     #region Methods
 
     public static List<string> AllAvailableTables() {
+        var allfiles = AllInstances();
+        var opened = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var table in allfiles) {
+            if (table.Filename is { Length: > 0 } filename) { opened.Add(filename); }
+        }
+        if (opened.Count == 0) { return []; }
+
         lock (AllFilesLocker) {
-            if (DateTime.UtcNow.Subtract(_lastAvailableTableCheck).TotalMinutes < 20) {
-                return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+            if (DateTime.UtcNow.Subtract(_lastAvailableTableCheck).TotalMinutes < 20 && opened.IsSubsetOf(_allavailableTables)) {
+                return _allavailableTables.Clone(); // Aufrufer erhalten eine unabhängige Liste.
             }
         }
 
-        // Rebuild außerhalb des Locks: Die Instanz-Routine fragt das Dateisystem ab —
-        // AllFilesLocker darf nicht über Disk-I/O hinweg gehalten werden. Der neue
-        // Stand wird erst vollständig fertig unter dem Lock veröffentlicht, damit
-        // parallele Aufrufer nie einen halb aufgebauten Stand sehen.
-        var neu = new List<string>();
-
-        // Wird benutzt, um z.b. das Dateisystem nicht doppelt und dreifach abzufragen.
-        // Wenn eine Tabelle z.B. im gleichen Verzeichnis liegt,
-        // reicht es, das Verzeichnis einmal zu prüfen
+        // Jedes Verzeichnis nur einmal und außerhalb der Sperre lesen.
+        var neu = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var allreadychecked = new List<Table>();
-
-        var allfiles = AllInstances();
-
         foreach (var thisTb in allfiles) {
             var possibletables = thisTb.AllAvailableTables(allreadychecked);
-
             allreadychecked.Add(thisTb);
-
-            if (possibletables is not null) {
-                neu.AddRange(possibletables);
-            }
+            if (possibletables is not null) { neu.UnionWith(possibletables); }
         }
 
+        // Bereits geöffnete Tabellen bleiben bei einer unvollständigen Ordnerauskunft wählbar.
+        neu.UnionWith(opened);
+        var result = new List<string>(neu);
+        result.Sort(StringComparer.Ordinal);
         lock (AllFilesLocker) {
-            _allavailableTables = neu.SortedDistinctList();
+            _allavailableTables = result;
             _lastAvailableTableCheck = DateTime.UtcNow;
-            return _allavailableTables.Clone(); // Als Clone, damit bezüge gebrochen werden und sich die Auflistung nicht mehr verändern kann
+            return _allavailableTables.Clone();
         }
     }
 
@@ -796,20 +796,34 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             return OperationResult.Failed("Zieldatei-Erweiterung wird nicht unterstützt. Erlaubt: ." + SuffixMainFile);
         }
 
-        // Kollisionsschutz: Der Konstruktor trägt sich überschreibend in das Live-Register
-        // ein. Läuft bereits eine Tabelle mit diesem Namen, entstünden zwei lebende Instanzen
-        // auf derselben Datei mit gegenseitig überdeckenden Speicherständen.
+        // Gleichnamige Instanzen dürfen sich auch während des Ladens nicht gegenseitig ersetzen.
         var key = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(targetPath.FileNameWithoutSuffix());
 
-        if (AllInstances().Exists(t => t is { IsDisposed: false } && string.Equals(t.KeyName, key, StringComparison.Ordinal))) {
+        if (LiveInstances.TryGetValue(key, out var existing) && !existing.IsDisposed) {
             return OperationResult.Failed("Eine Tabelle '" + key + "' ist bereits geöffnet. Bitte erst schließen.");
         }
+
+        if (!string.Equals(key, targetPath.FileNameWithoutSuffix(), StringComparison.OrdinalIgnoreCase)) {
+            return OperationResult.Failed("Ungültiger Tabellenname: " + targetPath);
+        }
+        if (source is not null) {
+            source.WaitDiskOperationFinished();
+            if (source.IsDisposed || source.IsFreezed ||
+                source.Saveable is { MainLoadDone: true, ReadOnly: false } && !source.BeSureToBeUpToDate(false) ||
+                source.Saveable is { DeleteAllowed: false } || !source.LoadTableRows(false, -1)) {
+                return OperationResult.Failed("Übernehmen fehlgeschlagen: Die Quelle konnte nicht vollständig geladen werden.");
+            }
+        }
+
+        var changeAtStart = source?.Saveable?.ChangeCount;
+        var reserved = SaveableFile.ReserveNewDataFolder(targetPath);
+        if (reserved.IsFailed) { return reserved; }
 
         var saveable = new SaveableFile(targetPath);
         Table tbl;
 
         try {
-            tbl = new Table(targetPath, source, saveable, true);
+            tbl = new Table(targetPath, source, saveable, false);
         } catch (Exception ex) {
             saveable.Dispose();
             Develop.DebugPrint(ErrorType.Error, "Table.Create fehlgeschlagen: " + targetPath, ex);
@@ -823,13 +837,23 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             return OperationResult.Failed(grund);
         }
 
-        saveable.WriteHeadFile();
+        if (source is { IsDisposed: true } or { IsFreezed: true } or { IsDataReloading: true } ||
+            source?.Saveable is { DeleteAllowed: false } || source?.Saveable?.ChangeCount != changeAtStart) {
+            tbl.Dispose();
+            return OperationResult.Failed("Die Quelltabelle wurde beim Kopieren geändert.");
+        }
+
+        if (saveable.WriteHeadFile(false) is null) {
+            tbl.Dispose();
+            return OperationResult.Failed("Die neue Kopf-Datei konnte nicht angelegt werden: " + targetPath);
+        }
 
         var save = tbl.Save();
+        tbl.WaitDiskOperationFinished();
 
-        if (!save.IsSuccessful) {
+        if (save.IsFailed || tbl.SaveRequired || tbl.ReadOnly) {
             tbl.Dispose();
-            return save;
+            return save.IsFailed ? save : OperationResult.Failed("Erstanlage nicht abgeschlossen: " + targetPath);
         }
 
         OnAdded(tbl);
@@ -849,6 +873,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         lock (AllFilesLocker) {
             t = new Table(UniqueKeyValue());
+            LiveInstances.TryAdd(t.KeyName, t);
         }
         t.InitDummyTable();
         OnAdded(t);
@@ -879,22 +904,18 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
         }
 
-        // Suchpfade für CreateInstance übermitteln (thread-static).
-        // Reset + befüllen, damit nur die Pfade des aktuellen Aufrufs gelten.
+        // Ein expliziter Pfad darf nicht zu einer gleichnamigen Tabelle in einem anderen Ordner führen.
         AdditionalSearchPathsOnThisThread.Clear();
-
+        string? path = null;
         if (file.IsValidFilepathAndName()) {
-            AdditionalSearchPathsOnThisThread.AddIfNotExists(file.FilePath());
-            file = file.FileNameWithoutSuffix();
+            path = file.NormalizeFile();
+            AdditionalSearchPathsOnThisThread.Add(path.FilePath());
+            file = path.FileNameWithoutSuffix();
         }
 
         file = BlueBasics.Classes.Formats.SystemNameFormat.MakeValid(file);
-
-        // Race-Safe über den Helper: Caching und Locking
-        // werden dort behandelt. Create (bzw. CreateInstance) macht die
-        // Datei-Suche + Laden und gibt null zurück, wenn nichts Passendes
-        // gefunden wird.
-        return GetOrCreate<Table>(file);
+        var table = GetOrCreate<Table>(file, LoadingOnThisThread.Count == 0);
+        return path is null || string.Equals(table?.Filename, path, StringComparison.OrdinalIgnoreCase) ? table : null;
     }
 
     /// <summary>
@@ -932,9 +953,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             var (lcolumn, lrow, info, canrepair) = row.LinkedCellData(column, false, false, false);
             if (!string.IsNullOrEmpty(info) && !canrepair) { return info; }
 
-            if (lcolumn?.Table is not { IsDisposed: false } tb2) { return "Verknüpfte Tabelle verworfen."; }
-
-            tb2.PowerEdit = tb.PowerEdit;
+            if (lcolumn?.Table is not { IsDisposed: false }) { return "Verknüpfte Tabelle verworfen."; }
 
             if (lrow is null) { return "Interner Fehler: verknüpfte Zeile nicht ermittelbar."; }
 
@@ -966,33 +985,40 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     }
 
     /// <summary>
-    /// Standardisiert Benutzergruppen und eleminiert unterschiedliche Groß/Klein-Schreibweisen
+    /// Vereinheitlicht die Schreibweise und sortiert die eindeutigen Benutzergruppen.
     /// </summary>
-    /// <param name="e"></param>
-    /// <returns></returns>
     public static List<string> RepairUserGroups(IEnumerable<string> e) {
-        var l = new List<string>();
+        if (e is IReadOnlyCollection<string> { Count: 0 }) { return []; }
+        var groups = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in e) {
+            if (string.IsNullOrEmpty(entry)) { continue; }
+            if (entry.AsSpan().IndexOfAny('|', '\r', '\n') < 0) {
+                AddGroup(entry);
+                continue;
+            }
 
-        e = string.Join('|', e).SplitAndCutBy("|").Distinct();
-        e = string.Join('\r', e).SplitAndCutByCr().Distinct();
-
-        foreach (var thisUser in e) {
-            if (string.Equals(thisUser, Everybody, StringComparison.OrdinalIgnoreCase)) {
-                l.Add(Everybody);
-            } else if (string.Equals(thisUser, Administrator, StringComparison.OrdinalIgnoreCase)) {
-                l.Add(Administrator);
-            } else if (string.Equals(thisUser, "#RowCreator", StringComparison.OrdinalIgnoreCase)) {
-                l.Add("#RowCreator");
-            } else if (thisUser.StartsWith("#USER:", StringComparison.OrdinalIgnoreCase)) {
-                var th = thisUser[6..].Trim(' ');
-
-                l.Add("#User: " + th.ToUpperInvariant());
-            } else {
-                l.Add(thisUser.ToUpperInvariant());
+            foreach (var part in entry.AsSpan().SplitAny("|\r\n")) {
+                if (part.Start.Value != part.End.Value) { AddGroup(entry[part]); }
             }
         }
 
-        return l.SortedDistinctList();
+        var l = new List<string>(groups);
+        l.Sort(StringComparer.Ordinal);
+        return l;
+
+        void AddGroup(string thisUser) {
+            if (string.Equals(thisUser, Everybody, StringComparison.OrdinalIgnoreCase)) {
+                groups.Add(Everybody);
+            } else if (string.Equals(thisUser, Administrator, StringComparison.OrdinalIgnoreCase)) {
+                groups.Add(Administrator);
+            } else if (string.Equals(thisUser, "#RowCreator", StringComparison.OrdinalIgnoreCase)) {
+                groups.Add("#RowCreator");
+            } else if (thisUser.StartsWith("#USER:", StringComparison.OrdinalIgnoreCase)) {
+                groups.Add("#User: " + thisUser[6..].Trim(' ').ToUpperInvariant());
+            } else {
+                groups.Add(thisUser.ToUpperInvariant());
+            }
+        }
     }
 
     /// <summary>
@@ -1050,7 +1076,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
                 var unique = ("X" + DateTime.UtcNow.ToString("mm.fff", CultureInfo.InvariantCulture) + x.ToString5()).RemoveChars(Char_DateiSonderZeichen + " _.");
                 var ok = IsValidTableName(unique) &&
-                         !LiveInstances.Values.Any(thisfile => string.Equals(unique, thisfile.KeyName, StringComparison.Ordinal));
+                         !LiveInstances.ContainsKey(unique);
 
                 if (ok) { return unique; }
             } while (true);
@@ -1171,17 +1197,12 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         if (RowAutoDelete.Count == 0) { return; }
         if (IsGenericEditable(false) is { Length: > 0 }) { return; }
 
-        if(!RowAutoDelete.IsOk()) { return; }
+        // Der Löschfilter kann sich während des Nachladens auch unter demselben Schlüssel ändern.
+        using var filter = new FilterCollection(this, "RowAutoDelete");
+        if (filter.Update(RowAutoDelete, "RowAutoDelete").Length > 0 || filter.Count == 0 || !filter.IsOk()) { return; }
+        if (filter.EnsureRowsCalculated(false, out var rows).IsFailed || rows.Count == 0) { return; }
 
-        var filter = RowAutoDelete.Where(f => f is { IsDisposed: false } && f.IsOk()).ToArray();
-
-        if (filter.Length == 0) { return; }
-
-        var rows = RowAutoDelete.Rows;
-
-        if (rows.Count == 0) { return; }
-
-        _ = Row.RemoveRange(rows, "RowAutoDelete");
+        _ = Row.RemoveMatchingRows(rows, [.. filter], RowAutoDelete, "RowAutoDelete");
     }
 
     /// <summary>
@@ -1236,7 +1257,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// </summary>
     /// <param name="info">Datei-Info, z. B. Dateiname oder Chunk-Name.</param>
     /// <param name="setreadonly">Setzt die Datei schreibgeschützt.</param>
-    public void LoadFromFile(string info, bool setreadonly) => Saveable?.LoadFromFile(info, setreadonly);
+    public void LoadFromFile(string info, bool setreadonly) => Saveable?.LoadFromFile(info, setreadonly, null);
 
     /// <summary>
     /// Wartet, bis laufende Speicher-/Lade-Operationen der Datei-Verwaltung
@@ -1259,7 +1280,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     public string CheckScriptError() {
         foreach (var script in EventScript) {
-            if (!script.IsOk()) { return $"{script.KeyName}: {script.ErrorReason()}"; }
+            if (script.ErrorReason() is { Length: > 0 } error) { return $"{script.KeyName}: {error}"; }
         }
         return string.Empty;
     }
@@ -1300,45 +1321,41 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         TableAdmin = sourceTable.TableAdmin;
         CliRights = sourceTable.CliRights;
 
-        // Granularer Schreibweg: Die bestehende Definition behält ihre Instanz; das Update meldet Reverse und Spalten selbst.
-        _ = SortDefinition.Update(sourceTable.SortDefinition, comment);
+        // Die bestehende Sortierdefinition behält ihre Instanz.
+        if (SortDefinition.Update(sourceTable.SortDefinition, comment) is { Length: > 0 } sortFehler) { return sortFehler; }
 
         List<UniqueValueDefinition> uniqueCopies = [];
 
         if (sourceTable.UniqueValues is { Count: > 0 }) {
             foreach (var unique in sourceTable.UniqueValues) {
-                // Die Spalten-Keys werden gegen die eigene Tabelle aufgelöst; der feste
-                // Schlüssel der Quelle bleibt erhalten, damit ein erneutes MasterMe die
-                // bestehenden Einträge granular übernimmt statt sie zu tauschen.
+                // Die Spalten gehören zum Ziel, der Schlüssel der Definition bleibt erhalten.
                 List<ColumnItem> uniqueColumns = [];
 
                 foreach (var c in unique.KeyColumns) {
-                    if (Column[c.KeyName] is { } cc) { uniqueColumns.Add(cc); }
+                    if (c.IsDisposed || Column[c.KeyName] is not { IsDisposed: false } cc) { return $"Spalte '{c.KeyName}' konnte nicht übernommen werden."; }
+                    uniqueColumns.Add(cc);
                 }
 
                 uniqueCopies.Add(new UniqueValueDefinition(this, unique.KeyName, uniqueColumns));
             }
         }
 
-        // Granularer Schreibweg: je Definition granular in die Fragmente.
-        _ = UniqueValues.Update(uniqueCopies, ChangeFlags.None, comment);
+        // Die Definitionen einzeln übernehmen.
+        if (UniqueValues.Update(uniqueCopies, ChangeFlags.None, comment) is { Length: > 0 } uniqueFehler) { return uniqueFehler; }
 
-        // RowAutoDelete als Kopien mit den Spalten dieser Tabelle übernehmen;
-        // die Übernahme läuft ereignisstumm (ChangeFlags.None).
+        // Löschfilter immer an die eigenen Spalten binden.
         List<FilterItem> filterCopies = [];
 
         foreach (var sourceFilter in sourceTable.RowAutoDelete) {
             if (sourceFilter is not { IsDisposed: false }) { continue; }
-            filterCopies.Add(new FilterItem(this, sourceFilter.Column is { IsDisposed: false } sc ? Column[sc.KeyName] : null, sourceFilter.FilterType, sourceFilter.SearchValue, sourceFilter.Origin));
+            var column = sourceFilter.Column is { IsDisposed: false } sc ? Column[sc.KeyName] : null;
+            if (sourceFilter.Column is not null && column is not { IsDisposed: false }) { return "Spalte eines Löschfilters konnte nicht übernommen werden."; }
+            filterCopies.Add(new FilterItem(this, column, sourceFilter.FilterType, sourceFilter.SearchValue, sourceFilter.Origin));
         }
 
-        _ = RowAutoDelete.Update(filterCopies, ChangeFlags.None, comment);
+        if (RowAutoDelete.Update(filterCopies, ChangeFlags.None, comment) is { Length: > 0 } filterFehler) { return filterFehler; }
 
-        // Tief kopiert und per Update übernehmen: Bestehende Ansichten
-        // behalten ihre Instanz, damit Referenzen gültig bleiben. Der
-        // öffentliche Setter prüft das Editier-Recht der Spaltenanordnung und
-        // würde die Übernahme im Lade-Kontext verweigern. Die Ansichten müssen
-        // auf die eigene Tabelle und deren Spalten zeigen.
+        // Bestehende Ansichten und ihre Referenzen auf die eigenen Spalten erhalten.
         List<ColumnViewCollection> viewsCopy = [];
 
         foreach (var view in sourceTable.ColumnArrangements) {
@@ -1347,65 +1364,18 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             }
         }
 
-        _ = ColumnArrangements.Update(viewsCopy, ChangeFlags.None, comment);
+        if (ColumnArrangements.Update(viewsCopy, ChangeFlags.None, comment) is { Length: > 0 } viewFehler) { return viewFehler; }
 
-        List<TableScriptDescription> scriptCopies = [];
-
-        if (sourceTable.EventScript is { Count: > 0 }) {
-            foreach (var script in sourceTable.EventScript) {
-                scriptCopies.Add(new TableScriptDescription(this, script.ParseableItems().FinishParseable()));
-            }
-        }
-
-        // Granularer Schreibweg über die Basis: Unveränderte Skripte erzeugen keine
-        // Journal-Sätze, geänderte übernehmen nur die geänderten Blätter. Die Übernahme
-        // ist kein Benutzer-Befehl und läuft daher ohne Journal-Sätze (ChangeFlags.None).
-        var scriptFehler = EventScript.Update(scriptCopies, ChangeFlags.None, comment);
-
-        if (scriptFehler is { Length: > 0 }) { return scriptFehler; }
-
-        // Die Ablage erzeugt je Skript eigene Instanzen und übernimmt deren SavedVariables
-        // nicht schutztreu; der Schreibschutz gehört zum Feldstand und wird deshalb hier
-        // aus den Kopien zugewiesen.
-        foreach (var thisScript in scriptCopies) {
-            if (EventScript.GetByKey(thisScript.KeyName) is not { IsDisposed: false } gespeichertScript) { continue; }
-
-            foreach (var thisvar in thisScript.SavedVariables) {
-                if (gespeichertScript.SavedVariables.GetByKey(thisvar.KeyName) is { IsDisposed: false } gespeichertVar) { gespeichertVar.ReadOnly = thisvar.ReadOnly; }
-            }
-        }
+        // Die Sammlung übernimmt Skripte und geschützte Variablen in eigene Instanzen ohne Journal-Einträge.
+        if (EventScript.Update(sourceTable.EventScript, ChangeFlags.None, comment) is { Length: > 0 } scriptFehler) { return scriptFehler; }
 
         // Die Skripte können sich geändert haben: Kopf-Caches und Zeilen-Prüfungen
         // neu bewerten (die stille Übernahme feuert keine Ereignisse).
         InvalidateHeadCaches();
         Row.InvalidateAllCheckData();
 
-        // Variablen tief kopieren: Live-Instanzen der Quelle würden doppelt
-        // verkabelt (Journale in beide Dateien) und die Quelle durch die
-        // ReadOnly-Änderung verändern — der gleiche Grund, warum Skripte,
-        // Uniques und Ansichten als Kopien übernommen werden.
-        List<ScriptVariable> variableCopies = [];
-
-        foreach (var thisvar in sourceTable.Variables.ToList()) {
-            var kopie = ParseableItem.NewByTypeName<ScriptVariable>(thisvar.MyClassId);
-
-            if (kopie is null) {
-                Develop.DebugPrint(nameof(Update) + ": Variablen-Typ " + thisvar.MyClassId + " konnte nicht erzeugt werden.");
-                continue;
-            }
-
-            kopie.KeyName = thisvar.KeyName;
-            _ = kopie.Update(thisvar, comment);
-            variableCopies.Add(kopie);
-        }
-
-        _ = Variables.Update(variableCopies, ChangeFlags.None, comment);
-
-        // Die Ablage erzeugt eigene Instanzen und übernimmt Wert und Kommentar; der
-        // Schreibschutz gehört zum Feldstand und wird deshalb hier aus der Quelle zugewiesen.
-        foreach (var thisvar in variableCopies) {
-            if (Variables.GetByKey(thisvar.KeyName) is { IsDisposed: false } gespeichert) { gespeichert.ReadOnly = thisvar.ReadOnly; }
-        }
+        // Eigene Variablen verhindern doppelte Journale und erhalten den Schreibschutz der Quelle.
+        if (Variables.Update(sourceTable.Variables, comment) is { Length: > 0 } varFehler) { return varFehler; }
 
         // Metadaten direkt per Feldzuweisung übernehmen - die öffentlichen Setter
         // würden Fragment-Änderungen auslösen.
@@ -1426,76 +1396,80 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         return string.Empty;
     }
 
-    public VariableCollection CreateVariableCollection(RowItem? row, bool allReadOnly, bool tableHeadVariables, bool virtualcolumns, bool extendedVariable, IEnumerable<FilterItem>? filter) {
+    public VariableCollection CreateVariableCollection(RowItem? row, bool allReadOnly, bool tableHeadVariables, bool virtualcolumns, bool extendedVariable, IEnumerable<FilterItem>? filter, VariableCollection vars) {
 
         #region Variablen für Skript erstellen
 
-        VariableCollection vars = [];
+        vars.EnsureCapacity(vars.Count + (row is { IsDisposed: false } ? Column.Count + 4 : 0) +
+                            (tableHeadVariables ? Variables.Count : 0) + 15);
 
         if (row is { IsDisposed: false }) {
             foreach (var thisCol in Column) {
-                var v = RowItem.CellToVariable(vars, thisCol, row, allReadOnly, virtualcolumns);
-                if (v is not null) { vars.Add(v); }
+                if (RowItem.CellToVariable(vars, thisCol, row, allReadOnly, virtualcolumns) is { Collection: null } v) {
+                    vars.Add(v, ChangeFlags.None);
+                }
             }
 
-            vars.Add(new RowScriptVariable("CurrentRow", row, true, "Die Zeile, mit der das Skript aufgerufen wurde."));
-            vars.Add(new StringScriptVariable(KeyInputRowKey, row.KeyName, true, "Der interne Zeilenschlüssel der Zeile, mit der das Skript aufgerufen wurde."));
-            vars.Add(new StringScriptVariable(KeyChunk, row.ChunkValue, true, "Der Chunk-Wert der Eingangszeile"));
+            vars.Add(new RowScriptVariable("CurrentRow", row, true, "Die Zeile, mit der das Skript aufgerufen wurde."), ChangeFlags.None);
+            vars.Add(new StringScriptVariable(KeyInputRowKey, row.KeyName, true, "Der interne Zeilenschlüssel der Zeile, mit der das Skript aufgerufen wurde."), ChangeFlags.None);
+            vars.Add(new StringScriptVariable(KeyChunk, row.ChunkValue, true, "Der Chunk-Wert der Eingangszeile"), ChangeFlags.None);
         }
 
         if (filter is not null) {
             var num = 0;
             foreach (var thisFilter in filter) {
-                vars.Add(new FilterScriptVariable($"FilterInput{num}", thisFilter, true, "Ein Eingangsfilter"));
+                vars.Add(new FilterScriptVariable($"FilterInput{num}", thisFilter, true, "Ein Eingangsfilter"), ChangeFlags.None);
                 num++;
             }
         }
 
         if (tableHeadVariables) {
-            foreach (var thisvar in Variables.ToList()) {
-                // Typ der Original-Variable erhalten (Bool, Double, …),
-                // damit WriteBackVariables -> Combine den Wert typsicher zurückschreiben kann.
-                // NewByTypeName + GetValueFrom statt Clone: gleicher Mechanismus wie in
-                // Collection.Combine, ohne Serialisierungs-Roundtrip.
+            foreach (var thisvar in Variables) {
+                // Kopien behalten den Variablentyp. Die Übernahme ist noch keine Zuweisung des Skriptes.
                 var v = ParseableItem.NewByTypeName<ScriptVariable>(thisvar.MyClassId);
                 if (v is null) {
                     Develop.DebugPrint(nameof(CreateVariableCollection) + ": Typ " + thisvar.MyClassId + " konnte nicht erzeugt werden.");
                     continue;
                 }
                 v.KeyName = "TB_" + thisvar.KeyName;
-                v.ReadOnly = false; // notwendig, damit GetValueFrom den Wert setzen darf
-                _ = v.GetValueFrom(thisvar);
+                v.EventSuppressor.Suppress();
+                try {
+                    v.ReadOnly = false;
+                    if (v.GetValueFrom(thisvar) is { Length: > 0 } error) { throw new InvalidOperationException(error); }
+                } finally {
+                    v.EventSuppressor.Resume();
+                }
                 v.Comment = "Tabellen-Kopf-Variable\r\n" + thisvar.Comment;
-                vars.Add(v);
+                vars.Add(v, ChangeFlags.None);
             }
         }
 
-        vars.Add(new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."));
-        vars.Add(new StringScriptVariable("User", UserName, true, "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."));
-        vars.Add(new StringScriptVariable("UserGroup", UserGroup, true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."));
-        vars.Add(new BoolScriptVariable("Administrator", IsAdministrator(), true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden.\r\nDiese Variable gibt zurück, ob der Benutzer Admin für diese Tabelle ist."));
-        vars.Add(new StringScriptVariable("Tablename", KeyName, true, "Der aktuelle Tabellenname."));
-        vars.Add(new TableScriptVariable("CurrentTable", this, true, "Die aktuelle Tabelle"));
-        vars.Add(new BoolScriptVariable("ReadOnly", IsFreezed, true, "Ob die aktuelle Tabelle schreibgeschützt ist."));
-        vars.Add(new DoubleScriptVariable("Rows", Row.Count, true, "Die Anzahl der Zeilen in der Tabelle"));
-        vars.Add(new StringScriptVariable("StartTimeUTC", DateTime.UtcNow.ToString7(), true, "Die Uhrzeit, wann das Skript gestartet wurde."));
-        vars.Add(new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt"));
+        if (!vars.Contains("Application")) { vars.Add(new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."), ChangeFlags.None); }
+        if (!vars.Contains("User")) { vars.Add(new StringScriptVariable("User", UserName, true, "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."), ChangeFlags.None); }
+        if (!vars.Contains("UserGroup")) { vars.Add(new StringScriptVariable("UserGroup", UserGroup, true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."), ChangeFlags.None); }
+        vars.Add(new BoolScriptVariable("Administrator", IsAdministrator(), true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden.\r\nDiese Variable gibt zurück, ob der Benutzer Admin für diese Tabelle ist."), ChangeFlags.None);
+        vars.Add(new StringScriptVariable("Tablename", KeyName, true, "Der aktuelle Tabellenname."), ChangeFlags.None);
+        vars.Add(new TableScriptVariable("CurrentTable", this, true, "Die aktuelle Tabelle"), ChangeFlags.None);
+        vars.Add(new BoolScriptVariable("ReadOnly", IsFreezed, true, "Ob die aktuelle Tabelle schreibgeschützt ist."), ChangeFlags.None);
+        vars.Add(new DoubleScriptVariable("Rows", Row.Count, true, "Die Anzahl der Zeilen in der Tabelle"), ChangeFlags.None);
+        vars.Add(new StringScriptVariable("StartTimeUTC", DateTime.UtcNow.ToString7(), true, "Die Uhrzeit, wann das Skript gestartet wurde."), ChangeFlags.None);
+        if (!vars.Contains("RowEmpty")) { vars.Add(new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt"), ChangeFlags.None); }
 
         if (Column.First is { IsDisposed: false } fc) {
-            vars.Add(new StringScriptVariable("NameOfFirstColumn", fc.KeyName, true, "Der Name der ersten Spalte"));
+            vars.Add(new StringScriptVariable("NameOfFirstColumn", fc.KeyName, true, "Der Name der ersten Spalte"), ChangeFlags.None);
 
             if (row is not null) {
-                vars.Add(new StringScriptVariable("ValueOfFirstColumn", row.CellGetString(fc), true, "Der Wert der ersten Spalte der Zeile als String"));
+                vars.Add(new StringScriptVariable("ValueOfFirstColumn", row.CellGetString(fc), true, "Der Wert der ersten Spalte der Zeile als String"), ChangeFlags.None);
                 // Andere Row Felder siehe oben
             }
         }
 
-        vars.Add(new StringScriptVariable("AssetFolder", AssetFolderWhole(), true, "Der Dateipfad, in dem zusätzliche Daten gespeichert werden."));
-        vars.Add(new BoolScriptVariable(KeyExtendend, extendedVariable, true, "Marker, ob das Skript erweiterte Befehle und Laufzeiten akzeptiert."));
-        vars.Add(new ListOfStringsScriptVariable("ErrorColumns", [], true, "Spalten, die mit SetError fehlerhaft gesetzt wurden."));
+        vars.Add(new StringScriptVariable("AssetFolder", AssetFolderWhole(), true, "Der Dateipfad, in dem zusätzliche Daten gespeichert werden."), ChangeFlags.None);
+        vars.Add(new BoolScriptVariable(KeyExtendend, extendedVariable, true, "Marker, ob das Skript erweiterte Befehle und Laufzeiten akzeptiert."), ChangeFlags.None);
+        vars.Add(new ListOfStringsScriptVariable("ErrorColumns", [], true, "Spalten, die mit SetError fehlerhaft gesetzt wurden."), ChangeFlags.None);
 
         if (virtualcolumns) {
-            vars.Add(new StringScriptVariable("RowColor", string.Empty, false, "Die Zeilenfarbe\r\nMuss Werte im Format RGB oder ARGB enthalten.\r\nBeispiel: #ff0000 oder #ff120320"));
+            vars.Add(new StringScriptVariable("RowColor", string.Empty, false, "Die Zeilenfarbe\r\nMuss Werte im Format RGB oder ARGB enthalten.\r\nBeispiel: #ff0000 oder #ff120320"), ChangeFlags.None);
         }
 
         #endregion
@@ -1507,16 +1481,14 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// AssetFolder/Tabellepfad mit Forms und abschließenden \
     /// </summary>
     public string DefaultFormulaPath() {
-        if (!string.IsNullOrEmpty(AssetFolderWhole())) { return AssetFolderWhole() + "Forms\\"; }
-        return string.Empty;
+        return AssetFolderWhole() is { Length: > 0 } path ? path + "Forms\\" : string.Empty;
     }
 
     /// <summary>
     /// AssetFolder/Tabellepfad mit Layouts und abschließenden \
     /// </summary>
     public string DefaultLayoutPath() {
-        if (!string.IsNullOrEmpty(AssetFolderWhole())) { return AssetFolderWhole() + "Layouts\\"; }
-        return string.Empty;
+        return AssetFolderWhole() is { Length: > 0 } path ? path + "Layouts\\" : string.Empty;
     }
 
     /// <summary>
@@ -1586,10 +1558,18 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         f = IsGenericEditable(false);
         if (!string.IsNullOrEmpty(f)) { return new ScriptEndedFeedback($"Automatische Prozesse aktuell nicht möglich: {f}", false, false, script.KeyName); }
 
-        if (!ignoreError && !script.IsOk()) { return new ScriptEndedFeedback($"Das Skript ist fehlerhaft: {script.ErrorReason()}", false, true, script.KeyName); }
+        if (!ignoreError && script.ErrorReason() is { Length: > 0 } error) { return new ScriptEndedFeedback($"Das Skript ist fehlerhaft: {error}", false, true, script.KeyName); }
 
-        if (script.NeedRow && row is null) { return new ScriptEndedFeedback("Zeilenskript aber keine Zeile angekommen.", false, false, script.KeyName); }
-        if (!script.NeedRow) { row = null; }
+        var text = script.Script;
+        var name = script.KeyName;
+        var readOnly = script.ValuesReadOnly;
+        var needRow = script.NeedRow;
+        var trigger = script.EventTypes;
+        var virtualColumns = script.VirtalColumns;
+        bool ScriptChanged() => script.IsDisposed || script.Script != text || script.KeyName != name || script.EventTypes != trigger ||
+                                script.ValuesReadOnly != readOnly || script.NeedRow != needRow;
+        if (needRow && row is null) { return new ScriptEndedFeedback("Zeilenskript aber keine Zeile angekommen.", false, false, script.KeyName); }
+        if (!needRow) { row = null; }
 
         if (!ignoreError && row is not null && RowCollection.TryGetFailedReason(row, out var reason)) {
             return new ScriptEndedFeedback($"Das Skript konnte die Zeile nicht durchrechnen: {reason}", false, false, script.KeyName);
@@ -1600,8 +1580,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
 
         var isNewId = false;
-        var scriptThreadId = Environment.CurrentManagedThreadId.ToString10();
-        if (!script.ValuesReadOnly) {
+        var scriptThreadId = string.Empty;
+        if (!readOnly) {
+            scriptThreadId = Environment.CurrentManagedThreadId.ToString10();
             WaitScriptsDone();
 
             lock (ExecutingScriptThreadsLock) {
@@ -1613,37 +1594,37 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
 
         try {
-            var startValues = row is { IsDisposed: false } ? row.CellStartValues() : [];
+            var startValues = row is { IsDisposed: false } && (!readOnly || virtualColumns) ? row.CellStartValues() : [];
+            Dictionary<string, string>? headStartValues = null;
+            if (tableHeadVariables && produktivphase && !readOnly && Variables.Count > 0) {
+                headStartValues = new Dictionary<string, string>(Variables.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var v in Variables) { headStartValues.Add(v.KeyName, v.ValueForReplace); }
+            }
             object addinfo = this;
 
             if (row is { IsDisposed: false }) { addinfo = row; }
 
-            var vars = CreateVariableCollection(row, script.ValuesReadOnly, tableHeadVariables, script.VirtalColumns, extended, null);
-            AddAttributes(vars, args ?? []);
+            var vars = CreateVariableCollection(row, readOnly, tableHeadVariables, virtualColumns, extended, null, []);
+            AddAttributes(vars, args);
 
             if (additionalVariables is { Count: > 0 } av) {
-                foreach (var v in av) { vars.Add(v); }
+                foreach (var v in av) { vars.Add(v, ChangeFlags.None); }
             }
 
             // Nur bei Skripten, die von außerhalb angestoßen werden können (Benutzergruppen vorhanden):
             // Erfolgsmeldung, die nach dem Skript statt der Standardmeldung angezeigt wird.
             if (script.UserGroups.Count > 0) {
-                vars.Add(new StringScriptVariable(KeyShortSuccessMessage, string.Empty, false, "Kann im Skript gesetzt werden, um die Erfolgsmeldung zu beeinflussen.\r\nBis drei Wörter: Anzeige als QuickNote am Mauszeiger.\r\nLängere Texte: Anzeige in einer MessageBox."));
+                vars.Add(new StringScriptVariable(KeyShortSuccessMessage, string.Empty, false, "Kann im Skript gesetzt werden, um die Erfolgsmeldung zu beeinflussen.\r\nBis drei Wörter: Anzeige als QuickNote am Mauszeiger.\r\nLängere Texte: Anzeige in einer MessageBox."), ChangeFlags.None);
             }
 
-            var meth = ScriptCommand.GetMethods(script.AllowedMethodsMaxLevel(extended));
-
-            if (script.VirtalColumns) {
-                meth.Add(SetErrorScriptCommand.Method);
-                var gn = ScriptCommand.AllMethods.Instances.FirstOrDefault(m => m.Command == "getnote");
-                if (gn is not null) { meth.Add(gn); }
-            }
+            var level = script.AllowedMethodsMaxLevel(extended);
+            var meth = GetAllowedMethods(level, virtualColumns);
 
             #region Diagnose-Variablen bei Skript-Fehlern
 
             var varCount = vars.Count;
-            vars.Add(new DoubleScriptVariable("AvailableMethodCount", meth.Count, true, "Anzahl der verfügbaren Methoden. Diagnose-Variable bei Skript-Fehlern, um zu prüfen, ob alles richtig geladen wurde."));
-            vars.Add(new DoubleScriptVariable("AvailableVariableCount", varCount, true, "Anzahl der verfügbaren Variablen. Diagnose-Variable bei Skript-Fehlern, um zu prüfen, ob alles richtig geladen wurde."));
+            vars.Add(new DoubleScriptVariable("AvailableMethodCount", meth.Count, true, "Anzahl der verfügbaren Methoden. Diagnose-Variable bei Skript-Fehlern, um zu prüfen, ob alles richtig geladen wurde."), ChangeFlags.None);
+            vars.Add(new DoubleScriptVariable("AvailableVariableCount", varCount, true, "Anzahl der verfügbaren Variablen. Diagnose-Variable bei Skript-Fehlern, um zu prüfen, ob alles richtig geladen wurde."), ChangeFlags.None);
 
             #endregion
 
@@ -1653,27 +1634,31 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             if (row is { IsDisposed: false }) { ki = ki + "\\" + row.CellFirstString(); }
 
-            var scp = new ScriptProperties(script.KeyName, meth, produktivphase, script.Attributes(), addinfo, script.KeyName, ki);
+            var scp = new ScriptProperties(name, meth, produktivphase, script.Attributes(), addinfo, name, ki);
 
-            var sc = new Script(vars, scp) {
-                ScriptText = script.Script
-            };
-
+            if (ScriptChanged()) { return new ScriptEndedFeedback("Das Skript wurde vor der Ausführung geändert.", false, false, name); }
+            var subname = $"{Caption}/{name}";
             AbortReason abr = extended ? ExternalAbortScriptReasonExtended : ExternalAbortScriptReason;
             var timew = Stopwatch.StartNew();
-            var scf = sc.Parse(0, $"{Caption}/{script.KeyName}", abr);
+            var normalized = script.NormalizedText(text);
+            var scf = normalized.IsFailed
+                ? new ScriptEndedFeedback(normalized.FailedReason, false, true, subname)
+                : Script.Parse(vars, scp, normalized.Value as string ?? string.Empty, 0, subname, abr);
 
             #endregion
 
             #region Fehlerprüfungen
 
+            if (ScriptChanged()) {
+                return new ScriptEndedFeedback("Das Skript wurde während der Ausführung geändert.", false, false, script.KeyName);
+            }
             UpdateScript(script, scf, scp.DebugOutput, timew, row, extended, produktivphase, ignoreError, scp.InvalidierteZeilen);
 
             if (scf.Failed) {
                 return scf;
             }
 
-            if (row is not null && !script.ValuesReadOnly) {
+            if (row is not null && !readOnly) {
                 if (row.IsDisposed) { return new ScriptEndedFeedback("Die geprüfte Zeile wurde verworfen", false, false, script.KeyName); }
                 if (Column.SysRowChangeDate is null) { return new ScriptEndedFeedback("Zeilen können nur geprüft werden, wenn Änderungen der Zeile geloggt werden.", false, false, script.KeyName); }
                 if (row.FirstChangedCell(startValues) is not null) {
@@ -1683,7 +1668,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             #endregion
 
-            var wb = WriteBackVariables(row, vars, script.VirtalColumns, tableHeadVariables, script.KeyName, produktivphase && !script.ValuesReadOnly, startValues);
+            var wb = WriteBackVariables(row, vars, virtualColumns, headStartValues, script.KeyName, produktivphase && !readOnly, startValues);
             if (wb is { Length: > 0 }) { return new ScriptEndedFeedback(wb, false, false, script.KeyName); }
 
             //  Erfolgreicher Abschluss
@@ -1745,23 +1730,21 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         TableScriptDescription? script = null;
         if (string.IsNullOrWhiteSpace(scriptname) && eventname is { } ev) {
-            var l = EventScript.Get(ev);
+            var count = EventScript.CountFor(ev, out script);
 
-            if (!IsThisScriptOk(ev, true)) {
-                var namen = string.Join(", ", l.Select(s => s.KeyName));
+            if (count > 1) {
+                var namen = string.Join(", ", EventScript.Get(ev).Select(s => s.KeyName));
                 return new ScriptEndedFeedback($"Skript '{namen}' defekt", false, false, namen);
             }
 
             Develop.Message(ErrorType.DevelopInfo, this, ImageCode.Tabelle, $"Ereignis ausgelöst: {eventname}");
 
-            if (l.Count == 1) {
-                script = l[0];
-            } else if (l.Count == 0) {
-                var vars = CreateVariableCollection(row, true, tbHeadVariables, true, false, null);
+            if (count == 0) {
+                var vars = CreateVariableCollection(row, true, tbHeadVariables, true, false, null, []);
                 return new ScriptEndedFeedback(vars, string.Empty);
             }
         } else {
-            script = EventScript.GetByKey(scriptname, StringComparison.OrdinalIgnoreCase);
+            script = EventScript.GetByKey(scriptname);
         }
 
         if (script is null) { return new ScriptEndedFeedback("Skript nicht gefunden.", false, false, scriptname); }
@@ -1787,6 +1770,31 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
             Thread.Sleep(20);
         } while (true);
+    }
+
+    private IReadOnlyCollection<ScriptCommand> GetAllowedMethods(ScriptCommandType level, bool virtualColumns) {
+        var methods = ScriptCommand.AllMethods.Instances;
+        lock (_allowedMethods) {
+            if (!ReferenceEquals(_availableMethods, methods)) {
+                _allowedMethods.Clear();
+                _availableMethods = methods;
+            }
+
+            var key = (level, virtualColumns);
+            if (_allowedMethods.TryGetValue(key, out var cached)) { return cached; }
+
+            var allowed = ScriptCommand.GetMethods(level);
+            if (virtualColumns) {
+                allowed.Add(SetErrorScriptCommand.Method);
+                foreach (var method in methods) {
+                    if (method.Command != "getnote") { continue; }
+                    allowed.Add(method);
+                    break;
+                }
+            }
+
+            return _allowedMethods[key] = allowed.ToImmutableArray();
+        }
     }
 
     public string ExternalAbortScriptReason() => ExternalAbortScriptReason(ScriptEventTypes.Ohne_Auslöser, false);
@@ -1942,7 +1950,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (Column.First is not { IsDisposed: false } fc) { return "Erste Spalte nicht definiert"; }
 
-        return IsCellEditable(fc, null, chunkValue, true);
+        return IsCellEditable(fc, null, chunkValue ?? string.Empty, true);
     }
 
     public bool IsRowScriptPossible() {
@@ -1960,13 +1968,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// <param name="notExistingValue">Der Wert, der zurückgegeben werden soll, wenn das Skript NICHT vorhanden ist.</param>
     /// <returns>true, wenn genau ein Skript existiert und dieses OK ist (bzw. <paramref name="notExistingValue"/> bei keinem Skript). false, wenn mehrere Skripte vorhanden sind oder das gefundene Skript defekt ist.</returns>
     public bool IsThisScriptOk(ScriptEventTypes type, bool notExistingValue) {
-        var l = EventScript.Get(type);
-
-        if (l.Count > 1) { return false; }
-
-        if (l.Count == 0) { return notExistingValue; }
-
-        return l[0].IsOk();
+        var count = EventScript.CountFor(type, out var script);
+        return count == 0 ? notExistingValue : count == 1 && script is not null && script.IsOk();
     }
 
     /// <summary>
@@ -2031,9 +2034,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// <param name="rangee">Maximalalter des Master-Anspruchs in Minuten, bis dem er gilt.</param>
     public bool AmITemporaryMaster(int ranges, int rangee) {
         if (Saveable is not { } saveable) { return true; } // Dummy-Tabellen ohne Datei-Verwaltung
-        if (!saveable.DataFreshEnough) { return false; }
+        if (!saveable.IsMaster || !saveable.AmITemporaryMaster()) { return false; }
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return false; }
-        if (!saveable.IsMaster) { return false; }
 
         var mins = DateTime.UtcNow.Subtract(saveable.MasterSinceUtc).TotalMinutes;
 
@@ -2269,6 +2271,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (Saveable is not { } saveable || !saveable.MainLoadDone) { return string.Empty; }
 
+        // Vor dem Neuverteilen alle bis jetzt sichtbaren Journaländerungen übernehmen.
+        if (!saveable.Refresh(false)) { return "Vor der Neuverteilung konnten nicht alle Änderungen eingelesen werden."; }
         return saveable.Reorganize();
     }
 
@@ -2298,7 +2302,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         saveable.ChunkPath = path;
 
-        if (reorganizeOnChange) { saveable.Reorganize(); }
+        if (reorganizeOnChange && saveable.Reorganize() is { Length: > 0 } error) { Freeze(error); }
     }
 
     /// <summary>
@@ -2307,22 +2311,29 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     /// werden. Erst danach wird die neue Chunk-Spalte gewählt und die Zeilen
     /// neu verteilt.
     /// </summary>
-    public void SetChunkColumn(ColumnItem? column) {
-        if (IsDisposed || Saveable is null) { return; }
+    public string SetChunkColumn(ColumnItem? column) {
+        if (IsGenericEditable(false) is { Length: > 0 } error) { return error; }
+        if (Saveable is null || ReferenceEquals(column, Column.ChunkValueColumn)) { return string.Empty; }
+        if (column is not null && (column.IsDisposed || column.Table != this || !ReferenceEquals(Column[column.KeyName], column))) {
+            return "Die gewählte Chunk-Spalte ist nicht mehr verfügbar.";
+        }
 
-        var changed = false;
-
-        if (Column.ChunkValueColumn is { IsDisposed: false } old && old != column) {
+        if (Saveable.MainLoadDone && Saveable.CheckChunkLocks(false) is { Length: > 0 } conflict) { return conflict; }
+        if (Column.ChunkValueColumn is { IsDisposed: false } old) {
             old.Value_for_Chunk = ChunkType.None;
-            changed = true;
+            if (IsFreezed) { return FreezedReason; }
         }
 
-        if (column is { IsDisposed: false } && column.Value_for_Chunk == ChunkType.None) {
+        if (column is not null) {
+            if (IsDisposed || ReadOnly || column.IsDisposed || !ReferenceEquals(Column[column.KeyName], column)) {
+                return "Die gewählte Chunk-Spalte ist nicht mehr verfügbar.";
+            }
             column.Value_for_Chunk = ChunkType.ByName;
-            changed = true;
+            if (IsFreezed) { return FreezedReason; }
         }
 
-        if (changed) { Repair(); }
+        Repair();
+        return ReferenceEquals(column, Column.ChunkValueColumn) ? string.Empty : "Die Chunk-Spalte wurde nicht übernommen.";
     }
 
     /// <summary>
@@ -2332,46 +2343,48 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
     public  void Repair() {
         if (!string.IsNullOrEmpty(IsGenericEditable(false))) { return; }
 
-        // Reparaturen sind keine Benutzer-Änderungen: Sie dürfen weder Undo-Journal-
-        // Einträge erzeugen noch als Änderung beim Nachspielen fremder Journale landen.
-        BeginInit();
-        try {
-            Column.Repair();
+        lock (EventSuppressor) {
+            // Reparaturen sind keine Benutzer-Änderungen: Sie dürfen weder Undo-Journal-
+            // Einträge erzeugen noch als Änderung beim Nachspielen fremder Journale landen.
+            BeginInit();
+            try {
+                Column.Repair();
 
-            Row.Repair();
+                Row.Repair();
 
-            SortDefinition.Repair();
+                SortDefinition.Repair();
 
-            UniqueValues.Repair();
+                UniqueValues.Repair();
 
-            // UniqueValueDefinitions ohne Spalten entfernen
-            if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
-                _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList(), ChangeFlags.None, "Update aus Tabellen-Reparatur");
+                // UniqueValueDefinitions ohne Spalten entfernen
+                if (UniqueValues.Any(uv => uv.KeyColumns.Count == 0)) {
+                    _ = UniqueValues.Update(UniqueValues.Where(uv => uv.KeyColumns.Count > 0).ToList(), ChangeFlags.None, "Update aus Tabellen-Reparatur");
+                }
+
+                PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
+                TableAdmin = RepairUserGroups(TableAdmin).AsReadOnly();
+
+                // Bei gleichnamigen Skripten das mit dem weniger Inhalt verwerfen
+                if (EventScript.GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) {
+                    var deduplicated = EventScript
+                        .GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase)
+                        .Select(g => g.OrderByDescending(s => s.Script.Length).First())
+                        .ToList();
+                    deduplicated.Sort();
+                    _ = EventScript.Update(deduplicated, ChangeFlags.None, "Update aus Tabellen-Reparatur");
+                    InvalidateHeadCaches();
+                }
+
+                // Spaltenanordnungen reparieren: mindestens zwei Ansichten sicherstellen,
+                // verwaiste Einträge entfernen, Ansicht 0 ausschließlich echte Spalten.
+                ColumnArrangements.Repair();
+
+                // Symbol-Pfade für QuickImage neu registrieren; der Guard oben stellt sicher,
+                // dass erst nach dem kompletten Laden registriert wird.
+                GetSymbolFolder();
+            } finally {
+                EndInit();
             }
-
-            PermissionGroupsNewRow = RepairUserGroups(PermissionGroupsNewRow).AsReadOnly();
-            TableAdmin = RepairUserGroups(TableAdmin).AsReadOnly();
-
-            // Bei gleichnamigen Skripten das mit dem weniger Inhalt verwerfen
-            if (EventScript.GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) {
-                var deduplicated = EventScript
-                    .GroupBy(s => s.KeyName, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.OrderByDescending(s => s.Script.Length).First())
-                    .ToList();
-                deduplicated.Sort();
-                _ = EventScript.Update(deduplicated, ChangeFlags.None, "Update aus Tabellen-Reparatur");
-                InvalidateHeadCaches();
-            }
-
-            // Spaltenanordnungen reparieren: mindestens zwei Ansichten sicherstellen,
-            // verwaiste Einträge entfernen, Ansicht 0 ausschließlich echte Spalten.
-            ColumnArrangements.Repair();
-
-            // Symbol-Pfade für QuickImage neu registrieren; der Guard oben stellt sicher,
-            // dass erst nach dem kompletten Laden registriert wird.
-            GetSymbolFolder();
-        } finally {
-            EndInit();
         }
     }
 
@@ -2529,33 +2542,33 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     /// <summary>
     /// Schreibt Skript-Variablen in Zeile und Kopf zurück.
-    /// Liefert eine Fehlermeldung, wenn eine Zelle gegenüber startValues fremderseits geändert wurde (WriteBack abgebrochen).
+    /// Bricht bei konkurrierenden Änderungen oder Schreibfehlern ab.
     /// </summary>
-    public string WriteBackVariables(RowItem? row, VariableCollection vars, bool virtualcolumns, bool tableHeadVariables, string comment, bool doWriteBack, Dictionary<ColumnItem, string> startValues) {
+    public string WriteBackVariables(RowItem? row, VariableCollection vars, bool virtualcolumns, Dictionary<string, string>? headStartValues, string comment, bool doWriteBack, Dictionary<ColumnItem, string> startValues) {
+        if ((doWriteBack || virtualcolumns) && row is not null && (row.IsDisposed || row.Table != this)) { return "Zeile verworfen."; }
+        (string? Chunk, DateTime Until) prepared = default;
         if (doWriteBack) {
+            if (headStartValues is not null && VariableCollection.Combine(Variables, vars, "TB_", headStartValues, false) is { Length: > 0 } conflict) { return conflict; }
             if (row is { IsDisposed: false }) {
                 foreach (var thisCol in Column) {
-                    if (row.VariableToCell(thisCol, vars, comment, startValues)) { return "Zeile wurde während des Skriptes verändert."; }
+                    if (row.VariableToCell(thisCol, vars, comment, startValues, ref prepared) is { Length: > 0 } error) { return error; }
                 }
             }
-            if (tableHeadVariables) {
-                var combined = VariableCollection.Combine(Variables, vars, "TB_").ToList();
-                foreach (var thisv in combined) {
-                    thisv.ReadOnly = true;
+            if (headStartValues is not null) {
+                // Nur die geänderten Werte melden. Die registrierten Variablen behalten ihre Sammlung.
+                lock (EventSuppressor) {
+                    if (IsDisposed || IsDataReloading || IsInitializing || IsFreezed || ReadOnly) { return "Tabellenvariablen sind nicht bearbeitbar."; }
+                    var error = VariableCollection.Combine(Variables, vars, "TB_", headStartValues, true);
+                    return IsFreezed ? FreezedReason : error;
                 }
-
-                // Mit UserCommand: geänderte Werte müssen die Datei erreichen —
-                // eine stille Übernahme würde beim Neustart weg sein. Unveränderte
-                // Werte feuern dank Änderungs-Guard der Setter keine Sätze.
-                _ = Variables.Update(combined, ChangeFlags.UserCommand, "Update aus Skript-Rückschreiben");
             }
         }
 
-        if (virtualcolumns) {
+        if (virtualcolumns && !doWriteBack) {
             if (row is { IsDisposed: false } ro) {
                 foreach (var thisCol in Column) {
                     if (!thisCol.SaveContent) {
-                        if (ro.VariableToCell(thisCol, vars, comment, startValues)) { return "Zeile wurde während des Skriptes verändert."; }
+                        if (ro.VariableToCell(thisCol, vars, comment, startValues, ref prepared) is { Length: > 0 } error) { return error; }
                     }
                 }
             }
@@ -2648,7 +2661,8 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
         }
     }
 
-    private  void Dispose(bool disposing) {
+    private void Dispose(bool disposing) {
+        if (disposing && !IsDisposed) { Saveable?.WaitDiskOperationFinished(); }
         if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
 
         if (disposing) {
@@ -2656,6 +2670,16 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             // nicht mehr auf die halb-verworfene Tabelle loslassen.
             _checker?.Dispose();
             _checker = null;
+
+            if (Saveable is { } saveable) {
+                // Die Datei-Verwaltung beenden, bevor ihre Daten freigegeben werden.
+                saveable.Loading -= SaveableLoading;
+                saveable.Loaded -= SaveableLoaded;
+                saveable.InvalidateView -= SaveableInvalidateView;
+                saveable.RefreshDataSystems -= SaveableRefreshDataSystems;
+                saveable.Freeze -= SaveableFreeze;
+                saveable.Dispose();
+            }
 
             LiveInstances.TryRemove(new KeyValuePair<string, Table>(KeyName, this));
 
@@ -2676,6 +2700,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
                 _permissionGroupsNewRow.Clear();
                 _tags.Clear();
                 _dictionaryWords.Clear();
+                DictionaryWordSet = FrozenSet<string>.Empty;
             } catch (Exception ex) {
                 Develop.DebugPrint(ErrorType.Error, "Fehler beim Dispose von " + KeyName, ex);
             }
@@ -2690,17 +2715,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             this.Unregister(SortDefinition);
             this.Unregister(ColumnArrangements);
 
-            if (Saveable is { } saveable) {
-                // Lebenszyklus der Datei-Verwaltung abmelden
-                saveable.Loading -= SaveableLoading;
-                saveable.Loaded -= SaveableLoaded;
-                saveable.InvalidateView -= SaveableInvalidateView;
-                saveable.RefreshDataSystems -= SaveableRefreshDataSystems;
-                saveable.Freeze -= SaveableFreeze;
 
-                // Die Datei-Verwaltung schließt ihre Handles danach.
-                saveable.Dispose();
-            }
         }
     }
 
@@ -2797,18 +2812,19 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
     private void OnWriteAccessChanged() {
         if (IsDisposed || IsInitializing) { return; }
+        if (WriteAccessChanged is null) { return; }
         var reason = IsValueEditable(string.Empty);
         WriteAccessChanged?.Invoke(this, new WriteAccessChangedEventArgs(string.IsNullOrEmpty(reason), reason));
     }
 
     private static Table? CreateInstance(string key) {
-        // Suchpfade sammeln: explizit vom Aufrufer (thread-static) plus
-        // die Pfade bereits geladener Tabellen.
+        // Nur bei einer Namenssuche die Ordner bereits geladener Tabellen verwenden.
         var folder = new List<string>(AdditionalSearchPathsOnThisThread);
-
-        foreach (var thisTb in LiveInstances.Values) {
-            if (thisTb is { IsDisposed: false, Saveable: not null } tbfn && tbfn.Filename.IsValidFilepathAndName()) {
-                folder.AddIfNotExists(tbfn.Filename.FilePath());
+        if (folder.Count == 0) {
+            foreach (var thisTb in LiveInstances.Values) {
+                if (thisTb is { IsDisposed: false, Saveable: not null } tbfn && tbfn.Filename.IsValidFilepathAndName()) {
+                    folder.AddIfNotExists(tbfn.Filename.FilePath());
+                }
             }
         }
 
@@ -2820,21 +2836,27 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             // Kopf-Datei-Muster) werden bewusst nicht mehr geraten.
             var fsFragment = f + "." + SuffixMainFile;
 
-            if (FileExists(fsFragment)) {
-                if (!SaveableFile.HasValidHead(fsFragment)) {
-                    Develop.DebugPrint(ErrorType.Warning, "Die Kopf-Datei '" + fsFragment + "' trägt keinen gültigen Layout-Kopf (alter Bestand oder beschädigt) und kann nicht geladen werden.");
+            var read = ReadAllBytes(fsFragment, 5);
+            if (read.Value is byte[] head) {
+                var tfn = new Table(key, new SaveableFile(fsFragment));
+                if (tfn.IsFreezed) {
+                    tfn.Dispose();
                     return null;
                 }
-
-                var tfn = new Table(key, new SaveableFile(fsFragment));
                 LoadingOnThisThread.Push(tfn);
                 try {
-                    tfn.LoadFromFile(fsFragment, false);
+                    tfn.Saveable?.LoadFromFile(fsFragment, false, head);
                 } finally {
                     LoadingOnThisThread.Pop();
                 }
+                if (!tfn.MainLoadDone) {
+                    tfn.Dispose();
+                    Develop.DebugPrint(ErrorType.Warning, "Kopf-Datei oder Datenbestand nicht vollständig lesbar: " + fsFragment);
+                    return null;
+                }
                 return tfn;
             }
+            if (read.FailedReason != FileMissing) { return null; }
         }
 
         //Develop.DebugPrint(ErrorType.Warning, "Tabelle '" + key + "' konnte in keinem Suchpfad gefunden werden.");
@@ -3066,14 +3088,9 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
 
         if (IsInitializing) { return; }
 
-        // Undo-Sätze nur einmal je Änderung erzeugen: Diagnose liest die Zahl mit,
-        // der Journal-Schrieb übernimmt die Sätze direkt. Schlägt der Schrieb fehl,
-        // wird die Tabelle eingefroren — Änderungen ohne sicheren Journal-Satz
-        // dürfen nicht weiterlaufen.
-        var undoRecords = e.UndoRecords();
-
+        // Nur dateigebundene Tabellen benötigen einen Journal-Eintrag.
         if (Saveable is { } s) {
-            _ = s.LogUndoEntry(undoRecords);
+            _ = s.LogUndoEntry(e.UndoRecords());
         }
 
         FragmentChanged?.Invoke(this, e);
@@ -3259,6 +3276,7 @@ public sealed class Table : LiveInstanceCache<Table>, ICreateByKey<Table>, IDisp
             case TableFragmentType.DictionaryWords:
                 _dictionaryWords.Clear();
                 _dictionaryWords.AddRange(record.ListContent);
+                DictionaryWordSet = _dictionaryWords.ToFrozenSet(StringComparer.Ordinal);
                 break;
 
             case TableFragmentType.PermissionGroupsNewRow:

@@ -11,6 +11,7 @@ public class LayoutPreviewListItem : ListItem {
     private const int ConstPadding = 8;
     private const int ConstTopPadding = 4;
     private Bitmap? _tmpBmp;
+    private int _previewVersion;
 
     #endregion
 
@@ -34,33 +35,14 @@ public class LayoutPreviewListItem : ListItem {
     #region Methods
 
     public override int HeightInControl(ListBoxAppearance style, int columnWidth, Design itemdesign) {
-        if (_tmpBmp is null) { GeneratePic(); }
-        if (_tmpBmp is null) { return columnWidth + ConstTopPadding + ConstPadding; }
-
+        var size = Page.IsDisposed ? Size.Empty : Page.PreviewSize(300, out _);
+        var sc = size.Width > 0 ? Math.Min(1, (float)size.Height / size.Width) : 1f;
         var badgeH = (int)Math.Ceiling(BadgeSize().Height);
-
-        var sc = (float)_tmpBmp.Height / _tmpBmp.Width;
-        if (sc > 1) { sc = 1; }
-
         return (int)(sc * (columnWidth - ConstPadding * 2)) + ConstTopPadding + badgeH * 2 / 3 + ConstPadding;
     }
 
-    protected override Size ComputeUntrimmedCanvasSize(Design itemdesign) {
-        try {
-            if (_tmpBmp is null) { GeneratePic(); }
-            if (_tmpBmp is null) { return new Size(300, 300 + ConstTopPadding + ConstPadding); }
-
-            var badgeH = (int)Math.Ceiling(BadgeSize().Height);
-
-            var sc = (float)_tmpBmp.Height / _tmpBmp.Width;
-            if (sc > 1) { sc = 1; }
-
-            return new Size(300, (int)(sc * (300 - ConstPadding * 2)) + ConstTopPadding + badgeH * 2 / 3 + ConstPadding);
-        } catch {
-            Develop.AbortAppIfStackOverflow();
-            return ComputeUntrimmedCanvasSize(itemdesign);
-        }
-    }
+    protected override Size ComputeUntrimmedCanvasSize(Design itemdesign) =>
+        new(300, HeightInControl(default, 300, itemdesign) + ConstTopPadding + ConstPadding);
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
@@ -70,7 +52,7 @@ public class LayoutPreviewListItem : ListItem {
     }
 
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, Design itemdesign, States state, bool drawBorderAndBack, bool translate, float offsetX, float offsetY, float zoom) {
-        if (_tmpBmp is null) { GeneratePic(); }
+        if (_tmpBmp is null || _previewVersion != Page.Version) { GeneratePic(); }
 
         if (drawBorderAndBack) {
             Skin.Draw_Back(gr, itemdesign, state, positionControl.ToRect(), null, false);
@@ -132,19 +114,19 @@ public class LayoutPreviewListItem : ListItem {
     }
 
     private void GeneratePic() {
-        if (Page is not { IsDisposed: false }) {
-            _tmpBmp = QuickImage.Get(ImageCode.Warnung, 128);
-            return;
+        RemovePic();
+        _previewVersion = Page.Version;
+        if (!Page.IsDisposed) {
+            try {
+                _tmpBmp = Page.GeneratePreviewBitmap(300);
+            } catch {
+                Develop.AbortAppIfStackOverflow();
+            }
         }
-
-        try {
-            _tmpBmp = Page.GeneratePreviewBitmap(300) ?? QuickImage.Get(ImageCode.Warnung, 64);
-        } catch {
-            _tmpBmp = QuickImage.Get(ImageCode.Warnung, 64);
-        }
+        _tmpBmp ??= new Bitmap((Bitmap)QuickImage.Get(ImageCode.Warnung, 64));
     }
 
-    private void RemovePic() {
+    internal void RemovePic() {
         _tmpBmp?.Dispose();
         _tmpBmp = null;
     }

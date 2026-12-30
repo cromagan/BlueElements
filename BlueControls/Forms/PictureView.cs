@@ -10,6 +10,7 @@ public partial class PictureView : FormWithStatusBar, IDisposableExtended {
 
     private readonly List<string> _fileList = [];
     private int _nr = -1;
+    private volatile int _loadVersion;
 
     #endregion
 
@@ -20,7 +21,7 @@ public partial class PictureView : FormWithStatusBar, IDisposableExtended {
     public PictureView(List<string>? fileList, bool mitScreenResize, string windowCaption, int imageno) : this(fileList, mitScreenResize, windowCaption, -1, imageno) { }
 
     public PictureView(Bitmap? bmp) : this(null, false, string.Empty, -1, -1) {
-        Pad.Bmp = bmp;
+        Pad.Bmp = bmp?.CloneFromBitmap();
         Pad.ZoomFit();
         btnZoomIn.Checked = true;
         btnChoose.Enabled = false;
@@ -50,7 +51,6 @@ public partial class PictureView : FormWithStatusBar, IDisposableExtended {
         btnChoose.Enabled = false;
 
         SetFiles(fileList, imageno);
-        LoadPic(imageno);
     }
 
     #endregion
@@ -68,26 +68,34 @@ public partial class PictureView : FormWithStatusBar, IDisposableExtended {
     #region Methods
 
     public void SetFiles(List<string>? fileList, int imageno) {
+        if (IsDisposed || Disposing) { return; }
         _fileList.Clear();
         if (fileList is not null) { _fileList.AddRange(fileList); }
         LoadPic(imageno);
     }
 
+    protected override void Dispose(bool disposing) {
+        if (disposing && !IsDisposed) {
+            _loadVersion++;
+            Pad.Bmp?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    protected override void OnHandleCreated(System.EventArgs e) {
+        base.OnHandleCreated(e);
+        if (_nr >= 0 && _nr < _fileList.Count && Pad.Bmp is null) { LoadPic(_nr); }
+    }
+
     protected void LoadPic(int nr) {
+        if (IsDisposed || Disposing) { return; }
+        var version = ++_loadVersion;
+        var previous = Pad.Bmp;
+        Pad.Bmp = null;
         Pad.Items?.Clear();
+        previous?.Dispose();
 
         _nr = nr;
-        if (nr < _fileList.Count && nr > -1) {
-            try {
-                Pad.Bmp = Image_FromFile(_fileList[nr]) as Bitmap;
-            } catch (Exception ex) {
-                Pad.Bmp = null;
-                Develop.DebugPrint("Fehler beim Laden des Bildes", ex);
-            }
-        } else {
-            Pad.Bmp = null;
-        }
-
         if (_fileList.Count < 2) {
             grpSeiten.Visible = false;
             grpSeiten.Enabled = false;
@@ -100,7 +108,20 @@ public partial class PictureView : FormWithStatusBar, IDisposableExtended {
             btnVor.Enabled = _nr < _fileList.Count - 1;
         }
 
+        if (IsHandleCreated && nr >= 0 && nr < _fileList.Count) {
+            UseWaitCursor = true;
+            _ = this.LoadBitmapAsync(_fileList[nr], () => version == _loadVersion, SetBitmap);
+        } else {
+            UseWaitCursor = false;
+            Pad.ZoomFit();
+        }
+    }
+
+    private void SetBitmap(Bitmap? bmp) {
+        UseWaitCursor = false;
+        Pad.Bmp = bmp;
         Pad.ZoomFit();
+        if (bmp is null) { UpdateStatus(ErrorType.Warning, ImageCode.Bild, "Das Bild konnte nicht geladen werden.", true); }
     }
 
     private void btnTopMost_CheckedChanged(object sender, System.EventArgs e) => TopMost = btnTopMost.Checked;

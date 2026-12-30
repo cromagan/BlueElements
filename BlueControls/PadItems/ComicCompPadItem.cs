@@ -52,8 +52,8 @@ public class ComicCompPadItem : PadItem {
             P2 = new PointM("Punkt2", 0, 0);
             PointsForSuccessfullyMove.Add(P1);
             PointsForSuccessfullyMove.Add(P2);
-            MovablePoint.Add(P1);
-            MovablePoint.Add(P2);
+            MovablePoint.Add(P1, ChangeFlags.None);
+            MovablePoint.Add(P2, ChangeFlags.None);
             CalculateJointMiddle(P1, P2);
             this.Register(JointPoints);
             ImageChanged();
@@ -105,13 +105,6 @@ public class ComicCompPadItem : PadItem {
     }
 
     protected override int SaveOrder => 999;
-
-    private bool ShowJointPoints {
-        get {
-            if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) { return icpi.ShowJointPoints; }
-            return false;
-        }
-    }
 
     #endregion
 
@@ -358,10 +351,6 @@ public class ComicCompPadItem : PadItem {
             gr.DrawLine(ZoomPad.PenGray, rUt, lUt);
             gr.DrawLine(ZoomPad.PenGray, lUt, lOt);
             gr.DrawLine(ZoomPad.PenGray, P1.CanvasToControl(zoom, offsetX, offsetY), P2.CanvasToControl(zoom, offsetX, offsetY));
-        }
-
-        if (!forPrinting && ShowJointPoints) {
-            DrawPoints(gr, JointPoints, zoom, offsetX, offsetY, Design.HandlePoint_Joint, States.Standard, true);
         }
     }
 

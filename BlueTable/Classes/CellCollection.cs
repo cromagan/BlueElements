@@ -148,25 +148,18 @@ public sealed class CellCollection : IDisposableExtended, IHasTable {
         var build = TryBuildLinkedCellFilterItems(linkedTable, inputColumn, null, null);
         if (build.IsFailed) { return build; }
 
-        if (build.Value is not FilterCollection fc) { return OperationResult.FailedInternalError; }
+        using var fc = build.Value as FilterCollection;
+        if (fc is null) { return OperationResult.FailedInternalError; }
 
         foreach (var filter in fc) {
             foreach (var sv in filter.SearchValue) {
                 if (!sv.Contains('~')) { continue; }
-                var match = false;
-                foreach (var thisC in tb.Column) {
-                    if (string.Equals($"~{thisC.KeyName}~", sv, StringComparison.OrdinalIgnoreCase)) {
-                        match = true;
-                        break;
-                    }
-                }
-                if (!match) {
+                if (sv.Length < 3 || sv[0] != '~' || sv[^1] != '~' || tb.Column.GetByKey(sv.AsSpan(1, sv.Length - 2)) is null) {
                     return OperationResult.Failed($"Suchwert '{sv}' ist ungültig. Erlaubt ist nur ~Spalte~ oder ein einfacher Wert.");
                 }
             }
         }
 
-        fc.Dispose();
         return OperationResult.Success;
     }
 
@@ -207,28 +200,10 @@ public sealed class CellCollection : IDisposableExtended, IHasTable {
     }
 
     internal void RemoveOrphans() {
-        try {
-            List<(ColumnItem column, RowItem row)> removeKeys = [];
-
-            foreach (var pair in _internal) {
-                if (!string.IsNullOrEmpty(pair.Value.Value)) {
-                    if (pair.Key.column.IsDisposed || pair.Key.row.IsDisposed) {
-                        removeKeys.Add(pair.Key);
-                    }
-                }
+        foreach (var pair in _internal) {
+            if (pair.Key.column.IsDisposed || pair.Key.row.IsDisposed) {
+                _ = _internal.TryRemove(pair);
             }
-
-            if (removeKeys.Count == 0) { return; }
-
-            foreach (var thisKey in removeKeys) {
-                if (!_internal.TryRemove(thisKey, out _)) {
-                    Develop.AbortAppIfStackOverflow();
-                    RemoveOrphans();
-                    return;
-                }
-            }
-        } catch {
-            Develop.AbortAppIfStackOverflow(); // Um Rauszufinden, ob endlos-Schleifen öfters  vorkommen. Zuletzt 24.11.2020
         }
     }
 
@@ -238,15 +213,15 @@ public sealed class CellCollection : IDisposableExtended, IHasTable {
 
     internal bool TryGetCell(ColumnItem column, RowItem row, out CellItem? cell) => _internal.TryGetValue((column, row), out cell);
 
-    internal bool TryRemove(ColumnItem column, RowItem row) => _internal.TryRemove((column, row), out _);
+    internal bool TryRemove(ColumnItem column, RowItem row, CellItem cell) => _internal.TryRemove(new((column, row), cell));
 
     private static OperationResult TryBuildLinkedCellFilterItems(Table linkedTable, ColumnItem inputColumn, RowItem? inputRow, VariableCollection? varcol) {
         var fi = new FilterCollection(linkedTable, "linked cell filter");
+        var complete = false;
         try {
             foreach (var thisFi in inputColumn.LinkedCellFilter) {
-                if (!thisFi.Contains('|')) { return OperationResult.Failed("Veraltetes Filterformat"); }
-
                 var x = thisFi.SplitBy("|");
+                if (x.Length < 3) { return OperationResult.Failed("Veraltetes Filterformat"); }
                 var c = linkedTable.Column[x[0]];
                 if (c is null) { return OperationResult.Failed($"Die Spalte {x[0]}, nach der gefiltert werden soll, existiert nicht."); }
 
@@ -264,7 +239,9 @@ public sealed class CellCollection : IDisposableExtended, IHasTable {
 
                 if (value.Contains('\r')) { return OperationResult.Failed("Eine wurde mit einer Leerzeile aufgelöst."); }
 
-                fi.Add(new FilterItem(c, FilterType.Istgleich, value));
+                var item = new FilterItem(c, FilterType.Istgleich, value);
+                var added = fi.Add(item, ChangeFlags.None);
+                if (added.IsFailed) { return added; }
             }
 
             if (fi.Count == 0 && inputColumn.RelationType != RelationType.DropDownValues) { return OperationResult.Failed("Keine gültigen Suchkriterien definiert."); }
@@ -275,10 +252,12 @@ public sealed class CellCollection : IDisposableExtended, IHasTable {
                 }
             }
 
+            complete = true;
             return new OperationResult(fi);
         } catch (Exception ex) {
-            fi.Dispose();
             return OperationResult.Failed(ex);
+        } finally {
+            if (!complete) { fi.Dispose(); }
         }
     }
 

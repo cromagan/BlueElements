@@ -19,9 +19,12 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     #region Fields
 
     private ColumnItem? _column;
+    private (ColumnItem? Column, bool Admin, bool TableAdmin) _style;
 
     private string _columnKey;
     private RowItem? _lastrow;
+    private int _readingCell;
+    private string _displayedValue = string.Empty;
     private CancellationTokenSource? _markerCancellation;
 
     #endregion
@@ -36,7 +39,7 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     public FlexiControlForCell(string columnKey, CaptionPosition captionPosition, string strategy) : base(false, false, false) {
         // Dieser Aufruf ist für den Designer erforderlich.
         InitializeComponent();
-        // Fügen Sie Initialisierungen nach dem InitializeComponent()-Aufruf hinzu.
+        // Spalte und Eingabestrategie des Feldes vorbereiten.
         Size = new Size(300, 300);
         f.ShowInfoWhenDisabled = true;
         f.CaptionPosition = captionPosition;
@@ -53,10 +56,8 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
 
     public string Caption {
         get {
-            _column ??= Column;
-
-            if (_column is not null) {
-                return _column.ReadableText() + ":";
+            if (Column is { } column) {
+                return column.ReadableText() + ":";
             }
 
             if (!string.IsNullOrEmpty(_columnKey)) {
@@ -72,13 +73,9 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
 
     public ColumnItem? Column {
         get {
-            try {
-                return _column ??= TableInput is { IsDisposed: false } tb ? tb.Column[_columnKey] : null;
-            } catch {
-                // Multitasking sei dank kann _table trotzem null sein...
-                Develop.AbortAppIfStackOverflow();
-                return Column;
-            }
+            if (TableInput is not { IsDisposed: false } tb) { return null; }
+            if (_column is not { IsDisposed: false } || _column.Table != tb) { _column = tb.Column[_columnKey]; }
+            return _column;
         }
     }
 
@@ -89,7 +86,7 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
             if (_columnKey == value) { return; }
             _columnKey = value;
             Invalidate_CachedColumn();
-            Invalidate();
+            Invalidate_RowsInput();
         }
     }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -113,13 +110,24 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
 
     #region Methods
 
+    internal static void UpdateVisibleFields(ConnectedFormulaView view) {
+        foreach (var child in view.Childs.ToArray()) {
+            if (view.IsDisposed || view.Disposing || !view.Visible) { return; }
+            if (child is FlexiControlForCell { IsDisposed: false, Disposing: false, Visible: true, IsHandleCreated: true } field &&
+                field.Parent == view && field._readingCell == 0 && field.Parents.Count == 1 && field.Parents[0] == view) {
+                field.HandleChangesNow();
+            }
+        }
+    }
+
     public void StyleFromColumn(ColumnItem? frontcolumn, ColumnItem? backcolumn) {
+        _style = default;
         f.BeginUpdate();
         try {
             if (backcolumn is { IsDisposed: false } && frontcolumn is { IsDisposed: false }) {
                 // Front Column
                 f.QuickInfo = RowTableElement.QuickInfoText(frontcolumn, string.Empty);
-                f.CustomVocabulary = frontcolumn.Table is { IsDisposed: false } tb ? new HashSet<string>(tb.DictionaryWords) : null;
+                f.CustomVocabulary = frontcolumn.Table?.DictionaryWordSet;
 
                 var r = TableView.RendererOf(frontcolumn, Win11);
                 f.Suffix = r switch {
@@ -129,11 +137,11 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
                 };
                 f.OpticalReplace = r switch {
                     ImageAndTextRenderer iat => iat.Text_ersetzen,
-                    _ => new([])
+                    _ => System.Collections.ObjectModel.ReadOnlyCollection<string>.Empty
                 };
 
                 // Back Column
-                f.ListItems = ItemsOf(backcolumn, null, 10000, r).ToList();
+                f.ListItems = ItemsOf(backcolumn, null, 10000, r);
                 f.TextInputAllowed = backcolumn.EditableWithTextInput;
                 f.RaiseChangeDelay = backcolumn.HasAutoRepair ? 10 : 1;
                 f.GetStyleFrom(backcolumn);
@@ -144,16 +152,16 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
 
                 // Undo-Historie existiert nur, wenn der Zellinhalt gespeichert wird.
                 // CanBeChangedByRules regelt nur Skripte/Regeln und ist hier kein Kriterium.
-                List<ListItem> contextMenu = [];
+                List<ListItem>? contextMenu = null;
                 if (backcolumn.SaveContent && IsAdministrator()) {
-                    contextMenu.Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), Contextmenu_RestorePreviousContent, true, string.Empty));
+                    (contextMenu ??= []).Add(ItemOf("Vorherigen Inhalt wiederherstellen", QuickImage.Get(ImageCode.Undo, IContextMenu.IconSize), Contextmenu_RestorePreviousContent, true, string.Empty));
                 }
 
                 if (backcolumn.Table is { IsDisposed: false } tbl && tbl.IsAdministrator()) {
-                    contextMenu.Add(ItemOf("Spalteneigenschaften bearbeiten", QuickImage.Get(ImageCode.Spalte, IContextMenu.IconSize, ImageCode.Stift), Contextmenu_EditColumnProperties, true));
+                    (contextMenu ??= []).Add(ItemOf("Spalteneigenschaften bearbeiten", QuickImage.Get(ImageCode.Spalte, IContextMenu.IconSize, ImageCode.Stift), Contextmenu_EditColumnProperties, true));
                 }
 
-                f.CustomContextMenuItems = contextMenu.Count > 0 ? new([.. contextMenu]) : null;
+                f.CustomContextMenuItems = contextMenu?.AsReadOnly();
             } else {
                 f.ListItems = null;
                 f.RaiseChangeDelay = 1;
@@ -171,11 +179,10 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     /// <param name="disposing">True, wenn verwaltete Ressourcen gelöscht werden sollen; andernfalls False.</param>
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            _markerCancellation?.Cancel();
-            _markerCancellation?.Dispose();
+            Interlocked.Exchange(ref _markerCancellation, null)?.Cancel();
             f.Dispose();
             components?.Dispose();
-            RestartMarker(); // Restart beendet den Marker und starten ihn bei Bedarf
+            // Der Marker bleibt beim Verwerfen beendet.
         }
 
         base.Dispose(disposing);
@@ -196,124 +203,137 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
         if (IsDisposed) { return; }
         if (RowsInputChangedHandled && FilterInputChangedHandled) { return; }
 
-        if (!f.Allinitialized) { return; }
-
         DoInputFilter(null, false);
         base.HandleChangesNow(); // Erst nach DoInputFilter - so kann die InputTabelle befüllt werden.
         RowsInputChangedHandled = true;
-        _lastrow = RowSingleOrNull();
-        _column ??= Column;
+        _readingCell++;
+        try {
+            _lastrow = RowSingleOrNull();
+            _column = Column;
 
-        if (_lastrow is not null) { StyleFromColumn(_column, _lastrow); }
-        SetValueFromCell(_column, _lastrow);
-        CheckEnabledState(_column, _lastrow);
+            if (_lastrow is not null) { StyleFromColumn(_column, _lastrow); }
+            SetValueFromCell(_column, _lastrow);
+            CheckEnabledState(_column, _lastrow);
+            if (!f.Allinitialized && f.Visible && f.IsHandleCreated) { f.CreateSubControls(); }
+        } finally {
+            _readingCell--;
+        }
 
+        RestartMarker();
         if (_lastrow?.CheckRow() is { } rce) {
             TableInput_RowChecked(this, rce);
         }
     }
 
-    protected override void TableInput_CellValueChanged(object? sender, CellEventArgs e) {
-        try {
-            if (InvokeRequired) {
-                Invoke(new Action(() => TableInput_CellValueChanged(sender, e)));
-                return;
-            }
-
-            if (e.Row != _lastrow) { return; }
-            if (e.Column == _column) {
-                SetValueFromCell(_column, e.Row);
-            }
-
-            if (e.Column == _column || e.Column == e.Column.Table?.Column.SysLocked) {
-                CheckEnabledState(_column, e.Row);
-            }
-        } catch {
-            // Invoke: auf das verworfene Ojekt blah blah
-            if (!IsDisposed) {
-                Develop.AbortAppIfStackOverflow();
-                TableInput_CellValueChanged(sender, e);
-            }
+    protected override void OnVisibleChanged(System.EventArgs e) {
+        base.OnVisibleChanged(e);
+        if (IsHandleCreated && Visible && !IsDisposed && !Disposing && Parent is ConnectedFormulaView { FilterOutput.Count: > 0 }) {
+            HandleChangesNow();
         }
     }
 
-    protected override void TableInput_ColumnFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (e.SourceKey == _column?.KeyName) {
-            Invalidate_FilterInput();
+    protected override void TableInput_CellValueChanged(object? sender, CellEventArgs e) {
+        if (Disposing || IsDisposed || e.Row != _lastrow) { return; }
+        if (e.Column != _column && e.Column != e.Column.Table?.Column.SysLocked) { return; }
+
+        if (InvokeRequired) {
+            // Der schreibende Thread darf beim Schließen nicht auf das Fenster warten.
+            try {
+                BeginInvoke(new EventHandler<CellEventArgs>(TableInput_CellValueChanged), sender, e);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
         }
+
+        if (e.Column == _column) {
+            SetValueFromCell(_column, e.Row);
+            RestartMarker();
+        }
+        CheckEnabledState(_column, e.Row);
+    }
+
+    protected override void TableInput_ColumnFragmentChanged(object? sender, FragmentChangedEventArgs e) {
+        if (IsDisposed || Disposing || e.SourceKey != _column?.KeyName && !string.Equals(e.SourceKey, _columnKey, StringComparison.OrdinalIgnoreCase)) { return; }
+        if (InvokeRequired) {
+            try {
+                BeginInvoke(new EventHandler<FragmentChangedEventArgs>(TableInput_ColumnFragmentChanged), sender, e);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
+        }
+
+        Invalidate_CachedColumn();
+        Invalidate_FilterInput();
     }
 
     protected override void TableInput_Loaded(object? sender, System.EventArgs e) {
         if (Disposing || IsDisposed) { return; }
-
         if (InvokeRequired) {
             try {
-                Invoke(new Action(() => TableInput_Loaded(sender, e)));
-                return;
-            } catch {
-                // Kann dank Multitasking disposed sein
-                Develop.AbortAppIfStackOverflow();
-                TableInput_Loaded(sender, e); // am Anfang der Routine wird auf disposed geprüft
-                return;
-            }
+                BeginInvoke(new EventHandler(TableInput_Loaded), sender, e);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
         }
 
         Invalidate_CachedColumn();
+        Invalidate_RowsInput();
     }
 
     protected override void TableInput_RowChecked(object? sender, RowPrepareFormulaEventArgs e) {
-        if (!FilterInputChangedHandled || !RowsInputChangedHandled) { return; }
+        if (Disposing || IsDisposed || !FilterInputChangedHandled || !RowsInputChangedHandled || e.Row != _lastrow) { return; }
 
-        if (e.Row != _lastrow) { return; }
-        if (e.ColumnsWithErrors is null) {
+        if (InvokeRequired) {
+            try {
+                BeginInvoke(new EventHandler<RowPrepareFormulaEventArgs>(TableInput_RowChecked), sender, e);
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
+        }
+
+        if (e.ColumnsWithErrors is not { Count: > 0 } errors || _column is null) {
             f.InfoText = string.Empty;
             return;
         }
 
-        var sb = new System.Text.StringBuilder();
-        foreach (var thisString in e.ColumnsWithErrors) {
-            var x = thisString.SplitAndCutBy("|");
-            if (_column is not null && string.Equals(x[0], _column.KeyName, StringComparison.OrdinalIgnoreCase)) {
-                if (!string.IsNullOrEmpty(f.InfoText)) { f.InfoText += "<br><hr><br>"; }
-                sb.Append(x[1]);
-            }
+        System.Text.StringBuilder? sb = null;
+        foreach (var thisString in errors) {
+            var sep = thisString.IndexOf('|');
+            if (sep < 0 || !thisString.AsSpan(0, sep).Equals(_column.KeyName, StringComparison.OrdinalIgnoreCase)) { continue; }
+            sb ??= new System.Text.StringBuilder();
+            if (sb.Length > 0) { sb.Append("<br><hr><br>"); }
+            sb.Append(thisString.AsSpan(sep + 1));
         }
-        f.InfoText = sb.ToString();
+        f.InfoText = sb?.ToString() ?? string.Empty;
     }
 
-    private async Task ActivateMarker() {
-        if (IsDisposed) { return; }
-        if (!f.Strategy.SupportsWordHighlighting) { return; }
-        if (!FilterInputChangedHandled || !RowsInputChangedHandled) { return; }
-        if (string.IsNullOrEmpty(f.Value)) { return; }
-        if (_column is not { IsDisposed: false }) { return; }
-        if (!_column.Relationship_to_First) { return; }
-        if (TableInput is not { IsDisposed: false } tb) { return; }
-        if (_lastrow is not { IsDisposed: false }) { return; }
-
-        var col = tb.Column.First;
-        if (col is null) { return; }
-
-        var names = col.GetCellContentsSortedByLength().Select(x => x.value).ToList();
-        if (names.Count == 0) { return; }
-
-        var ownWord = _lastrow.CellFirstString();
-        if (string.IsNullOrEmpty(ownWord)) { return; }
-
-        // Alten Task abbrechen. Tausch zuerst, damit parallele Läufe nie dieselbe CTS Canceln/Disposen
-        var cts = new CancellationTokenSource();
-        var oldCts = Interlocked.Exchange(ref _markerCancellation, cts);
-        if (oldCts is not null) {
-            oldCts.Cancel();
-            oldCts.Dispose();
-        }
-
+    private async Task ActivateMarker(RowItem row, ColumnItem col) {
+        // Nur der zugehörige Lauf gibt seine Abbruchquelle frei.
+        using var cts = new CancellationTokenSource();
+        _markerCancellation = cts;
         try {
+            // Änderungen derselben UI-Aktualisierung zusammenfassen.
+            await Task.Yield();
+            cts.Token.ThrowIfCancellationRequested();
+            var ownWord = row.CellFirstString();
+            if (ownWord.Length == 0 || f.Value.Length == 0) {
+                await f.HighlightWordsAsync([], string.Empty, cts.Token);
+                return;
+            }
+
+            List<string> ReadNames() {
+                var entries = col.GetCellContentsSortedByLength();
+                cts.Token.ThrowIfCancellationRequested();
+                var names = new List<string>(entries.Count);
+                foreach (var entry in entries) { names.Add(entry.value); }
+                return names;
+            }
+
+            var names = await Task.Run(ReadNames, cts.Token);
+            if (cts.IsCancellationRequested || IsDisposed || row != _lastrow || row.IsDisposed || col.IsDisposed) { return; }
             await f.HighlightWordsAsync(names, ownWord, cts.Token);
-        } catch (OperationCanceledException) {
-            // Normal bei Cancel
+        } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
+            // Ein neuer Text oder eine andere Zeile hat Vorrang.
         } catch (Exception ex) {
             Develop.DebugPrint("Marker Fehler: " + ex.Message);
+        } finally {
+            Interlocked.CompareExchange(ref _markerCancellation, null, cts);
         }
     }
 
@@ -323,28 +343,34 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
             return;
         }
 
-        if (!Parent.Enabled) {
-            f.DisabledReason = "Übergeordnetes Formular deaktiviert.";
-            return;
-        }
-
-        if (column is null) {
+        if (column is not { IsDisposed: false, Table: { IsDisposed: false } table }) {
             f.DisabledReason = "Kein Bezug zu einer Spalte.";
             return;
         }
 
-        if (row is null) {
+        if (row is not { IsDisposed: false }) {
             f.DisabledReason = "Kein Bezug zu einer Zelle.";
             return;
         }
 
-        if (row.Table != column.Table) {
+        if (row.Table != table) {
             f.DisabledReason = "Interner Fehler. Admin verständigen.";
             return;
         }
 
-        // PowerEdit umgeht Zell- und Zeilensperren.
-        f.DisabledReason = column.Table is { PowerEdit: true } ? string.Empty : TableView.IsCellEditable(column, row, row.ChunkValue); // Rechteverwaltung einfliesen lassen.
+        // PowerEdit umgeht Zell- und Zeilensperren, die Tabellensperre bleibt wirksam.
+        if (table.PowerEdit) {
+            f.DisabledReason = table.IsGenericEditable(false);
+            return;
+        }
+
+        var chunk = row.ChunkValue;
+        if (chunk is { Length: > 0 } && column.RelationType != RelationType.CellValues && Parent is ConnectedFormulaView view) {
+            var reason = TableView.CellPermissionError(table, column, row, chunk);
+            f.DisabledReason = reason.Length > 0 ? reason : view.ChunkErrorForDisplay(table, row, chunk);
+        } else {
+            f.DisabledReason = TableView.IsCellEditable(column, row, chunk);
+        }
     }
 
     private void Contextmenu_RestorePreviousContent(object? sender, ContextMenuEventArgs e) {
@@ -363,7 +389,8 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
         if (e.Control is TextBox textBox) {
             textBox.TextChanged += TextBox_TextChanged;
         }
-        Invalidate_RowsInput();
+        if (_readingCell > 0) { return; }
+        RowsInputChangedHandled = false;
         if (!IsUpdating) { Invalidate(); }
     }
 
@@ -374,7 +401,7 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     }
 
     private void F_EnabledChanged(object? sender, System.EventArgs e) {
-        if (Visible && Enabled) { RestartMarker(); }
+        RestartMarker();
     }
 
     private void F_NavigateToNext(object? sender, NavigationDirectionEventArgs e) {
@@ -384,43 +411,57 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     private void F_ValueChanged(object? sender, System.EventArgs e) => ValueToCell();
 
     private void F_VisibleChanged(object? sender, System.EventArgs e) {
-        if (Visible && Enabled) { RestartMarker(); }
+        RestartMarker();
     }
 
-    private void Invalidate_CachedColumn() => _column = null;
+    private void Invalidate_CachedColumn() {
+        _column = null;
+        _style = default;
+    }
 
     private void RestartMarker() {
-        if (!f.Strategy.SupportsWordHighlighting) { return; }
-        // Visible/Enabled nur am UI-Thread lesen — der Getter des Hintergrundtasks wirft sonst NRE bei parallelem Dispose
-        try {
-            if (IsDisposed || Disposing || !Visible || !Enabled) { return; }
-        } catch {
-            // Kann dank Multitasking disposed sein
-            return;
-        }
-        // Fire-and-forget Pattern für Event-Handler
-        Task.Run(async () => {
-            try {
-                await ActivateMarker();
-            } catch (Exception ex) {
-                Develop.DebugPrint("RestartMarker Fehler: " + ex.Message);
-            }
-        });
+        // Steuerelemente nur auf dem UI-Thread lesen.
+        Interlocked.Exchange(ref _markerCancellation, null)?.Cancel();
+        if (IsDisposed || Disposing || _readingCell > 0 || !Visible || !Enabled) { return; }
+        if (!FilterInputChangedHandled || !RowsInputChangedHandled) { return; }
+        if (_column is not { IsDisposed: false, Relationship_to_First: true } || !f.Strategy.SupportsWordHighlighting) { return; }
+        if (_lastrow is not { IsDisposed: false } row || TableInput?.Column.First is not { IsDisposed: false } col) { return; }
+        _ = ActivateMarker(row, col);
     }
 
     private void SetValueFromCell(ColumnItem? column, RowItem? row) {
-        if (IsDisposed) { return; }
+        if (IsDisposed || Disposing) { return; }
 
-        if (column is null || row is null) {
-            f.Value = string.Empty;
-            f.InfoText = string.Empty;
-            return;
+        // Das Befüllen löst ValueChanged aus und darf nie in die Tabelle zurückschreiben.
+        _readingCell++;
+        try {
+            if (column is not { IsDisposed: false } || row is not { IsDisposed: false }) {
+                _displayedValue = string.Empty;
+                f.Value = string.Empty;
+                f.InfoText = string.Empty;
+                return;
+            }
+
+            _displayedValue = row.CellGetString(column);
+            f.Value = _displayedValue;
+        } finally {
+            _readingCell--;
         }
-
-        f.Value = row.CellGetString(column);
     }
 
     private void StyleFromColumn(ColumnItem? column, RowItem row) {
+        if (column is { IsDisposed: false, RelationType: RelationType.None, ShowValuesOfOtherCellsInDropdown: false, Table: { IsDisposed: false } tb }) {
+            var style = (column, IsAdministrator(), tb.IsAdministrator());
+            if (_style == style) {
+                f.CustomVocabulary = tb.DictionaryWordSet;
+                return;
+            }
+
+            StyleFromColumn(column, column);
+            _style = style;
+            return;
+        }
+
         var realColumn = column;
 
         if (column?.RelationType == RelationType.CellValues) {
@@ -433,22 +474,43 @@ public partial class FlexiControlForCell : GenericControlReciver, IAutoNext {
     private void TextBox_TextChanged(object? sender, System.EventArgs e) => RestartMarker();
 
     private void ValueToCell() {
-        if (!f.Enabled) { return; } // Versuch. Eigentlich darf das Steuerelement dann nur empfangen und nix ändern.
+        if (_readingCell != 0 || IsDisposed || Disposing || !f.Enabled) { return; } // Gesperrte Felder nur anzeigen.
 
-        if (_column is not { IsDisposed: false }) { return; }
-
+        if (_column is not { IsDisposed: false, Table: { IsDisposed: false } tb } column) { return; }
         if (!FilterInputChangedHandled || !RowsInputChangedHandled) { return; }
+        if (_lastrow is not { IsDisposed: false } row || row.Table != tb || row != FilterInput?.RowSingleOrNull) { return; }
 
-        if (_lastrow is not { IsDisposed: false } row) { return; }
-
-        var oldVal = row.CellGetString(_column);
-        var newValue = _column.AutoCorrect(f.Value, true);
-
+        var oldVal = _displayedValue;
+        var newValue = f.Value;
         if (oldVal == newValue) { return; }
+        var view = Parent as ConnectedFormulaView;
+        if (view is not null && Parents.Contains(view) && view.ShowingRow != row) {
+            TableView.NotEditableInfo("Die Eingangszeile wurde gewechselt. Eingabe nicht gespeichert.");
+            return;
+        }
 
-        var cellResult = row.CellSet(_column, newValue, "Über Formular bearbeitet (FlexiControl)");
-        if (!string.IsNullOrEmpty(cellResult)) {
-            QuickNote.Show(NoteSymbols.Critical, "Fehler");
+        // Rechte und Chunk-Sperren können sich seit der Anzeige geändert haben.
+        var chunk = row.ChunkValue;
+        var target = column == tb.Column.ChunkValueColumn ? column.AutoCorrect(newValue, true) : chunk;
+        var error = tb.PowerEdit ? tb.IsGenericEditable(false) : TableView.IsCellEditable(column, row, target);
+        if (error.Length == 0) { error = tb.PrepareEdit(chunk); }
+        if (error.Length == 0 && target != chunk) { error = tb.PrepareEdit(target); }
+        if (error.Length > 0) {
+            TableView.NotEditableInfo(error);
+            return;
+        }
+
+        if (IsDisposed || Disposing || row.IsDisposed || column.IsDisposed || _column != column || _lastrow != row ||
+            (view is not null && (Parent != view || (Parents.Contains(view) && view.ShowingRow != row))) ||
+            !FilterInputChangedHandled || !RowsInputChangedHandled || row != FilterInput?.RowSingleOrNull ||
+            !f.Enabled || f.Value != newValue || _displayedValue != oldVal || chunk != row.ChunkValue) {
+            TableView.NotEditableInfo("Die Zelle wurde zwischenzeitlich geändert. Eingabe nicht gespeichert.");
+            return;
+        }
+
+        var cellResult = row.CellSet(column, newValue, "Über Formular bearbeitet (FlexiControl)", BlueBasics.Enums.ChangeFlags.UserCommand, UserName, DateTime.UtcNow, oldVal);
+        if (cellResult.Length > 0) {
+            TableView.NotEditableInfo(cellResult);
             return;
         }
         row.CheckRow();

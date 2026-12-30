@@ -170,19 +170,16 @@ public sealed class BitmapPadItem : SizeableRectanglePadItem, ICanHaveVariables,
     }
 
     public void Datei_laden() {
-        if (BitmapValue is not null) {
-            if (MessageBox.Show("Vorhandenes Bild überschreiben?", ImageCode.Warnung, "Ja", "Nein") != 0) { return; }
+        var previous = BitmapValue;
+        if (previous is not null && MessageBox.Show("Vorhandenes Bild überschreiben?", ImageCode.Warnung, "Ja", "Nein") != 0) { return; }
+        const string filter = "PNG Portable Network Graphics|*.png|JPG Jpeg Interchange|*.jpg|Bmp Windows Bitmap|*.bmp";
+        if (FileDialogs.ChooseFile("Bild wählen", filter) is not { Length: > 0 } file || IsDisposed) { return; }
+        if (Image_FromFile(file) is not Bitmap bitmap) { return; }
+        if (IsDisposed || ParentPage is { CanEditItems: false } || BitmapValue != previous) {
+            bitmap.Dispose();
+            return;
         }
-        var e = new System.Windows.Forms.OpenFileDialog() {
-            CheckFileExists = true,
-            Multiselect = false,
-            Title = "Bild wählen:",
-            Filter = "PNG Portable Network Graphics|*.png|JPG Jpeg Interchange|*.jpg|Bmp Windows Bitmap|*.bmp"
-        };
-        e.ShowDialog();
-
-        if (!FileExists(e.FileName)) { return; }
-        BitmapValue = (Bitmap?)Image_FromFile(e.FileName);
+        BitmapValue = bitmap;
     }
 
     public override List<GenericControl> GetProperties(int widthOfControl) {

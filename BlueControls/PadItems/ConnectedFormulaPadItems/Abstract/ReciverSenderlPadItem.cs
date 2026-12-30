@@ -52,35 +52,30 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     /// </summary>
     public Table? TableOutput {
         get {
-            if (TableInputMustMatchOutputTable && TableInput is { IsDisposed: false }) { return TableInput; }
+            if (TableSource is not { } source) { return null; }
+            if (source._tableOutputTried && source._tableOutput is not { IsDisposed: true }) { return source._tableOutput; }
 
-            if (_tableOutputTried) { return _tableOutput; }
+            source._tableOutputTried = true;
+            var table = source.TableOutputName.Length > 0 ? Table.Get(source.TableOutputName) : null;
 
-            _tableOutputTried = true;
-            _tableOutput = Table.Get(TableOutputName);
-
-            // Fallback: Wenn die Tabelle namentlich nicht gefunden wurde
-            // (z. B. weil noch keine andere Tabelle geladen ist und der
-            // Name kein Dateipfad ist), versuche es mit dem HintPath.
-            if (_tableOutput is null && _tableOutputHintPath is { Length: > 0 }) {
-                _tableOutput = Table.Get(_tableOutputHintPath);
+            // Bei unbekanntem Tabellennamen den gespeicherten Pfad versuchen.
+            if (table is null && source._tableOutputHintPath.Length > 0) {
+                table = Table.Get(source._tableOutputHintPath);
             }
 
-            // HintPath aus der gefundenen Tabelle aktualisieren, damit er
-            // beim nächsten Speichern aktuell ist — auch wenn die Tabelle
-            // über den Namen (ohne HintPath) gefunden wurde.
-            if (_tableOutput is { Filename: { Length: > 0 } fn }) {
-                _tableOutputHintPath = fn;
+            // Den Pfad für den nächsten Ladevorgang aktuell halten.
+            if (table is { IsDisposed: false, Filename: { Length: > 0 } fn }) {
+                source._tableOutputHintPath = fn;
             }
 
-            return _tableOutput;
+            return source._tableOutput = table is { IsDisposed: false } ? table : null;
         }
         set {
             if (IsDisposed) { return; }
 
             if (TableInputMustMatchOutputTable && !AllowedInputFilter.HasFlag(AllowedInputFilter.None)) { return; }
 
-            if (value == TableOutput) { return; }
+            if (ReferenceEquals(value, _tableOutput) && (value is not null || !HasTableOutputReference)) { return; }
 
             _tableOutput = value;
             TableOutputName = value?.KeyName ?? string.Empty;
@@ -93,26 +88,28 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     }
 
     /// <summary>
-    /// Die Ausgangs-Tabelle, ohne einen Ladeversuch auszulösen; null, wenn sie
-    /// (noch) nicht aufgelöst ist. Sichtbarkeits- und Nachfass-Logik beladen damit
-    /// keine Tabellen unsichtbarer Elemente.
+    /// Liefert die Ausgangstabelle, ohne eine Tabelle nachzuladen.
     /// </summary>
-    public Table? TableOutput_WhenLoaded {
+    public Table? TableOutput_WhenLoaded => TableSource?._tableOutput is { IsDisposed: false } t ? t : null;
+
+    internal bool HasTableOutputReference => TableOutputName.Length > 0 || _tableOutputHintPath.Length > 0;
+
+    private ReciverSenderPadItem? TableSource {
         get {
-            if (_tableOutput is { IsDisposed: false }) { return _tableOutput; }
-
-            // Passiv über die Eingangskette: Nur bereits aufgelöste Vorgänger lesen.
-            foreach (var quelle in GetFilterFromGet()) {
-                if (quelle.TableOutput_WhenLoaded is { IsDisposed: false } t) { return t; }
+            var current = this;
+            HashSet<ReciverSenderPadItem>? visited = null;
+            while (!current.IsDisposed && current.TableInputMustMatchOutputTable && current.Parents.Count > 0) {
+                // Ein fehlender oder zyklischer Eingang hat keine sichere Zieltabelle.
+                if (current.GetFilterFromGet() is not { Count: > 0 } parents || parents[0] == this) { return null; }
+                if (current != this && !(visited ??= new(ReferenceEqualityComparer.Instance)).Add(current)) { return null; }
+                current = parents[0];
             }
-
-            return null;
+            return current.IsDisposed ? null : current;
         }
     }
 
     /// <summary>
-    /// Der gespeicherte Name der Ausgangs-Tabelle; leer, wenn keine angegeben ist.
-    /// Für Diagnosen ohne Ladezugriff.
+    /// Gespeicherter Name der Ausgangstabelle ohne Ladezugriff.
     /// </summary>
     public string TableOutputName { get; private set; } = string.Empty;
 
@@ -130,15 +127,9 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     #region Methods
 
     /// <summary>
-    /// Weist beim Aufnehmen in eine Seite die freie Ausgangs-Farbe neu zu.
-    /// Befindet sich die Seite im Parse-/Initialisierungs-Modus (IsEventsSuppressed),
-    /// wird dieses Item gerade aus einem Speicherstand geladen. Die Neuzuweisung
-    /// darf dann keine Versionserhoehung ausloesen - sonst wuerde das die Version
-    /// bei jedem Roundtrip (altes Format <-> JSON) kuenstlich hochzaehlen.
-    /// Im interaktiven Fall (Drag & Drop im Editor) ist die Seite nicht
-    /// suppressed und das Verhalten bleibt wie bisher.
+    /// Weist eine freie Ausgangsfarbe zu, beim Laden ohne Versionsänderung.
     /// </summary>
-    internal void UpdateOutputColorId() {
+    internal void UpdateOutputColorId(int colorId) {
         if (IsDisposed) { return; }
 
         if (ParentPage is not { } parent) { return; }
@@ -146,8 +137,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         var suppress = parent.IsEventsSuppressed;
         if (suppress) { BeginInit(); }
         try {
-            OutputColorId = -1;
-            OutputColorId = GetFreeColorId();
+            OutputColorId = colorId;
         } finally {
             if (suppress) { EndInit(); }
         }
@@ -159,7 +149,7 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
                 return "Eingehendes Objekt nicht gewählt.";
             }
 
-            return "Ausgehende Tabelle nicht angegeben.";
+            return HasTableOutputReference ? "Die zugeordnete Tabelle ist nicht erreichbar." : "Ausgehende Tabelle nicht angegeben.";
         }
 
         return base.ErrorReason();
@@ -186,9 +176,19 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
                 result.Add(new FlexiControl("<imagecode=Information|16> Ausgangstabelle wird über den Eingang gewählt.", widthOfControl, false));
             }
         } else {
-            result.Add(new FlexiControlForProperty<Table?>(() => TableOutput, AllAvailableTables()));
-            if (TableOutput is { } tbo) {
-                result.Add(new FlexiControlForDelegate(tbo));
+            outp = TableOutput;
+            var tables = AllAvailableTables();
+            if (tables.Count == 0 && ParentPage?.GetConnectedFormula()?.Filename.FilePath() is { Length: > 0 } folder) {
+                foreach (var file in BlueBasics.ClassesStatic.IO.GetFiles(folder, "*." + Table.SuffixMainFile, SearchOption.TopDirectoryOnly)) {
+                    tables.Add(ItemOf(file.FileNameWithoutSuffix(), file));
+                }
+            }
+            if (tables.Count > 0) {
+                result.Add(new FlexiControlForProperty<Table?>(() => TableOutput, "Tabelle", tables));
+            }
+            result.Add(new FlexiControlForDelegate(ChooseTableOutput, "Tabellendatei wählen…", ImageCode.Ordner));
+            if (outp is { IsDisposed: false }) {
+                result.Add(new FlexiControlForDelegate(outp));
             }
         }
 
@@ -220,11 +220,14 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
             case "outputdatabase":
             case "outputtable":
                 TableOutputName = value.FromNonCritical();
+                _tableOutput = null;
                 _tableOutputTried = false;
                 return true;
 
             case "outputtablehintpath":
                 _tableOutputHintPath = value.FromNonCritical();
+                _tableOutput = null;
+                _tableOutputTried = false;
                 return true;
 
             case "senttochildids":
@@ -241,15 +244,12 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
     public override bool SerializeCore(Stream stream, int depth) {
         if (IsDisposed) { return true; }
 
-        // HintPath aktuell halten, damit das Laden auch ohne Namens-Auflösung passt.
-        // Passiv: Nur eine bereits aufgelöste Tabelle wird gelesen — nichts nachgeladen.
-        if (TableOutput_WhenLoaded is { Filename: { Length: > 0 } fn }) {
-            _tableOutputHintPath = fn;
-        }
+        // Beim Speichern nur den Pfad einer bereits geladenen Tabelle übernehmen.
+        var hintPath = TableOutput_WhenLoaded is { Filename: { Length: > 0 } fn } ? fn : _tableOutputHintPath;
 
         var allok = base.SerializeCore(stream, depth);
         allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTable, TableOutputName);
-        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTableHintPath, _tableOutputHintPath);
+        allok &= FragmentRecord.Append(stream, depth, ReciverSenderPadItemFragmentType.OutputTableHintPath, hintPath);
         return allok;
     }
 
@@ -260,11 +260,14 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         switch ((ReciverSenderPadItemFragmentType)record.LeafType) {
             case ReciverSenderPadItemFragmentType.OutputTable:
                 TableOutputName = record.StringContent;
+                _tableOutput = null;
                 _tableOutputTried = false;
                 break;
 
             case ReciverSenderPadItemFragmentType.OutputTableHintPath:
                 _tableOutputHintPath = record.StringContent;
+                _tableOutput = null;
+                _tableOutputTried = false;
                 break;
 
             default:
@@ -285,29 +288,13 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
 
         TableOutputName = src.TableOutputName;
         _tableOutputHintPath = src._tableOutputHintPath;
+        _tableOutput = null;
         _tableOutputTried = false;
 
         return string.Empty;
     }
 
     #endregion
-
-    internal int GetFreeColorId() {
-        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return -1; }
-
-        var usedids = new List<int>();
-
-        foreach (var thisIt in icpi) {
-            if (thisIt is ReciverSenderPadItem hci) {
-                usedids.Add(hci.OutputColorId);
-            }
-        }
-
-        for (var c = 0; c < 9999; c++) {
-            if (!usedids.Contains(c)) { return c; }
-        }
-        return -1;
-    }
 
     protected override void Dispose(bool disposing) {
         if (IsDisposed) { return; }
@@ -319,13 +306,26 @@ public abstract class ReciverSenderPadItem : ReciverPadItem {
         base.Dispose(disposing);
     }
 
+    private void ChooseTableOutput() {
+        if (IsDisposed || ParentPage is not { CanEditItems: true } page) { return; }
+        var formula = page.GetConnectedFormula();
+        var previous = TableOutputName;
+        if (FileDialogs.ChooseFile("Ausgangstabelle wählen", $"Tabellen (*.{Table.SuffixMainFile})|*.{Table.SuffixMainFile}") is not { Length: > 0 } file) { return; }
+        if (Table.Get(file) is not { IsDisposed: false } table) {
+            Forms.MessageBox.Show("Diese Tabelle konnte nicht geöffnet werden. Die Zuordnung bleibt unverändert.", ImageCode.Warnung, "OK");
+            return;
+        }
+        if (IsDisposed || ParentPage != page || !page.CanEditItems || TableOutputName != previous ||
+            page.GetConnectedFormula() != formula || formula?.IsNowEditable() is { Length: > 0 }) { return; }
+        TableOutput = table;
+    }
+
     /// <summary>
-    /// Wird ausgelöst, wenn eine neue Tabelle hinzugefügt wurde.
-    /// Passt Name oder Dateipfad zur gesuchten Ausgangstabelle, wird der Zugriff erneut versucht.
+    /// Erlaubt einen neuen Ladeversuch, sobald die gesuchte Tabelle verfügbar ist.
     /// </summary>
     private void Table_Added(object? sender, LiveInstanceEventArgs<Table> e) {
         if (IsDisposed) { return; }
-        if (_tableOutputTried && _tableOutput is not null) { return; }
+        if (_tableOutputTried && _tableOutput is { IsDisposed: false }) { return; }
         var tb = e.Instance;
 
         var matches = string.Equals(tb.KeyName, TableOutputName, StringComparison.OrdinalIgnoreCase);

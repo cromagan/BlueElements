@@ -10,10 +10,11 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using static BlueTable.Classes.Table;
+using Vergleichswert = (double? Zahl, System.TimeSpan? Uhrzeit, System.DateTime? Datum);
 
 namespace BlueTable.Classes;
 
-public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, IHasKeyName, IHasTable, IEditable, IReadableText, IFragmentStoreable {
+public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, IHasVersion, IHasTable, IEditable, IReadableText, IFragmentStoreable {
 
     #region Fields
 
@@ -23,6 +24,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public const string InvalidatedStateValue = "01.01.1900";
 
     private volatile int _isDisposedFlag;
+    private int _version;
     private RowPrepareFormulaEventArgs? _lastCheckedEventArgs;
     #endregion
 
@@ -65,6 +67,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public bool IsDisposed => _isDisposedFlag == 1;
 
     public string KeyName { get; }
+
+    /// <summary>Ändert sich bei Zelländerungen und beim Verwerfen der Formelprüfung.</summary>
+    public int Version => Volatile.Read(ref _version);
 
     public Table? Table {
         get;
@@ -117,18 +122,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             if (list.ReadOnly && !readOnly) { list.ReadOnly = false; }
 
-            // Der transiente Freigabe-Toggle läuft unterdrückt — die Listen-Übernahme
-            // erzeugt kein Journal-Blatt; die Zell-Sätze tragen die Werte.
-            var wasReadOnly = list.ReadOnly;
-
-            list.EventSuppressor.Suppress();
-            try {
-                list.ReadOnly = false; // Der ValueList-Setter blockt sonst auch das Befüllen rein lesbarer Listen
-                list.ValueList = FillListElement(list.ValueList, elementNr, value);
-                list.ReadOnly = wasReadOnly;
-            } finally {
-                _ = list.EventSuppressor.Resume();
-            }
+            // Die Initialisierung ist keine Skriptzuweisung und erzeugt keinen Journal-Eintrag.
+            FillListElement(list.ValueList, elementNr, value);
 
             return list;
         }
@@ -142,7 +137,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return new BoolScriptVariable(varname, value.FromPlusMinus(), readOnly, coment);
 
             case ScriptType.List:
-                return new ListOfStringsScriptVariable(varname, [.. value.SplitAndCutByCr()], readOnly, coment);
+                return new ListOfStringsScriptVariable(varname, value.SplitAndCutByCr(), readOnly, coment);
 
             case ScriptType.ListElement:
                 if (!ColumnItem.TrySplitListElementName(varname, out var basename, out var elementNr)) {
@@ -167,7 +162,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return new BoolScriptVariable(varname, value.FromPlusMinus(), true, coment);
 
             case ScriptType.List_Readonly:
-                return new ListOfStringsScriptVariable(varname, [.. value.SplitAndCutByCr()], true, coment);
+                return new ListOfStringsScriptVariable(varname, value.SplitAndCutByCr(), true, coment);
 
             case ScriptType.Nicht_vorhanden:
                 return null;
@@ -246,29 +241,15 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     public string CellGetString(string columnKey) => CellGetString(Table?.Column[columnKey]);
 
     public string CellGetString(ColumnItem? column) {
-        try {
-            if (IsDisposed || Table is not { IsDisposed: false }) {
-                // Race mit einem anderen Thread (z. B. Löschen während Checker-Lauf): tolerant leer lesen.
-                Table?.DevelopWarnung("Tabelle ungültig!");
-                return string.Empty;
+        if (column is not { IsDisposed: false }) {
+            if (!IsDisposed && Table is { IsDisposed: false } tb) {
+                tb.DevelopWarnung("Spalte ungültig! (" + (column?.KeyName ?? "?") + ")");
             }
-
-            if (column is not { IsDisposed: false }) {
-                Table?.DevelopWarnung("Spalte ungültig! (" + (column?.KeyName ?? "?") + ")");
-                return string.Empty;
-            }
-
-            //if (column.RelationType == RelationType.CellValues) {
-            //    var (lcolumn, lrow, _, _) = LinkedCellData(column, false, false);
-            //    if (lcolumn is not null && lrow is not null) { return lrow.CellGetString(lcolumn); } // Chunks werden NICHT nachgeladen!
-            //}
-
-            return CellGetStringCore(column);
-        } catch {
-            // Manchmal verscwhindwet der vorhandene KeyName?!?
-            Develop.AbortAppIfStackOverflow();
-            return CellGetString(column);
+            return string.Empty;
         }
+
+        // Der Zellzugriff prüft Zeile und Tabelle und lädt keine verknüpften Chunks nach.
+        return CellGetStringCore(column);
     }
 
     public string CellGetStringCore(ColumnItem? column) => Table?.Cell[column, this]?.Value ?? string.Empty;
@@ -346,6 +327,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         var result = new Dictionary<ColumnItem, string>();
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return result; }
 
+        result.EnsureCapacity(tb.Column.Count);
         foreach (var column in tb.Column) {
             if (column is not { IsDisposed: false } col) { continue; }
 
@@ -363,50 +345,48 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     }
 
     public RowPrepareFormulaEventArgs CheckRow() {
-        if (_lastCheckedEventArgs is not null) {
-            if (_lastCheckedEventArgs.PrepareFormulaFeedback.NeedsScriptFix || !_lastCheckedEventArgs.PrepareFormulaFeedback.Failed) {
-                return _lastCheckedEventArgs;
+        if (Volatile.Read(ref _lastCheckedEventArgs) is { } cached &&
+            (cached.PrepareFormulaFeedback.NeedsScriptFix || !cached.PrepareFormulaFeedback.Failed)) { return cached; }
+
+        var version = Version;
+        RowPrepareFormulaEventArgs CacheResult(RowPrepareFormulaEventArgs result) {
+            // Ein parallel nachgeladener Wert darf kein veraltetes Ergebnis im Cache hinterlassen.
+            if (version == Version) {
+                Volatile.Write(ref _lastCheckedEventArgs, result);
+                if (version != Version) {
+                    Interlocked.CompareExchange(ref _lastCheckedEventArgs, null, result);
+                }
             }
+            return result;
         }
 
         var sef = Table?.ExecuteScript(ScriptEventTypes.prepare_formula, string.Empty, true, this, null, true, false, 0) ?? new ScriptEndedFeedback("Tabelle verworfen", false, false, "Allgemein");
 
         if (sef.Failed) {
-            _lastCheckedEventArgs = new RowPrepareFormulaEventArgs(this, null, sef, $"Das Skript konnte die Zeile nicht durchrechnen: {sef.FailedReason}", null);
-            return _lastCheckedEventArgs;
+            return CacheResult(new RowPrepareFormulaEventArgs(this, null, sef, $"Das Skript konnte die Zeile nicht durchrechnen: {sef.FailedReason}", null));
         }
 
         // RowColor setzt das prepare_formula-Skript als Hex-Code (RGB/ARGB, mit oder ohne #).
-        Color? b =null;
-        if (sef.Variables?.GetByKey("RowColor") is StringScriptVariable vs && vs.ValueString is { Length: > 0 } hex && ColorTryParse(hex, out var c)) {b = c; }
+        Color? b = null;
+        if (sef.Variables?.GetByKey("RowColor") is StringScriptVariable vs && vs.ValueString is { Length: > 0 } hex && ColorTryParse(hex, out var c)) { b = c; }
         if (RowCollection.TryGetFailedReason(this, out var reason)) {
-            _lastCheckedEventArgs = new RowPrepareFormulaEventArgs(this, null, sef, reason, b);
-            return _lastCheckedEventArgs;
+            return CacheResult(new RowPrepareFormulaEventArgs(this, null, sef, reason, b));
         }
 
         List<string> cols = [];
-
-        var sb = new StringBuilder();
-
-        var tmp = sef.Variables?.GetList("ErrorColumns");
-        if (tmp is { Count: > 0 }) {
+        var m = "Diese Zeile ist fehlerfrei.";
+        if (sef.Variables?.GetList("ErrorColumns") is { Count: > 0 } tmp) {
+            var sb = new StringBuilder();
             foreach (var thiss in tmp) {
                 cols.AddIfNotExists(thiss);
-                var t = thiss.SplitBy("|");
-
-                if (Table?.Column[t[0]] is { IsDisposed: false } thisc) {
-                    sb.Append("<b>");
-                    sb.Append(thisc.ReadableText());
-                    sb.Append(":</b> ");
-                    sb.Append(t[1]);
-                    sb.Append("<br><hr><br>");
+                var sep = thiss.IndexOf('|');
+                if (sep > 0 && Table?.Column.GetByKey(thiss.AsSpan(0, sep)) is { IsDisposed: false } thisc) {
+                    sb.Append("<b>").Append(thisc.ReadableText()).Append(":</b> ");
+                    sb.Append(thiss.AsSpan(sep + 1)).Append("<br><hr><br>");
                 }
             }
-        } else {
-            sb.Append("Diese Zeile ist fehlerfrei.");
+            m = sb.ToString();
         }
-
-        var m = sb.ToString();
 
         if (Table?.Column.SysCorrect is { IsDisposed: false } sc) {
             if (cols.Count == 0 != CellGetBoolean(sc)) {
@@ -416,11 +396,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             }
         }
 
-        _lastCheckedEventArgs = new RowPrepareFormulaEventArgs(this, cols, sef, m, b);
-
-        OnRowChecked(_lastCheckedEventArgs);
-
-        return _lastCheckedEventArgs;
+        var result = CacheResult(new RowPrepareFormulaEventArgs(this, cols, sef, m, b));
+        OnRowChecked(result);
+        return result;
     }
 
  
@@ -429,41 +407,37 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// Spalten liefern ihren Zellwert einheitlich über CellGetString.
     /// </summary>
     public string CompareKey(IEnumerable<ColumnViewItem>? columns) {
-        var key = new StringBuilder();
-
-        if (columns is { } cols) {
-            foreach (var thisColumn in cols) {
-                key.Append(thisColumn.CellGetString(this, false).CompareKey(thisColumn.SortType) + FirstSortChar);
-            }
+        if (columns is null or IReadOnlyCollection<ColumnViewItem> { Count: 0 }) { return $"{SecondSortChar}{KeyName}"; }
+        if (columns is IReadOnlyList<ColumnViewItem> { Count: 1 } order) {
+            var column = order[0];
+            return $"{column.CellGetString(this, false).CompareKey(column.SortType)}{FirstSortChar}{SecondSortChar}{KeyName}";
         }
 
-        key.Append(SecondSortChar + KeyName);
-        return key.ToString();
+        var key = new StringBuilder();
+        foreach (var thisColumn in columns) {
+            key.Append(thisColumn.CellGetString(this, false).CompareKey(thisColumn.SortType)).Append(FirstSortChar);
+        }
+
+        return key.Append(SecondSortChar).Append(KeyName).ToString();
     }
 
 
     /// <summary>
-    /// Übernimmt die Quellzeile zellweise: Leere Quellzellen überschreiben keine
-    /// gefüllten Eigenzellen, da ein Voll-Snapshot „geleert“ und „noch nie
-    /// geschrieben“ nicht unterscheiden kann. Konflikte (z. B. Unique-Konflikt)
-    /// brechen die Übernahme nicht ab; die Fehler werden diagnostiziert.
+    /// Übernimmt gespeicherte Zellwerte, ohne verknüpfte Tabellen zu verändern. Leere Quellzellen ersetzen keine gefüllten Werte.
     /// </summary>
     public string Update(IFragmentStoreable source, string comment) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Zeile/Tabelle ungültig"; }
         if (source is not RowItem sourceRow) { return "Quelltyp ungültig"; }
         if (sourceRow.IsDisposed || sourceRow.Table is not { IsDisposed: false } qt) { return "Quellzeile ungültig"; }
+        if (ReferenceEquals(this, sourceRow)) { return string.Empty; }
         foreach (var sourceColumn in qt.Column) {
-            if (sourceColumn is not { IsDisposed: false } || tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { continue; }
+            if (sourceColumn is not { IsDisposed: false }) { return "Quellspalte ungültig"; }
+            var quellWert = sourceRow.CellGetStringCore(sourceColumn);
+            if (quellWert.Length == 0) { continue; }
+            if (tb.Column[sourceColumn.KeyName] is not { IsDisposed: false } targetColumn) { return "Zielspalte fehlt: " + sourceColumn.KeyName; }
 
-            var quellWert = sourceRow.CellGetString(sourceColumn);
-
-            if (quellWert is not { Length: > 0 } && CellGetStringCore(targetColumn) is { Length: > 0 }) { continue; }
-
-            // Konflikt beim Einspielen (z. B. Unique-Konflikt, zwischenzeitlich
-            // gelöschte Spalte): Eigenwert behalten und den Align fortsetzen — ein
-            // Abbruch würde den kompletten Align verwerfen; der nächste
-            // Snapshot gleicht den Stand erneut ab.
-            _ = CellSet(targetColumn, quellWert, "Update aus Quellzeile", ChangeFlags.None);
+            // Konflikte an den Aufrufer melden, damit keine unvollständige Kopie gespeichert wird.
+            if (CellSetInMemory(targetColumn, quellWert, comment, ChangeFlags.None) is { Length: > 0 } error) { return error; }
         }
 
         return string.Empty;
@@ -482,7 +456,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (IsDisposed || Table is not { IsDisposed: false }) { return null; }
 
         foreach (var (column, startValue) in startValues) {
-            if (CellGetStringCore(column) != startValue) { return column; }
+            if (column.IsDisposed || column.Table != Table || CellGetStringCore(column) != startValue) { return column; }
         }
 
         return null;
@@ -495,7 +469,12 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     public void InvalidateCheckData() {
         RowCollection.FailedRows.TryRemove(this, out _);
-        _lastCheckedEventArgs = null;
+        InvalidateFormula();
+    }
+
+    private void InvalidateFormula() {
+        Interlocked.Increment(ref _version);
+        Volatile.Write(ref _lastCheckedEventArgs, null);
     }
 
     /// <summary>
@@ -583,7 +562,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (inputColumn.RelationType != RelationType.CellValues) { return (null, null, "Spalte ist nicht verlinkt.", false); }
         if (inputColumn.Value_for_Chunk != ChunkType.None) { return (null, null, "Verlinkte Spalte darf keine ChunkValue-Spalte sein.", false); }
         if (inputColumn.LinkedTable is not { IsDisposed: false } linkedTable) { return (null, null, "Verknüpfte Tabelle verworfen.", false); }
-        if (IsDisposed) { return (null, null, "Keine Zeile zum Finden des Zeilenschlüssels angegeben.", false); }
+        if (IsDisposed || Table != tb) { return (null, null, "Keine passende Zeile für die verknüpfte Spalte.", false); }
 
         if (linkedTable.Column[inputColumn.ColumnKeyOfLinkedTable] is not { IsDisposed: false } targetColumn) { return (null, null, "Die Spalte ist in der Zieltabelle nicht vorhanden.", false); }
         if (targetColumn.Value_for_Chunk != ChunkType.None) { return (null, null, "Verlinkungen auf Chunk-Spalten nicht möglich.", false); }
@@ -592,7 +571,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         if (targetColumn.ErrorReason() is { Length: > 0 } targetError) { return (targetColumn, null, targetError, false); }
 
         var result = CellCollection.GetFilterFromLinkedCellData(linkedTable, inputColumn, this, null);
-        if (result.IsFailed || result.Value is not FilterCollection { } fc) { return (targetColumn, null, result.FailedReason, false); }
+        using var fc = result.Value as FilterCollection;
+        if (result.IsFailed || fc is null) { return (targetColumn, null, result.FailedReason, false); }
         if (fc is not { Count: not 0 }) { return (targetColumn, null, "Filter konnten nicht generiert werden", false); }
 
         if (!repairallowed && !linkedTable.ChunkIsLoaded(fc.ChunkVal)) {
@@ -600,8 +580,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         }
 
         RowItem? targetRow = null;
-        fc.EnsureRowsCalculated(trustProcessedFile);
-        var rows = fc.Rows;
+        var load = fc.EnsureRowsCalculated(trustProcessedFile, out var rows);
+        if (load.IsFailed) { return (targetColumn, null, load.FailedReason, false); }
         switch (rows.Count) {
             case > 1:
                 return (targetColumn, null, "Suchergebnis liefert mehrere Ergebnisse.", false);
@@ -612,6 +592,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             default: {
                     if (addRowIfNotExists) {
+                        if (!linkedTable.HasCompleteData || linkedTable.IsDataReloading || linkedTable.ReadOnly || linkedTable.IsFreezed) {
+                            return (targetColumn, null, "Stand der verknüpften Tabelle ist nicht gesichert.", false);
+                        }
                         var r = linkedTable.Row.Add([.. fc], $"LinkedCell der Spalte '{inputColumn.KeyName}' aus '{tb.KeyName}'");
                         if (r.Value is not RowItem newrow) { return (targetColumn, null, r.FailedReason, r.IsRetryable); }
                         targetRow = newrow;
@@ -620,10 +603,12 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 }
         }
 
-        // Reparatur-Schreibvorgang: Ist die Ziel-Zeile vorhanden, wird ihr Wert übernommen,
-        // fehlt sie, wird der eigene Wert geleert. Ein Leeren ist aber nur erlaubt, wenn das
-        // "nicht gefunden" verlässlich ist: Bei einer Chunk-Tabelle ohne geladenen Chunk kann
-        // die Zeile trotzdem existieren — der alte Wert bliebe sonst unwiederbringlich verloren.
+        // Nur ein vollständig geladener Stand darf den lokalen Wert ersetzen oder leeren.
+        if (linkedTable.IsDisposed || targetColumn.IsDisposed || targetRow is { IsDisposed: true } ||
+            linkedTable.IsDataReloading || linkedTable.IsFreezed || (linkedTable.ReadOnly && targetRow is null) ||
+            (repairallowed && !linkedTable.HasCompleteData)) {
+            return (targetColumn, null, "Stand der verknüpften Tabelle ist nicht gesichert.", false);
+        }
         if (repairallowed && (targetRow is not null || linkedTable.ChunkIsLoaded(fc.ChunkVal))) {
             var oldvalue = CellGetStringCore(inputColumn);
             var newvalue = targetRow?.CellGetString(targetColumn) ?? string.Empty;
@@ -631,9 +616,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             if (oldvalue != newvalue) {
                 if (IsCellEditable(inputColumn, this, ChunkValue, true) is { Length: > 0 } f) { return (targetColumn, targetRow, f, false); }
 
-                //Nicht CellSet! Damit würde der Wert der Ziel-Tabelle verändert.
+                // Nur den lokalen Wert aktualisieren.
                 var comment = targetRow is null ? "Ziel-Zeile nicht mehr vorhanden" : "Automatische Reparatur";
-                if (CellSetDirect(inputColumn, newvalue, comment, ChangeFlags.UserCommand, UserName, DateTime.UtcNow) is { Length: > 0 } fehler) { return (targetColumn, targetRow, fehler, false); }
+                if (CellSetDirect(inputColumn, newvalue, comment, ChangeFlags.UserCommand, UserName, DateTime.UtcNow, oldvalue) is { Length: > 0 } fehler) { return (targetColumn, targetRow, fehler, false); }
             }
         }
 
@@ -656,9 +641,8 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             return KeyName == fi.SearchValue[0];
         }
 
-        if (fi.Column is null) { return fi.SearchValue.All(RowFilterMatch); }
-
-        return MatchesTo(fi.Column, fi.FilterType, FilterItem.ResolveVariables(fi.SearchValue));
+        var column = fi.Column;
+        return MatchesTo(column, fi.FilterType, FilterItem.ResolveVariables(fi.SearchValue, column is null), null);
     }
 
     public bool MatchesTo(params FilterItem[]? filter) {
@@ -743,12 +727,14 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         // 2. Größte Unique-Definition
         if (tb.UniqueValues is { Count: > 0 }) {
-            var largest = tb.UniqueValues
-                .Where(u => u.KeyColumns.Count > 0)
-                .OrderByDescending(u => u.KeyColumns.Count)
-                .FirstOrDefault();
+            IReadOnlyList<ColumnItem>? cols = null;
+            foreach (var definition in tb.UniqueValues) {
+                if (!definition.IsDisposed && definition.KeyColumns is { Count: > 0 } keys && keys.Count > (cols?.Count ?? 0)) {
+                    cols = keys;
+                }
+            }
 
-            if (largest is { KeyColumns: { Count: > 0 } cols }) {
+            if (cols is not null) {
                 var txt = ColumnCollection.ValuesKey(this, cols, ' ').TrimEnd(' ');
                 if (txt.Length > 0) { return txt; }
             }
@@ -767,70 +753,50 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
         foreach (var thisColumn in tb.Column) {
             if (thisColumn.RelationType == RelationType.CellValues) {
-                LinkedCellData(thisColumn, true, false, trustProcessedFile);
-
-                //if (!string.IsNullOrEmpty(info) && !canrepair) { return false; }
+                // Unvollständige Reparaturen nicht als erfolgreich geprüfte Zeile markieren.
+                var (_, _, info, _) = LinkedCellData(thisColumn, true, false, trustProcessedFile);
+                if (info.Length > 0) { return info; }
             }
         }
         return string.Empty;
     }
 
     /// <summary>
-    ///
+    /// Ersetzt ~Name~ durch den Skriptwert oder den unveränderten Inhalt einer unverknüpften Spalte.
     /// </summary>
-    /// <param name="txt"></param>
-    /// <param name="removeLineBreaks"></param>
-    /// <param name="varcol">Wir eine Collection angegeben, werden zuerst diese Werte benutzt - falls vorhanden - anstelle des Wertes in der Zeile </param>
-    /// <returns></returns>
     public string ReplaceVariables(string txt, bool removeLineBreaks, VariableCollection? varcol) {
         if (IsDisposed || Table is not { IsDisposed: false } tb) { return txt; }
 
-        var erg = txt;
+        StringBuilder? erg = null;
+        var last = 0;
+        var start = txt.IndexOf('~');
+        while (start >= 0) {
+            var end = txt.IndexOf('~', start + 1);
+            if (end < 0) { break; }
 
-        if (varcol is not null) {
-            foreach (var vari in varcol) {
-                if (!erg.Contains('~')) { return erg; }
-
-                if (vari is not null) {
-                    if (erg.Contains($"~{vari.KeyName}", StringComparison.OrdinalIgnoreCase)) {
-                        var replacewith = vari.ValueForCell;
-
-                        //if (vari is String vs) { replacewith =  vs.v}
-
-                        if (removeLineBreaks) {
-                            replacewith = replacewith.Replace("\r\n", " ");
-                            replacewith = replacewith.Replace('\r', ' ');
-                        }
-
-                        erg = erg.Replace($"~{vari.KeyName}~", replacewith, RegexOptions.IgnoreCase);
-                    }
-                }
+            // Variablen haben Vorrang. Eingesetzte Werte sind keine weiteren Platzhalter.
+            var name = txt.AsSpan(start + 1, end - start - 1);
+            var replacewith = varcol?.GetByKey(name)?.ValueForCell;
+            if (replacewith is null && tb.Column.GetByKey(name) is { RelationType: not RelationType.CellValues } column) {
+                replacewith = CellGetString(column);
             }
-        }
 
-        // Variablen ersetzen
-        foreach (var column in tb.Column) {
-            if (!erg.Contains('~')) { return erg; }
-
-            if (column is not null && column.RelationType != RelationType.CellValues) {
-                if (erg.Contains($"~{column.KeyName}", StringComparison.OrdinalIgnoreCase)) {
-                    var replacewith = CellGetString(column);
-                    //if (readableValue) { replacewith = CellItem.ValueReadable(replacewith, ShortenStyle.Replaced, BildTextVerhalten.Nur_Text, removeLineBreaks, column.Prefix, column.Suffix, column.DoOpticalTranslation, column.OpticalReplace); }
-
-                    //if (varcol is not null) {
-                    //    if (varcol.Get(column.KeyName) is Variable v) { replacewith = v.SearchValue; }
-                    //}
-
-                    if (removeLineBreaks) {
-                        replacewith = replacewith.Replace("\r\n", " ");
-                        replacewith = replacewith.Replace('\r', ' ');
-                    }
-
-                    erg = erg.Replace("~" + column.KeyName + "~", replacewith, RegexOptions.IgnoreCase);
-                }
+            if (replacewith is null) {
+                start = end;
+                continue;
             }
+
+            if (removeLineBreaks && replacewith.Contains('\r')) {
+                replacewith = replacewith.Replace("\r\n", " ").Replace('\r', ' ');
+            }
+            if (start == 0 && end == txt.Length - 1) { return replacewith; }
+
+            erg ??= new StringBuilder(txt.Length);
+            erg.Append(txt.AsSpan(last, start - last)).Append(replacewith);
+            last = end + 1;
+            start = txt.IndexOf('~', last);
         }
-        return erg;
+        return erg is null ? txt : erg.Append(txt.AsSpan(last)).ToString();
     }
 
     /// <summary>
@@ -883,12 +849,14 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
             // Wie InvalidateRowState: Der Status-Refresh ist kein Inhaltswechsel und darf
             // Änderer/Änder-Datum nicht überschreiben; geloggt wird er trotzdem.
-            _ = CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns);
+            if (CellSet(srs, DateTime.UtcNow, "Erfolgreiche Datenüberprüfung", ChangeFlags.UserCommand | ChangeFlags.IgnoreSystemColumns) is { Length: > 0 } error) {
+                return new ScriptEndedFeedback([], error);
+            }
 
             InvalidateCheckData();
 
             // Nach der Datenüberprüfung das Formular vorbereiten, um die Fehlerfreiheit der Zeile zu bestimmen
-            if (tb.EventScript.Get(ScriptEventTypes.prepare_formula) is { Count: 1 }) { CheckRow(); }
+            if (tb.EventScript.HasPrepareFormulaScript) { CheckRow(); }
 
             RowCollection.AddBackgroundWorker(this);
             tb.OnInvalidateView();
@@ -900,36 +868,42 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     /// <summary>
     /// Schreibt eine Skript-Variable zurück in die Zelle.
-    /// Liefert true, wenn die Zelle gegenüber startValues von fremder Seite geändert wurde; dann wird nicht geschrieben.
+    /// Meldet konkurrierende Änderungen und Schreibfehler.
     /// </summary>
-    public bool VariableToCell(ColumnItem? column, VariableCollection vars, string scriptname, Dictionary<ColumnItem, string> startValues) {
-        if (IsDisposed || Table is not { IsDisposed: false } tb || column is null) { return false; }
-
-        if (!string.IsNullOrEmpty(tb.IsValueEditable(ChunkValue))) { return false; }
+    public string VariableToCell(ColumnItem? column, VariableCollection vars, string scriptname, Dictionary<ColumnItem, string> startValues, ref (string? Chunk, DateTime Until) prepared) {
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return "Zeile oder Tabelle verworfen."; }
+        if (column is null || column.ScriptType is ScriptType.Nicht_vorhanden or ScriptType.undefiniert || !column.CanBeChangedByRules()) { return string.Empty; }
 
         // Bei ListElement-Spalten zeigt varname auf die Liste (z. B. Spalte Test5 → Liste Test, Position 5)
         var varname = column.KeyName;
         var elementNr = 0;
-        if (column.ScriptType is ScriptType.ListElement && !ColumnItem.TrySplitListElementName(column.KeyName, out varname, out elementNr)) { return false; }
+        if (column.ScriptType is ScriptType.ListElement && !ColumnItem.TrySplitListElementName(column.KeyName, out varname, out elementNr)) { return string.Empty; }
 
-        if (vars.GetByKey(varname) is not { ReadOnly: false } columnVar) { return false; }
-        if (!column.CanBeChangedByRules()) { return false; }
+        if (vars.GetByKey(varname) is not { ReadOnly: false, ValueAssigned: true } columnVar) { return string.Empty; }
 
         string value;
         if (column.ScriptType is ScriptType.ListElement) {
-            if (columnVar is not ListOfStringsScriptVariable list) { return false; }
+            if (columnVar is not ListOfStringsScriptVariable list) { return string.Empty; }
             value = list.ValueList.Count > elementNr ? list.ValueList[elementNr] : string.Empty;
         } else {
             value = columnVar.ValueForCell;
         }
 
-        // Konkurrierende Änderung: Die Zelle wurde nach der Sicherung der Startwerte von fremder
-        // Seite geändert → eigenen (veralteten) Wert nicht schreiben. Welche Systemspalten erfasst
-        // sind, steuert CellStartValues; selbst gepflegte fehlen dort und werden ungeprüft geschrieben.
-        if (startValues.TryGetValue(column, out var startValue) && CellGetStringCore(column) != startValue) { return true; }
+        // Die Anzeige eines Skriptwerts kann vom gespeicherten Text abweichen.
+        var current = CellGetStringCore(column);
+        if (startValues.TryGetValue(column, out var startValue) && current != startValue) { return "Zeile wurde während des Skriptes verändert."; }
+        if (current == value) { return string.Empty; }
+        if (tb.IsGenericEditable(false) is { Length: > 0 } error) { return error; }
 
-        CellSet(column, value, $"Skript '{scriptname}'");
-        return false;
+        var chunk = ChunkValue;
+        if (column.SaveContent && tb.IsChunked && (chunk != prepared.Chunk || DateTime.UtcNow >= prepared.Until)) {
+            var until = DateTime.UtcNow.AddSeconds(SaveableFile.EditLockSeconds);
+            if (tb.PrepareEdit(chunk) is { Length: > 0 } reason) { return reason; }
+            if (IsDisposed || chunk != ChunkValue || FirstChangedCell(startValues) is not null) { return "Zeile wurde während des Skriptes verändert."; }
+            prepared = (chunk, until);
+        }
+        if (column.IsDisposed || column.Table != tb || !column.CanBeChangedByRules()) { return "Spalte wurde während des Skriptes verändert."; }
+        return CellSet(column, value, $"Skript '{scriptname}'", ChangeFlags.UserCommand, UserName, DateTime.UtcNow, current);
     }
 
     internal static bool CompareValues(string istValue, string filterValue, FilterType typ) {
@@ -951,21 +925,9 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return istValue.Contains(filterValue, comparisonType);
 
             case FilterType.Between:
-                var rangeParts = filterValue.Split(['|'], StringSplitOptions.RemoveEmptyEntries);
-                if (rangeParts.Length != 2) { return false; }
-
-                // Der Typ (Zahl, Uhrzeit, Datum) ergibt sich aus den Grenzen; die Zeile muss in beiden liegen.
-                if (CompareComparable(istValue, rangeParts[0]) is not { } untergrenze) { return false; }
-                if (CompareComparable(istValue, rangeParts[1]) is not { } obergrenze) { return false; }
-
-                return untergrenze >= 0 && obergrenze <= 0;
-
             case FilterType.GrößerAls:
-
             case FilterType.KleinerAls:
-                if (CompareComparable(istValue, filterValue) is not { } vergleich) { return false; }
-
-                return typ == FilterType.GrößerAls ? vergleich > 0 : vergleich < 0;
+                return PrepareComparison(typ, filterValue)(istValue);
 
             case FilterType.BeginntMit:
                 return istValue.StartsWith(filterValue, comparisonType);
@@ -982,51 +944,87 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// <summary>
     /// True, wenn der Text als Zahl, Uhrzeit oder Datum interpretiert werden kann — also als Vergleichswert taugt.
     /// </summary>
-    internal static bool IstVergleichbarerWert(string value) => TryParseTimeOfDay(value, out _) || DoubleTryParse(value, out _) || DateTimeTryParse(value, out _);
+    internal static bool IstVergleichbarerWert(string value) => ParseComparable(value) != default;
 
     /// <summary>
-    /// Vergleicht zwei Werte mit automatisch erkanntem Typ: reine Uhrzeiten als Tageszeit,
-    /// sonst als Zahl oder Datum. Liefert null, wenn die Werte nicht vergleichbar sind.
+    /// Bereitet die Vergleichsgrenzen für alle Zeilen desselben Filters vor.
     /// </summary>
-    private static int? CompareComparable(string istValue, string filterValue) {
-        // Reine Uhrzeit-Angaben (z. B. 8:15) vergleichen die Tageszeit; bei Datum/Uhrzeit-Kombinationen zählt die Uhrzeit des Datums.
-        if (TryParseTimeOfDay(filterValue, out var filterUhrzeit)) {
-            if (TryParseTimeOfDay(istValue, out var istUhrzeit)) { return istUhrzeit.CompareTo(filterUhrzeit); }
-            return DateTimeTryParse(istValue, out var istDatum) ? istDatum.TimeOfDay.CompareTo(filterUhrzeit) : null;
+    internal static Predicate<string> PrepareComparison(FilterType typ, string value) {
+        Vergleichswert grenze;
+        Vergleichswert obergrenze = default;
+        if (typ == FilterType.Between) {
+            var rangeParts = value.Split('|', StringSplitOptions.RemoveEmptyEntries);
+            grenze = rangeParts.Length == 2 ? ParseComparable(rangeParts[0]) : default;
+            if (rangeParts.Length == 2) { obergrenze = ParseComparable(rangeParts[1]); }
+        } else {
+            grenze = ParseComparable(value);
         }
 
-        if (DoubleTryParse(istValue, out var istZahl) && DoubleTryParse(filterValue, out var filterZahl)) { return istZahl.CompareTo(filterZahl); }
+        if (grenze.Zahl is { } zahl && (typ != FilterType.Between || obergrenze.Zahl.HasValue)) {
+            var max = obergrenze.Zahl.GetValueOrDefault();
 
-        if (DateTimeTryParse(istValue, out var istDatumZeit) && DateTimeTryParse(filterValue, out var filterDatumZeit)) { return istDatumZeit.CompareTo(filterDatumZeit); }
+            bool MatchesNumber(string text) {
+                if (!DoubleTryParse(text, out var number)) { return false; }
+                var vergleich = number.CompareTo(zahl);
+                if (typ == FilterType.Between) { return vergleich >= 0 && number.CompareTo(max) <= 0; }
+                return typ == FilterType.GrößerAls ? vergleich > 0 : vergleich < 0;
+            }
 
+            return MatchesNumber;
+        }
+
+        bool Matches(string text) {
+            var ist = ParseComparable(text);
+            if (CompareComparable(ist, grenze) is not { } vergleich) { return false; }
+            if (typ == FilterType.Between) { return vergleich >= 0 && CompareComparable(ist, obergrenze) <= 0; }
+            return typ == FilterType.GrößerAls ? vergleich > 0 : vergleich < 0;
+        }
+
+        return Matches;
+    }
+
+    private static Vergleichswert ParseComparable(string value) {
+        if (TryParseTimeOfDay(value, out var time)) { return (null, time, null); }
+        if (DoubleTryParse(value, out var number)) { return (number, null, null); }
+        if (DateTimeTryParse(value, out var date)) { return (null, null, date); }
+        return default;
+    }
+
+    /// <summary>
+    /// Bei einer Uhrzeit als Grenze zählt nur die Tageszeit des Datums.
+    /// </summary>
+    private static int? CompareComparable(in Vergleichswert istValue, in Vergleichswert filterValue) {
+        if (filterValue.Uhrzeit is { } time) { return (istValue.Uhrzeit ?? istValue.Datum?.TimeOfDay)?.CompareTo(time); }
+        if (filterValue.Zahl is { } number) { return istValue.Zahl?.CompareTo(number); }
+        if (filterValue.Datum is { } date) { return istValue.Datum?.CompareTo(date); }
         return null;
     }
 
     /// <summary>
-    /// Erkennt reine Uhrzeit-Angaben wie 8:15, 14:05:30 oder 9:00 Uhr und liefert die Tageszeit.
+    /// Erkennt reine Uhrzeit-Angaben wie 8:15, 14:05:30 oder 9:00 Uhr.
     /// </summary>
     private static bool TryParseTimeOfDay(string value, out TimeSpan result) {
         result = default;
-        if (string.IsNullOrEmpty(value)) { return false; }
+        if (value is not { Length: > 0 } || !value.Contains(':')) { return false; }
 
-        var teile = value.TrimEnd(" Uhr").Trim().Split(':');
-        if (teile.Length is not (2 or 3)) { return false; }
+        var text = value.TrimEnd(" Uhr").AsSpan().Trim();
+        if (text.Contains('\0')) { return false; }
+        Span<Range> teile = stackalloc Range[4];
+        var count = text.Split(teile, ':');
+        if (count is not (2 or 3)) { return false; }
 
-        // Stunden 1–2 Ziffern, Minuten exakt 2 Ziffern, Sekunden 1–2 Ziffern — Datums- und Zahlenangaben fallen so durch.
-        if (!IstZiffernfolge(teile[0], 1, 2) || !IstZiffernfolge(teile[1], 2, 2)) { return false; }
-        if (teile.Length == 3 && !IstZiffernfolge(teile[2], 1, 2)) { return false; }
-
-        var stunde = int.Parse(teile[0], CultureInfo.InvariantCulture);
-        var minute = int.Parse(teile[1], CultureInfo.InvariantCulture);
-        var sekunde = teile.Length == 3 ? int.Parse(teile[2], CultureInfo.InvariantCulture) : 0;
-
+        // Stunden und Sekunden mit ein bis zwei Ziffern, Minuten mit genau zwei.
+        var sekunde = 0;
+        if (text[teile[0]].Length is not (1 or 2) || text[teile[1]].Length != 2 ||
+            !int.TryParse(text[teile[0]], NumberStyles.None, CultureInfo.InvariantCulture, out var stunde) ||
+            !int.TryParse(text[teile[1]], NumberStyles.None, CultureInfo.InvariantCulture, out var minute)) { return false; }
+        if (count == 3 && (text[teile[2]].Length is not (1 or 2) ||
+            !int.TryParse(text[teile[2]], NumberStyles.None, CultureInfo.InvariantCulture, out sekunde))) { return false; }
         if (stunde > 23 || minute > 59 || sekunde > 59) { return false; }
 
         result = new TimeSpan(0, stunde, minute, sekunde);
         return true;
     }
-
-    private static bool IstZiffernfolge(string txt, int minLänge, int maxLänge) => txt.Length >= minLänge && txt.Length <= maxLänge && txt.All(char.IsDigit);
 
     internal string CellSet(ColumnItem column, DateTime value, string comment, ChangeFlags reason) => CellSet(column, value.ToString5(), comment, reason);
 
@@ -1041,17 +1039,29 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     /// mit dem übergebenen Benutzer und Zeitstempel. IgnoreSystemColumns hält die Pflege fern.
     /// </summary>
     public string CellSet(ColumnItem? column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc) {
+        if (column is not { IsDisposed: false } || column.Table != Table) { return "Spalte ungültig!"; }
+
+        return CellSet(column, value, comment, reason, user, datetimeutc, CellGetStringCore(column));
+    }
+
+    /// <summary>
+    /// Schreibt nur, wenn der angezeigte Ausgangswert noch aktuell ist.
+    /// </summary>
+    public string CellSet(ColumnItem column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc, string oldValue) {
         if (IsDisposed) { return "Zeile verworfen"; }
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig!"; }
 
         if (tb.IsFreezed) { return "Tabelle eingefroren!"; }
+        if (tb.ReadOnly && reason.HasFlag(ChangeFlags.UserCommand)) { return "Die Datei ist schreibgeschützt."; }
 
         if (column is not { IsDisposed: false }) { return "Spalte ungültig!"; }
 
         if (tb != Table || tb != column.Table) { return "Tabelle ungültig!"; }
 
         if (column.RelationType == RelationType.CellValues) {
-            var (lcolumn, lrow, _, _) = LinkedCellData(column, true, !string.IsNullOrEmpty(value), false);
+            if (oldValue != CellGetStringCore(column)) { return "Die Zelle wurde während der Bearbeitung geändert."; }
+            var (lcolumn, lrow, info, _) = LinkedCellData(column, true, !string.IsNullOrEmpty(value), false);
+            if (info.Length > 0) { return info; }
 
             // Fehlt die Zielzelle, ist ein Leerschreiben erfolgreich (Zustand erreicht), ein Wert-Schreiben ein stiller Verlust.
             if (lcolumn is not { IsDisposed: false } || lrow is not { IsDisposed: false }) {
@@ -1060,18 +1070,48 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return "Verknüpfte Zelle nicht erreichbar: " + column.KeyName;
             }
 
-            return lrow.CellSet(lcolumn, value, "Verlinkung der Tabelle " + tb.Caption + " (" + comment + ")");
+            var previous = lrow.CellGetStringCore(lcolumn);
+            if (reason.HasFlag(ChangeFlags.UserCommand)) {
+                if (lrow.Table is not { IsDisposed: false } linkedTable) { return "Verknüpfte Tabelle verworfen."; }
+                var chunk = lrow.ChunkValue;
+                if (linkedTable.PrepareEdit(chunk) is { Length: > 0 } error) { return error; }
+                if (lrow.IsDisposed || lcolumn.IsDisposed || chunk != lrow.ChunkValue || previous != lrow.CellGetStringCore(lcolumn) ||
+                    previous != CellGetStringCore(column) || (oldValue != previous && previous != value)) {
+                    return "Die verknüpfte Zelle wurde während der Bearbeitung geändert.";
+                }
+            }
+
+            var linkComment = "Verlinkung der Tabelle " + tb.Caption + " (" + comment + ")";
+            var result = lrow.CellSet(lcolumn, value, linkComment, reason, user, datetimeutc, previous);
+            if (result.Length > 0) { return result; }
+            if (lrow.IsDisposed || lcolumn.IsDisposed) { return "Die verknüpfte Zelle wurde verworfen."; }
+
+            // Den tatsächlich gespeicherten Wert der Zielspalte ins Formular übernehmen.
+            return CellSetDirect(column, lrow.CellGetStringCore(lcolumn), comment, reason, user, datetimeutc, previous);
         }
 
-        return CellSetDirect(column, value, comment, reason, user, datetimeutc);
+        value = column.AutoCorrect(value, true);
+        if (reason.HasFlag(ChangeFlags.UserCommand) && column.SaveContent && tb.IsChunked && value != oldValue) {
+            if (oldValue != CellGetStringCore(column)) { return "Die Zelle wurde während der Bearbeitung geändert."; }
+
+            // Ein Wechsel benötigt Schreibrechte für den bisherigen und den neuen Chunk.
+            var chunk = ChunkValue;
+            if (tb.PrepareEdit(chunk) is { Length: > 0 } sourceError) { return sourceError; }
+            if (column == tb.Column.ChunkValueColumn && IHasChunkValueExtension.ChunkId(value) != IHasChunkValueExtension.ChunkId(chunk) &&
+                tb.PrepareEdit(value) is { Length: > 0 } targetError) { return targetError; }
+
+            if (IsDisposed || Table != tb || tb.Row.GetByKey(KeyName) != this || chunk != ChunkValue) {
+                return "Die Zeile wurde während der Bearbeitung geändert.";
+            }
+        }
+
+        return CellSetDirect(column, value, comment, reason, user, datetimeutc, oldValue);
     }
 
     /// <summary>
-    /// Schreibt den Zellwert ohne Berücksichtigung von Verlinkungen: Prüfung der
-    /// Datei-Sperren, Speichern, Systemspalten-Pflege und die Zell-Events nach
-    /// dem erfolgreichen Schreiben.
+    /// Speichert einen bereits korrigierten Wert, pflegt Systemspalten und meldet die Änderung.
     /// </summary>
-    internal string CellSetDirect(ColumnItem column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc) {
+    internal string CellSetDirect(ColumnItem column, string value, string comment, ChangeFlags reason, string user, DateTime datetimeutc, string oldValue) {
         if (Table is not { IsDisposed: false } tb) { return "Tabelle ungültig!"; }
 
         // Fremde Daten werden gerade eingespielt: Ein Schreibzugriff in diesem
@@ -1084,24 +1124,24 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
             if (tb.IsDataReloading) { return "Tabelle spielt gerade fremde Daten ein — Schreibzugriff abgelehnt."; }
         }
 
-        value = column.AutoCorrect(value, true);
-        var oldValue = CellGetStringCore(column);
-        if (value == oldValue) { return string.Empty; }
+        if (value == oldValue && value == CellGetStringCore(column)) { return string.Empty; }
 
-        var uniqueError = CheckUniqueValueConstraint(column, value);
-        if (!string.IsNullOrEmpty(uniqueError)) { return uniqueError; }
+        // Eindeutigkeit und Eintrag gehören zusammen. Währenddessen keine fremden Daten einspielen.
+        lock (tb.EventSuppressor) {
+            if (IsDisposed || column.IsDisposed || Table != tb || column.Table != tb || tb.IsDisposed) { return "Tabelle ungültig"; }
+            if (tb.IsFreezed || (tb.ReadOnly && reason.HasFlag(ChangeFlags.UserCommand))) { return "Tabelle ist schreibgeschützt."; }
+            if (oldValue != CellGetStringCore(column)) { return "Die Zelle wurde während der Bearbeitung geändert."; }
+            if (CheckUniqueValueConstraint(column, value) is { Length: > 0 } uniqueError) { return uniqueError; }
+            if (reason.HasFlag(ChangeFlags.UserCommand) && !tb.Row.Contains(this)) { return "Zeile wurde während der Bearbeitung entfernt."; }
 
-        column.UcaseNamesSortedByLength = null;
+            column.UcaseNamesSortedByLength = null;
+            if (CellSetInMemory(column, value, comment, reason) is { Length: > 0 } writeError) { return writeError; }
+            if (!column.SaveContent) { return string.Empty; }
 
-        if (!column.SaveContent) {
-            return CellSetInMemory(column, value, comment, reason);
+            // Systemspalten erst nach erfolgreichem Schreiben pflegen.
+            DoSystemColumns(column, user, datetimeutc, comment, reason);
+            if (reason.HasFlag(ChangeFlags.UserCommand) && tb.IsFreezed) { return tb.FreezedReason; }
         }
-
-        if (CellSetInMemory(column, value, comment, reason) is { Length: > 0 } writeError) { return writeError; }
-
-        // Systemspalten-Pflege und Events erst nach dem erfolgreichen Schreiben,
-        // damit die Zell-Trigger den fertigen Stand sehen.
-        DoSystemColumns(column, user, datetimeutc, comment, reason);
 
         if (reason.HasFlag(ChangeFlags.UserCommand)) {
             tb.OnCellValueChanged(column, this, oldValue, value);
@@ -1130,58 +1170,44 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     }
 
     /// <summary>
-    /// Setzt den Wert direkt im Speicher, ohne Undo-Logging, Events oder Reparaturen.
-    /// Orchestrierung (Events, SysRowState-Reset) erfolgt durch den Aufrufer.
-    /// Mit ChangeFlags.UserCommand meldet die Zelle ihren Inhalt als Fragment-Meldung;
-    /// der Änderungs-Kommentar geht in den Meta-Stempel der Fragment-Meldung ein.
+    /// Setzt den Wert ohne Undo, Events und Reparaturen. Benutzeränderungen werden mit ihrem Kommentar als Fragment gemeldet.
     /// </summary>
-    /// <param name="column"></param>
-    /// <param name="value"></param>
-    /// <param name="comment"></param>
+    /// <param name="column">Zielspalte.</param>
+    /// <param name="value">Neuer Zellwert.</param>
+    /// <param name="comment">Kommentar zur Änderung.</param>
+    /// <param name="reason">Kennzeichnet unter anderem Benutzeränderungen.</param>
     internal string CellSetInMemory(ColumnItem column, string value, string comment, ChangeFlags reason) {
-        var tries = 0;
-        var startTime = DateTime.UtcNow;
+        if (IsDisposed || Table is not { IsDisposed: false } tb || column.Table != tb || column.IsDisposed) { return "Tabelle ungültig"; }
 
-        while (true) {
-            tries++; // Inkrementiere bei JEDEM Durchlauf, nicht nur bei Failures
-
-            if (IsDisposed || column.Table is not { IsDisposed: false } tb) { return "Tabelle ungültig"; }
-            // Timeout-Prüfung ODER tries-Limit - doppelte Sicherheit
-            if (DateTime.UtcNow.Subtract(startTime).TotalSeconds > 20 || tries > 100) {
-                return "Timeout: Wert konnte nicht gesetzt werden.";
+        for (var tries = 0; tries < 100; tries++) {
+            var cell = CellCreateOrGet(tb, column, value.Length > 0);
+            if (cell is null) {
+                if (value.Length == 0) { return string.Empty; }
+                continue;
             }
 
-            if (tb.Cell.TryGetCell(column, this, out var c) && c is not null) {
-                c.SetValue(value, comment, reason); // Auf jeden Fall setzen. Auch falls es nachher entfernt wird, so ist es sicher leer
-                if (string.IsNullOrEmpty(value)) {
-                    if (!tb.Cell.TryRemove(column, this)) {
-                        // Exponential backoff: Wartezeit verdoppelt sich mit jedem Versuch
-                        Thread.Sleep(Math.Min(tries * 10, 200)); // Max 200ms Wartezeit
-                        continue;
-                    }
-
-                    // Zelle ist aus dem Speicher entfernt: Bubbling abmelden
-                    this.Unregister(c);
+            // Leeren und Ersetzen derselben Zelle dürfen einander nicht überholen.
+            lock (cell) {
+                if (!tb.Cell.TryGetCell(column, this, out var current) || !ReferenceEquals(current, cell)) { continue; }
+                if (IsDisposed || column.IsDisposed || tb.IsDisposed) { return "Tabelle ungültig"; }
+                if (reason.HasFlag(ChangeFlags.UserCommand)) {
+                    if (tb.IsFreezed) { return tb.FreezedReason; }
+                    if (tb.ReadOnly) { return "Die Datei ist schreibgeschützt."; }
+                    if (tb.IsDataReloading) { return "Tabelle spielt gerade fremde Daten ein — Schreibzugriff abgelehnt."; }
                 }
-            } else {
-                if (!string.IsNullOrEmpty(value)) {
-                    if (!tb.Cell.TryAddCell(column, this, new CellItem())) {
-                        // Exponential backoff: Wartezeit verdoppelt sich mit jedem Versuch
-                        Thread.Sleep(Math.Min(tries * 10, 200)); // Max 200ms Wartezeit
-                        continue;
-                    }
 
-                    if (tb.Cell.TryGetCell(column, this, out var newCell) && newCell is not null) {
-                        this.Reregister(newCell);
-                        // Erst nach der Anmeldung setzen — der Konstruktor-Wert würde
-                        // vor dem Bubbling verloren gehen (Satz fehlt im Fragment-Journal).
-                        newCell.SetValue(value, comment, reason);
-                    }
+                // Auch das Leeren muss vor dem Abmelden ins Journal gelangen.
+                if (cell.Value != value) {
+                    cell.SetValue(value, comment, reason);
+                    InvalidateFormula();
                 }
+                if (value.Length == 0 && cell.Value.Length == 0 && tb.Cell.TryRemove(column, this, cell)) {
+                    this.Unregister(cell);
+                }
+                return tb.IsFreezed && reason.HasFlag(ChangeFlags.UserCommand) ? tb.FreezedReason : string.Empty;
             }
-
-            return string.Empty;
         }
+        return "Timeout: Wert konnte nicht gesetzt werden.";
     }
 
     internal bool CompareValues(ColumnItem column, string filterValue, FilterType typ) => CompareValues(CellGetStringCore(column) ?? string.Empty, filterValue, typ);
@@ -1463,80 +1489,56 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         }
     }
 
-    private bool MatchesTo(ColumnItem column, FilterType filtertyp, ReadOnlyCollection<string> searchvalue) {
-        //Grundlegendes zu UND und ODER:
-        //Ein Filter kann mehrere Werte haben, diese müssen ein Attribut UND oder ODER haben.
-        //Bei UND müssen alle Werte des Filters im Multiline vorkommen.
-        //Bei ODER muss ein Wert des Filters im Multiline vorkommen.
-        //Beispiel: UND-Filter mit C & D
-        //Wenn die Zelle       A B C D hat, trifft der UND-Filter zwar nicht bei den ersten beiden zu, aber bei den letzten.
-        //Um genau zu sein C:  - - + -
-        //                 D:  - - - +
-        //Deswegen muss beim einem UND-Filter nur EINER der Zellenwerte zutreffen.
-        //if (Filter.FilterType == enFilterType.KeinFilter) { Develop.DebugError("Kein Filter angegeben: " + ToString()); }
+    internal bool MatchesTo(ColumnItem? column, FilterType filtertyp, ReadOnlyCollection<string> searchvalue, Predicate<string>[]? compare) {
+        if (column is null) {
+            if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
+            for (var i = 0; i < searchvalue.Count; i++) {
+                if (!tb.Column.RowFilterMatch(this, searchvalue[i])) { return false; }
+            }
+            return true;
+        }
 
         try {
-            var typ = filtertyp;
-            // Oder-Flag ermitteln --------------------------------------------
-            var oder = typ.HasFlag(FilterType.ODER);
-            if (oder) { typ ^= FilterType.ODER; }
-            // Und-Flag Ermitteln --------------------------------------------
-            var und = typ.HasFlag(FilterType.UND);
-            if (und) { typ ^= FilterType.UND; }
-            if (searchvalue.Count < 2) {
-                oder = true;
-                und = false; // Wenn nur EIN Eintrag gecheckt wird, ist es EGAL, ob UND oder ODER.
-            }
-            //if (Und && Oder) { Develop.DebugError("Filter-Anweisung erwartet ein 'Und' oder 'Oder': " + ToString()); }
-            // Tatsächlichen String ermitteln --------------------------------------------
-
             if (!column.SaveContent) { CheckRow(); }
 
             var txt = CellGetStringCore(column);
-
-            if (typ.HasFlag(FilterType.Instr)) { txt = LanguageTool.PrepaireText(txt, ShortenStyle.Both, string.Empty, string.Empty, column.DoOpticalTranslation, null); }
-            // Multiline-Typ ermitteln  --------------------------------------------
-            var tmpMultiLine = column.MultiLine;
-            if (typ.HasFlag(FilterType.MultiRowIgnorieren)) {
-                tmpMultiLine = false;
-                typ ^= FilterType.MultiRowIgnorieren;
+            if (filtertyp.HasFlag(FilterType.Instr) && LanguageTool.Translation is not null) {
+                txt = LanguageTool.PrepaireText(txt, ShortenStyle.Both, string.Empty, string.Empty, column.DoOpticalTranslation, null);
             }
-            if (tmpMultiLine && !txt.Contains('\r')) { tmpMultiLine = false; } // Zeilen mit nur einem Eintrag können ohne Multiline behandelt werden.
 
+            // Bei einem Eintrag kann die Zelle unabhängig vom Spaltentyp direkt verglichen werden.
+            var tmpMultiLine = column.MultiLine && !filtertyp.HasFlag(FilterType.MultiRowIgnorieren) && txt.Contains('\r');
+            if (!tmpMultiLine && searchvalue.Count == 1) { return compare?[0].Invoke(txt) ?? CompareValues(txt, searchvalue[0], filtertyp); }
+
+            // Bei ODER genügt ein Suchwert, bei UND müssen alle in der Zelle vorkommen.
+            var oder = searchvalue.Count < 2 || filtertyp.HasFlag(FilterType.ODER);
+            var und = searchvalue.Count > 1 && filtertyp.HasFlag(FilterType.UND);
             if (!tmpMultiLine) {
                 var bedingungErfüllt = false;
-                foreach (var t in searchvalue) {
-                    bedingungErfüllt = CompareValues(txt, t, typ);
+                for (var i = 0; i < searchvalue.Count; i++) {
+                    bedingungErfüllt = compare?[i].Invoke(txt) ?? CompareValues(txt, searchvalue[i], filtertyp);
                     if (oder && bedingungErfüllt) { return true; }
-                    if (und && !bedingungErfüllt) { return false; } // Bei diesem UND hier müssen allezutreffen, deshalb kann getrost bei einem False dieses zurückgegeben werden.
+                    if (und && !bedingungErfüllt) { return false; } // UND erfordert alle Treffer.
                 }
                 return bedingungErfüllt;
             }
-            List<string> vorhandenWerte = [.. txt.SplitAndCutByCr()];
-            if (vorhandenWerte.Count == 0) { vorhandenWerte.Add(string.Empty); }// Um den Filter, der nach 'Leere' Sucht, zu befriediegen
+            var vorhandenWerte = txt.SplitAndCutByCr();
+            if (vorhandenWerte.Length == 0) { vorhandenWerte = [string.Empty]; } // Auch leere Zellen sind filterbar.
 
-            // Diese Reihenfolge der For Next ist unglaublich wichtig:
-            // Sind wenigere VORHANDEN vorhanden als FilterWerte, dann durchsucht diese Routine zu wenig Einträge,
-            // bevor sie bei einem UND ein False zurückgibt
-            foreach (var t1 in searchvalue) {
+            // Bei UND braucht jeder Suchwert mindestens einen passenden Eintrag.
+            for (var i = 0; i < searchvalue.Count; i++) {
                 var bedingungErfüllt = false;
                 foreach (var t in vorhandenWerte) {
-                    bedingungErfüllt = CompareValues(t, t1, typ);
-                    if (oder && bedingungErfüllt) { return true; }// Irgendein vorhandener Value trifft zu!!! Super!!!
-                    if (und && bedingungErfüllt) { break; }// Irgend ein vorhandener Value trifft zu, restliche Prüfung uninteresant
+                    bedingungErfüllt = compare?[i].Invoke(t) ?? CompareValues(t, searchvalue[i], filtertyp);
+                    if (oder && bedingungErfüllt) { return true; } // Ein Treffer genügt.
+                    if (und && bedingungErfüllt) { break; } // Nächsten Suchwert prüfen.
                 }
-                if (und && !bedingungErfüllt) // Einzelne UND konnte nicht erfüllt werden...
-                {
-                    return false;
-                }
+                if (und && !bedingungErfüllt) { return false; }
             }
-            if (und) { return true; } // alle "Und" stimmen!
-            return false; // Gar kein "Oder" trifft zu...
+            return und;
         } catch (Exception ex) {
             Develop.DebugPrint("Unerwarteter Filter-Fehler", ex);
-            Pause(0.1, true);
-            Develop.AbortAppIfStackOverflow();
-            return MatchesTo(column, filtertyp, searchvalue);
+            throw;
         }
     }
 
@@ -1544,45 +1546,29 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
 
     private void OnRowChecked(RowPrepareFormulaEventArgs e) => RowChecked?.Invoke(this, e);
 
-    private bool RowFilterMatch(string searchText) {
-        if (string.IsNullOrEmpty(searchText)) { return true; }
-        if (IsDisposed || Table is not { IsDisposed: false } tb) { return false; }
-
-        searchText = searchText.ToUpperInvariant();
-        foreach (var thisColumnItem in tb.Column) {
-            if (!thisColumnItem.IgnoreAtRowFilter) {
-                var txt = CellGetString(thisColumnItem);
-                txt = LanguageTool.PrepaireText(txt, ShortenStyle.Both, string.Empty, string.Empty, thisColumnItem.DoOpticalTranslation, null);
-                if (!string.IsNullOrEmpty(txt) && txt.Contains(searchText, StringComparison.OrdinalIgnoreCase)) { return true; }
-            }
-        }
-        return false;
-    }
 
     /// <summary>
     /// Liefert den Fehlertext, wenn eine andere Zeile bereits die Wertekombination der Definition hat.
     /// </summary>
     private string UniqueViolationReason(Table tb, UniqueValueDefinition uvd, ColumnItem column, string newValue) {
-        if (uvd.KeyColumns.All(c => c != column)) { return string.Empty; }
+        var keys = uvd.KeyColumns;
+        if (column != tb.Column.ChunkValueColumn && !keys.Contains(column)) { return string.Empty; }
 
-        var cols = ColumnCollection.ColumnsIncludingChunk(tb, uvd.KeyColumns);
+        var cols = ColumnCollection.ColumnsIncludingChunk(tb, keys);
         var thisRowValues = new List<string>(cols.Count);
         foreach (var thisc in cols) {
             thisRowValues.Add(thisc == column ? newValue : CellGetStringCore(thisc));
         }
 
-        // Paralleles Any mit Abbruch beim ersten Treffer.
-        var hasViolation = tb.Row.AsParallel()
-            .AsUnordered()
-            .Any(otherRow => otherRow != this
-                && otherRow is { IsDisposed: false }
-                && RowCollection.RowMatchesValues(otherRow, cols, thisRowValues, true));
+        // Für kleine Tabellen ist ein direkter Durchlauf schneller.
+        bool Matches(RowItem otherRow) => otherRow != this && !otherRow.IsDisposed && RowCollection.RowMatchesValues(otherRow, cols, thisRowValues, true);
+        var hasViolation = tb.Row.Count < 256 ? tb.Row.Any(Matches) : tb.Row.AsParallel().AsUnordered().Any(Matches);
 
         if (!hasViolation) { return string.Empty; }
 
-        var valuePairs = new List<string>(uvd.KeyColumns.Count);
+        var valuePairs = new List<string>(keys.Count);
         for (var i = 0; i < cols.Count; i++) {
-            if (uvd.KeyColumns.Contains(cols[i])) { valuePairs.Add($"{cols[i].Caption}='{thisRowValues[i]}'"); }
+            if (keys.Contains(cols[i])) { valuePairs.Add($"{cols[i].Caption}='{thisRowValues[i]}'"); }
         }
         return $"Unique-Wert-Verletzung in Tabelle '{tb.Caption}': Die Kombination aus [{string.Join(", ", valuePairs)}] muss einzigartig sein.";
     }
@@ -1632,10 +1618,7 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
         foreach (var column in tb.Column.ViewZeroOrder) {
             if (column is not { IsDisposed: false } || !column.SaveContent) { continue; }
 
-            var content = CellGetStringCore(column);
-            if (string.IsNullOrEmpty(content)) { continue; }
-
-            if (!tb.Cell.TryGetCell(column, this, out var cell) || cell is null) { continue; }
+            if (!tb.Cell.TryGetCell(column, this, out var cell) || cell?.Value is not { Length: > 0 }) { continue; }
 
             allok &= FragmentRecord.Append(stream, depth, RowNavigationType.ColumnKey, column.KeyName, cell);
         }
@@ -1668,21 +1651,16 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
                 return true;
 
             case RowNavigationType.ColumnKey:
-                if (Table is not { IsDisposed: false } tb || tb.Column[record.StringContent] is not { IsDisposed: false }) {
-                    // Spalte im Ziel nicht vorhanden (z. B. von einem anderen Benutzer
-                    // zwischenzeitlich gelöscht): erwartbarer Mehrbenutzer-Zustand —
-                    // den Zell-Block still überspringen, statt abzubrechen oder zu warnen.
-                    SkipCellBlock(stream, record.Depth);
+                if (Table is not { IsDisposed: false } tb || tb.Column[record.StringContent] is not { IsDisposed: false } column) {
+                    // Eine parallel entfernte Spalte überspringen, den nächsten Zellblock stehen lassen.
+                    stream.SkipBlock(record.Depth);
                     return true;
                 }
 
-                if (CellCreateOrGet(record.StringContent) is not { } cell) {
-                    // Seltene Race zwischen Prüfung und Zugriff: Block trotzdem konsumieren.
-                    SkipCellBlock(stream, record.Depth);
-                    return true;
-                }
-
-                return cell.Deserialize(stream, record.Depth + 1);
+                // Bei einer parallelen Entfernung den Zellblock nicht als erfolgreich geladen melden.
+                if (CellCreateOrGet(tb, column, true) is not { } cell || !cell.Deserialize(stream, record.Depth + 1)) { return false; }
+                InvalidateFormula();
+                return true;
 
             default:
                 // Unbekannter Blatt-Typ — Satz überspringen
@@ -1691,60 +1669,28 @@ public sealed class RowItem : ICanBeEmpty, IDisposableExtended, IHasChunkValue, 
     }
 
     /// <summary>
-    /// Konsumiert alle Sätze tiefer als depth (der Zell-Block einer fehlenden
-    /// Spalte); der Stream bleibt vor dem nächsten Satz der eigenen Ebene stehen.
+    /// Liefert die Zelle und verdrahtet neue Zellen vor dem Eintragen.
     /// </summary>
-    private static void SkipCellBlock(Stream stream, int depth) {
-        while (true) {
-            var pos = stream.Position;
+    private CellItem? CellCreateOrGet(Table tb, ColumnItem column, bool create) {
+        if (tb.Cell.TryGetCell(column, this, out var cell) || !create) { return cell; }
 
-            if (FragmentRecord.TryReadNext(stream) is not { } skip) { stream.Position = pos; break; }
+        var newCell = new CellItem { Column = column };
+        this.Register(newCell);
+        if (tb.Cell.TryAddCell(column, this, newCell)) { return newCell; }
 
-            if (skip.Depth <= depth) { stream.Position = pos; break; }
-        }
+        this.Unregister(newCell);
+        return tb.Cell.TryGetCell(column, this, out cell) ? cell : null;
     }
 
     /// <summary>
-    /// Liefert die Zelle der benannten Spalte; fehlende Zellen werden angelegt.
-    /// </summary>
-    private CellItem? CellCreateOrGet(string columnKey) {
-        if (Table is not { IsDisposed: false } tb) { return null; }
-
-        if (tb.Column[columnKey] is not { IsDisposed: false } column) {
-            Develop.Message(ErrorType.Warning, this, ImageCode.Tabelle, $"Zelle konnte nicht zugeordnet werden: Spalte '{columnKey}' fehlt (Spalten im Ziel: {tb.Column.Count})");
-            return null;
-        }
-
-        if (tb.Cell.TryGetCell(column, this, out var cell) && cell is not null) {
-            this.Reregister(cell);
-            return cell;
-        }
-
-        if (!tb.Cell.TryAddCell(column, this, new CellItem(string.Empty))) { return null; }
-
-        _ = tb.Cell.TryGetCell(column, this, out cell);
-        if (cell is not null) {
-            this.Reregister(cell);
-        }
-        return cell;
-    }
-
-    /// <summary>
-    /// Reicht eine Zell-Änderung mit dem Zell-Navigationssatz (Cell + ColumnKey) eine Ebene höher;
-    /// die Spalte der geänderten Zelle wird über die eigenen Zellen aufgelöst.
+    /// Ergänzt die Zelländerung um den aktuellen Spaltenschlüssel.
     /// </summary>
     public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
-        if (sender is not CellItem cell) { return; }
-        if (Table is not { IsDisposed: false } tb) { return; }
-        if (IsDisposed) { return; }
+        if (sender is not CellItem { Column: { IsDisposed: false } column } cell) { return; }
+        if (IsDisposed || Table is not { IsDisposed: false } tb) { return; }
 
-        foreach (var column in tb.Column) {
-            if (tb.Cell.TryGetCell(column, this, out var c) && ReferenceEquals(c, cell)) {
-                // Nur das Blatt (Zelle) liefert ihren Blatt-Satz; diese Stufe feuert
-                // mit dem Cell-Navigationssatz (Spalten-Key) weiter.
-                OnFragmentChanged(e.WithNavigation(RowNavigationType.ColumnKey, column.KeyName));
-                return;
-            }
+        if (tb.Cell.TryGetCell(column, this, out var c) && ReferenceEquals(c, cell)) {
+            OnFragmentChanged(e.WithNavigation(RowNavigationType.ColumnKey, column.KeyName));
         }
     }
 

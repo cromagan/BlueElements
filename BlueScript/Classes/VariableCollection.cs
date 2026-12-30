@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using BlueBasics.Enums;
 using System.IO;
 
 namespace BlueScript.ScriptVariables;
@@ -16,6 +17,9 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
     public VariableCollection() { }
 
+    internal VariableCollection(VariableCollection parent, int additionalCapacity) : base(parent, additionalCapacity) =>
+        HasNamesWithSeparators = parent.HasNamesWithSeparators;
+
     /// <summary>
     /// Erstellt eine Sammlung mit den gegebenen Variablen.
     /// </summary>
@@ -27,50 +31,45 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
 
     public string CaptionForEditor => "Variablen";
 
+    internal bool HasNamesWithSeparators { get; private set; }
+
     #endregion
 
     #region Methods
 
     /// <summary>
-    /// Erstellt eine neue Collection, die alle Variablen aus ExistingVars enthält.
-    /// Überschreibt die Werte in den existingVars mit den Werten aus newValues. Die Werte aus NewValues können dabei einen besonderen Prefix haben.
-    /// Beispiel: ExistingVars die Variable Test
-    /// NewValues behinhaltet XX_Test.
-    /// mit dem Prefix XX_ wird der Wert aus XX_Test nach Test geschrieben.
+    /// Übernimmt die Werte gleichnamiger Variablen mit dem angegebenen Präfix, z. B. TB_Test für Test.
     /// </summary>
-    /// <param name="existingVars"></param>
-    /// <param name="newValues"></param>
-    /// <param name="newValsPrefix"></param>
-    /// <returns></returns>
-    public static VariableCollection Combine(VariableCollection existingVars, VariableCollection newValues, string newValsPrefix) {
-        var vaa = existingVars.ToList();
+    public static string Combine(VariableCollection existingVars, VariableCollection newValues, string newValsPrefix, Dictionary<string, string> startValues, bool apply) {
+        foreach (var (name, value) in startValues) {
+            if (newValues.GetByKey(newValsPrefix + name) is not { ValueAssigned: true } v) { continue; }
+            if (existingVars.GetByKey(name) is not { IsDisposed: false } thisvar || thisvar.ValueForReplace != value) {
+                return $"Die Tabellenvariable '{name}' wurde während des Skriptes geändert.";
+            }
+            if (thisvar.MyClassId != v.MyClassId) { return thisvar.VerschiedeneTypen(v); }
+            if (!apply) { continue; }
 
-        foreach (var thisvar in vaa) {
-            var v = newValues.GetByKey(newValsPrefix + thisvar.KeyName);
-            if (v is null) { continue; }
-
-            // Schutz für die Übernahme kurzzeitig lösen; die ReadOnly-Toggles
-            // laufen unterdrückt — nur eine echte Wert-Änderung feuert selbst.
+            // Nur die Wertänderung protokollieren, den Schreibschutz auch im Fehlerfall wiederherstellen.
+            var readOnly = thisvar.ReadOnly;
             thisvar.EventSuppressor.Suppress();
             try {
                 thisvar.ReadOnly = false;
             } finally {
-                _ = thisvar.EventSuppressor.Resume();
+                thisvar.EventSuppressor.Resume();
             }
 
-            var error = thisvar.GetValueFrom(v);
-
-            thisvar.EventSuppressor.Suppress();
             try {
-                thisvar.ReadOnly = true;
+                if (thisvar.GetValueFrom(v) is { Length: > 0 } error) { return error; }
             } finally {
-                _ = thisvar.EventSuppressor.Resume();
+                thisvar.EventSuppressor.Suppress();
+                try {
+                    thisvar.ReadOnly = readOnly;
+                } finally {
+                    thisvar.EventSuppressor.Resume();
+                }
             }
-
-            if (error is { Length: > 0 }) { Develop.DebugPrint(error); }
         }
-
-        return [.. vaa];
+        return string.Empty;
     }
 
     public static List<ScriptVariable> ParseVariable(string toParse, bool setReadOnly) {
@@ -91,26 +90,31 @@ public class VariableCollection : KeyedItemCollection<ScriptVariable>, IEditable
     }
 
     /// <summary>
-    /// Invalidiert den Namens-Cache vor der Journal-Meldung, damit die Pflege auch
-    /// im Suppress-Modus läuft; Verdrahtung und Journal-Meldung macht die Basis.
+    /// Unterprogramme verwenden die Variablen des Aufrufers ohne neue Ereignisabonnements.
     /// </summary>
-    public override void OnFragmentChanged(FragmentChangedEventArgs e) {
+    protected override void OnItemAdded(ScriptVariable item, ChangeFlags reason, string comment) {
+        InvalidateNames(item.KeyName);
+        if (reason == ChangeFlags.None && item.Collection is { IsDisposed: false } owner && owner != this && owner.Contains(item)) { return; }
+        base.OnItemAdded(item, reason, comment);
+    }
+
+    protected override void OnItemRemoved(ScriptVariable item, ChangeFlags reason, string comment) {
         _cachedStringableNames = null;
-        base.OnFragmentChanged(e);
+        base.OnItemRemoved(item, reason, comment);
     }
-    //    foreach (var thisvar in vaa) {
-    //        var v = newVars.Get(newVarsPrefix + thisvar.KeyName);
-    public List<string> AllStringableNames() {
-        // Used: Hot-Loop in ScriptCommand.ReplaceVariable. Gibt die gecachte Liste direkt zurück,
-        // da der einzige Aufrufer (NextText) nur liest. Add/Remove/Set invalidieren den Cache.
-        if (_cachedStringableNames is not null) { return _cachedStringableNames; }
 
-        _cachedStringableNames = Items()
-            .Select(thisvar => thisvar.KeyName)
-            .ToList();
-
-        return _cachedStringableNames;
+    public override string ChangeKey(string oldKey, string newKey) {
+        if (!string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) { InvalidateNames(newKey); }
+        return base.ChangeKey(oldKey, newKey);
     }
+
+    private void InvalidateNames(string key) {
+        _cachedStringableNames = null;
+        if (!HasNamesWithSeparators && key.AsSpan().ContainsAny(ScriptCommand.Separators)) { HasNamesWithSeparators = true; }
+    }
+
+    // Used: Nur lesend für die Variablensuche. Wertänderungen ändern die Namen nicht.
+    public List<string> AllStringableNames() => _cachedStringableNames ??= Keys();
 
     /// <summary>
     /// Falls es die Variable gibt, wird dessen Wert ausgegeben. Ansonsten null

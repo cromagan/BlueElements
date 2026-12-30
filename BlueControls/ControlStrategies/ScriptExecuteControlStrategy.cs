@@ -93,21 +93,16 @@ public class ScriptExecuteControlStrategy : ControlStrategy, IHasScript, INotify
     public static ScriptEndedFeedback ExecuteScript(string scripttext, bool produktiv, bool readOnly, RowItem? row, System.Windows.Forms.Form? fenster) {
         var fensterId = fenster is { IsDisposed: false } ? fenster.Handle.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
-        VariableCollection generatedVars =
-        [
-            new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."),
-            new StringScriptVariable("User", UserName, true, "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."),
-            new StringScriptVariable("Usergroup", UserGroup, true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."),
-            new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt"),
-            new StringScriptVariable("WindowID", fensterId, true, "Die ID des Fensters, aus dem das Skript gestartet wurde. Im Script Editor leer.")
-        ];
+        var startValues = produktiv && !readOnly ? row?.CellStartValues() : null;
+        var generatedVars = IHasFieldVariableExtension.CreateVariables(null);
+        generatedVars.Add(new StringScriptVariable("WindowID", fensterId, true, "Die ID des Fensters, aus dem das Skript gestartet wurde. Im Script Editor leer."), ChangeFlags.None);
 
         if (fenster is Forms.Form { IsDisposed: false } bf && bf.Tags is { Count: > 0 } tags) {
-            generatedVars.Add(new ListOfStringsScriptVariable("FormTags", tags, true, "Die Tags des Fensters, aus dem das Skript gestartet wurde."));
+            generatedVars.Add(new ListOfStringsScriptVariable("FormTags", tags, true, "Die Tags des Fensters, aus dem das Skript gestartet wurde."), ChangeFlags.None);
         }
 
         if (row?.Table is { IsDisposed: false } rowTb) {
-            generatedVars.AddRange(rowTb.CreateVariableCollection(row, readOnly, false, false, true, null));
+            rowTb.CreateVariableCollection(row, readOnly, false, false, true, null, generatedVars);
         }
 
         var scp = new ScriptProperties("ScriptButton", ScriptCommand.AllMethods.Instances, produktiv, [], row, "ScriptExecuteControlStrategy", "ScriptExecuteControlStrategy in Formular");
@@ -116,16 +111,14 @@ public class ScriptExecuteControlStrategy : ControlStrategy, IHasScript, INotify
             ScriptText = scripttext
         };
 
-        var startValues = row?.CellStartValues() ?? [];
-
         var t = sc.Parse(0, "Main", null);
 
-        if (!t.Failed && !readOnly && produktiv && t.Variables is { } vars) {
-            if (row is not null && row.FirstChangedCell(startValues) is not null) {
+        if (!t.Failed && startValues is not null && t.Variables is { } vars) {
+            if (row is not { IsDisposed: false, Table: { IsDisposed: false } } || row.FirstChangedCell(startValues) is not null) {
                 return new ScriptEndedFeedback(vars, "Die Zeile wurde während des Ausführens verändert.");
             }
             if (row?.Table is { IsDisposed: false } wtb) {
-                wtb.WriteBackVariables(row, vars, false, false, "Skript ausführen", true, startValues);
+                if (wtb.WriteBackVariables(row, vars, false, null, "Skript ausführen", true, startValues) is { Length: > 0 } error) { return new ScriptEndedFeedback(vars, error); }
             }
         }
 

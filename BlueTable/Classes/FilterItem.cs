@@ -29,19 +29,14 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
 
     #region Constructors
 
-    public FilterItem(Table? tb, FilterType filterType, string searchValue) : this(tb, filterType, [searchValue]) { }
+    public FilterItem(Table? tb, FilterType filterType, string searchValue) : this(tb, null, filterType, Array.AsReadOnly<string>([searchValue]), string.Empty) { }
 
     /// <summary>
-    /// Ein AlwaysFalse Filter
+    /// Filter ohne Treffer.
     /// </summary>
-    public FilterItem(Table? table, string origin) {
-        KeyName = GetUniqueKey();
-        Table = table;
-        FilterType = FilterType.AlwaysFalse;
-        Column = null;
-        Origin = origin;
-        SearchValue = new List<string>().AsReadOnly();
-    }
+    public FilterItem(Table? table, string origin) : this(table, null, FilterType.AlwaysFalse, EmptyReadOnly, origin) { }
+
+    public FilterItem(string? newOrigin, FilterItem source) : this(source.Table, source.Column, source.FilterType, source.SearchValue, newOrigin ?? source.Origin) { }
 
     /// <summary>
     /// Erzeugt den Filter aus einem JSON-Satz gemäß ToJson(); Tabelle und Spalte werden
@@ -65,34 +60,25 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     /// <summary>
     /// Bei diesem Construktor muss der Tag 'Table' vorkommen!
     /// </summary>
-    public FilterItem(ColumnItem column, FilterType filterType, string searchValue) : this(column, filterType, [searchValue], string.Empty) { }
+    public FilterItem(ColumnItem column, FilterType filterType, string searchValue) : this(column, filterType, searchValue, string.Empty) { }
 
-    public FilterItem(ColumnItem column, FilterType filterType, string searchValue, string origin) : this(column, filterType, [searchValue], origin) { }
+    public FilterItem(ColumnItem column, FilterType filterType, string searchValue, string origin) : this(column.Table, column, filterType, Array.AsReadOnly<string>([searchValue]), origin) { }
 
     public FilterItem(ColumnItem column, FilterType filterType, IList<string> searchValue) : this(column, filterType, searchValue, string.Empty) { }
 
-    public FilterItem(ColumnItem column, FilterType filterType, IList<string>? searchValue, string origin) {
-        KeyName = GetUniqueKey();
-        Table = column.Table;
-        Column = column;
-        FilterType = filterType;
-        Origin = origin;
+    public FilterItem(ColumnItem column, FilterType filterType, IList<string>? searchValue, string origin) : this(column.Table, column, filterType, searchValue, origin) { }
 
-        SearchValue = searchValue is { Count: > 0 } ? new ReadOnlyCollection<string>(searchValue) : EmptyReadOnly;
-    }
+    // Nur eigene, unveränderliche Suchwerte dürfen zwischen Filtern geteilt werden.
+    public FilterItem(Table? table, ColumnItem? column, FilterType filterType, IList<string>? searchValue, string origin)
+        : this(table, column, filterType, searchValue is { Count: > 0 } ? Array.AsReadOnly(searchValue.ToArray()) : EmptyReadOnly, origin) { }
 
-    public FilterItem(Table? table, ColumnItem? column, FilterType filterType, IList<string>? searchValue, string origin) {
+    private FilterItem(Table? table, ColumnItem? column, FilterType filterType, ReadOnlyCollection<string> searchValue, string origin) {
         KeyName = GetUniqueKey();
         Table = table ?? column?.Table;
-
         Column = column;
-
         FilterType = filterType;
-
         Origin = origin;
-
-        // Setze SearchValue
-        SearchValue = searchValue is { Count: > 0 } ? new ReadOnlyCollection<string>(searchValue) : EmptyReadOnly;
+        SearchValue = searchValue;
     }
 
     /// <summary>
@@ -104,18 +90,7 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
         Table = table;
         Origin = origin;
 
-        SearchValue = new List<string>().AsReadOnly();
-    }
-
-    private FilterItem(Table? table, FilterType filterType, IList<string>? searchValue) {
-        //Table?, weil AlwaysFalse keine Angaben braucht
-        KeyName = GetUniqueKey();
-        Table = table;
-
-        FilterType = filterType;
-        Origin = string.Empty;
-
-        SearchValue = searchValue is { Count: > 0 } ? new ReadOnlyCollection<string>(searchValue) : new List<string>().AsReadOnly();
+        SearchValue = EmptyReadOnly;
     }
 
     #endregion
@@ -149,7 +124,9 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
             if (field == value) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.ColumnKey, value?.KeyName ?? string.Empty, "Property intern geändert"));
+            if (FragmentChanged is not null && !EventSuppressor.IsSuppressed) {
+                OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.ColumnKey, value?.KeyName ?? string.Empty, "Property intern geändert"));
+            }
         }
     }
 
@@ -162,7 +139,9 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
             if (field == value) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Type, (int)value, "Property intern geändert"));
+            if (FragmentChanged is not null && !EventSuppressor.IsSuppressed) {
+                OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Type, (int)value, "Property intern geändert"));
+            }
         }
     }
 
@@ -177,7 +156,9 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
             if (field == value) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Origin, value, "Property intern geändert"));
+            if (FragmentChanged is not null && !EventSuppressor.IsSuppressed) {
+                OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Origin, value, "Property intern geändert"));
+            }
         }
     }
 
@@ -186,10 +167,12 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     public ReadOnlyCollection<string> SearchValue {
         get;
         private set {
-            if (!field.IsDifferentTo(value)) { return; }
+            if (ReferenceEquals(field, value) || !field.IsDifferentTo(value)) { return; }
 
             field = value;
-            OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Values, [.. value], "Property intern geändert"));
+            if (FragmentChanged is not null && !EventSuppressor.IsSuppressed) {
+                OnFragmentChanged(new FragmentChangedEventArgs(this, FilterFragmentType.Values, [.. value], "Property intern geändert"));
+            }
         }
     } = EmptyReadOnly;
 
@@ -198,22 +181,14 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     /// </summary>
     public Table? Table {
         get {
-            if (_pendingTableName is not null) {
-                var name = _pendingTableName;
+            if (IsDisposed) { return null; }
+            if (_pendingTableName is { } name) {
+                field = Table.Get(name);
                 _pendingTableName = null;
-                Table = Table.Get(name);
             }
-            return field;
+            return field is { IsDisposed: false } ? field : null;
         }
-        private set {
-            if (value?.IsDisposed ?? true) { value = null; }
-            if (value == field) { return; }
-
-            field?.Disposed -= _table_Disposed;
-            field = value;
-
-            field?.Disposed += _table_Disposed;
-        }
+        private set => field = value;
     }
 
     #endregion
@@ -221,14 +196,14 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     #region Methods
 
     /// <summary>
-    /// Prüft, ob der Filter identisch ist. Die Herkunft wird dabei ignoriert.
+    /// Vergleicht Typ, Spalte, Herkunft und Suchwerte.
     /// </summary>
     /// <param name="thisFilter"></param>
     /// <returns></returns>
     public bool Equals(FilterItem? thisFilter) => thisFilter?.FilterType == FilterType &&
                                                    thisFilter.Column == Column &&
                                                    thisFilter.Origin == Origin &&
-                                                   string.Join('\r', thisFilter.SearchValue) == string.Join('\r', SearchValue);
+                                                   !thisFilter.SearchValue.IsDifferentTo(SearchValue);
 
     public override bool Equals(object? obj) => Equals(obj as FilterItem);
 
@@ -281,26 +256,28 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     private static bool IstKeinVergleichswert(string value) => !value.Contains('~') && !RowItem.IstVergleichbarerWert(value);
 
     /// <summary>
-    /// Löst die Filter-Variablen (~USER~, ~USERGROUP~, ~Heute-N~) zum aktuellen Stand auf; ohne Variablen bleibt die Liste unverändert.
+    /// Bereitet die Zeilensuche vor oder löst Spaltenfilter mit ~USER~, ~USERGROUP~ und ~Heute-N~ auf.
     /// </summary>
-    internal static ReadOnlyCollection<string> ResolveVariables(ReadOnlyCollection<string> searchValue) {
-        var geändert = false;
-        var erg = new List<string>(searchValue.Count);
+    internal static ReadOnlyCollection<string> ResolveVariables(ReadOnlyCollection<string> searchValue, bool rowFilter) {
+        List<string>? erg = null;
+        for (var i = 0; i < searchValue.Count; i++) {
+            var value = searchValue[i];
+            if (!rowFilter && !value.Contains('~')) { continue; }
 
-        foreach (var value in searchValue) {
-            var neuwert = ResolveVariable(value);
-            geändert |= neuwert != value;
-            erg.Add(neuwert);
+            var neuwert = rowFilter ? value.ToUpperInvariant() : ResolveVariable(value);
+            if (neuwert == value) { continue; }
+
+            erg ??= [.. searchValue];
+            erg[i] = neuwert;
         }
 
-        return geändert ? erg.AsReadOnly() : searchValue;
+        return erg?.AsReadOnly() ?? searchValue;
     }
 
     /// <summary>
     /// Löst im Suchwert die Variablen ~USER~, ~USERGROUP~ und ~Heute-N~ (N Tage zurück) auf.
     /// </summary>
     private static string ResolveVariable(string value) {
-        if(!value.Contains('~')) { return value; }
         var w = value;
 
         if (w.Contains("~USER~", StringComparison.OrdinalIgnoreCase)) { w = w.Replace("~USER~", UserName, StringComparison.OrdinalIgnoreCase); }
@@ -465,8 +442,6 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
         return new FilterItem(tb, Column, f, SearchValue.SortedDistinctList().AsReadOnly(), "Normalize");
     }
 
-    private void _table_Disposed(object? sender, System.EventArgs e) => Table = null;
-
     #endregion
 
     #region IFragmentStoreable
@@ -550,7 +525,7 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
                 break;
 
             case FilterFragmentType.Values:
-                SearchValue = record.ListContent is { Length: > 0 } werte ? werte.ToList().AsReadOnly() : new List<string>().AsReadOnly();
+                SearchValue = record.ListContent is { Length: > 0 } werte ? Array.AsReadOnly(werte) : EmptyReadOnly;
                 break;
 
             case FilterFragmentType.Origin:
@@ -607,7 +582,7 @@ public sealed partial class FilterItem : IReadableText, IHasQuickInfo, ICanBeEmp
     public void Dispose() {
         if (Interlocked.CompareExchange(ref _isDisposedFlag, 1, 0) != 0) { return; }
 
-        // Die Tabellen-Referenz lösen; der Setter meldet die Verdrahtung ab.
+        // Die Tabellen-Referenz lösen.
         Table = null;
 
         OnDisposed();

@@ -60,9 +60,9 @@ public static class LanguageTool {
     public static List<(string Search, string Replace)> ParseOpticalReplace(string[] rules) {
         List<(string Search, string Replace)> result = [];
         foreach (var thisRule in rules) {
-            var parts = thisRule.SplitBy("|");
-            if (parts.Length != 2 || parts[0].Length == 0) { continue; }
-            result.Add((parts[0], parts[1]));
+            var separator = thisRule.IndexOf('|');
+            if (separator <= 0 || thisRule.AsSpan(separator + 1).Contains('|')) { continue; }
+            result.Add((thisRule[..separator], thisRule[(separator + 1)..]));
         }
         return result;
     }
@@ -71,8 +71,16 @@ public static class LanguageTool {
     /// Sortiert Ersetzungsregeln im Format "Alt|Neu" nach der Länge des Suchtexts (längster zuerst),
     /// damit kürzere Regeln längere nicht teilweise ersetzen.
     /// </summary>
-    public static ReadOnlyCollection<string> SortReplaceRules(IEnumerable<string> rules) =>
-        new([.. rules.OrderByDescending(r => r.SplitBy("|")[0].Length)]);
+    public static ReadOnlyCollection<string> SortReplaceRules(IEnumerable<string> rules) {
+        if (rules.TryGetNonEnumeratedCount(out var count) && count == 0) { return ReadOnlyCollection<string>.Empty; }
+
+        static int SearchLength(string rule) {
+            var separator = rule.IndexOf('|');
+            return separator < 0 ? rule.Length : separator;
+        }
+
+        return Array.AsReadOnly(rules.OrderByDescending(SearchLength).ToArray());
+    }
 
     /// <summary>
     /// Fügt Präfix und Suffix hinzu und ersetzt den Text nach dem gewünschten Stil.

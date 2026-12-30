@@ -127,7 +127,7 @@ public abstract class ParseableItem : IParseable, ICloneable, INotifyPropertyCha
     public static T? NewByTypeName<T>(string? typname, params object[] args) where T : class {
         if (string.IsNullOrEmpty(typname)) { return null; }
         if (GetTypeByClassId<T>(typname) is not { } type) { return null; }
-        return Activator.CreateInstance(type, args) as T;
+        return (args.Length == 0 ? Activator.CreateInstance(type) : Activator.CreateInstance(type, args)) as T;
     }
 
     /// <summary>

@@ -75,7 +75,12 @@ public static class Skin {
 
             if (r.Width < 1 || r.Height < 1) { return; }
 
-            gr.TranslateTransform(r.X, r.Y);
+            if (design.BackgroundStyle == BackgroundStyle.Solid && design.Contour == Contour.Rectangle) {
+                BackgroundFill.Solid(gr, design.Contour, r, design.BackColor1);
+                return;
+            }
+
+            if (r.X != 0 || r.Y != 0) { gr.TranslateTransform(r.X, r.Y); }
             try {
                 var lr = new Rectangle(0, 0, r.Width, r.Height);
                 switch (design.BackgroundStyle) {
@@ -124,7 +129,7 @@ public static class Skin {
                         break;
                 }
             } finally {
-                gr.TranslateTransform(-r.X, -r.Y);
+                if (r.X != 0 || r.Y != 0) { gr.TranslateTransform(-r.X, -r.Y); }
             }
         } catch (Exception ex) {
             Develop.DebugPrint("Fehler beim Zeichnen des Skins:" + design, ex);
@@ -203,7 +208,12 @@ public static class Skin {
         if (r.Width < 1 || r.Height < 1) { return; }
 
         try {
-            gr.TranslateTransform(r.X, r.Y);
+            if (design.BorderStyle == BorderStyle.Solid1Px && design.Contour == Contour.Rectangle) {
+                BorderDraw.Solid1Px(gr, design.Contour, r, design.BorderColor1);
+                return;
+            }
+
+            if (r.X != 0 || r.Y != 0) { gr.TranslateTransform(r.X, r.Y); }
             try {
                 var lr = new Rectangle(0, 0, r.Width, r.Height);
                 switch (design.BorderStyle) {
@@ -236,7 +246,7 @@ public static class Skin {
                         break;
                 }
             } finally {
-                gr.TranslateTransform(-r.X, -r.Y);
+                if (r.X != 0 || r.Y != 0) { gr.TranslateTransform(-r.X, -r.Y); }
             }
         } catch {
             // PathX kann durch die ganzen Expand mal zu klein werden
@@ -274,8 +284,11 @@ public static class Skin {
 
             var tSize = SizeF.Empty;
             if (bFont is not null) {
-                if (fitInRect.Width > 0) { txt = BlueFont.TrimByWidth(bFont, txt, fitInRect.Width - pSize.Width); }
                 tSize = bFont.MeasureString(txt);
+                if (fitInRect.Width > 0 && txt.Length > 1 && (tSize.Width - 1 > fitInRect.Width - pSize.Width || bFont.Underline || bFont.StrikeOut)) {
+                    txt = BlueFont.TrimByWidth(bFont, txt, fitInRect.Width - pSize.Width);
+                    tSize = bFont.MeasureString(txt);
+                }
             }
 
             var xp = 0f;

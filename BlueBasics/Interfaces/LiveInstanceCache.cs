@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Collections.Concurrent;
+using System.Threading;
 
 namespace BlueBasics.Interfaces;
 
@@ -60,13 +61,8 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// </summary>
     public static readonly object AllFilesLocker = new();
 
-    // Race-Condition-Schutz für parallele GetOrCreate-Aufrufe: pro
-    // Key ein eigenes Lock-Objekt, damit die Instanz nur von einem Thread
-    // erzeugt wird. Der zweite Aufrufer findet die fertig konstruierte
-    // Instanz in LiveInstances vor. Case-Insensitive wie LiveInstances,
-    // damit "Foo" und "foo" (derselbe Cache-Eintrag) auch denselben Lock
-    // erhalten — sonst wäre die Serialisierung wirkungslos.
-    private static readonly Dictionary<string, object> _loadLocks = new(StringComparer.OrdinalIgnoreCase);
+    // Das Schloss bleibt erhalten, solange ein Aufrufer lädt oder darauf wartet.
+    private static readonly Dictionary<string, (object Locker, int Users)> _loadLocks = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly object _loadLocksLocker = new();
 
@@ -105,6 +101,8 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// </summary>
     protected static ConcurrentDictionary<string, T> LiveInstances { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    protected virtual bool IsReady => true;
+
     #endregion
 
     #region Methods
@@ -118,7 +116,7 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
         lock (AllFilesLocker) {
             List<T> result = [];
             foreach (var instance in LiveInstances.Values) {
-                if (instance is { IsDisposed: false }) { result.Add(instance); }
+                if (instance is { IsDisposed: false, IsReady: true }) { result.Add(instance); }
             }
             return result;
         }
@@ -133,119 +131,51 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// Factory keine Instanz erzeugen kann (z. B. Datei nicht gefunden).
     /// </summary>
     /// <param name="key">KeyName bzw. Dateiname der zu holenden Instanz.</param>
-    /// <param name="factory">Erzeugt aus dem Key eine neue Instanz. Der
-    /// Konstruktor muss sich selbst in LiveInstances eintragen.
-    /// Wird nur bei Cache-Miss aufgerufen. Nach erfolgreicher Konstruktion wird
-    /// OnAdded ausgelöst. Liefert sie <c>null</c>, wird nichts gecacht und
-    /// null durchgereicht.</param>
-    protected static T? GetOrCreate(string key, Func<string, T?> factory) {
+    /// <param name="factory">Lädt die Instanz beim ersten Zugriff. Nur die endgültige Instanz löst Added aus.</param>
+    /// <param name="wait">Bei verschachtelten Ladevorgängen gegenseitiges Warten vermeiden.</param>
+    protected static T? GetOrCreate(string key, Func<string, T?> factory, bool wait) {
         if (string.IsNullOrEmpty(key)) { return null; }
 
-        // Fast Path: bestehende lebende Instanz ohne Lock zurückgeben.
-        // Der teure Konstruktions-/Lade-Pfad wird nur betreten, wenn wirklich
-        // keine verwendbare Instanz existiert.
-        if (LiveInstances.TryGetValue(key, out var existing)) {
-            if (existing.IsDisposed) {
-                // Bedingtes Remove: nur entfernen, wenn noch genau diese
-                // (disposed) Instanz hinterlegt ist. Ein paralleler
-                // Konstruktions-Thread im Per-Key-Lock könnte bereits eine
-                // frische Instanz eingetragen haben — deren Eintrag darf hier
-                // nicht gelöscht werden (sonst Datenverlust).
-                LiveInstances.TryRemove(new KeyValuePair<string, T>(key, existing));
-            } else {
-                return existing;
-            }
-        }
+        // Bereits geladene Instanzen ohne erneute Dateisuche liefern.
+        if (LiveInstances.TryGetValue(key, out var existing) && !existing.IsDisposed && existing.IsReady) { return existing; }
 
-        // Per-Key-Lock ermitteln. Serialisiert parallele
-        // Konstruktionsversuche für denselben Key, damit die Factory
-        // (und damit das Laden) nur einmal aufgerufen wird.
         object perKeyLock;
         lock (_loadLocksLocker) {
-            if (!_loadLocks.TryGetValue(key, out var lk)) {
-                lk = new object();
-                _loadLocks[key] = lk;
+            if (!_loadLocks.TryGetValue(key, out var entry)) {
+                entry = (new object(), 0);
+            } else if (!wait || Monitor.IsEntered(entry.Locker)) {
+                return null;
             }
-            perKeyLock = lk;
+            perKeyLock = entry.Locker;
+            _loadLocks[key] = (perKeyLock, entry.Users + 1);
         }
 
-        // success wird true, sobald die Factory erfolgreich war und die
-        // erzeugte Instanz verbindlich im Cache liegt (GetOrAdd). Werfen
-        // nachfolgende Schritte (Dispose des Verlierers, OnAdded), ist das
-        // unschädlich — die Instanz steht im Cache, ein Folgetheruf für
-        // denselben Key findet sie ohne erneute Factory. Das Lock wird dann
-        // trotzdem entfernt, kein Memory-Leak.
-        // Wirft hingegen die Factory selbst, bleibt success false und das
-        // Lock wird NICHT aus _loadLocks entfernt — sonst könnte ein
-        // nachfolgender Thread für denselben Key ein neues Lock erzeugen
-        // und die Factory parallel zum noch wartenden Gewinner-Thread
-        // aufrufen (Race trotz Per-Key-Lock).
-        var success = false;
         try {
             lock (perKeyLock) {
-                // Double-Check: ein anderer Thread könnte die Instanz inzwischen
-                // konstruiert und eingetragen haben.
+                // Verworfene Instanzen nur entfernen, wenn noch genau diese hinterlegt ist.
                 if (LiveInstances.TryGetValue(key, out var raceWinner)) {
-                    if (raceWinner.IsDisposed) {
-                        // Bedingtes Remove (siehe Fast Path): nur diese
-                        // disposed Instanz entfernen, nie eine frisch
-                        // eingetragene eines parallelen Gewinners.
-                        LiveInstances.TryRemove(new KeyValuePair<string, T>(key, raceWinner));
-                    } else {
-                        success = true;
-                        return raceWinner;
-                    }
+                    if (!raceWinner.IsDisposed) { return raceWinner.IsReady ? raceWinner : null; }
+                    LiveInstances.TryRemove(new KeyValuePair<string, T>(key, raceWinner));
                 }
 
-                // Neue Instanz erzeugen. Die Factory (bzw. der Konstruktor)
-                // registriert sich selbst in LiveInstances.
                 var created = factory(key);
+                if (created is null) { return null; }
 
-                // Kein passender Key (Factory liefert null, z. B. Datei nicht
-                // gefunden): nichts cachen, null durchreichen und Lock freigeben —
-                // ein Folgetheruf versucht die Factory erneut.
-                if (created is null) {
-                    success = true;
-                    return null;
-                }
-
-                // Sicherheitshalber GetOrAdd: falls trotz Lock ein anderer Thread
-                // eingetragen hat, gewinnt der bereits eingetragene. Die eigene
-                // Instanz wird verworfen.
                 var winner = LiveInstances.GetOrAdd(key, created);
-
-                // Ab hier gilt die Operation als erfolgreich: eine verwendbare
-                // Instanz steht verbindlich im Cache. success VOR Dispose/
-                // OnAdded setzen, damit ein Werfen dieser Schritte das Lock
-                // trotzdem freigibt (kein Memory-Leak).
-                success = true;
-
                 if (!ReferenceEquals(winner, created)) {
                     created.Dispose();
                 } else {
-                    // Added erst hier feuern — die Instanz ist vollständig
-                    // konstruiert und endgültig registriert (kein Race-Verlierer).
                     OnAdded(winner);
                 }
                 return winner;
             }
         } finally {
-            // Per-Key-Lock nur bei erfolgreicher Ausführung entfernen, damit
-            // _loadLocks nicht unbegrenzt wächst (Memory Leak bei vielen Keys).
-            // Bei Factory-Exceptions bleibt es erhalten und serialisiert
-            // nachfolgende Aufrufe für denselben Key korrekt — ein neuer Thread
-            // würde sonst ein zweites Lock erzeugen und die Factory parallel
-            // zum noch wartenden Thread des vorherigen Aufrufs aufrufen.
-            // Conditional Remove: nur löschen, wenn noch unser Lock-Objekt
-            // hinterlegt ist — ein zwischenzeitlich neu erzeugtes Lock eines
-            // anderen Threads bleibt unangetastet. Memory-seitig begrenzt:
-            // Jeder Key taucht maximal einmal auf, erfolgreiche Aufrufe
-            // räumen ihr Lock auf.
-            if (success) {
-                lock (_loadLocksLocker) {
-                    if (_loadLocks.TryGetValue(key, out var current) && ReferenceEquals(current, perKeyLock)) {
-                        _loadLocks.Remove(key);
-                    }
+            lock (_loadLocksLocker) {
+                var users = _loadLocks[key].Users - 1;
+                if (users == 0) {
+                    _loadLocks.Remove(key);
+                } else {
+                    _loadLocks[key] = (perKeyLock, users);
                 }
             }
         }
@@ -263,7 +193,7 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// konkrete zu erzeugende Typ ist: <typeparamref name="TDerived" /> ist
     /// der Subtyp, <typeparamref name="T" /> der vom Cache verwaltete Basistyp.
     /// Die eigentliche Race-Safe-Logik übernimmt
-    /// GetOrCreate(string, Func{string, T}); diese Überladung
+    /// GetOrCreate mit der Factory des Typs. Diese Überladung
     /// reicht <c><typeparamref name="TDerived" />.Create</c> als Factory durch
     /// und wandelt das Ergebnis typsicher zurück.
     /// </remarks>
@@ -276,8 +206,9 @@ public abstract class LiveInstanceCache<T> where T : LiveInstanceCache<T>, IDisp
     /// <typeparamref name="TDerived" /> oder <c>null</c>, wenn der Key leer ist,
     /// im Cache eine Instanz eines anderen Typs liegt oder
     /// <c>TDerived.Create</c> keine Instanz erzeugen konnte.</returns>
-    protected static TDerived? GetOrCreate<TDerived>(string key) where TDerived : T, ICreateByKey<TDerived>
-        => GetOrCreate(key, TDerived.Create) as TDerived;
+    /// <param name="wait">True, wenn auf einen anderen Ladevorgang gewartet werden darf.</param>
+    protected static TDerived? GetOrCreate<TDerived>(string key, bool wait) where TDerived : T, ICreateByKey<TDerived>
+        => GetOrCreate(key, TDerived.Create, wait) as TDerived;
 
     /// <summary>
     /// Löst das Added-Event aus. Wird aus GetOrCreate

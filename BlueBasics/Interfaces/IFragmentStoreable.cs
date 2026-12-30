@@ -329,30 +329,17 @@ public static class FragmentStoreableExtension {
         var first = undos.Count - IFragmentStoreable.MaxUndos;
         while (first < undos.Count && undos[first].Depth != 0) { first++; }
 
-        return [.. undos[first..]];
+        return undos[first..];
     }
 
     /// <summary>
-    /// Liest den eigenen Block bis zu seinem Ende: Sätze genau der Tiefe depth gehen an
-    /// DeserializeThis, ein Satz anderer Tiefe beendet den Block (der Stream bleibt an
-    /// dessen Satzanfang stehen). Steuer-Sätze der Datei-Ebene werden übersprungen;
-    /// Undo-History-Blöcke gehen an die Änderungs-Historie der Datei-Verwaltung des
-    /// Empfängers, ItemAdd und ItemRemove nur an eine KeyedItemCollection — bei allen
-    /// anderen Empfängern werden Kopf samt Block still konsumiert. Ist der Empfänger
-    /// verworfen (Verwerfen-Race), wird der Rest des Blocks still übergangen und true
-    /// geliefert. Nach dem erfolgreichen Block-Ende wird ParseFinished aufgerufen.
-    /// Liefert false bei echten Lesefehlern.
+    /// Liest den Block der angegebenen Tiefe und lässt den nächsten Block unangetastet.
     /// </summary>
     public static bool Deserialize(this IFragmentStoreable sender, Stream stream, int depth) {
-        // Ereignisgeschützt laden (Pendant zum Text-Parsen): Property-Setter dürfen
-        // während des Deserialisierens keine Change-Seiten-Effekte auslösen, sonst
-        // verfälschen z. B. Version-Zähler den Roundtrip. Die Unterdrückung kaskadiert
-        // über die Register-Verdrahtung auf die Kinder.
+        // Beim Laden dürfen weder Änderungen noch neue Journal-Einträge entstehen.
         sender.SuppressEvents();
-
-        var itemSammlung = IsKeyedItemCollection(sender.GetType());
-
         try {
+            bool? itemSammlung = null;
             while (FragmentRecord.TryReadNext(stream, depth) is { } record) {
                 // Verwerfen-Race (Dispose mitten im Nachspielen): Der Empfänger nimmt
                 // nichts mehr an; still aussteigen, ohne einen Lesefehler vorzutäuschen.
@@ -379,12 +366,8 @@ public static class FragmentStoreableExtension {
 
 
 
-                // ItemAdd trägt seinen Item-Block eine Ebene darunter und ist nur
-                // für eine KeyedItemCollection lesbar; ItemRemove ist rein dem
-                // Undo-Journal vorbehalten. Fremde Empfänger bekommen diese Sätze
-                // nicht — Kopf samt Block konsumieren, damit der Stream nicht
-                // versetzt weiterliest.
-                if (record.TagType is FragmentTagType.ItemAdd or FragmentTagType.ItemRemove && !itemSammlung) {
+                // ItemAdd und ItemRemove gehören zur Sammlung. Fremde Blöcke vollständig überspringen.
+                if (record.TagType is FragmentTagType.ItemAdd or FragmentTagType.ItemRemove && !(itemSammlung ??= IsKeyedItemCollection(sender.GetType()))) {
                     stream.SkipBlock(record.Depth);
                     Develop.DebugError("Falscher Code");
                     continue;
@@ -412,85 +395,31 @@ public static class FragmentStoreableExtension {
     }
 
     /// <summary>
-    /// Liest eine Liste von Schlüssel-Objekten: Der ListKeyObject-Satz wurde bereits
-    /// vom Switch des Aufrufers gelesen. Der komplette Block (alle Sätze tiefer als
-    /// die List-Ebene) wird gepuffert und an den ItemAdd-Köpfen (Tiefe depth + 1)
-    /// segmentiert — je Segment exakt ein Item; das Listen-Ende fällt auf die
-    /// Listen-Ebene zurück. Der ItemAdd-Kopf („KeyName|TypeName“) jedes Segments
-    /// geht an create (baut den Empfänger), die Eigenschafts-Blöcke eine Ebene
-    /// darunter liest das Item selbst per Deserialize. Liefert null bei echten
-    /// Lesefehlern.
+    /// Liest die ItemAdd-Blöcke einer Liste. Der nächste Satz der übergeordneten Ebene bleibt stehen.
     /// </summary>
     public static ReadOnlyCollection<T>? DeserializeList<T>(Stream stream, int depth, Func<FragmentRecord, T?> create) where T : class, IFragmentStoreable {
-        // Listen-Block in den Puffer kopieren: alle Sätze tiefer als depth.
-        // Der stream steht danach exakt am nächsten Satz der List-Ebene.
-        using var blockStream = new MemoryStream();
-
-        while (true) {
-            var pos0 = stream.Position;
-
-            if (FragmentRecord.TryReadNext(stream) is not { } record) { stream.Position = pos0; break; }
-
-            var pos1 = stream.Position;
-
-            if (record.Depth <= depth) {
-                stream.Position = pos0;
+        List<T> result = [];
+        while (stream.Position < stream.Length) {
+            var start = stream.Position;
+            if (FragmentRecord.TryReadNext(stream, null) is not { } first) { return null; }
+            if (first.Depth <= depth) {
+                stream.Position = start;
                 break;
             }
 
-            var size = (int)(pos1 - pos0);
-            var tmp = new byte[size];
-            _ = stream.Position = pos0;
-            _ = stream.Read(tmp, 0, size);
-            blockStream.Write(tmp, 0, size);
-        }
-
-        // Segmentgrenzen: je ItemAdd-Kopf (Tiefe depth + 1) beginnt ein Segment.
-        var buffer = blockStream.ToArray();
-        List<long> cuts = [0];
-        blockStream.Position = 0;
-
-        while (true) {
-            var cutPos = blockStream.Position;
-
-            if (FragmentRecord.TryReadNext(blockStream) is not { } rec) { break; }
-
-            if (rec.Depth == depth + 1 && cuts[^1] != cutPos) { cuts.Add(cutPos); }
-        }
-
-        cuts.Add(blockStream.Length);
-
-        List<T> result = [];
-
-        for (var i = 0; i < cuts.Count - 1; i++) {
-            var start = (int)cuts[i];
-            var len = (int)(cuts[i + 1] - start);
-
-            if (len <= 0) { continue; }
-
-            using var segment = new MemoryStream(buffer, start, len);
-
-            // ItemAdd-Kopf des Segments („KeyName|TypeName“)
-            if (FragmentRecord.TryReadNext(segment) is not { } first) { continue; }
-
-            if (first.TagType != FragmentTagType.ItemAdd) {
-                Develop.DebugError("DeserializeList: Segment ohne ItemAdd-Kopf, Leaf=" + first.ValueId + ", T" + first.Depth);
-                return null;
-            }
-
+            // Jedes Segment beginnt genau eine Ebene tiefer mit „KeyName|TypeName“.
+            if (first.Depth != depth + 1 || first.TagType != FragmentTagType.ItemAdd) { return null; }
             if (create(first) is not { } item) {
-                // Empfänger nicht erzeugbar (z. B. Ansichts-Eintrag einer
-                // entfernten Spalte): das Segment ist unverwertbar und wird
-                // übersprungen — die Nacharbeiten (Repair) räumen ab.
+                // Nicht erzeugbare Einträge, etwa Ansichten entfernter Spalten, vollständig überspringen.
+                stream.SkipBlock(first.Depth);
                 continue;
             }
 
-            if (!item.Deserialize(segment, depth + 2)) { return null; }
-
+            if (!item.Deserialize(stream, depth + 2)) { return null; }
             result.Add(item);
         }
 
-        return new ReadOnlyCollection<T>(result);
+        return result.AsReadOnly();
     }
 
     /// <summary>
@@ -501,7 +430,7 @@ public static class FragmentStoreableExtension {
         while (true) {
             var pos = stream.Position;
 
-            if (FragmentRecord.TryReadNext(stream) is not { } skip || skip.Depth <= depth) {
+            if (FragmentRecord.TryReadNext(stream, null) is not { } skip || skip.Depth <= depth) {
                 stream.Position = pos;
                 break;
             }

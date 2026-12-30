@@ -218,12 +218,14 @@ public partial class ComboBox : TextBox, ITranslateable {
     }
 
     internal void ItemAddRange(List<ListItem>? items) {
-        if (items is null) { return; }
+        if (items is not { Count: > 0 }) { return; }
 
-        foreach (var thisIt in items) {
-            _items.RemoveAll(x => x.KeyName == thisIt.KeyName);
-            ItemAdd(thisIt);
+        var indices = items.LastIndexByKey();
+        _items.RemoveAll(x => indices.ContainsKey(x.KeyName));
+        for (var i = 0; i < items.Count; i++) {
+            if (indices[items[i].KeyName] == i) { _items.Add(items[i]); }
         }
+        Invalidate();
     }
 
     internal ReadOnlyCollection<ListItem> Items() => _items.AsReadOnly();

@@ -26,6 +26,7 @@ internal class SaveImageScriptCommand : ScriptCommand {
 
         #region  Bild ermitteln (img)
 
+        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) { return new DoItFeedback("Bildexport benötigt Windows.", true); }
         var img = attvar.ValueBitmapGet(2);
         if (img is null) { return new DoItFeedback("Bild fehlerhaft.", true); }
 
@@ -34,39 +35,38 @@ internal class SaveImageScriptCommand : ScriptCommand {
         #region  Dateinamen ermitteln (filn)
 
         var filn = attvar.ValueStringGet(0);
-        if (!filn.IsValidFilepathAndName()) { return new DoItFeedback("Dateinamen-Fehler!", true); }
-
-        var opr = CanWriteInDirectory(filn.FilePath());
+        var opr = CanCreateFile(filn);
         if (opr.IsFailed) { return new DoItFeedback(opr.FailedReason, true); }
-
-        if (FileExists(filn)) { return new DoItFeedback("Datei existiert bereits.", true); }
 
         #endregion
 
-        //if (!scp.ChangeValues) { return new DoItFeedback(ld, "Bild Speichern im Testmodus deaktiviert."); }
+        // Das Bild direkt in die temporäre Datei schreiben.
 
+        ImageFormat format;
         switch (attvar.ValueStringGet(1).ToUpperInvariant()) {
             case "PNG":
-                img.Save(filn, ImageFormat.Png);
-
+                format = ImageFormat.Png;
                 break;
 
             case "BMP":
-                img.Save(filn, ImageFormat.Bmp);
-
+                format = ImageFormat.Bmp;
                 break;
 
             case "JPG":
             case "JPEG":
-                img.Save(filn, ImageFormat.Jpeg);
-
+                format = ImageFormat.Jpeg;
                 break;
 
             default:
                 return new DoItFeedback("Export-Format unbekannt.", true);
         }
 
-        return DoItFeedback.Null();
+        void Save(System.IO.Stream stream) {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(6, 1)) { throw new PlatformNotSupportedException(); }
+            img.Save(stream, format);
+        }
+        var result = WriteNewFile(filn, Save);
+        return result.IsFailed ? new DoItFeedback(result.FailedReason, true) : DoItFeedback.Null();
     }
 
     #endregion

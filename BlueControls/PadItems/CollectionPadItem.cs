@@ -8,6 +8,7 @@ using BlueScript.Classes;
 using BlueScript.ScriptVariables;
 using System.Collections;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace BlueControls.PadItems;
 
@@ -15,6 +16,8 @@ namespace BlueControls.PadItems;
 /// Eine Seite, auf der mehrere Elemente gemeinsam angeordnet werden — zum Beispiel ein Formular.
 /// </summary>
 public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<PadItem>, IReadableTextWithKey, IParseable, ICanHaveVariables, IStyleable, IHasVersion {
+    private int _version;
+
 
     #region Fields
 
@@ -42,8 +45,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     #region Constructors
 
     public CollectionPadItem() : base(string.Empty) {
-        // Suppress-Modus whrend der Konstruktion: Property-Setter (Breite, Hhe,
-        // Endless) lsen keine Change-Events aus. Siehe ParseableItem.ISupportInitialize.
+        // Während der Konstruktion keine Änderungsereignisse auslösen.
         Table.Added += ReferenceTable_Added;
         _internal = new(this);
         this.Register(_internal);
@@ -147,13 +149,10 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         }
     } = string.Empty;
 
+    internal bool CanEditItems => !IsDisposed && Enabled && EditMode == EditMode.Editable && (ParentPage?.CanEditItems ?? true);
+
     public EditMode EditMode {
-        get {
-            if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
-                return (EditMode)Math.Min((int)icpi.EditMode, (int)field);
-            }
-            return field;
-        }
+        get;
         set {
             if (value == field) { return; }
             field = value;
@@ -292,7 +291,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     /// Umgebungs-Schlüssel für Caches abhängiger Elemente (z. B. Linien-Routen).
     /// Nicht serialisiert.
     /// </summary>
-    public int Version { get; set; }
+    public int Version => System.Threading.Volatile.Read(ref _version);
 
     [DefaultValue(true)]
     public new bool ShowAlways {
@@ -394,25 +393,20 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         var scaleY = newHeight / currentHeight;
         var scaleX = newWidth / currentWidth;
 
-        #region Alle Items an die neue gedachte Y-Position schieben (newY), neue bevorzugte Höhe berechnen (newH), und auch newX und newW
+        #region Kanten skalieren und die bevorzugte Höhe je Element berechnen
 
-        List<float> newX = [];
-        List<float> newW = [];
-        List<float> newY = [];
-        List<float> newH = [];
-        foreach (var thisIt in its) {
+        var areas = new RectangleF[its.Count];
+        var canScale = new bool[its.Count];
+        var p = new List<RectangleF>(its.Count);
+        for (var i = 0; i < its.Count; i++) {
+            var thisIt = its[i];
+            var area = thisIt.CanvasUsedArea;
+            areas[i] = area;
+            canScale[i] = thisIt.CanScaleHeightTo(scaleY);
 
-            #region  newY und newH
-
-            // Kanten statt Position und Breite separat skalieren: Bei bündigen Items
-            // (Bottom == Top bzw. Right == Left) wird derselbe float-Wert gerundet,
-            // dadurch bleiben die Kanten exakt gleich und keine Pseudo-Überlappung
-            // durch Rundungsfehler entsteht.
-
-            var ny = thisIt.CanvasUsedArea.Y.CanvasToControl(scaleY);
-            var nb = thisIt.CanvasUsedArea.Bottom.CanvasToControl(scaleY);
-            newY.Add(ny);
-
+            // Gemeinsame Kanten gleich runden, damit bündige Elemente nicht überlappen.
+            var ny = area.Y.CanvasToControl(scaleY);
+            var nb = area.Bottom.CanvasToControl(scaleY);
             var nh = nb - ny;
 
             if (thisIt.AutoSizeableHeight) {
@@ -420,46 +414,30 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
                     nh = (int)AutosizableExtension.MinHeigthCapAndBox;
                 }
             } else {
-                nh = (int)thisIt.CanvasUsedArea.Height;
+                nh = (int)area.Height;
             }
 
-            newH.Add(nh);
-
-            #endregion
-
-            #region  newX und newW
-
-            var nx = thisIt.CanvasUsedArea.X.CanvasToControl(scaleX);
-            var nr = thisIt.CanvasUsedArea.Right.CanvasToControl(scaleX);
-            newX.Add(nx);
-            newW.Add(nr - nx);
-
-            #endregion
+            var nx = area.X.CanvasToControl(scaleX);
+            var nr = area.Right.CanvasToControl(scaleX);
+            p.Add(new RectangleF(nx, ny, nr - nx, nh));
         }
+
+        var positions = CollectionsMarshal.AsSpan(p);
 
         #endregion
 
         #region  Alle Items von unten nach oben auf Überlappungen (auch dem Rand) prüfen.
 
-        // Alle prüfen
-
+        // Alle Elemente prüfen.
         for (var tocheck = its.Count - 1; tocheck >= 0; tocheck--) {
-            var pos = PositioOf(tocheck);
+            ref var pos = ref positions[tocheck];
 
-            #region Unterer Rand
-
-            if (pos.Bottom > newHeight) {
-                newY[tocheck] = newHeight - pos.Height;
-                pos = PositioOf(tocheck);
-            }
-
-            #endregion
+            if (pos.Bottom > newHeight) { pos.Y = newHeight - pos.Height; }
 
             for (var coll = its.Count - 1; coll > tocheck; coll--) {
-                var poscoll = PositioOf(coll);
+                var poscoll = positions[coll];
                 if (pos.IntersectsWith(poscoll)) {
-                    newY[tocheck] = poscoll.Top - pos.Height;
-                    pos = PositioOf(tocheck);
+                    pos.Y = poscoll.Top - pos.Height;
                 }
             }
         }
@@ -468,186 +446,124 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         #region  Alle UNveränderlichen Items von oben nach unten auf Überlappungen (auch dem Rand) prüfen.
 
-        // Und von oben nach unten muss sein, weil man ja oben bündig haben will
-        // Wichtig, das CanScaleHeightTo nochmal geprüft wird.
-        // Nur so kann festgestellt werden, ob es eigentlich veränerlich wäre, aber durch die Mini-Größe doch als unveränderlich gilt
-
+        // Von oben beginnen, um auch den oberen Rand bündig zu halten.
+        // Zu kleine skalierbare Elemente zählen für diese Größe als unveränderlich.
         for (var tocheck = 0; tocheck < its.Count; tocheck++) {
-            if (!its[tocheck].CanScaleHeightTo(scaleY)) {
-                var pos = PositioOf(tocheck);
+            if (canScale[tocheck]) { continue; }
+            ref var pos = ref positions[tocheck];
+            if (pos.Y < 0) { pos.Y = 0; }
 
-                #region Oberer Rand
-
-                if (pos.Y < 0) {
-                    newY[tocheck] = 0;
-                    pos = PositioOf(tocheck);
-                }
-
-                #endregion
-
-                for (var coll = 0; coll < tocheck; coll++) {
-                    if (!its[tocheck].CanScaleHeightTo(scaleY)) {
-                        var poscoll = PositioOf(coll);
-                        if (pos.IntersectsWith(poscoll)) {
-                            newY[tocheck] = poscoll.Top + poscoll.Height;
-                            pos = PositioOf(tocheck);
-                        }
-                    }
+            for (var coll = 0; coll < tocheck; coll++) {
+                var poscoll = positions[coll];
+                if (pos.IntersectsWith(poscoll)) {
+                    pos.Y = poscoll.Bottom;
                 }
             }
         }
 
         #endregion
 
-        #region Alle Items, den Abstand stutzen, wenn der vorgänger unveränderlich ist - nur bei ScaleY >1
+        #region Bei Vergrößerung den Abstand unter festen Elementen erhalten
 
         if (scaleY > 1) {
             for (var tocheck = 0; tocheck < its.Count; tocheck++) {
-                if (!its[tocheck].CanScaleHeightTo(scaleY)) {
-                    //var pos = PositioOf(tocheck);
+                if (canScale[tocheck]) { continue; }
 
-                    // Nur der unmittelbare Nachfolger in derselben Spalte wird angezogen.
-                    // Weitere Items behalten ihre skalierte Position, sonst werden sie
-                    // auf unskalierte Editor-Koordinaten zurückgesetzt.
-                    var follower = -1;
+                // Nur der unmittelbare Nachfolger derselben Spalte wird angezogen.
+                var follower = -1;
+                for (var coll = tocheck + 1; coll < its.Count; coll++) {
+                    if (areas[coll].Y >= areas[tocheck].Bottom && areas[coll].IntersectsVericalyWith(areas[tocheck])
+                        && (follower < 0 || areas[coll].Y < areas[follower].Y)) {
+                        follower = coll;
+                    }
+                }
 
+                if (follower >= 0) {
+                    var neuerY = positions[tocheck].Bottom + areas[follower].Top - areas[tocheck].Bottom;
+
+                    // Die komplette Editor-Zeile des Nachfolgers mitziehen.
                     for (var coll = tocheck + 1; coll < its.Count; coll++) {
-                        //var poscoll = PositioOf(coll);
-
-                        if (its[coll].CanvasUsedArea.Y >= its[tocheck].CanvasUsedArea.Bottom && its[coll].CanvasUsedArea.IntersectsVericalyWith(its[tocheck].CanvasUsedArea)) {
-                            if (follower < 0 || its[coll].CanvasUsedArea.Y < its[follower].CanvasUsedArea.Y) {
-                                follower = coll;
-                            }
+                        if (Math.Abs(areas[coll].Y - areas[follower].Y) < 1) {
+                            positions[coll].Y = neuerY;
                         }
                     }
-
-                    if (follower >= 0) {
-                        var neuerY = newY[tocheck] + newH[tocheck] + its[follower].CanvasUsedArea.Top - its[tocheck].CanvasUsedArea.Bottom;
-
-                        // Die komplette Editor-Zeile des Nachfolgers mitziehen,
-                        // damit Zeilen nicht auseinanderreißen, wenn nur ein
-                        // Teil der Zeile unter fixen Items liegt.
-                        for (var coll = tocheck + 1; coll < its.Count; coll++) {
-                            if (Math.Abs(its[coll].CanvasUsedArea.Y - its[follower].CanvasUsedArea.Y) < 1) {
-                                newY[coll] = neuerY;
-                            }
-                        }
-
-                        //pos = PositioOf(tocheck);
-                    }
                 }
             }
         }
 
         #endregion
 
-        #region  Alle veränderlichen Items von oben nach unten auf Überlappungen (auch dem Rand) prüfen - nur den Y-Wert.
+        #region Veränderliche Elemente von oben nach unten verschieben
 
         for (var tocheck = 0; tocheck < its.Count; tocheck++) {
-            if (its[tocheck].CanScaleHeightTo(scaleY)) {
-                var pos = PositioOf(tocheck);
+            if (!canScale[tocheck]) { continue; }
+            ref var pos = ref positions[tocheck];
+            if (pos.Y < 0) { pos.Y = 0; }
 
-                #region Oberer Rand
-
-                if (pos.Y < 0) {
-                    newY[tocheck] = 0;
-                    pos = PositioOf(tocheck);
-                }
-
-                #endregion
-
-                for (var coll = 0; coll < tocheck; coll++) {
-                    var poscoll = PositioOf(coll);
-                    if (pos.IntersectsWith(poscoll)) {
-                        newY[tocheck] = poscoll.Top + poscoll.Height;
-                        pos = PositioOf(tocheck);
-                    }
+            for (var coll = 0; coll < tocheck; coll++) {
+                var poscoll = positions[coll];
+                if (pos.IntersectsWith(poscoll)) {
+                    pos.Y = poscoll.Bottom;
                 }
             }
         }
 
         #endregion
 
-        #region  Alle veränderlichen Items von oben nach unten auf Überlappungen (auch dem Rand) prüfen - nur den Height-Wert stutzen.
+        #region Höhe an den unteren Rand und alle nachfolgenden Elemente anpassen
 
         for (var tocheck = 0; tocheck < its.Count; tocheck++) {
-            if (its[tocheck].CanScaleHeightTo(scaleY)) {
-                var pos = PositioOf(tocheck);
+            if (!canScale[tocheck]) { continue; }
+            ref var pos = ref positions[tocheck];
+            if (pos.Bottom > newHeight) { pos.Height = newHeight - pos.Y; }
 
-                #region  Unterer Rand
-
-                if (pos.Bottom > newHeight) {
-                    newH[tocheck] = newHeight - pos.Y;
-                    pos = PositioOf(tocheck);
+            for (var coll = tocheck + 1; coll < its.Count; coll++) {
+                var poscoll = positions[coll];
+                if (pos.IntersectsWith(poscoll)) {
+                    pos.Height = poscoll.Top - pos.Top;
                 }
-
-                #endregion
-
-                #region  Alle Items stimmen mit dem Y-Wert, also ALLE prüfen, NACH dem Item
-
-                for (var coll = tocheck + 1; coll < its.Count; coll++) {
-                    var poscoll = PositioOf(coll);
-                    if (pos.IntersectsWith(poscoll)) {
-                        newH[tocheck] = poscoll.Top - pos.Top;
-                        pos = PositioOf(tocheck);
-                    }
-                }
-
-                #endregion
             }
         }
 
         #endregion
 
-        #region Alle veränderlichen Items ausdehnen, um freien Platz nach unten zu füllen
+        #region Freien Platz unter verschobenen Elementen füllen
 
-        // Fehlerfall: veränderliche Items wurden durch Verschiebung (z.B. gap-stutzen) nach oben
-        // geschoben, haben aber ihre Höhe nicht angepasst. Dadurch bleibt Leerraum unterhalb.
         for (var tocheck = 0; tocheck < its.Count; tocheck++) {
-            if (its[tocheck].CanScaleHeightTo(scaleY)) {
-                var pos = PositioOf(tocheck);
-                var availableBottom = newHeight;
+            if (!canScale[tocheck]) { continue; }
+            ref var pos = ref positions[tocheck];
+            var availableBottom = newHeight;
 
-                for (var coll = tocheck + 1; coll < its.Count; coll++) {
-                    // Nur Items in der gleichen Spalte (X-Überlappung) berücksichtigen
-                    if (its[coll].CanvasUsedArea.IntersectsVericalyWith(its[tocheck].CanvasUsedArea)) {
-                        availableBottom = Math.Min(availableBottom, PositioOf(coll).Top);
-                    }
-                }
-
-                if (pos.Bottom < availableBottom) {
-                    newH[tocheck] = availableBottom - pos.Top;
+            for (var coll = tocheck + 1; coll < its.Count; coll++) {
+                // Nur Elemente der gleichen Spalte berücksichtigen.
+                if (areas[coll].IntersectsVericalyWith(areas[tocheck])) {
+                    availableBottom = Math.Min(availableBottom, positions[coll].Top);
                 }
             }
-        }
 
-        #endregion
-
-        #region Feedback-Liste erstellen (p)
-
-        var p = new List<RectangleF>();
-        for (var ite = 0; ite < its.Count; ite++) {
-            p.Add(PositioOf(ite));
+            if (pos.Bottom < availableBottom) {
+                pos.Height = availableBottom - pos.Top;
+            }
         }
 
         #endregion
 
         return p;
-
-        RectangleF PositioOf(int no) => new(newX[no], newY[no], newW[no], newH[no]);
     }
 
     public static List<(IAutosizable item, RectangleF newpos)> ResizeControls(CollectionPadItem padData, float newWidthPixel, float newhHeightPixel, string mode) {
 
         #region Items und Daten in einer sortierene Liste ermitteln, die es betrifft (its)
 
-        List<IAutosizable> its = [];
+        var area = padData.CanvasUsedArea;
+        var drawingArea = area.ToRect();
+        var its = new List<IAutosizable>(padData._internal.Count);
         List<IAutosizable> outsideItems = [];
 
         foreach (var thisc in padData._internal) {
             if (thisc is not IAutosizable aas || !aas.IsVisibleForMe(mode, true)) { continue; }
 
-            if (IsInDrawingArea(thisc.CanvasUsedArea, padData.CanvasUsedArea.ToRect())) {
+            if (IsInDrawingArea(thisc.CanvasUsedArea, drawingArea)) {
                 its.Add(aas);
             } else if (thisc is ReciverPadItem { MustBeInDrawingArea: false }) {
                 outsideItems.Add(aas);
@@ -658,9 +574,9 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         #endregion
 
-        var p = ResizeControls(its, newWidthPixel, newhHeightPixel, padData.CanvasUsedArea.Width, padData.CanvasUsedArea.Height);
+        var p = ResizeControls(its, newWidthPixel, newhHeightPixel, area.Width, area.Height);
 
-        var erg = new List<(IAutosizable item, RectangleF newpos)>();
+        var erg = new List<(IAutosizable item, RectangleF newpos)>(its.Count + outsideItems.Count);
 
         for (var x = 0; x < its.Count; x++) {
             erg.Add((its[x], p[x]));
@@ -694,7 +610,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         // Zuweisung würde den Wert nur im Speicher haben und beim Laden verloren gehen.
         item.BeginInit();
 
-        item.ZOrder = NextZOrder();
+        item.ZOrder = _internal.NextZOrder(ZOrderGap);
 
         item.EndInit();
 
@@ -702,18 +618,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
     }
 
-    /// <summary>
-    /// Liefert den nächsten freien Z-Order-Wert über dem höchsten bestehenden Element.
-    /// </summary>
-    private long NextZOrder() {
-        var max = long.MinValue;
-        foreach (var item in _internal) {
-            if (item is not { IsDisposed: false }) { continue; }
-            if (item.ZOrder > max) { max = item.ZOrder; }
-        }
 
-        return max == long.MinValue ? 0 : max + ZOrderGap;
-    }
 
     /// <summary>
     /// Verteilt die Z-Order-Werte neu, wenn eine Lücke zu klein geworden ist; sonst bleibt alles unverändert.
@@ -729,7 +634,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void BringToFront(PadItem thisItem) {
-        List<PadItem> sorted = [.. _internal.Order];
+        var sorted = _internal.Order;
         if (sorted.Count == 0 || ReferenceEquals(sorted[^1], thisItem)) { return; }
 
         thisItem.ZOrder = sorted[^1].ZOrder + ZOrderGap;
@@ -740,7 +645,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     public bool Contains(PadItem item) => _internal.Contains(item);
 
     public void EineEbeneNachHinten(PadItem bpi) {
-        List<PadItem> sorted = [.. _internal.Order];
+        if (_internal.Order is not IList<PadItem> sorted) { return; }
         var i = sorted.IndexOf(bpi);
         if (i <= 0) { return; }
 
@@ -751,7 +656,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void EineEbeneNachVorne(PadItem bpi) {
-        List<PadItem> sorted = [.. _internal.Order];
+        if (_internal.Order is not IList<PadItem> sorted) { return; }
         var i = sorted.IndexOf(bpi);
         if (i < 0 || i >= sorted.Count - 1) { return; }
 
@@ -761,29 +666,34 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         RepairZOrderGap(bpi.ZOrder, above);
     }
 
+    internal Size PreviewSize(int maxSize, out float zoom) {
+        var area = UsedAreaOfItems();
+        zoom = 0;
+        if (area.Width <= 0 || area.Height <= 0 || maxSize <= 0) { return Size.Empty; }
+        zoom = Math.Min(1, maxSize / Math.Max(area.Width, area.Height));
+        return new Size((int)Math.Round(area.Width * zoom), (int)Math.Round(area.Height * zoom));
+    }
+
     /// <summary>
-    /// Erzeugt ein Vorschaubild der Seite, auf dem alle Elemente vollständig und randlos zu sehen sind.
+    /// Erzeugt ein randloses Vorschaubild der Seite.
     /// </summary>
     public Bitmap? GeneratePreviewBitmap(int maxSize) {
+        var size = PreviewSize(maxSize, out var zoom);
+        if (size.Width <= 0 || size.Height <= 0) { return null; }
+
         var usedArea = UsedAreaOfItems();
-        if (usedArea.Width <= 0 || usedArea.Height <= 0) { return null; }
-
-        var zoom = Math.Min(maxSize / usedArea.Width, maxSize / usedArea.Height);
-        zoom = Math.Min(1, zoom);
-
-        var bmpW = (int)Math.Round(usedArea.Width * zoom);
-        var bmpH = (int)Math.Round(usedArea.Height * zoom);
-        if (bmpW <= 0 || bmpH <= 0) { return null; }
-
-        var bmp = new Bitmap(bmpW, bmpH);
-        using var gr = Graphics.FromImage(bmp);
-
-        var offsetX = -usedArea.Left * zoom;
-        var offsetY = -usedArea.Top * zoom;
-        var visibleArea = new Rectangle(0, 0, bmpW, bmpH);
-
-        DrawItems(gr, visibleArea, visibleArea, zoom, offsetX, offsetY, false, false);
-        return bmp;
+        var bmp = new Bitmap(size.Width, size.Height);
+        try {
+            using var gr = Graphics.FromImage(bmp);
+            var offsetX = -usedArea.Left * zoom;
+            var offsetY = -usedArea.Top * zoom;
+            var visibleArea = new Rectangle(Point.Empty, size);
+            DrawItems(gr, visibleArea, visibleArea, zoom, offsetX, offsetY, false, false, null);
+            return bmp;
+        } catch {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     public IEnumerator<PadItem> GetEnumerator() => _internal.GetEnumerator();
@@ -864,17 +774,16 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public RowEntryPadItem? GetRowEntryItem() {
-        foreach (var thisit in this) {
-            if (thisit is RowEntryPadItem repi) {
-                return repi;
-            }
+        var items = _internal.Order;
+        for (var i = 0; i < items.Count; i++) {
+            if (items[i] is RowEntryPadItem { IsDisposed: false } repi) { return repi; }
         }
 
         return null;
     }
 
     public PadItem? HotItem(Point controlPoint, bool topLevel, bool mustEnabled, float zoom, float offsetX, float offsetY) {
-        if (EditMode == EditMode.Locked && mustEnabled) { return null; }
+        if (IsDisposed || !float.IsFinite(zoom) || zoom <= 0 || mustEnabled && EditMode == EditMode.Locked) { return null; }
 
         var canvasPoint = controlPoint.ControlToCanvas(zoom, offsetX, offsetY);
 
@@ -883,34 +792,39 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         //// Prüfe die Grenzen nur, wenn nicht endlos
         //if (!_endless && !CanvasUsedArea.CanvasContainsx(canvasPoint)) { return null; }
 
-        // Finde alle Items, die den Punkt enthalten
+        // Direkte Treffer haben Vorrang vor dem Toleranzbereich benachbarter Boxen.
         PadItem? smallestHotItem = null;
         var smallestArea = float.MaxValue;
+        var directHit = false;
 
-        foreach (var item in _internal) {
+        var items = _internal.Order;
+        for (var i = items.Count - 1; i >= 0; i--) {
+            var item = items[i];
             if (item is not { IsDisposed: false }) { continue; }
             if (mustEnabled && !item.Enabled) { continue; }
             if (!item.CanvasContains(canvasPoint, zoom)) { continue; }
-            var area = item.CanvasUsedArea.Width * item.CanvasUsedArea.Height;
-            if (area < smallestArea) {
+            var bounds = item.CanvasUsedArea;
+            var direct = item is not (SizeableRectanglePadItem or FixedRectanglePadItem or DependencyBoxPadItem) || bounds.Contains(canvasPoint);
+            if (directHit && !direct) { continue; }
+            var area = bounds.Width * bounds.Height;
+            if (direct && !directHit || area < smallestArea) {
+                directHit = direct;
                 smallestArea = area;
                 smallestHotItem = item;
             }
         }
 
-        // Nehme das kleinste Item (das oberste in der Z-Reihenfolge bei gleicher Größe)
-        if (smallestHotItem is null) { return null; }
-        // Wenn topLevel true ist, geben wir das gefundene Item zurück ohne tiefer zu gehen
+        // Bei gleicher Größe gewinnt das oberste Element. Auf Wunsch nur die erste Ebene prüfen.
+        if (topLevel || smallestHotItem is null) { return smallestHotItem; }
 
-        // Wenn topLevel true ist, geben wir das gefundene Item zurück ohne tiefer zu gehen
-        if (topLevel) { return smallestHotItem; }
-
-        // Wenn das kleinste Item eine ItemCollection ist, gehen wir tiefer
+        // Unterelemente in ihrer eigenen Ansicht prüfen.
         if (smallestHotItem is CollectionPadItem { IsDisposed: false } icpi) {
-            var alteredUsedArea = icpi.CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false);
-            var (childScale, childOffsetX, childOffsetY) = AlterView(alteredUsedArea, zoom, offsetX, offsetY, icpi.AutoZoomFit, icpi.UsedAreaOfItems());
+            if (icpi.AutoZoomFit) {
+                var alteredUsedArea = icpi.CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false);
+                (zoom, offsetX, offsetY) = AlterView(alteredUsedArea, zoom, offsetX, offsetY, true, icpi.UsedAreaOfItems());
+            }
 
-            var childHotItem = icpi.HotItem(controlPoint, false, mustEnabled, childScale, childOffsetX, childOffsetY);
+            var childHotItem = icpi.HotItem(controlPoint, false, mustEnabled, zoom, offsetX, offsetY);
             if (childHotItem is not null) { return childHotItem; }
         }
 
@@ -1077,6 +991,8 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     public override bool DeserializeThis(Stream stream, FragmentRecord record) {
         switch ((CollectionPadItemFragmentType)record.LeafType) {
             case CollectionPadItemFragmentType.Items:
+                _usedAreaOfItemsDirty = true;
+                ResetCanvasUsedArea();
                 return _internal.Deserialize(stream, record.Depth + 1);
 
             case CollectionPadItemFragmentType.Caption:
@@ -1312,7 +1228,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void SaveAsBitmap(string filename) {
-        var i = ToBitmap(1);
+        using var i = ToBitmap(1);
         if (i is null) { return; }
 
         switch (filename.FileSuffix().ToUpperInvariant()) {
@@ -1336,7 +1252,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     public void SendToBack(PadItem thisItem) {
-        List<PadItem> sorted = [.. _internal.Order];
+        var sorted = _internal.Order;
         if (sorted.Count == 0 || ReferenceEquals(sorted[0], thisItem)) { return; }
 
         thisItem.ZOrder = sorted[0].ZOrder - ZOrderGap;
@@ -1346,32 +1262,21 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         if (IsDisposed) { return; }
         if (index1 == index2) { return; }
 
-        List<PadItem> sorted = [.. _internal.Order];
+        var sorted = _internal.Order;
+        if ((uint)index1 >= (uint)sorted.Count || (uint)index2 >= (uint)sorted.Count) { return; }
         (sorted[index1].ZOrder, sorted[index2].ZOrder) = (sorted[index2].ZOrder, sorted[index1].ZOrder);
     }
 
     public override QuickImage SymbolForReadableText() => IsHead() ? QuickImage.Get(ImageCode.Diskette) : QuickImage.Get(ImageCode.Gruppe);
 
-    public List<string> VisibleFor_AllUsed() {
-        var l = new List<string>();
-
+    internal void VisibleFor_AllUsed(HashSet<string> groups) {
         foreach (var thisIt in _internal) {
-            if (thisIt is ReciverPadItem csi) {
-                l.AddRange(csi.VisibleFor);
-            }
-
-            if (thisIt is CollectionPadItem { IsDisposed: false } icpi) {
-                l.AddRange(icpi.VisibleFor_AllUsed());
+            if (thisIt is ReciverPadItem { IsDisposed: false } csi) {
+                groups.UnionWith(csi.VisibleFor);
+            } else if (thisIt is CollectionPadItem { IsDisposed: false } icpi) {
+                icpi.VisibleFor_AllUsed(groups);
             }
         }
-
-        l.Add(Administrator);
-        l.Add(Everybody);
-        l.Add("#User: " + UserName);
-
-        l.AddRange(TableView.Permission_AllUsed(false));
-
-        return Table.RepairUserGroups(l);
     }
 
     internal string BestCaption() {
@@ -1424,7 +1329,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     internal bool IsHead() => string.Equals(Caption, "Head", StringComparison.OrdinalIgnoreCase);
 
     internal PadItem? Next(PadItem bpi) {
-        List<PadItem> sorted = [.. _internal.Order];
+        if (_internal.Order is not IList<PadItem> sorted) { return null; }
         var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
 
@@ -1432,7 +1337,7 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     }
 
     internal PadItem? Previous(PadItem bpi) {
-        List<PadItem> sorted = [.. _internal.Order];
+        if (_internal.Order is not IList<PadItem> sorted) { return null; }
         var itemCount = sorted.IndexOf(bpi);
         if (itemCount < 0) { Develop.DebugError("Item im SortDefinition nicht enthalten"); }
 
@@ -1511,14 +1416,14 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         }
     }
 
-    protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) => DrawItems(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting, AutoZoomFit);
+    protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) => DrawItems(gr, visibleAreaControl, positionControl, zoom, offsetX, offsetY, forPrinting, AutoZoomFit, null);
 
     public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         // IsSaved = false nur, wenn nicht gerade geparsed/initialisiert wird.
         // Während des Ladens gilt das Item als gespeichert (es kommt ja gerade
         // aus dem Speicher). Cache-Invalidierung passiert in der Basis.
         if (!IsEventsSuppressed) { IsSaved = false; }
-        this.RaiseVersion();
+        this.RaiseVersion(ref _version);
         base.OnFragmentChanged(e);
     }
 
@@ -1545,53 +1450,41 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
         return true;
     }
 
-    private void DrawItems(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting, bool autoZoomFit) {
+    internal void DrawItems(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting, bool autoZoomFit, bool? editorJointPoints) {
         gr.PixelOffsetMode = PixelOffsetMode.None;
 
-        var d = !Endless ? CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false) : visibleAreaControl;
         var ds = !Endless ? positionControl : visibleAreaControl;
 
         if (BackColor.A > 0) {
             var bb = BackgroundFill.GetBrush(BackColor);
-            lock (bb) { gr.FillRectangle(bb, d); }
+            lock (bb) { gr.FillRectangle(bb, ds); }
         }
 
         #region Grid
 
-        if (GridShow > 0.1) {
-            var tmpgrid = GridShow;
+        var spacing = (double)MmToPixel(GridShow, Dpi) * zoom;
+        if (GridShow > 0.1f && spacing > 0 && double.IsFinite(spacing)) {
+            while (spacing < 4.5) { spacing *= 2; }
 
-            while (MmToPixel(tmpgrid, Dpi).CanvasToControl(zoom) < 5) { tmpgrid *= 2; }
-
-            var p = GridPen;
-            float ex = 0;
-
-            var po = new PointM(0, 0).CanvasToControl(zoom, offsetX, offsetY);
-            float dxp, dyp, dxm, dym;
-
-            lock (p) {
-                do {
-                    var mo = MmToPixel(ex * tmpgrid, Dpi).CanvasToControl(zoom);
-
-                    dxp = po.X + mo;
-                    dxm = po.X - mo;
-                    dyp = po.Y + mo;
-                    dym = po.Y - mo;
-
-                    if (dxp > ds.Left && dxp < ds.Right) { gr.DrawLine(p, dxp, ds.Top, dxp, ds.Bottom); }
-                    if (dyp > ds.Top && dyp < ds.Bottom) { gr.DrawLine(p, ds.Left, dyp, ds.Right, dyp); }
-
-                    if (ex > 0) {
-                        // erste Linie nicht doppelt zeichnen
-                        if (dxm > ds.Left && dxm < ds.Right) { gr.DrawLine(p, dxm, ds.Top, dxm, ds.Bottom); }
-                        if (dym > ds.Top && dym < ds.Bottom) { gr.DrawLine(p, ds.Left, dym, ds.Right, dym); }
+            // Nur sichtbare Rasterlinien zeichnen, die Nulllinie je Achse genau einmal.
+            var clip = RectangleF.Intersect(ds, gr.VisibleClipBounds);
+            if (!clip.IsEmpty) {
+                var p = GridPen;
+                var x0 = Math.Round(offsetX, MidpointRounding.AwayFromZero);
+                var y0 = Math.Round(offsetY, MidpointRounding.AwayFromZero);
+                lock (p) {
+                    var last = (long)Math.Ceiling((clip.Right - x0) / spacing);
+                    for (var i = (long)Math.Floor((clip.Left - x0) / spacing); i <= last; i++) {
+                        var x = (float)(x0 + Math.Round(i * spacing, MidpointRounding.AwayFromZero));
+                        if (x > ds.Left && x < ds.Right) { gr.DrawLine(p, x, clip.Top, x, clip.Bottom); }
                     }
 
-                    ex++;
-                } while (!(dxm < ds.Left &&
-                        dym < ds.Top &&
-                        dxp > ds.Right &&
-                        dyp > ds.Bottom));
+                    last = (long)Math.Ceiling((clip.Bottom - y0) / spacing);
+                    for (var i = (long)Math.Floor((clip.Top - y0) / spacing); i <= last; i++) {
+                        var y = (float)(y0 + Math.Round(i * spacing, MidpointRounding.AwayFromZero));
+                        if (y > ds.Top && y < ds.Bottom) { gr.DrawLine(p, clip.Left, y, clip.Right, y); }
+                    }
+                }
             }
         }
 
@@ -1599,11 +1492,24 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
 
         #region Items selbst
 
-        var (childScale, childOffsetX, childOffsetY) = AlterView(positionControl, zoom, offsetX, offsetY, autoZoomFit, UsedAreaOfItems());
+        if (autoZoomFit) {
+            (zoom, offsetX, offsetY) = AlterView(positionControl, zoom, offsetX, offsetY, true, UsedAreaOfItems());
+        }
 
+        var childArea = editorJointPoints.HasValue ? visibleAreaControl : positionControl.ToRect();
+        var visible = RectangleF.Intersect(visibleAreaControl, gr.VisibleClipBounds);
+        visible.Inflate(40 + 16 * zoom, 40 + 16 * zoom);
+        var drawJoints = !forPrinting && (editorJointPoints ?? ShowJointPoints);
         foreach (var thisItem in _internal) {
+            if (thisItem.IsDisposed) { continue; }
+            if (editorJointPoints.HasValue && thisItem is SizeableRectanglePadItem and not CollectionPadItem or FixedRectanglePadItem &&
+                !visible.IntersectsWith(thisItem.CanvasUsedArea.CanvasToControl(zoom, offsetX, offsetY, false))) { continue; }
+
             gr.PixelOffsetMode = PixelOffsetMode.None;
-            thisItem.Draw(gr, positionControl.ToRect(), childScale, childOffsetX, childOffsetY, forPrinting);
+            thisItem.Draw(gr, childArea, zoom, offsetX, offsetY, forPrinting);
+            if (drawJoints && thisItem is ComicCompPadItem comic) {
+                DrawPoints(gr, comic.JointPoints, zoom, offsetX, offsetY, Design.HandlePoint_Joint, States.Standard, true, 4);
+            }
         }
 
         #endregion
@@ -1613,16 +1519,16 @@ public sealed class CollectionPadItem : SizeableRectanglePadItem, IEnumerable<Pa
     /// Löst das Seiten-Ereignis für eine Element-Aufnahme aus.
     /// </summary>
     private void OnItemAdded() {
-        // Cache-Invalidierung UNABHÄNGIG vom Suppress-Modus (wie bei
-        // PadItem.OnFragmentChanged), damit nach einem Parse kein
-        // veralteter Cache steht. Events erst außerhalb des Suppress-Modus.
+        // Auch beim Einlesen mit unterdrückten Ereignissen aktualisieren.
         _usedAreaOfItemsDirty = true;
+        ConnectedFormula.Invalidate_VisibleFor_AllUsed();
         if (IsDisposed || IsEventsSuppressed) { return; }
         ItemAdded?.Invoke(this, System.EventArgs.Empty);
     }
 
     private void OnItemRemoved() {
         _usedAreaOfItemsDirty = true;
+        ConnectedFormula.Invalidate_VisibleFor_AllUsed();
         if (IsDisposed || IsEventsSuppressed) { return; }
         ItemRemoved?.Invoke(this, System.EventArgs.Empty);
     }

@@ -111,9 +111,7 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
                 gr.DrawString(text, font, brush, x, y, DefaultWithTrailingSpaces);
             }
         } catch {
-            // Wird bereits an anderer Stelle verwendet... Multitasking, wenn mehrere items auf einmal generiert werden.
-            Develop.AbortAppIfStackOverflow();
-            DrawString(gr, text, font, brush, x, y);
+            // Eine parallel freigegebene Zeichenfläche ist erst beim nächsten Zeichnen wieder verfügbar.
         }
     }
 
@@ -145,6 +143,11 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
     public static implicit operator Font(BlueFont font) => font._font;
 
     public static List<string> SplitByWidth(Font font, string text, float maxWidth, int maxLines) {
+        if (string.IsNullOrEmpty(text)) { return [string.Empty]; }
+        using var gr = Graphics.FromHwnd(IntPtr.Zero);
+        SetTextRenderingHint(gr, font);
+        if (gr.MeasureString(text, font, int.MaxValue, DefaultWithTrailingSpaces).Width <= maxWidth) { return [text]; }
+
         List<string> broken = [];
         var pos = 0;
         var foundCut = 0;
@@ -154,7 +157,7 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
         do {
             pos++;
             if (pos < rest.Length && PossibleLineBreaks.Contains(rest[pos])) { foundCut = pos; }
-            var s = font.MeasureString(rest[..pos]);
+            var s = gr.MeasureString(rest.AsSpan(0, pos), font, int.MaxValue, DefaultWithTrailingSpaces);
             if (s.Width > maxWidth || pos == rest.Length) {
                 if (pos == rest.Length) {
                     broken.Add(rest);
@@ -306,17 +309,14 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
     public Size FormatedText_NeededSize(string text, QuickImage? qi, int minSize) {
         try {
             var pSize = SizeF.Empty;
-            var tSize = SizeF.Empty;
-
             if (qi is not null) {
                 lock (qi) {
                     pSize = ((Bitmap)qi).Size;
                 }
             }
 
-            if (!string.IsNullOrEmpty(text)) { tSize = _font.MeasureString(text); }
-
             if (!string.IsNullOrEmpty(text)) {
+                var tSize = Underline || StrikeOut ? _font.MeasureString(text) : MeasureString(text);
                 if (qi is null) {
                     return new Size((int)(tSize.Width + 1), Math.Max((int)tSize.Height, minSize));
                 }
@@ -328,15 +328,17 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
 
             return new Size(minSize, minSize);
         } catch {
-            // tmpImageCode wird an anderer Stelle verwendet
-            Develop.AbortAppIfStackOverflow();
-            return FormatedText_NeededSize(text, qi, minSize);
+            // Bild ist während der Messung nicht verfügbar.
+            return new Size(minSize, minSize);
         }
     }
 
     public string IsNowEditable() => string.Empty;
 
-    public SizeF MeasureString(string text) => _stringSizeCache.GetOrAdd(text, MeasureStringUncached);
+    public SizeF MeasureString(string text) {
+        if (string.IsNullOrEmpty(text)) { return SizeF.Empty; }
+        return _stringSizeCache.TryGetValue(text, out var size) ? size : _stringSizeCache.GetOrAdd(text, MeasureStringUncached);
+    }
 
     public QuickImage? NameInStyle() {
         if (_nameInStyleSym is not null) { return _nameInStyleSym; }
@@ -551,7 +553,7 @@ public sealed class BlueFont : IReadableText, IHasKeyName, IEditable, IParseable
         return _symbolOfLineSym;
     }
 
-    internal SizeF CharSize(char c) => _charSizeCache.GetOrAdd(c, CalculateCharSize);
+    internal SizeF CharSize(char c) => _charSizeCache.TryGetValue(c, out var size) ? size : _charSizeCache.GetOrAdd(c, CalculateCharSize);
 
     internal float Oberlänge(float scale) => _oberlänge.CanvasToControl(scale);
 

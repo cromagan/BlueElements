@@ -24,9 +24,9 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     private bool _lastSliderXVisible;
 
     private bool _lastSliderYVisible;
-    private System.Threading.Timer? _scrollAnimator;
+    private System.Timers.Timer? _scrollAnimator;
     private int _scrollDurationMs;
-    private DateTime _scrollStartTime;
+    private long _scrollStartTime;
     private int _scrollStartX;
     private int _scrollStartY;
     private int _scrollTargetX;
@@ -145,8 +145,9 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     public float Zoom {
         get => SlideAndZoomAllowed ? field : 1f;
         set {
-            if (!SlideAndZoomAllowed) { return; }
-            value = Math.Clamp(value, Math.Max(_zoomFit / 10f, 0.001f), 20f);
+            if (!SlideAndZoomAllowed || !float.IsFinite(value)) { return; }
+            Fitting = false;
+            value = Math.Clamp(value, Math.Clamp(_zoomFit / 10f, 0.001f, 20f), 20f);
 
             if (Math.Abs(value - field) < DefaultTolerance) { return; }
             field = value;
@@ -176,7 +177,7 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
             field = CalculateCanvasMaxBounds();
             return field;
         }
-        private set;
+        set;
     }
 
     protected abstract bool ShowSliderX { get; }
@@ -196,6 +197,25 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     #region Methods
 
 
+
+    // Nur für nach Y geordnete, überlappungsfreie Zeilen. Position und Höhe werden getrennt gerundet.
+    private protected (int Start, int End) VisibleRange<T>(List<T> items, int first, int top, int bottom, Func<T, Rectangle> position) {
+        var zoom = Zoom;
+        var offsetY = OffsetY;
+        var end = items.Count;
+        while (first < end) {
+            var mid = first + (end - first) / 2;
+            var r = position(items[mid]);
+            if (r.Bottom.CanvasToControl(zoom) + offsetY < top) {
+                first = mid + 1;
+            } else {
+                end = mid;
+            }
+        }
+
+        while (end < items.Count && position(items[end]).Y.CanvasToControl(zoom) + offsetY < bottom) { end++; }
+        return (first, end);
+    }
 
     public void DoZoom(bool zoomIn) {
         var nz = Zoom;
@@ -234,36 +254,31 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     }
 
     /// <summary>
-    /// Scrollt animiert zu den angegebenen Offset-Werten. Nur aktiv bei explizitem Aufruf.
-    /// Timer wird nach Abschluss oder Abbruch automatisch disposiert.
+    /// Scrollt zum Ziel und beendet die Animation bei Ankunft oder Abbruch.
     /// </summary>
     public void SmoothScrollTo(int targetX, int targetY, int durationMs = 200) {
         if (IsDisposed) { return; }
 
-        _scrollAnimator?.Dispose();
-        _scrollAnimator = null;
+        CancelSmoothScroll();
 
         _scrollStartX = OffsetX;
         _scrollStartY = OffsetY;
         _scrollTargetX = (int)Math.Clamp(targetX, -SliderX.Maximum, -SliderX.Minimum);
         _scrollTargetY = (int)Math.Clamp(targetY, -SliderY.Maximum, -SliderY.Minimum);
-        _scrollStartTime = DateTime.UtcNow;
+        _scrollStartTime = Environment.TickCount64;
         _scrollDurationMs = durationMs;
 
         if (Math.Abs(_scrollStartX - _scrollTargetX) < DefaultTolerance &&
             Math.Abs(_scrollStartY - _scrollTargetY) < DefaultTolerance) { return; }
 
-        _scrollAnimator = new System.Threading.Timer(_ => {
-            if (IsDisposed) {
-                var t = _scrollAnimator;
-                _scrollAnimator = null;
-                t?.Dispose();
-                return;
-            }
-            if (IsHandleCreated) {
-                try { BeginInvoke(new Action(ScrollAnimatorTick)); } catch { /* Control disposed */ }
-            }
-        }, null, 0, 16);
+        if (durationMs <= 0 || !IsHandleCreated) {
+            OffsetX = _scrollTargetX;
+            OffsetY = _scrollTargetY;
+            return;
+        }
+
+        _scrollAnimator = CreateTimer(16, ScrollAnimatorTick);
+        _scrollAnimator.Start();
     }
 
     public virtual JsonObject ViewToJson() {
@@ -283,12 +298,12 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     }
 
     public void ZoomIn(MouseEventArgs e) {
-        MouseEventArgs x = new(e.Button, e.Clicks, e.X, e.Y, 1);
+        MouseEventArgs x = new(e.Button, e.Clicks, e.X, e.Y, 120);
         OnMouseWheel(x);
     }
 
     public void ZoomOut(MouseEventArgs e) {
-        MouseEventArgs x = new(e.Button, e.Clicks, e.X, e.Y, -1);
+        MouseEventArgs x = new(e.Button, e.Clicks, e.X, e.Y, -120);
         OnMouseWheel(x);
     }
 
@@ -339,6 +354,9 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
         if (IsDisposed) { return; }
 
         ControlPressing = e.Modifiers == Keys.Control;
+        if (e.KeyCode is Keys.PageDown or Keys.PageUp or Keys.Home or Keys.End or Keys.Up or Keys.Down or Keys.Left or Keys.Right) {
+            CancelSmoothScroll();
+        }
 
         switch (e.KeyCode) {
             case Keys.PageDown:
@@ -347,7 +365,7 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
                 }
                 break;
 
-            case Keys.PageUp: //Bildab
+            case Keys.PageUp: // Bild auf
                 if (SliderY.Enabled) {
                     OffsetY += (int)SliderY.LargeChange;
                 }
@@ -355,13 +373,13 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
 
             case Keys.Home:
                 if (SliderY.Enabled) {
-                    OffsetY = (int)SliderY.Minimum;
+                    OffsetY = -(int)SliderY.Minimum;
                 }
                 break;
 
             case Keys.End:
                 if (SliderY.Enabled) {
-                    OffsetY = (int)SliderY.Maximum;
+                    OffsetY = -(int)SliderY.Maximum;
                 }
                 break;
         }
@@ -373,6 +391,7 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     }
 
     protected override sealed void OnMouseDown(MouseEventArgs e) {
+        CancelSmoothScroll();
         if ((SliderX.Visible && SliderX.Bounds.Contains(e.Location)) ||
             (SliderY.Visible && SliderY.Bounds.Contains(e.Location))) {
             // Windows-Bug, manchmal stimmen die States nicht
@@ -418,6 +437,7 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
     protected virtual void OnMouseUp(CanvasMouseEventArgs e) { }
 
     protected override sealed void OnMouseWheel(MouseEventArgs e) {
+        CancelSmoothScroll();
         base.OnMouseWheel(e);
 
         if (ControlMustPressedForZoomWithWheel && !ControlPressing) {
@@ -488,23 +508,21 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
         var oldSliderYVisible = SliderY.Visible;
         var oldSliderXVisible = SliderX.Visible;
 
-        if (oldSliderYVisible) {
-            // Hysterese: Die aktuellen Bounds sind im schmaleren Layout MIT Slider
-            // berechnet. Der Slider bleibt daher, solange nicht nachweislich ist,
-            // dass der Inhalt auch in voller Breite passt — sonst würde das
-            // Ausblenden sofort wieder das Einblenden auslösen (Flackern).
-            SliderY.Visible = SlideAndZoomAllowed && (freiraumNoSliders.Y < 0 || !FitsWithoutSliderY());
-        } else {
-            SliderY.Visible = SlideAndZoomAllowed && freiraumNoSliders.Y < 0;
+        SliderY.Visible = SlideAndZoomAllowed && freiraumNoSliders.Y < 0;
+        if (oldSliderYVisible && SlideAndZoomAllowed && !SliderY.Visible) {
+            // Einmal ohne Scrollbalken prüfen, ob der Inhalt bei voller Breite passt.
+            CanvasMaxBounds = RectangleF.Empty;
+            if (CollectionPadItem.FreiraumControl(CanvasMaxBounds, Size, Zoom).Y < 0) {
+                SliderY.Visible = true;
+                CanvasMaxBounds = RectangleF.Empty;
+                tmpCanvasMaxBounds = CanvasMaxBounds; // Schmales Layout wiederherstellen.
+            }
         }
         SliderX.Visible = ShowSliderX && SlideAndZoomAllowed &&
                          (SliderY.Visible ? freiraumBoth.X < 0 : freiraumNoSliders.X < 0);
 
         if (SliderY.Visible != oldSliderYVisible || SliderX.Visible != oldSliderXVisible) {
-            // Abgeleiteten Klassen Gelegenheit geben, abhängige Caches
-            // (z. B. View-Items) zu invalidieren, BEVOR CanvasMaxBounds
-            // neu berechnet wird. So wird die Neuberechnung mit der nun
-            // gültigen AvailableControlPaintArea-Breite durchgeführt.
+            // Abhängige Layouts vor der Neuberechnung der Grenzen aktualisieren.
             OnSliderVisibilityChanged();
             CanvasMaxBounds = RectangleF.Empty;
             tmpCanvasMaxBounds = CanvasMaxBounds;
@@ -549,41 +567,23 @@ public abstract partial class ZoomPad : GenericControl, IBackgroundNone {
         }
     }
 
-    /// <summary>
-    /// Prüft, ob der Inhalt vertikal auch bei voller Control-Breite Platz hätte.
-    /// Berechnet das Layout dazu temporär ohne Y-Slider.
-    /// </summary>
-    /// <returns></returns>
-    private bool FitsWithoutSliderY() {
-        var visible = SliderY.Visible;
-        SliderY.Visible = false;
-        CanvasMaxBounds = RectangleF.Empty;
-        var bounds = CanvasMaxBounds;
-        var fits = CollectionPadItem.FreiraumControl(bounds, Size, Zoom).Y >= 0;
-        SliderY.Visible = visible;
-        CanvasMaxBounds = RectangleF.Empty;
-        _ = CanvasMaxBounds; // Layout MIT Slider sofort wiederherstellen
-        return fits;
-    }
+    private void ScrollAnimatorTick(object? sender, System.EventArgs e) {
+        if (sender != _scrollAnimator || Ending || IsDisposed || Disposing || !IsHandleCreated || InvokeRequired) { return; }
 
-    private void ScrollAnimatorTick() {
-        if (IsDisposed) {
-            _scrollAnimator?.Dispose();
-            _scrollAnimator = null;
-            return;
-        }
-
-        var elapsed = (DateTime.UtcNow - _scrollStartTime).TotalMilliseconds;
-        var t = Math.Min(1.0, elapsed / _scrollDurationMs);
+        var elapsed = Environment.TickCount64 - _scrollStartTime;
+        var t = Math.Min(1.0, (double)elapsed / _scrollDurationMs);
 
         var ease = 1.0 - (1.0 - t) * (1.0 - t);
 
         OffsetX = (int)(_scrollStartX + (_scrollTargetX - _scrollStartX) * ease);
+        if (sender != _scrollAnimator) { return; }
         OffsetY = (int)(_scrollStartY + (_scrollTargetY - _scrollStartY) * ease);
 
+        if (sender != _scrollAnimator) { return; }
         if (t >= 1.0) {
-            _scrollAnimator?.Dispose();
-            _scrollAnimator = null;
+            CancelSmoothScroll();
+        } else {
+            _scrollAnimator?.Start();
         }
     }
 

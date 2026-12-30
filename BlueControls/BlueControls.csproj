@@ -65,7 +65,7 @@
 
   <!-- NuGet-Pakete -->
   <PackageReference Include="FCTB" Version="2.16.24" />
-  <PackageReference Include="System.Text.Json" Version="10.0.14" />
+  <PackageReference Include="System.Text.Json" Version="10.0.16" />
   
   <!-- App Manifest -->
 

@@ -4,7 +4,6 @@ using BlueControls.Controls;
 using BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 using BlueScript.Classes;
 using BlueScript.Interfaces;
-using BlueScript.ScriptVariables;
 using System.IO;
 using Button = BlueControls.Controls.Button;
 
@@ -125,33 +124,15 @@ public class ScriptButtonPadItem : ReciverPadItem, IItemToControl, IAutosizable,
     /// </summary>
     public static ScriptEndedFeedback ExecuteScript(string scripttext, string mode, bool produktiv, RowItem? row,
                                                     Table? table, IEnumerable<FilterItem>? filterItems, IEnumerable<IHasFieldVariable>? fieldSources) {
-        VariableCollection generatedVars =
-        [
-            new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."),
-            new StringScriptVariable("User", UserName, true, "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."),
-            new StringScriptVariable("Usergroup", UserGroup, true, "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."),
-            new StringScriptVariable("Mode", mode, true, "In welchem Modus die Formulare angezeigt werden."),
-            new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt")
-        ];
+        var generatedVars = IHasFieldVariableExtension.CreateVariables(mode);
 
         if (row?.Table is { IsDisposed: false } rowTb) {
-            generatedVars.AddRange(rowTb.CreateVariableCollection(row, false, false, produktiv, true, filterItems));
+            rowTb.CreateVariableCollection(row, false, false, produktiv, true, filterItems, generatedVars);
         } else if (table is { IsDisposed: false }) {
-            generatedVars.AddRange(table.CreateVariableCollection(null, false, false, produktiv, true, filterItems));
+            table.CreateVariableCollection(null, false, false, produktiv, true, filterItems, generatedVars);
         }
 
-        if (fieldSources is not null) {
-            foreach (var hfv in fieldSources) {
-                if (hfv.GetFieldVariable() is { } v) { generatedVars.Add(v); }
-            }
-        }
-
-        var scp = new ScriptProperties("ScriptButton", ScriptCommand.AllMethods.Instances, produktiv, [], row, "ScriptButton", "ScriptButton in Formular");
-
-        var sc = new Script(generatedVars, scp) {
-            ScriptText = scripttext
-        };
-        return sc.Parse(0, "Main", null);
+        return fieldSources.ExecuteScript(generatedVars, scripttext, "ScriptButton", produktiv, row);
     }
 
     public System.Windows.Forms.Control CreateControl(ConnectedFormulaView parent, string mode) {

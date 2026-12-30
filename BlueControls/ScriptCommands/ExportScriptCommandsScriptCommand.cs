@@ -36,25 +36,21 @@ internal class ExportScriptCommandsScriptCommand : TableGenericScriptCommand {
 
         #region  Filter ermitteln (allfi)
 
-        var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 3, myTb, scp.ScriptName, true);
-        if (allFi is null || !string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
+        var filter = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 3, myTb, scp.ScriptName, true);
+        using var allFi = filter.allFi;
+        if (allFi is null) { return new DoItFeedback($"Filter-Fehler: {filter.failedReason}", filter.needsScriptFix); }
 
         #endregion
 
-        var r = allFi.Rows;
-
         #region  Tabelle prüfen
 
-        if (allFi.Table != myTb) {
-            allFi.Dispose();
-            return new DoItFeedback("Tabellenfehler!", true);
-        }
-
-        allFi.Dispose();
-
+        if (allFi.Table != myTb) { return new DoItFeedback("Tabellenfehler!", true); }
         if (!myTb.LoadTableRows(false, -1)) {
             return new DoItFeedback("Tabelle konnte nicht aktualisiert werden.", true);
         }
+
+        var load = allFi.EnsureRowsCalculated(false, out var r);
+        if (load.IsFailed) { return new DoItFeedback(load.FailedReason, false); }
 
         #endregion
 
@@ -70,13 +66,8 @@ internal class ExportScriptCommandsScriptCommand : TableGenericScriptCommand {
         #region  Dateinamen ermitteln (filn)
 
         var filn = attvar.ValueStringGet(0);
-        if (!filn.IsValidFilepathAndName()) { return new DoItFeedback("Dateinamen-Fehler!", true); }
-
-        var pf = filn.PathParent();
-        var opr = CanWriteInDirectory(pf);
+        var opr = CanCreateFile(filn);
         if (opr.IsFailed) { return new DoItFeedback(opr.FailedReason, true); }
-
-        if (FileExists(filn)) { return new DoItFeedback("Datei existiert bereits.", true); }
 
         #endregion
 
@@ -87,7 +78,11 @@ internal class ExportScriptCommandsScriptCommand : TableGenericScriptCommand {
                 case "CSV":
                     var t = CsvHelper.ExportCsv(myTb, FirstRow.ColumnInternalName, cu.ListOfUsedColumn(), r);
                     if (string.IsNullOrEmpty(t)) { return new DoItFeedback("Fehler beim Erzeugen der Daten.", true); }
-                    if (WriteAllText(filn, t, Win1252, false).IsFailed) { return new DoItFeedback("Fehler beim Erzeugen der Datei.", true); }
+                    if (allFi.EnsureRowsCalculated(false, out var current).IsFailed || !ReferenceEquals(current, r)) {
+                        return new DoItFeedback("Die Zeilenauswahl wurde während des Exports geändert.", false);
+                    }
+                    var result = WriteNewFile(filn, t, Win1252);
+                    if (result.IsFailed) { return new DoItFeedback(result.FailedReason, true); }
                     break;
 
                 //case "HTML":

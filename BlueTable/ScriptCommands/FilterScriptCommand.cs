@@ -1,6 +1,7 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using BlueScript.Classes;
+using System.Collections.ObjectModel;
 
 namespace BlueScript.ScriptCommands;
 
@@ -30,7 +31,12 @@ public class FilterScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public static (FilterCollection? allFi, string failedReason, bool needsScriptFix) ObjectToFilter(IReadOnlyList<ScriptVariable> attributes, int ab, Table? sourcetable, string user, bool must) {
-        var allFi = new List<FilterItem>();
+        if (ab >= attributes.Count) {
+            if (!must) { return (null, string.Empty, false); }
+            return (null, "Fehler bei der Filtererstellung.", true);
+        }
+
+        var allFi = new List<FilterItem>(attributes.Count - ab);
 
         for (var z = ab; z < attributes.Count; z++) {
             if (attributes[z] is not FilterScriptVariable fi) { return (null, $"Attribut {z + 1} ist kein Filter.", true); }
@@ -45,27 +51,42 @@ public class FilterScriptCommand : TableGenericScriptCommand {
                 //if (tb != sourcetable && !tb.AreScriptsExecutable()) { return (null, $"In der Tabelle '{tb.Caption}' sind die Skripte defekt", false); }
             }
 
-            if (!fii.IsOk()) { return (null, $"Der Filter des Attributes {z + 1} ist fehlerhaft: {fii.ErrorReason()}", true); }
+            if (fii.ErrorReason() is { Length: > 0 } error) { return (null, $"Der Filter des Attributes {z + 1} ist fehlerhaft: {error}", true); }
 
             if (z > ab) {
                 if (fii.Table != allFi[0].Table) { return (null, "Filter über verschiedene Tabellen wird nicht unterstützt.", true); }
             }
 
             // Eigene Instanz: Das Verwerfen der temporären FilterCollection darf die Variable nicht treffen.
-            allFi.Add(new FilterItem(fii.Table, fii.Column, fii.FilterType, fii.SearchValue, fii.Origin));
-        }
-
-        if (allFi.Count < 1) {
-            if (!must) { return (null, string.Empty, false); }
-            return (null, "Fehler bei der Filtererstellung.", true);
+            allFi.Add(new FilterItem(null, fii));
         }
 
         var f = new FilterCollection(allFi[0].Table, "method_filter");
-        f.AddIfNotExists(allFi);
+        foreach (var fi in allFi) {
+            var added = f.Add(fi, ChangeFlags.None);
+            if (added.IsFailed) {
+                f.Dispose();
+                return (null, added.FailedReason, false);
+            }
+        }
 
-        if (!string.IsNullOrEmpty(f.ErrorReason())) { return (null, f.ErrorReason(), true); }
+        if (f.ErrorReason() is { Length: > 0 } reason) {
+            f.Dispose();
+            return (null, reason, true);
+        }
 
         return (f, string.Empty, false);
+    }
+
+    internal static (ReadOnlyCollection<RowItem> Rows, Table? Table, DoItFeedback? Error) FilterRows(SplittedAttributesFeedback attvar, int ab, ScriptProperties scp) {
+        var (allFi, failedReason, needsScriptFix) = ObjectToFilter(attvar.Attributes, ab, MyTable(scp), scp.ScriptName, true);
+        if (allFi is null) { return (ReadOnlyCollection<RowItem>.Empty, null, new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix)); }
+
+        using (allFi) {
+            var load = allFi.EnsureRowsCalculated(false, out var rows);
+            if (load.IsFailed) { return (rows, null, new DoItFeedback($"Filter-Fehler: {load.FailedReason}", false)); }
+            return (rows, allFi.Table, null);
+        }
     }
 
     public static FilterType StringToFilterType(string type) {

@@ -14,6 +14,8 @@ namespace BlueControls.PadItems.FunktionsItems_Formular;
 /// Ein Timer, der regelmäßig ein Skript ausführt – optional nur, solange der Benutzer inaktiv ist.
 /// </summary>
 public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizable, IHasScript {
+    private int _version;
+
 
     #region Fields
 
@@ -43,7 +45,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         set {
             if (value == field) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Disableable, field, "Property intern geändert"));
         }
     }
@@ -58,7 +60,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             value = Math.Clamp(value, 0, 600);
             if (field == value) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.MinIdle, field, "Property intern geändert"));
         }
     }
@@ -71,7 +73,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         set {
             if (value == field) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Script, field, "Property intern geändert"));
         }
     } = string.Empty;
@@ -86,7 +88,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
             value = Math.Clamp(value, 1, 600);
             if (field == value) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Seconds, field, "Property intern geändert"));
         }
     } = 5;
@@ -99,7 +101,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         set {
             if (value == field) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Active, field, "Property intern geändert"));
         }
     } = true;
@@ -112,7 +114,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
         set {
             if (value == field) { return; }
             field = value;
-            this.RaiseVersion();
+            this.RaiseVersion(ref _version);
             OnFragmentChanged(new FragmentChangedEventArgs(this, TimerPadItemFragmentType.Text, field, "Property intern geändert"));
         }
     } = string.Empty;
@@ -121,7 +123,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public int Version { get; set; }
+    public int Version => System.Threading.Volatile.Read(ref _version);
 
     protected override int SaveOrder => 1000;
 
@@ -130,45 +132,24 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
     #region Methods
 
     public static ScriptEndedFeedback ExecuteScript(string scripttext, string mode, string value0, string value1, string value2, bool produktivPhase, IEnumerable<IHasFieldVariable>? fieldSources, List<string>? args) {
-        //var generatedentityID = rowIn.ReplaceVariables(entitiId, true, null);
+        // Der Timer hat keine Eingangszeile für eine Entity-ID.
+        var vars = IHasFieldVariableExtension.CreateVariables(mode);
+        vars.Add(new StringScriptVariable("Feedback", "Skript ausgeführt.", false, "Der Text wird im Timer-Element angezeigt."), ChangeFlags.None);
+        const string comment = "Der Wert steht beim nächsten Timer-Durchlauf wieder zur Verfügung.";
+        vars.Add(new StringScriptVariable("Value0", value0, false, comment), ChangeFlags.None);
+        vars.Add(new StringScriptVariable("Value1", value1, false, comment), ChangeFlags.None);
+        vars.Add(new StringScriptVariable("Value2", value2, false, comment), ChangeFlags.None);
 
-        VariableCollection vars =
-        [
-            new StringScriptVariable("Application", Develop.AppName(), true, "Der Name der App, die gerade geöffnet ist."),
-            new StringScriptVariable("User", UserName, true,
-                "ACHTUNG: Keinesfalls dürfen benutzerabhängig Werte verändert werden."),
+        BlueScript.Classes.Script.AddAttributes(vars, args);
 
-            new StringScriptVariable("Usergroup", UserGroup, true,
-                "ACHTUNG: Keinesfalls dürfen gruppenabhängig Werte verändert werden."),
-            new StringScriptVariable("Mode", mode, true, "In welchem Modus die Formulare angezeigt werden."),
-            new StringScriptVariable("Feedback", "Skript ausgeführt.", false, "Der Text wird im Timer Element angezeigt"),
-            new StringScriptVariable("Value0", value0, false, "Diese Variable bleibt im Script erhalten uns steht beim nächsten Durchlauf wieder zur Verfügung."),
-            new StringScriptVariable("Value1", value1, false, "Diese Variable bleibt im Script erhalten uns steht beim nächsten Durchlauf wieder zur Verfügung."),
-            new StringScriptVariable("Value2", value2, false, "Diese Variable bleibt im Script erhalten uns steht beim nächsten Durchlauf wieder zur Verfügung."),
-            new RowScriptVariable("RowEmpty", null, true, "Dummy Zeile ohne Inhalt")
-        ];
-
-        BlueScript.Classes.Script.AddAttributes(vars, args ?? []);
-
-        if (fieldSources is not null) {
-            foreach (var hfv in fieldSources) {
-                if (hfv.GetFieldVariable() is { } v) { vars.Add(v); }
-            }
-        }
-
-        var scp = new ScriptProperties("Timer", ScriptCommand.AllMethods.Instances, produktivPhase, [], null, "Timer", "Timer in Formular");
-
-        var sc = new Script(vars, scp) {
-            ScriptText = scripttext
-        };
-        return sc.Parse(0, "Main", null);
+        return fieldSources.ExecuteScript(vars, scripttext, "Timer", produktivPhase, null);
     }
 
     public Control CreateControl(ConnectedFormulaView parent, string mode) {
         var con = new FormulaTimer {
             Seconds = Sekunden,
             Script = Script,
-            Name = this.DefaultItemToControlName(parent?.Page?.UniqueId),
+            Name = this.DefaultItemToControlName(parent?.PageNameHash),
             Mode = mode,
             ConnectedFormula = parent,
             Deaktivierbar = Deaktivierbar,
@@ -245,7 +226,7 @@ public class TimerPadItem : SizeableRectanglePadItem, IItemToControl, IAutosizab
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "version":
-                Version = IntParse(value);
+                System.Threading.Volatile.Write(ref _version, IntParse(value));
                 return true;
 
             case "script":

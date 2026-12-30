@@ -1,6 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
-using System.Globalization;
+using System.Buffers;
 
 namespace BlueScript.ScriptVariables;
 
@@ -8,6 +8,7 @@ public class DoubleScriptVariable : ScriptVariable {
 
     #region Fields
 
+    private static readonly SearchValues<char> Operators = SearchValues.Create("^*/+-");
     private double _double;
 
     #endregion
@@ -54,6 +55,7 @@ public class DoubleScriptVariable : ScriptVariable {
         get => _double;
         set {
             if (ReadOnly) { return; }
+            if (!IsEventsSuppressed) { ValueAssigned = true; }
             value = Math.Round(value, 5, MidpointRounding.AwayFromZero);
             if (_double == value) { return; }
             _double = value;
@@ -93,14 +95,13 @@ public class DoubleScriptVariable : ScriptVariable {
     }
 
     protected override bool TryParseValue(string txt, out object? result) {
-        var (pos2, _) = NextText(txt, 0, RechenOperatoren, false, false, Brackets);
-        if (pos2 >= 0) {
-            var erg = MathFormulaParser.Ergebnis(txt);
-            if (erg is null) { result = null; return false; }
-            txt = erg.Value.ToString(CultureInfo.InvariantCulture);
-        }
-
-        if (DoubleTryParse(txt, out var zahl)) {
+        if (txt.AsSpan().ContainsAny(Operators) && (!txt.AsSpan().ContainsAny('(', '[', '{') ||
+            NextText(txt, 0, RechenOperatoren, false, false, Brackets).pos >= 0)) {
+            if (MathFormulaParser.Ergebnis(txt) is { } erg && double.IsFinite(erg)) {
+                result = erg;
+                return true;
+            }
+        } else if (DoubleTryParse(txt, out var zahl)) {
             result = zahl;
             return true;
         }

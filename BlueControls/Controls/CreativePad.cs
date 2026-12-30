@@ -7,7 +7,7 @@ using BlueBasics.Structs;
 using System.Collections.ObjectModel;
 using System.Drawing.Printing;
 using System.Runtime.CompilerServices;
-using static BlueBasics.ClassesStatic.Geometry;
+using Cursors = System.Windows.Forms.Cursors;
 
 namespace BlueControls.Controls;
 
@@ -19,10 +19,14 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     private readonly List<IMoveable> _itemsToMove = [];
     private CollectionPadItem? _items;
+    private PointF? _dragOrigin;
+    private PadItem? _hoverItem;
+    private string? _hoverQuickInfo;
+    private bool _movingItems;
     private bool _repairPrinterDataPrepaired;
 
     /// <summary>
-    /// Besitzer des in OnMouseDown einzeln aufgenommenen Punktes; OnMouseUp wählt ihn wieder komplett aus.
+    /// Element, das nach dem Ziehen eines einzelnen Griffs wieder ausgewählt wird.
     /// </summary>
     private PadItem? _singlePointOwner;
 
@@ -86,6 +90,9 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
     public override bool ControlMustPressedForZoomWithWheel => false;
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal bool ZoomToolActive { get; set; }
+
     [DefaultValue(null)]
     public ReadOnlyCollection<ListItem>? CustomContextMenuItems { get; set; }
 
@@ -102,21 +109,11 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
             UnRegisterEvents();
 
             _items = value;
+            _hoverItem = null;
+            LastClickedItem = null;
 
-            if (_items is { IsDisposed: false }) {
-                // Anzeige-Settings des Pads, die das Item selbst nicht als
-                // verändert markieren dürfen. Suppress verhindert IsSaved=false
-                // und PropertyChanged-Events; die spätere Neuzeichnung erfolgt
-                // explizit über Invalidate/ZoomFit unten.
-                _items.BeginInit();
-                try {
-                    _items.ShowJointPoints = ShowJointPoint;
-                    _items.ShowAlways = true;
-                    _items.AutoZoomFit = false;
-                } finally {
-                    _items.EndInit();
-                }
-            }
+            // Anzeigeoptionen gehören zur Ansicht. Die gespeicherten Seiteneinstellungen bleiben erhalten.
+            _repairPrinterDataPrepaired = false;
 
             RegisterEvents();
             Invalidate_MaxBounds();
@@ -138,10 +135,10 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         }
     }
 
+    internal bool CanEditItems => NotEditableReason.Length == 0 && _items is { CanEditItems: true };
+
     /// <summary>
-    /// Ungleich leer: Das Pad ist schreibgeschützt. Der Text wird als Hinweis
-    /// über allen Items eingeblendet und jegliche Bearbeitung (Maus, Tastatur,
-    /// Kontextmenü) wird unterbunden. Zoom und Verschieben bleiben möglich.
+    /// Sperrt die Bearbeitung und zeigt den Grund an. Die Ansicht bleibt bedienbar.
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string NotEditableReason {
@@ -150,7 +147,10 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
             value ??= string.Empty;
             if (field == value) { return; }
             field = value;
-            if (!string.IsNullOrEmpty(value)) { Unselect(); }
+            if (value.Length > 0) {
+                Unselect();
+                LastClickedItem = null;
+            }
             Invalidate();
         }
     } = string.Empty;
@@ -176,14 +176,6 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         set {
             if (field == value) { return; }
             field = value;
-            if (_items is { IsDisposed: false }) {
-                _items.BeginInit();
-                try {
-                    _items.ShowJointPoints = value;
-                } finally {
-                    _items.EndInit();
-                }
-            }
             OnDrawModeChanged();
             Unselect();
             OnPropertyChanged();
@@ -223,7 +215,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     public void CopyPrinterSettingsToWorkingArea() {
-        if (_items is not { IsDisposed: false }) { return; }
+        if (!CanEditItems || _items is null) { return; }
         if (DruckerDokument.DefaultPageSettings.Landscape) {
             _items.Breite = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Height, 100);
             _items.Höhe = PixelToMm(DruckerDokument.DefaultPageSettings.PaperSize.Width, 100);
@@ -237,7 +229,7 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     public List<ListItem>? GetContextMenuItems(object? hotItem) {
-        if (!string.IsNullOrEmpty(NotEditableReason)) { return null; }
+        if (!CanEditItems || hotItem is PadItem { ParentPage.CanEditItems: false }) { return null; }
 
         List<ListItem> contextMenu = [];
 
@@ -285,9 +277,8 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     public void SelectItem(IMoveable? item, bool additional) {
-        if (!additional) { Unselect(); }
-        if (item is null) { return; }
-        _itemsToMove.Add(item);
+        if (!additional) { _itemsToMove.Clear(); }
+        if (item is not null && !_itemsToMove.Contains(item)) { _itemsToMove.Add(item); }
 
         Invalidate();
     }
@@ -306,22 +297,22 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     public void ShowWorkingAreaSetup() {
-        if (_items is null) { return; }
+        if (!CanEditItems || _items is not { } page) { return; }
 
         var oriD = new PageSetupData {
-            BreiteMm = _items.Breite,
-            HöheMm = _items.Höhe,
-            RandObenMm = _items.RandinMm.Top,
-            RandUntenMm = _items.RandinMm.Bottom,
-            RandLinksMm = _items.RandinMm.Left,
-            RandRechtsMm = _items.RandinMm.Right
+            BreiteMm = page.Breite,
+            HöheMm = page.Höhe,
+            RandObenMm = page.RandinMm.Top,
+            RandUntenMm = page.RandinMm.Bottom,
+            RandLinksMm = page.RandinMm.Left,
+            RandRechtsMm = page.RandinMm.Right
         };
 
-        if (!InputBoxEditor.Edit(oriD)) { return; }
+        if (!InputBoxEditor.Edit(oriD) || !CanEditItems || _items != page) { return; }
 
-        _items.Breite = oriD.BreiteMm;
-        _items.Höhe = oriD.HöheMm;
-        _items.RandinMm = new Padding(
+        page.Breite = oriD.BreiteMm;
+        page.Höhe = oriD.HöheMm;
+        page.RandinMm = new Padding(
             (int)Math.Round(oriD.RandLinksMm),
             (int)Math.Round(oriD.RandObenMm),
             (int)Math.Round(oriD.RandRechtsMm),
@@ -331,18 +322,25 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     public void Unselect() {
+        _dragOrigin = null;
+        _singlePointOwner = null;
         _itemsToMove.Clear();
         Invalidate();
     }
 
     internal void AddCentered(PadItem it) {
+        if (!CanEditItems || _items is null) { return; }
         var pos = MiddleOfVisiblesScreen();
         var wid = Math.Clamp((int)((Width + Zoom) * 0.8), 10, 200);
         var he = Math.Clamp((int)((Height + Zoom) * 0.8), 10, 200);
 
         it.InitialPosition(pos.X - (wid / 2), pos.Y - (he / 2), wid, he);
 
-        Items?.Add(it);
+        _items.Add(it);
+        if (it.ParentPage == _items) {
+            SelectItem(it, false);
+            LastClickedItem = it;
+        }
     }
 
     internal Point MiddleOfVisiblesScreen() => new(
@@ -401,39 +399,31 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     }
 
     protected virtual void DrawCreativePadItems(Graphics gr, Rectangle drawArea) {
-        if (_items is not { IsDisposed: false }) { return; }
+        if (_items is not { IsDisposed: false } || !float.IsFinite(Zoom) || Zoom < 0.00001f) { return; }
 
-        _items.Draw(gr, drawArea, Zoom, OffsetX, OffsetY, ShowInPrintMode);
+        var position = _items.CanvasUsedArea.CanvasToControl(Zoom, OffsetX, OffsetY, false);
+        _items.DrawItems(gr, drawArea, position, Zoom, OffsetX, OffsetY, ShowInPrintMode, false, ShowJointPoint);
+        if (!ShowInPrintMode) { _items.DrawFrame(gr, position, Zoom); }
 
         #region Dann die selektierten Punkte
 
         foreach (var thisItem in _itemsToMove) {
-            // Eltern-Item bestimmen: beim PadItem das Item selbst, bei einem Punkt den in OnMouseDown gemerkten Besitzer.
-            // So muss GetEffectiveViewForItem nur einmal berechnet werden.
-            var bpi = thisItem switch {
-                PadItem api => api,
-                PointM when _singlePointOwner is { } owner => owner,
-                _ => null
-            };
-            if (bpi is null) { continue; }
+            // Punkte und Auswahlrahmen verwenden dieselbe Ansicht wie die Trefferprüfung.
+            var bpi = thisItem as PadItem ?? _singlePointOwner;
+            if (bpi is not { IsDisposed: false, Enabled: true }) { continue; }
 
             var (ez, ex, ey) = GetEffectiveViewForItem(bpi);
+            var radius = 4;
+            if (bpi is SizeableRectanglePadItem or FixedRectanglePadItem) {
+                var area = bpi.CanvasUsedArea;
+                radius = Math.Clamp((int)(Math.Min(area.Width, area.Height) * ez / 5), 1, 4);
+            }
 
-            switch (thisItem) {
-                case PadItem:
-                    PadItem.DrawPoints(gr, bpi.MovablePoint, ez, ex, ey, Design.HandlePoint, States.Standard, false);
-                    //if (bpi is ComicCompPadItem ccpi) {
-                    //    PadItem.DrawPoints(gr, ccpi.JointPoints, ez, ex, ey, Design.HandlePoint_Joint, States.Standard, true);
-                    //}
-                    break;
-
-                case PointM p2:
-                    //if (bpi is ComicCompPadItem ccpi2) {
-                    //    PadItem.DrawPoints(gr, ccpi2.JointPoints, ez, ex, ey, Design.HandlePoint_Ghost, States.Standard, false);
-                    //}
-                    PadItem.DrawPoints(gr, bpi.MovablePoint, ez, ex, ey, Design.HandlePoint_Ghost, States.Standard, false);
-                    p2.Draw(gr, ez, ex, ey, Design.HandlePoint, States.Standard);
-                    break;
+            // Die Gelenkpunkte der Comics liegen bereits auf der Seite.
+            var design = thisItem is PointM ? Design.HandlePoint_Ghost : Design.HandlePoint;
+            PadItem.DrawPoints(gr, bpi.MovablePoint, ez, ex, ey, design, States.Standard, false, radius);
+            if (thisItem is PointM p2) {
+                p2.Draw(gr, ez, ex, ey, Design.HandlePoint, States.Standard, radius);
             }
         }
 
@@ -459,14 +449,13 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         // Ganz seltsam: Wird BAse.OnKeyUp IMMER ausgelöst, passiert folgendes:
         // Wird ein Objekt gelöscht, wird anschließend das OnKeyUp Ereignis nicht mehr ausgelöst.
         base.OnKeyUp(e);
-        if (_items is null) { return; }
-        if (!string.IsNullOrEmpty(NotEditableReason)) { return; }
+        if (!CanEditItems) { return; }
 
         var parentCollection = ParentCollectionOfSelectedItems();
-        if (parentCollection is null) { return; }
+        if (parentCollection is not { CanEditItems: true }) { return; }
 
         var multi = 1f;
-        if (parentCollection.SnapMode == SnapMode.SnapToGrid) {
+        if (parentCollection.SnapMode == SnapMode.SnapToGrid && float.IsFinite(parentCollection.GridSnap)) {
             multi = MmToPixel(parentCollection.GridSnap, CollectionPadItem.Dpi);
         }
         if (multi < 1) { multi = 1f; }
@@ -485,19 +474,19 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
                 }
 
             case System.Windows.Forms.Keys.Up:
-                MoveItems(0, -multi, false);
+                MoveItems(0, -multi, false, parentCollection);
                 break;
 
             case System.Windows.Forms.Keys.Down:
-                MoveItems(0, multi, false);
+                MoveItems(0, multi, false, parentCollection);
                 break;
 
             case System.Windows.Forms.Keys.Left:
-                MoveItems(-multi, 0, false);
+                MoveItems(-multi, 0, false, parentCollection);
                 break;
 
             case System.Windows.Forms.Keys.Right:
-                MoveItems(multi, 0, false);
+                MoveItems(multi, 0, false, parentCollection);
                 break;
         }
     }
@@ -505,83 +494,95 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     protected override void OnMouseDown(CanvasMouseEventArgs e) {
         base.OnMouseDown(e);
 
-        if (!string.IsNullOrEmpty(NotEditableReason)) { return; }
+        if (ZoomToolActive || !CanEditItems) { return; }
 
+        _hoverItem = null;
         QuickInfo = string.Empty;
+        if (e.Button != System.Windows.Forms.MouseButtons.Left) { return; }
 
-        if (e.Button == System.Windows.Forms.MouseButtons.Left) {
-            _singlePointOwner = null;
-            var hotitem = GetHotItem(e, false, true);
-            //var p = CoordinatesUnscaled(e, Zoom, OffsetX, OffsetY);
-            if (_itemsToMove.Count > 0) {
-                foreach (var thisItem in _itemsToMove) {
-                    if (thisItem is not PadItem bpi) { continue; }
-                    var (ez, ex, ey) = GetEffectiveViewForItem(bpi);
-                    // MovablePoint prüfen
-                    var jointPoints = bpi is ComicCompPadItem ccpi ? ccpi.JointPoints : [];
-                    var hit = jointPoints.Concat(bpi.MovablePoint)
-                                              .FirstOrDefault(p => GetLength(e.ControlPoint, p.CanvasToControl(ez, ex, ey)) < 5f);
-                    if (hit is not null) {
-                        _singlePointOwner = bpi;
-                        SelectItem(hit, false);
-                        return;
-                    }
-                }
-            }
-
-            if (hotitem is { } imv) {
-                if (imv is not PadItem { ParentPage: CollectionPadItem { IsDisposed: false, EditMode: not EditMode.Editable } }) {
-                    SelectItem(imv, ModifierKeys.HasFlag(System.Windows.Forms.Keys.Control));
-                }
-            } else {
-                Unselect();
-            }
-
-            LastClickedItem = hotitem as PadItem;
+        _dragOrigin = null;
+        _singlePointOwner = null;
+        // Sichtbare Griffe in Bildschirmkoordinaten vor den Boxen prüfen.
+        var (owner, point) = GetHotPoint(e.ControlPoint);
+        if (owner is not null && point is not null) {
+            _singlePointOwner = owner;
+            SelectItem(point, false);
+            _dragOrigin = e.ControlPoint;
+            LastClickedItem = owner;
+            return;
         }
+
+        if (GetHotItem(e, false, true) is not PadItem { ParentPage: { CanEditItems: true } parent } item) {
+            Unselect();
+            LastClickedItem = null;
+            return;
+        }
+
+        var additional = ModifierKeys.HasFlag(System.Windows.Forms.Keys.Control);
+        if (additional && _itemsToMove.Remove(item)) {
+            LastClickedItem = _itemsToMove.Count > 0 ? _itemsToMove[^1] as PadItem : null;
+            Invalidate();
+            return;
+        }
+        if (!_itemsToMove.Contains(item)) {
+            SelectItem(item, additional && ParentCollectionOfSelectedItems() == parent);
+        }
+        _dragOrigin = e.ControlPoint;
+        LastClickedItem = item;
     }
 
     protected override void OnMouseMove(CanvasMouseEventArgs e) {
         base.OnMouseMove(e);
 
-        if (!string.IsNullOrEmpty(NotEditableReason)) { return; }
+        if (ZoomToolActive || !CanEditItems) { return; }
+        if (e.Button == System.Windows.Forms.MouseButtons.Left) {
+            DragItems(e.ControlPoint);
+            return;
+        }
+        if (e.Button != System.Windows.Forms.MouseButtons.None) { return; }
 
-        var it = GetHotItem(e, false, true);
-
-        if (e.Button == System.Windows.Forms.MouseButtons.None && it is PadItem bpi) {
-            var summary = Summary(bpi.GetType());
-            QuickInfo = !string.IsNullOrEmpty(bpi.QuickInfo) ? bpi.QuickInfo + "<br><hr><br>" + summary : summary;
-        } else {
-            QuickInfo = string.Empty;
+        var (owner, point) = GetHotPoint(e.ControlPoint);
+        var it = owner ?? GetHotItem(e, false, true) as PadItem;
+        if (point is not null && owner is not null) {
+            if (!point.MoveXByMouse || !owner.MoveXByMouse) {
+                Cursor = Cursors.SizeNS;
+            } else if (!point.MoveYByMouse || !owner.MoveYByMouse) {
+                Cursor = Cursors.SizeWE;
+            } else if (owner is SizeableRectanglePadItem) {
+                Cursor = (point.X < owner.JointMiddle.X) == (point.Y < owner.JointMiddle.Y) ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            } else {
+                Cursor = Cursors.SizeAll;
+            }
+        } else if (it is not null && _itemsToMove.Contains(it) && it.ParentPage is { CanEditItems: true }) {
+            if (!it.MoveXByMouse) {
+                Cursor = it.MoveYByMouse ? Cursors.SizeNS : Cursors.Default;
+            } else {
+                Cursor = it.MoveYByMouse ? Cursors.SizeAll : Cursors.SizeWE;
+            }
+        } else if (Cursor == Cursors.SizeNS || Cursor == Cursors.SizeWE || Cursor == Cursors.SizeNWSE || Cursor == Cursors.SizeNESW || Cursor == Cursors.SizeAll) {
+            Cursor = Cursors.Default;
         }
 
-        if (e.Button == System.Windows.Forms.MouseButtons.Left && MouseDownData is not null) {
-            MoveItems(e.CanvasX - MouseDownData.CanvasX, e.CanvasY - MouseDownData.CanvasY, true);
-
-            Refresh();
+        var info = it?.QuickInfo;
+        if (_hoverItem == it && _hoverQuickInfo == info) { return; }
+        _hoverItem = it;
+        _hoverQuickInfo = info;
+        if (it is not null) {
+            var summary = Summary(it.GetType());
+            QuickInfo = !string.IsNullOrEmpty(info) ? info + "<br><hr><br>" + summary : summary;
         } else {
-            Invalidate();
+            QuickInfo = string.Empty;
         }
     }
 
     protected override void OnMouseUp(CanvasMouseEventArgs e) {
         base.OnMouseUp(e);
-
-        if (!string.IsNullOrEmpty(NotEditableReason)) { return; }
+        if (ZoomToolActive || !CanEditItems) { EndDrag(); return; }
 
         switch (e.Button) {
             case System.Windows.Forms.MouseButtons.Left:
-                // Da ja evtl. nur ein Punkt verschoben wird, das Ursprüngliche Element wieder komplett auswählen.
-                PadItem? select = null;
-                if (_itemsToMove.Count == 1 && _itemsToMove[0] is PointM) {
-                    if (_singlePointOwner is { } item) {
-                        select = item;
-                    }
-                    _singlePointOwner = null;
-                } else {
-                    break; // sollen ja Items ein. Ansonsten wäre es immer ein Punkt
-                }
-                SelectItem(select, false);
+                DragItems(e.ControlPoint);
+                EndDrag();
                 break;
 
             case System.Windows.Forms.MouseButtons.Right:
@@ -589,6 +590,11 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
                 break;
         }
         Invalidate();
+    }
+
+    protected override void OnMouseCaptureChanged(System.EventArgs e) {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture) { EndDrag(); }
     }
 
     protected override void OnSizeChanged(System.EventArgs e) {
@@ -606,17 +612,16 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
 
         if ((FragmentTagType)e.TypeSelector == FragmentTagType.ItemRemove) {
             Unselect();
+            LastClickedItem = null;
+            _hoverItem = null;
             OnItemRemoved();
         }
 
+        if (_movingItems) { return; }
         Invalidate_MaxBounds();
-        // Beim Ziehen eines Elements über den Rand wächst der CanvasUsedArea
-        // (UsedAreaOfItems). Würde hier ZoomFit() aufgerufen, verkleinert das
-        // den Zoom kontinuierlich - das Element "läuft" vor der Maus weg.
-        if (_items is null || !_items.Any() || (Fitting && !MousePressing)) {
+        // Beim Ziehen über den Rand muss der Zoom stabil bleiben.
+        if (_items is null || !_items.Any() || Fitting && !MousePressing) {
             ZoomFit();
-        } else {
-            Invalidate();
         }
     }
 
@@ -633,15 +638,16 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     //}
 
     private void ContextMenu_Duplicate(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not PadItem item) { return; }
-        var cloned = item.Clone();
-        if (cloned is PadItem clonedapi) {
-            clonedapi.GetNewIdsForEverything();
-            if (item.ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
-                icpi.Add(clonedapi);
-            } else {
-                _items?.Add(clonedapi);
-            }
+        if (!CanEditItems || e.HotItem is not PadItem { IsDisposed: false, ParentPage: { CanEditItems: true } parent } item) { return; }
+        if (item.Clone() is not PadItem clonedapi) { return; }
+        clonedapi.GetNewIdsForEverything();
+        var delta = parent.SnapMode == SnapMode.SnapToGrid ? MmToPixel(parent.GridSnap, CollectionPadItem.Dpi) : 0f;
+        if (!float.IsFinite(delta) || delta <= 0) { delta = 12f / GetEffectiveViewForItem(item).zoom; }
+        if (float.IsFinite(delta)) { clonedapi.Move(delta, delta, false); }
+        parent.Add(clonedapi);
+        if (clonedapi.ParentPage == parent) {
+            SelectItem(clonedapi, false);
+            LastClickedItem = clonedapi;
         }
     }
 
@@ -652,14 +658,12 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     //}
 
     private void ContextMenu_Hinten(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not PadItem item) { return; }
-        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (!CanEditItems || e.HotItem is not PadItem { IsDisposed: false, ParentPage: { CanEditItems: true } icpi } item) { return; }
         icpi.EineEbeneNachHinten(item);
     }
 
     private void ContextMenu_Hintergrund(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not PadItem item) { return; }
-        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (!CanEditItems || e.HotItem is not PadItem { IsDisposed: false, ParentPage: { CanEditItems: true } icpi } item) { return; }
         icpi.SendToBack(item);
     }
 
@@ -692,14 +696,12 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     //}
 
     private void ContextMenu_Vordergrund(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not PadItem item) { return; }
-        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (!CanEditItems || e.HotItem is not PadItem { IsDisposed: false, ParentPage: { CanEditItems: true } icpi } item) { return; }
         icpi.BringToFront(item);
     }
 
     private void ContextMenu_Vorne(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not PadItem item) { return; }
-        if (item.ParentPage is not CollectionPadItem { IsDisposed: false } icpi) { return; }
+        if (!CanEditItems || e.HotItem is not PadItem { IsDisposed: false, ParentPage: { CanEditItems: true } icpi } item) { return; }
         icpi.EineEbeneNachVorne(item);
     }
 
@@ -708,57 +710,115 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     private void DruckerDokument_PrintPage(object? sender, PrintPageEventArgs e) {
         e.HasMorePages = false;
         OnPrintPage(e);
-        var i = _items?.ToBitmap(3);
+        using var i = _items?.ToBitmap(3);
         if (i is null || e.Graphics is not { } g) { return; }
         g.DrawImageInRectAspectRatio(i, 0, 0, e.PageBounds.Width, e.PageBounds.Height);
     }
 
     private (float zoom, float offsetX, float offsetY) GetEffectiveViewForItem(PadItem item) {
-        if (item.ParentPage is not CollectionPadItem parentIcpi ||
-            parentIcpi == _items) {
+        if (item.ParentPage is not { } parentIcpi || parentIcpi == _items) {
             return (Zoom, OffsetX, OffsetY);
         }
 
         var (pz, px, py) = GetEffectiveViewForItem(parentIcpi);
+        if (!parentIcpi.AutoZoomFit) { return (pz, px, py); }
         var positionControl = parentIcpi.CanvasUsedArea.CanvasToControl(pz, px, py, false);
-        return CollectionPadItem.AlterView(positionControl, pz, px, py, parentIcpi.AutoZoomFit, parentIcpi.UsedAreaOfItems());
+        return CollectionPadItem.AlterView(positionControl, pz, px, py, true, parentIcpi.UsedAreaOfItems());
     }
 
-    private void MoveItems(float canvasX, float canvasY, bool doSnap) {
-        PointM? pointToMove = null;
-        foreach (var thisIt in _itemsToMove) {
-            if (thisIt is PointM p) { pointToMove = p; break; }
-        }
+    private (PadItem? owner, PointM? point) GetHotPoint(Point location) {
+        PadItem? owner = null;
+        PointM? hit = null;
+        var nearest = float.MaxValue;
+        for (var i = _itemsToMove.Count - 1; i >= 0; i--) {
+            if (_itemsToMove[i] is not PadItem { IsDisposed: false, Enabled: true, ParentPage: { CanEditItems: true } parent } item) { continue; }
+            var (zoom, x, y) = GetEffectiveViewForItem(item);
+            if (item is SizeableRectanglePadItem) {
+                var bounds = item.CanvasUsedArea.CanvasToControl(zoom, x, y, false);
+                // Bei überlappenden Griffen bleibt die Mitte zum Verschieben frei.
+                if (bounds.Width >= 3 && bounds.Height >= 3 && (bounds.Width < 20 || bounds.Height < 20) &&
+                    Math.Abs(location.X - bounds.Left - bounds.Width / 2) < bounds.Width / 4 &&
+                    Math.Abs(location.Y - bounds.Top - bounds.Height / 2) < bounds.Height / 4) { continue; }
+            }
+            CheckPoints(item.MovablePoint);
+            if (!ShowInPrintMode && (parent == _items ? ShowJointPoint : parent.ShowJointPoints) && item is ComicCompPadItem comic) {
+                CheckPoints(comic.JointPoints);
+            }
 
-        if (pointToMove is null) {
-            foreach (var thisIt in _itemsToMove) {
-                if (thisIt is PadItem { PointsForSuccessfullyMove.Count: > 0 } bpi) {
-                    pointToMove = bpi.PointsForSuccessfullyMove[0];
-                    break;
+            void CheckPoints(PointMCollection points) {
+                foreach (var point in points) {
+                    if (point.IsDisposed || !(item.MoveXByMouse && point.MoveXByMouse || item.MoveYByMouse && point.MoveYByMouse)) { continue; }
+                    var p = point.CanvasToControl(zoom, x, y);
+                    var dx = (float)p.X - location.X;
+                    var dy = (float)p.Y - location.Y;
+                    // Der ganze quadratische Griff ist greifbar, bei Überlappung zählt die nächste Mitte.
+                    if (Math.Abs(dx) > 5 || Math.Abs(dy) > 5) { continue; }
+                    var distance = dx * dx + dy * dy;
+                    if (distance >= nearest) { continue; }
+                    nearest = distance;
+                    owner = item;
+                    hit = point;
                 }
             }
         }
+        return (owner, hit);
+    }
 
-        if (pointToMove is not null) {
-            if (canvasX != 0f) { canvasX = SnapToGrid(true, pointToMove, canvasX); }
-            if (canvasY != 0f) { canvasY = SnapToGrid(false, pointToMove, canvasY); }
-        }
+    private void DragItems(Point location) {
+        if (_dragOrigin is not { } origin || _itemsToMove.Count == 0 || _movingItems) { return; }
+        if (ParentCollectionOfSelectedItems() is not { CanEditItems: true } parent) { return; }
+        var item = _singlePointOwner ?? _itemsToMove[0] as PadItem;
+        if (item is null) { return; }
+        var zoom = GetEffectiveViewForItem(item).zoom;
+        if (!float.IsFinite(zoom) || zoom <= 0) { return; }
 
+        var delta = MoveItems((location.X - origin.X) / zoom, (location.Y - origin.Y) / zoom, true, parent);
+        if (_dragOrigin is null || delta.IsEmpty) { return; }
+        // Nur den tatsächlich verschobenen Anteil verrechnen, der Rasterrest bleibt erhalten.
+        _dragOrigin = new PointF(origin.X + delta.X * zoom, origin.Y + delta.Y * zoom);
+    }
+
+    private void EndDrag() {
+        _dragOrigin = null;
+        // Nach einem einzelnen Griff wieder das ganze Element auswählen.
+        if (_singlePointOwner is not { } item) { return; }
+        _singlePointOwner = null;
+        SelectItem(item is { IsDisposed: false, Enabled: true, ParentPage.IsDisposed: false } ? item : null, false);
+    }
+
+    private PointF MoveItems(float canvasX, float canvasY, bool doSnap, CollectionPadItem parentCollection) {
+        if (_itemsToMove.Count == 0 || _movingItems || !float.IsFinite(canvasX) || !float.IsFinite(canvasY)) { return PointF.Empty; }
+        if (_singlePointOwner is { MoveXByMouse: false }) { canvasX = 0f; }
+        if (_singlePointOwner is { MoveYByMouse: false }) { canvasY = 0f; }
+        PointM? pointToMove = null;
         foreach (var thisIt in _itemsToMove) {
             if (!thisIt.MoveXByMouse) { canvasX = 0f; }
             if (!thisIt.MoveYByMouse) { canvasY = 0f; }
+            if (thisIt is PointM p) { pointToMove = p; }
+            if (pointToMove is null && thisIt is PadItem { PointsForSuccessfullyMove.Count: > 0 } bpi) {
+                pointToMove = bpi.PointsForSuccessfullyMove[0];
+            }
         }
 
-        if (canvasX == 0f && canvasY == 0f) { return; }
-
-        foreach (var thisIt in _itemsToMove) {
-            thisIt.Move(canvasX, canvasY, doSnap);
+        if (doSnap && pointToMove is not null && parentCollection.SnapMode == SnapMode.SnapToGrid && parentCollection.GridSnap >= 0.001f) {
+            var multi = MmToPixel(parentCollection.GridSnap, CollectionPadItem.Dpi);
+            if (multi > 0 && float.IsFinite(multi)) {
+                if (canvasX != 0f) { canvasX = SnapToGrid(pointToMove.X, canvasX, multi); }
+                if (canvasY != 0f) { canvasY = SnapToGrid(pointToMove.Y, canvasY, multi); }
+            }
         }
 
-        if (doSnap && MouseDownData is not null && _itemsToMove.Count > 0) {
-            // Maus-Daten modifizieren, da ja die tasächliche Bewegung wegen der SnapPoints abweichen kann.
-            MouseDownData = new CanvasMouseEventArgs(MouseDownData.CanvasX + canvasX, MouseDownData.CanvasY + canvasY, Zoom, OffsetX, OffsetY);
+        if (!float.IsFinite(canvasX) || !float.IsFinite(canvasY) || canvasX == 0f && canvasY == 0f) { return PointF.Empty; }
+        _movingItems = true;
+        try {
+            for (var i = 0; i < _itemsToMove.Count; i++) {
+                _itemsToMove[i].Move(canvasX, canvasY, doSnap);
+            }
+        } finally {
+            _movingItems = false;
+            Invalidate_MaxBounds();
         }
+        return new PointF(canvasX, canvasY);
     }
 
     private void OnBeginnPrint(PrintEventArgs e) => BeginnPrint?.Invoke(this, e);
@@ -776,23 +836,16 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
     private void OnPropertyChanged([CallerMemberName] string propertyName = "unknown") => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
     private CollectionPadItem? ParentCollectionOfSelectedItems() {
-        if (_items is null) { return null; }
+        if (_items is not { IsDisposed: false }) { return null; }
 
         CollectionPadItem? first = null;
-
         foreach (var thisIt in _itemsToMove) {
-            // Parent-Collection bestimmen: direkt beim PadItem, bei einem Punkt über den gemerkten Besitzer
-            var parent = thisIt switch {
-                PadItem { ParentPage: CollectionPadItem { IsDisposed: false } icpi } => icpi,
-                PointM when _singlePointOwner?.ParentPage is CollectionPadItem { IsDisposed: false } icpi2 => icpi2,
-                _ => null
-            };
-
-            if (parent is null) { return null; }
-            if (first is null) { first = parent; }
+            // Der Griff gehört zur selben Sammlung wie sein Besitzer.
+            var item = thisIt is PointM { IsDisposed: false } ? _singlePointOwner : thisIt as PadItem;
+            if (item is not { IsDisposed: false, Enabled: true, ParentPage: { IsDisposed: false } parent }) { return null; }
+            first ??= parent;
             if (first != parent) { return null; }
         }
-
         return first ?? _items;
     }
 
@@ -825,16 +878,8 @@ public partial class CreativePad : ZoomPad, IContextMenu, INotifyPropertyChanged
         DruckerDokument.DefaultPageSettings.Margins = new Margins((int)Math.Round(MmToPixel(_items.RandinMm.Left, 100)), (int)Math.Round(MmToPixel(_items.RandinMm.Right, 100)), (int)Math.Round(MmToPixel(_items.RandinMm.Top, 100)), (int)Math.Round(MmToPixel(_items.RandinMm.Bottom, 100)));
     }
 
-    private float SnapToGrid(bool doX, PointM? movedPoint, float mouseMovedTo) {
-        var parentCollection = ParentCollectionOfSelectedItems();
-        if (parentCollection is not { SnapMode: SnapMode.SnapToGrid } || Math.Abs(parentCollection.GridSnap) < 0.001) { return mouseMovedTo; }
-        if (movedPoint is null) { return 0f; }
-
-        var multi = MmToPixel(parentCollection.GridSnap, CollectionPadItem.Dpi);
-        var origin = doX ? movedPoint.X : movedPoint.Y;
-        var snapped = (int)((origin + mouseMovedTo) / multi) * multi;
-        return snapped - origin;
-    }
+    private static float SnapToGrid(float origin, float mouseMovedTo, float multi) =>
+        MathF.Round((origin + mouseMovedTo) / multi, MidpointRounding.AwayFromZero) * multi - origin;
 
     private void UnRegisterEvents() {
         _items?.FragmentChanged -= _Items_FragmentChanged;

@@ -94,11 +94,17 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
     }
 
     protected override void HandleChangesNow() {
-        base.HandleChangesNow();
-        if (IsDisposed) { return; }
+        if (IsDisposed || Disposing) { return; }
         if (RowsInputChangedHandled && FilterInputChangedHandled) { return; }
+        if (InvokeRequired) {
+            try {
+                BeginInvoke(new Action(HandleChangesNow));
+            } catch (InvalidOperationException) when (!IsHandleCreated || Disposing || IsDisposed) { }
+            return;
+        }
 
         DoInputFilter(null, false);
+        base.HandleChangesNow();
         RowsInputChangedHandled = true;
 
         //if (FilterInput is null) { return; }
@@ -116,7 +122,12 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
 
         string? va;
         if (lastInputRow is not null) {
-            va = lastInputRow.ReplaceVariables(_filterwert, true, lastInputRow.CheckRow()?.PrepareFormulaFeedback.Variables);
+            var feedback = lastInputRow.CheckRow().PrepareFormulaFeedback;
+            if (feedback.Failed || lastInputRow.IsDisposed || FilterInput?.RowSingleOrNull != lastInputRow) {
+                _ = FilterOutput.Update(new FilterItem(_outputcolumn.Table, "IO"), string.Empty);
+                return;
+            }
+            va = lastInputRow.ReplaceVariables(_filterwert, true, feedback.Variables);
         } else {
             if (FilterInput is not null) {
                 _ = FilterOutput.Update(new FilterItem(_outputcolumn.Table, "IO"), string.Empty);
@@ -160,23 +171,23 @@ internal class InputRowOutputFilterControl : GenericControlReciverSender, IConte
                 break;
         }
 
-        _ = FilterOutput.Update(f, string.Empty);
-
-        if (!_doppelteReparieren) { return; }
+        if (FilterOutput.Update(f, string.Empty).Length != 0 || !_doppelteReparieren) { return; }
 
         if (_type is not (FilterTypeRowInputItem.Ist_schreibungsneutral or FilterTypeRowInputItem.Ist_genau)) { return; }
 
         if (_outputcolumn?.Table is not { IsDisposed: false } tb) { return; }
         if (FilterOutput.Table != tb || !FilterOutput.IsOk()) { return; }
 
-        var rows = FilterOutput.Rows;
-        if (rows.Count is < 2 or > MaxRepairRows) { return; }
+        if (FilterOutput.EnsureRowsCalculated(false, out var rows).IsFailed || rows.Count is < 2 or > MaxRepairRows) { return; }
 
-        var error = tb.Row.Combine(rows, ChangeFlags.UserCommand).FailedReason;
-        if (string.IsNullOrEmpty(error)) { error = tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand, "Duplikate der Ausgabe-Spalte reduziert").FailedReason; }
-        if (!string.IsNullOrEmpty(error)) { return; }
+        bool StillCurrent() => !IsDisposed && !Disposing && FilterInputChangedHandled && RowsInputChangedHandled &&
+                               (lastInputRow is null ? FilterInput is null : !lastInputRow.IsDisposed && FilterInput?.RowSingleOrNull == lastInputRow) &&
+                               FilterOutput.Table == tb && FilterOutput.Count == 1 && FilterOutput.Exists(f) && ReferenceEquals(rows, FilterOutput.Rows);
 
-        if (FilterOutput.Rows.Count >= rows.Count) { return; }
+        if (!StillCurrent() || tb.Row.Combine(rows, ChangeFlags.UserCommand).IsFailed || !StillCurrent()) { return; }
+        if (tb.Row.RemoveYoungest(rows, true, ChangeFlags.UserCommand, "Duplikate der Ausgabe-Spalte reduziert").IsFailed) { return; }
+
+        if (FilterOutput.EnsureRowsCalculated(false, out var remaining).IsFailed || remaining.Count >= rows.Count) { return; }
 
         // Zeilen haben sich geändert: Filterinhalt neu melden, damit die
         // Kind-Controls ihre Eingangs-Zeile neu auflösen.

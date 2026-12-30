@@ -39,22 +39,25 @@ public class AddRowsScriptCommand : TableGenericScriptCommand {
         var d = attvar.ValueNumGet(1);
         var keys = attvar.ValueListStringGet(2).SortedDistinctList();
 
+        if (keys.Count == 0) { return DoItFeedback.Null(); }
+        var (filters, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 3, myTb, scp.ScriptName, false);
+        if (failedReason.Length > 0) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
+
+        using var allFi = filters ?? new FilterCollection(tb, "AddRows");
+        if (allFi.Table != tb) { return new DoItFeedback("Der Filter gehört zu einer anderen Tabelle.", true); }
+        if (allFi[c] is not null) { return new DoItFeedback("Initialwert doppelt belegt", true); }
+
+        var comment = $"Skript-Befehl: 'AddRows' der Tabelle {cap}, Skript {scp.ScriptName}";
         foreach (var thisKey in keys) {
-            var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 3, myTb, scp.ScriptName, false);
-            if (!string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
+            using var filter = new FilterItem(c, FilterType.Istgleich_GroßKleinEgal, thisKey);
+            var added = allFi.Add(filter, ChangeFlags.None);
+            if (added.IsFailed) { return new DoItFeedback(added.FailedReason, false); }
 
-            allFi ??= new FilterCollection(tb, "AddRows");
-
-            if (allFi[c] is not null) {
-                allFi.Dispose();
-                return new DoItFeedback("Initialwert doppelt belegt", true);
-            }
-
-            allFi.Add(new(c, FilterType.Istgleich_GroßKleinEgal, thisKey));
-
-            var scx = RowScriptCommand.UniqueRow(allFi, d, $"Skript-Befehl: 'AddRows' der Tabelle {cap}, Skript {scp.ScriptName}", scp);
-            allFi.Dispose();
+            var scx = RowScriptCommand.UniqueRow(allFi, d, comment, scp);
             if (scx.Failed) { return scx; }
+
+            var removed = allFi.Remove(filter, ChangeFlags.None);
+            if (removed.IsFailed) { return new DoItFeedback(removed.FailedReason, false); }
         }
 
         return DoItFeedback.Null();

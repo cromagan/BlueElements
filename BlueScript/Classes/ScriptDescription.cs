@@ -414,20 +414,17 @@ public class ScriptDescription : IParseable, IReadableTextWithKey, IDisposableEx
     }
 
     /// <summary>
-    /// Übernimmt alle Basis-Properties von <paramref name="other"/> in diese Instanz.
-    /// Wird beim Recycling (siehe <c>TableScriptCollection</c> beim Journal-Replay)
-    /// verwendet: Statt eine neue Instanz zu erzeugen, bleiben vorhandene Objekte
-    /// erhalten und nur ihre Felder werden aktualisiert — Referenzidentität bleibt gewahrt.
+    /// Übernimmt die Eigenschaften und gespeicherten Variablen in die bestehende Instanz.
     /// </summary>
-    protected void UpdateBaseFrom(ScriptDescription other) {
+    protected string UpdateBaseFrom(ScriptDescription other, string comment) {
         KeyName = other.KeyName;
         Script = other.Script;
         QuickInfo = other.QuickInfo;
         AdminInfo = other.AdminInfo;
         Image = other.Image;
-        UserGroups = other.UserGroups;
+        if (!ReferenceEquals(UserGroups, other.UserGroups)) { UserGroups = new List<string>(other.UserGroups).AsReadOnly(); }
         FailedReason = other.FailedReason;
-        SavedVariables.Update(other.SavedVariables, "Übernahme beim Journal-Nachspiel");
+        return SavedVariables.Update(other.SavedVariables, comment);
     }
 
     private void OnDisposed() => Disposed?.Invoke(this, System.EventArgs.Empty);

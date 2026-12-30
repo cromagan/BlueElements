@@ -201,9 +201,8 @@ public static partial class Extensions {
 
     public static Image? Image_FromFile(string filename) {
         if (string.IsNullOrEmpty(filename)) { return null; }
-        if (!FileExists(filename)) { return null; }
         try {
-            var bytes = ReadAllBytes(filename, 3).Value as byte[] ?? [];
+            if (ReadAllBytes(filename, 3).Value is not byte[] { Length: > 0 } bytes) { return null; }
             using var ms = new System.IO.MemoryStream(bytes);
             using var tempIm = Image.FromStream(ms);
 

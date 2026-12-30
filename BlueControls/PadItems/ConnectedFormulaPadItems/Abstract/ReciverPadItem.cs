@@ -13,13 +13,14 @@ namespace BlueControls.PadItems.FunktionsItems_Formular.Abstract;
 /// Nur Registerkarten mit einem solchen Element werden angezeigt.
 /// </summary>
 public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IErrorCheckable {
+    private protected int _version;
+
 
     #region Fields
 
     public static readonly BlueFont? ColumnFont = Skin.GetBlueFont(Win11, PadStyles.Emphasized);
 
     private static readonly BlueFont CaptionFnt = Skin.GetBlueFont(Design.Caption, States.Standard);
-    private readonly List<string> _getFilterFromKeys = [];
     private ReadOnlyCollection<ReciverSenderPadItem>? _getFilterFrom;
     private List<int> _inputColorId = [];
 
@@ -34,10 +35,6 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             ParentFormula = parentFormula;
             SetCoordinates(new RectangleF(0, 0, 50, 30));
         } finally { EndInit(); }
-
-        // Die Eckpunkte wurden unterdrückt gesetzt: die abgeleiteten Punkte
-        // jetzt nachziehen, damit Frisch-Anlage und Nachladen denselben Stand ergeben.
-        CalculateSlavePoints();
     }
 
     #endregion
@@ -66,7 +63,10 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public ConnectedFormula? ParentFormula { get; set; }
+    public ConnectedFormula? ParentFormula {
+        get => ParentPage?.GetConnectedFormula() ?? field;
+        set;
+    }
 
     /// <summary>
     /// Die Elemente, deren Werte dieses Element als Eingabe verwendet.
@@ -76,23 +76,21 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ReadOnlyCollection<string> Parents {
-        get => new(_getFilterFromKeys);
-
+        get;
         set {
-            if (IsDisposed) { return; }
+            if (value is [""]) { value = ReadOnlyCollection<string>.Empty; }
+            if (IsDisposed || !field.IsDifferentTo(value)) { return; }
 
-            // Dann die Collection leeren
+            // Eigene Kopie, damit Änderungen nur über den Setter laufen.
+            field = value.Count == 0 ? ReadOnlyCollection<string>.Empty : new List<string>(value).AsReadOnly();
             _getFilterFrom = null;
-            _getFilterFromKeys.Clear();
+            _inputColorId.Clear();
+            if (IsEventsSuppressed) { return; }
 
-            // Die Collection befüllen
-            _getFilterFromKeys.AddRange(value);
-
-            CalculateInputColorIds();
-            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys, "Property intern geändert"));
+            OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.GetFilterFromKeys, field, "Property intern geändert"));
             OnDoUpdateSideOptionMenu();
         }
-    }
+    } = ReadOnlyCollection<string>.Empty;
 
     /// <summary>
     /// Die Tabelle, aus der dieses Element seine Werte bezieht.
@@ -111,7 +109,10 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     [Browsable(false)]
     [EditorBrowsable(EditorBrowsableState.Never)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public int Version { get; set; }
+    public int Version {
+        get => System.Threading.Volatile.Read(ref _version);
+        protected set => System.Threading.Volatile.Write(ref _version, value);
+    }
 
     /// <summary>
     /// Ansichten, in denen dieses Element zu sehen ist.
@@ -127,12 +128,11 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             var tmp = Table.RepairUserGroups(value);
             if (!field.IsDifferentTo(tmp)) { return; }
 
-            ConnectedFormula.Invalidate_VisibleFor_AllUsed();
-
             field = tmp.AsReadOnly();
+            ConnectedFormula.Invalidate_VisibleFor_AllUsed();
             OnFragmentChanged(new FragmentChangedEventArgs(this, ReciverPadItemFragmentType.VisibleFor, field, "Property intern geändert"));
         }
-    } = new([]);
+    } = ReadOnlyCollection<string>.Empty;
 
     /// <summary>
     /// Die waagerechte Lage des Elements.
@@ -166,29 +166,28 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     #region Methods
 
     public List<int> CalculateColorIds() {
-        var l = new List<int>();
+        var parents = GetFilterFromGet();
+        if (parents.Count == 0) { return [-1]; }
 
-        if (ParentPage is CollectionPadItem { IsDisposed: false } icpi) {
-            foreach (var thisId in Parents) {
-                if (icpi[thisId] is ReciverSenderPadItem i) {
-                    l.Add(i.OutputColorId);
-                }
-            }
+        var l = new List<int>(parents.Count);
+        for (var i = 0; i < parents.Count; i++) {
+            l.Add(parents[i].OutputColorId);
         }
-
-        if (l.Count == 0) { l.Add(-1); }
 
         return l;
     }
 
     public void CalculateInputColorIds() {
         if (IsDisposed) { return; }
-        var nl = CalculateColorIds();
-
-        if (nl.IsDifferentTo(_inputColorId)) {
-            _inputColorId = nl;
-            //item.on;
+        var parents = GetFilterFromGet();
+        if (parents.Count == 0 && _inputColorId is [-1]) { return; }
+        if (parents.Count > 0 && parents.Count == _inputColorId.Count) {
+            var i = 0;
+            while (i < parents.Count && parents[i].OutputColorId == _inputColorId[i]) { i++; }
+            if (i == parents.Count) { return; }
         }
+
+        _inputColorId = CalculateColorIds();
     }
 
     public virtual string ErrorReason() {
@@ -232,23 +231,24 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     }
 
     public ReadOnlyCollection<ReciverSenderPadItem> GetFilterFromGet() {
-        if (ParentPage is not CollectionPadItem { IsDisposed: false } icpi) {
-            return new ReadOnlyCollection<ReciverSenderPadItem>([]);
+        if (Parents.Count == 0 || ParentPage is not CollectionPadItem { IsDisposed: false } icpi) {
+            return ReadOnlyCollection<ReciverSenderPadItem>.Empty;
         }
 
-        if (_getFilterFrom is null || _getFilterFrom.Count != _getFilterFromKeys.Count) {
-            var l = new List<ReciverSenderPadItem>();
+        if (_getFilterFrom is { } cached && cached.Count == Parents.Count) {
+            var i = 0;
+            while (i < cached.Count && ReferenceEquals(cached[i], icpi[Parents[i]])) { i++; }
+            if (i == cached.Count) { return cached; }
+        }
 
-            foreach (var thisk in _getFilterFromKeys) {
-                if (icpi[thisk] is ReciverSenderPadItem isf) {
-                    l.Add(isf);
-                }
+        var l = new List<ReciverSenderPadItem>(Parents.Count);
+        foreach (var thisk in Parents) {
+            if (icpi[thisk] is ReciverSenderPadItem isf) {
+                l.Add(isf);
             }
-
-            _getFilterFrom = new(l);
         }
 
-        return _getFilterFrom;
+        return _getFilterFrom = l.AsReadOnly();
     }
 
     public override List<GenericControl> GetProperties(int widthOfControl) {
@@ -312,13 +312,16 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         if (VisibleFor.Count == 0) { return false; }
         if (string.IsNullOrEmpty(mode)) { return true; }
 
-        if (VisibleFor.Contains(Everybody, StringComparer.OrdinalIgnoreCase)) { return true; }
-        if (VisibleFor.Contains(mode, StringComparer.OrdinalIgnoreCase)) { return true; }
-        if (string.Equals(UserGroup, Administrator, StringComparison.OrdinalIgnoreCase) &&
-    VisibleFor.Contains(Administrator, StringComparer.OrdinalIgnoreCase)) { return true; }
-
-        if (VisibleFor.Contains("#USER: " + UserName, StringComparer.OrdinalIgnoreCase)) { return true; }
-        if (VisibleFor.Contains("#USER:" + UserName, StringComparer.OrdinalIgnoreCase)) { return true; }
+        var groups = VisibleFor;
+        for (var i = 0; i < groups.Count; i++) {
+            var group = groups[i].AsSpan();
+            if (group.Equals(Everybody, StringComparison.OrdinalIgnoreCase) || group.Equals(mode, StringComparison.OrdinalIgnoreCase)) { return true; }
+            if (group.Equals(Administrator, StringComparison.OrdinalIgnoreCase) && string.Equals(UserGroup, Administrator, StringComparison.OrdinalIgnoreCase)) { return true; }
+            if (!group.StartsWith("#USER:", StringComparison.OrdinalIgnoreCase)) { continue; }
+            var name = group[6..];
+            if (name.Equals(UserName, StringComparison.OrdinalIgnoreCase) ||
+                (name is [' ', ..] && name[1..].Equals(UserName, StringComparison.OrdinalIgnoreCase))) { return true; }
+        }
 
         //if (!string.IsNullOrEmpty(modus) && Modes.Count > 0) {
         //}
@@ -344,7 +347,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
 
         result.ParseableAdd("XLock", X_Position);
 
-        result.ParseableAdd("GetFilterFromKeys", _getFilterFromKeys, false);
+        result.ParseableAdd("GetFilterFromKeys", Parents, false);
         //result.ParseableAdd("GetValueFromKey", _getValueFromkey ?? string.Empty);
 
         return result;
@@ -353,14 +356,14 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "version":
-                Version = IntParse(value);
+                System.Threading.Volatile.Write(ref _version, IntParse(value));
                 return true;
 
             case "visiblefor":
                 value = value.Replace('\r', '|');
                 var tmpv = value.FromNonCritical().SplitBy("|").ToList();
                 if (tmpv.Count == 0) { tmpv.Add(Everybody); }
-                VisibleFor = Table.RepairUserGroups(tmpv).AsReadOnly();
+                VisibleFor = tmpv.AsReadOnly();
                 return true;
 
             case "xlock":
@@ -371,11 +374,11 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             case "getvaluefromkey":
             case "getfilterfromkeys":
                 var tmp = value.FromNonCritical().SplitBy("|");
-                _getFilterFromKeys.Clear();
+                var parents = new List<string>();
                 foreach (var thiss in tmp) {
-                    _getFilterFromKeys.Add(thiss.FromNonCritical());
+                    parents.Add(thiss.FromNonCritical());
                 }
-                _getFilterFrom = null;
+                Parents = parents.AsReadOnly();
                 return true;
 
             case "style":
@@ -396,8 +399,8 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
         allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.XLock, (int)X_Position);
         allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.VisibleFor, VisibleFor);
 
-        if (_getFilterFromKeys.Count > 0) {
-            allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.GetFilterFromKeys, _getFilterFromKeys);
+        if (Parents.Count > 0) {
+            allok &= FragmentRecord.Append(stream, depth, ReciverPadItemFragmentType.GetFilterFromKeys, Parents);
         }
 
         return allok;
@@ -413,13 +416,11 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
                 break;
 
             case ReciverPadItemFragmentType.VisibleFor:
-                VisibleFor = record.ListContent.ToList().AsReadOnly();
+                VisibleFor = Array.AsReadOnly(record.ListContent);
                 break;
 
             case ReciverPadItemFragmentType.GetFilterFromKeys:
-                _getFilterFromKeys.Clear();
-                _getFilterFromKeys.AddRange(record.ListContent);
-                _getFilterFrom = null;
+                Parents = Array.AsReadOnly(record.ListContent);
                 break;
 
             default:
@@ -440,9 +441,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
 
         X_Position = src.X_Position;
         VisibleFor = src.VisibleFor;
-        _getFilterFromKeys.Clear();
-        _getFilterFromKeys.AddRange(src._getFilterFromKeys);
-        _getFilterFrom = null;
+        Parents = src.Parents;
 
         return string.Empty;
     }
@@ -467,9 +466,17 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
 
         var anzahlSpaltenImFormular = (int)X_Position / 100;
         var aufXPosition = (int)(X_Position - anzahlSpaltenImFormular * 100);
+        if (anzahlSpaltenImFormular < 1 || aufXPosition < 1 || aufXPosition > anzahlSpaltenImFormular) {
+            base.OnPointChanged(point);
+            return;
+        }
 
         var wi = (icpi.CanvasUsedArea.Width - AutosizableExtension.GridSize * (anzahlSpaltenImFormular - 1)) / anzahlSpaltenImFormular;
-        var xpos = wi * (aufXPosition - 1) + AutosizableExtension.GridSize * (aufXPosition - 1);
+        if (!float.IsFinite(wi) || wi <= 0) {
+            base.OnPointChanged(point);
+            return;
+        }
+        var xpos = (wi + AutosizableExtension.GridSize) * (aufXPosition - 1);
 
         Plo.X = xpos;
         Pl.X = xpos;
@@ -644,17 +651,10 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
             return ConnectedFormula.Get(nameidorfile)?.Pages.GetByCaption("Head");
         }
 
-        if (ParentPage is CollectionPadItem icpi) {
-            var childPage = icpi.GetConnectedFormula()?.Pages.GetByCaption(nameidorfile);
+        if (ParentPage?.GetConnectedFormula()?.Pages is not { } pages) { return null; }
 
-            // Gespeicherte Verweise enthalten je nach Element-Typ die Seiten-Caption
-            // oder den Seiten-Schlüssel - daher mit beiden auflösen.
-            childPage ??= icpi.GetConnectedFormula()?.Pages.GetByKey(nameidorfile) as CollectionPadItem;
-
-            return childPage;
-        }
-
-        return null;
+        // Gespeicherte Verweise enthalten die Beschriftung oder den Seiten-Schlüssel.
+        return pages.GetByCaption(nameidorfile) ?? pages.GetByKey(nameidorfile) as CollectionPadItem;
     }
 
     /// <summary>
@@ -662,7 +662,7 @@ public abstract class ReciverPadItem : SizeableRectanglePadItem, IHasVersion, IE
     /// </summary>
     public override void OnFragmentChanged(FragmentChangedEventArgs e) {
         base.OnFragmentChanged(e);
-        this.RaiseVersion();
+        this.RaiseVersion(ref _version);
     }
 
     #endregion

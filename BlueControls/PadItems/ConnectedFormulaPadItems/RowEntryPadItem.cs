@@ -6,8 +6,7 @@ using BlueScript.ScriptVariables;
 namespace BlueControls.PadItems.FunktionsItems_Formular;
 
 /// <summary>
-/// Unsichtbares Hilfselement, das in jedem Formular vorhanden ist und die aktuelle Zeile aufnimmt.
-/// Es wird nur vom System befüllt.
+/// Liefert die aktuelle Zeile aus der im Formular gewählten Tabelle.
 /// </summary>
 public class RowEntryPadItem : ReciverSenderPadItem, IReadableText, IHasFieldVariable {
 
@@ -33,7 +32,7 @@ public class RowEntryPadItem : ReciverSenderPadItem, IReadableText, IHasFieldVar
 
     public override bool MustBeInDrawingArea => false;
 
-    public override bool TableInputMustMatchOutputTable => true;
+    public override bool TableInputMustMatchOutputTable => false;
 
     protected override int SaveOrder => 1;
 
@@ -42,27 +41,18 @@ public class RowEntryPadItem : ReciverSenderPadItem, IReadableText, IHasFieldVar
     #region Methods
 
     public ScriptVariable? GetFieldVariable() {
-        var fn = FieldName;
-
-        // Passiv: Nur eine bereits aufgelöste Tabelle wird gelesen — nichts nachgeladen.
-        if (!string.IsNullOrEmpty(fn) && TableOutput_WhenLoaded?.Row?.First() is { } r) {
-            return new RowScriptVariable(fn, r, true, "Die Eingangszeile des Formulares");
+        // Nur eine bereits geladene Tabelle verwenden.
+        if (TableOutput_WhenLoaded?.Row.First() is { } r) {
+            return new RowScriptVariable(FieldName, r, true, "Die Eingangszeile des Formulares");
         }
 
         return null;
     }
 
-    public override List<string> ParseableItems() {
-        if (IsDisposed) { return []; }
-        List<string> result = [.. base.ParseableItems()];
-        return result;
-    }
-
     public override bool ParseThis(string key, string value) {
         switch (key) {
             case "style":
-            case "id": // TODO: 29.03.2023
-                //Id = IntParse(value);
+            case "id": // Die ID wird nicht ausgewertet.
                 return true;
         }
         return base.ParseThis(key, value);
@@ -79,8 +69,7 @@ public class RowEntryPadItem : ReciverSenderPadItem, IReadableText, IHasFieldVar
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Kreis, 16, Color.Transparent, Skin.IdColor(OutputColorId));
 
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
-        // Die Eigangszeile ist immer vom übergeordenetem Formular und wird einfach weitergegeben.
-        // Deswegen ist InputColorID nur Fake
+        // Die vom Formular übergebene Zeile behält am Ausgang dieselbe Farbe.
 
         if (!forPrinting) {
             DrawArrowOutput(gr, positionControl, zoom, forPrinting, OutputColorId);

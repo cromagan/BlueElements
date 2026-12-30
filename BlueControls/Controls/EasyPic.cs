@@ -13,8 +13,11 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
                                                   {
     #region Fields
 
-    private readonly System.Threading.Timer? _panelMover;
+    private System.Timers.Timer? _panelMover;
+    private volatile int _loadVersion;
     private Bitmap? _bitmap;
+    private Bitmap? _preview;
+    private InterpolationMode _previewMode;
 
     private int _panelMoveDirection;
 
@@ -25,9 +28,6 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
     public EasyPic() : base(true, false, false) {
         InitializeComponent();
         IsSelectable = false;
-        _panelMover = new System.Threading.Timer(_ => {
-            if (IsHandleCreated) { BeginInvoke(new Action(PanelMover_Tick)); }
-        }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
     }
 
     #endregion
@@ -47,12 +47,12 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
     public string FileName {
         get;
         set {
-            if (string.Equals(value, field, StringComparison.OrdinalIgnoreCase)) { return; }
+            if (IsDisposed || Disposing || string.Equals(value, field, StringComparison.OrdinalIgnoreCase)) { return; }
 
             field = value;
 
-            _bitmap = !FileExists(field) ? null : (Bitmap?)Image_FromFile(field);
-            InvalidateAndCheckButtons();
+            SetBitmap(null);
+            if (IsHandleCreated) { LoadImage(); }
         }
     } = string.Empty;
 
@@ -78,18 +78,14 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
     #region Methods
 
     public bool DeleteImageInFileSystem() {
-        if (string.IsNullOrEmpty(FileName)) { return true; }
-        if (!FileExists(FileName)) { return true; }
-
+        var filename = FileName;
+        if (!Editable || Develop.AllReadOnly || IsDisposed) { return false; }
+        if (string.IsNullOrEmpty(filename)) { return true; }
         if (MessageBox.Show("Vorhandenes Bild löschen?", ImageCode.Warnung, "Löschen", "Abbruch") != 0) { return false; }
+        if (IsDisposed || filename != FileName || !DeleteFile(filename, 20)) { return false; }
 
-        if (DeleteFile(FileName, 20)) {
-            _bitmap = null;
-            InvalidateAndCheckButtons();
-            return true;
-        }
-
-        return false;
+        SetBitmap(null);
+        return true;
     }
 
     public List<ListItem>? GetContextMenuItems(object? hotItem) {
@@ -98,9 +94,24 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
     }
 
     internal void Contextmenu_OpenImage(object? sender, ContextMenuEventArgs e) {
-        if (e.HotItem is not Bitmap bitmap) { return; }
+        if (e.HotItem is not Bitmap bitmap || bitmap != _bitmap) { return; }
         var epv = new PictureView(bitmap);
         epv.Show();
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing && !IsDisposed) {
+            _loadVersion++;
+            _panelMover?.Dispose();
+            _panelMover = null;
+            _bitmap?.Dispose();
+            _bitmap = null;
+            _preview?.Dispose();
+            _preview = null;
+            OpenDia.Dispose();
+            components.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     protected override void DrawControl(Graphics gr, States state) {
@@ -112,8 +123,34 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
 
         Skin.Draw_Back(gr, Design.EasyPic, state, DisplayRectangle, this, true);
 
-        if (_bitmap is not null) {
-            gr.DrawImageInRectAspectRatio(_bitmap, 1, 1, Width - 2, Height - 2);
+        if (_bitmap is not null && Width > 2 && Height > 2) {
+            var width = Width - 2;
+            var height = Height - 2;
+            if (_preview is not null && (_preview.Width != width || _preview.Height != height || _previewMode != gr.InterpolationMode)) {
+                _preview.Dispose();
+                _preview = null;
+            }
+
+            if (_preview is null && (long)width * height <= 4_000_000 && (_bitmap.Width != width || _bitmap.Height != height)) {
+                var preview = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+                try {
+                    using var g = Graphics.FromImage(preview);
+                    _previewMode = g.InterpolationMode = gr.InterpolationMode;
+                    g.CompositingQuality = gr.CompositingQuality;
+                    g.PixelOffsetMode = gr.PixelOffsetMode;
+                    g.DrawImageInRectAspectRatio(_bitmap, 0, 0, width, height);
+                    _preview = preview;
+                } catch {
+                    preview.Dispose();
+                    throw;
+                }
+            }
+
+            if (_preview is not null) {
+                gr.DrawImageUnscaled(_preview, 1, 1);
+            } else {
+                gr.DrawImageInRectAspectRatio(_bitmap, 1, 1, width, height);
+            }
         }
 
         Skin.Draw_Border(gr, Design.EasyPic, state, DisplayRectangle);
@@ -126,6 +163,7 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
 
         DoInputFilter(null, false);
         RowsInputChangedHandled = true;
+        if (string.IsNullOrEmpty(OriginalText)) { return; }
 
         var ct = string.Empty;
 
@@ -140,7 +178,7 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
         base.OnEnabledChanged(e);
         if (!Enabled) {
             EditPanelFrame.Visible = false;
-            _panelMover?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+            _panelMover?.Stop();
             _panelMoveDirection = 0;
         }
     }
@@ -148,19 +186,22 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
     protected override void OnHandleCreated(System.EventArgs e) {
         base.OnHandleCreated(e);
         CheckButtons();
+        if (_bitmap is null) { LoadImage(); }
     }
 
     protected override void OnMouseEnter(System.EventArgs e) {
         base.OnMouseEnter(e);
-        if (Editable) {
+        if (Editable && Enabled && !IsDisposed && !Disposing) {
             _panelMoveDirection = 1;
-            _panelMover?.Change(5, 5);
+            _panelMover ??= CreateTimer(15, PanelMover_Tick);
+            _panelMover.Interval = 15;
+            _panelMover.Start();
         }
     }
 
     protected override void OnMouseLeave(System.EventArgs e) {
         base.OnMouseLeave(e);
-        _panelMover?.Change(5, 5);
+        if (EditPanelFrame.Visible) { _panelMover?.Start(); }
     }
 
     protected override void OnMouseUp(System.Windows.Forms.MouseEventArgs e) {
@@ -170,24 +211,19 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
         }
     }
 
-    protected override void OnResize(System.EventArgs e) {
-        base.OnResize(e);
-        InvalidateAndCheckButtons();
-    }
-
     private void btnScreenshot_Click(object sender, System.EventArgs e) {
-        if (!DeleteImageInFileSystem()) { return; }
-        if (!HasFileName()) { return; }
-        _bitmap = ScreenShot.GrabArea(ParentForm).Area;
-
-        SaveNewPicToDisc();
-        InvalidateAndCheckButtons();
+        if (!Editable || !HasFileName()) { return; }
+        var filename = FileName;
+        var capture = ScreenShot.GrabArea(ParentForm);
+        capture.Screen?.Dispose();
+        if (capture.Area is { } bmp) { SaveNewPicToDisc(filename, bmp); }
     }
 
     private void CheckButtons() {
-        btnDeleteImage.Enabled = _bitmap is not null && Editable;
-        btnLoad.Enabled = Editable;
-        btnScreenshot.Enabled = Editable;
+        var enabled = Editable && !Develop.AllReadOnly && HasFileName();
+        btnDeleteImage.Enabled = _bitmap is not null && Editable && !Develop.AllReadOnly;
+        btnLoad.Enabled = enabled;
+        btnScreenshot.Enabled = enabled;
     }
 
     private void DelP_Click(object sender, System.EventArgs e) => DeleteImageInFileSystem();
@@ -205,72 +241,73 @@ public sealed partial class EasyPic : GenericControlReciver, IContextMenu //  Us
         return true;
     }
 
-    private void InvalidateAndCheckButtons() {
-        _panelMoveDirection = -1;
-        _panelMover?.Change(5, 5);
-        CheckButtons();
-        //Invalidate();
-    }
-
-    private void Lade_Click(object sender, System.EventArgs e) {
-        if (!DeleteImageInFileSystem()) { return; }
-        if (!HasFileName()) { return; }
-        OpenDia.ShowDialog();
-    }
-
-    private void OpenDia_FileOk(object sender, CancelEventArgs e) {
-        if (!HasFileName()) { return; }
-        _bitmap = Image_FromFile(OpenDia.FileName) as Bitmap;
-        SaveNewPicToDisc();
+    private void SetBitmap(Bitmap? bitmap) {
+        _loadVersion++;
+        _preview?.Dispose();
+        _preview = null;
+        _bitmap?.Dispose();
+        _bitmap = bitmap;
         InvalidateAndCheckButtons();
     }
 
-    private void PanelMover_Tick() {
-        if (Ending || IsDisposed || Disposing) { return; }
-
-        if (_panelMoveDirection == 0) {
-            if (!EditPanelFrame.Visible) {
-                _panelMover?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-                return;
-            }
-        }
-        if (_panelMoveDirection >= 0) {
-            if (!Editable || !ContainsMouse) { _panelMoveDirection = -1; }
-        }
-        if (_panelMoveDirection > 0) {
-            if (!EditPanelFrame.Visible) {
-                EditPanelFrame.Top = -EditPanelFrame.Height;
-                EditPanelFrame.Visible = true;
-                return;
-            }
-            if (EditPanelFrame.Top >= 0) {
-                EditPanelFrame.Top = 0;
-                _panelMoveDirection = 0;
-                return;
-            }
-            EditPanelFrame.Top += 4;
-            return;
-        }
-        if (_panelMoveDirection < 0) {
-            if (EditPanelFrame.Top < -EditPanelFrame.Height) {
-                EditPanelFrame.Visible = false;
-                _panelMoveDirection = 0;
-                return;
-            }
-            EditPanelFrame.Top -= 4;
-        }
+    private void LoadImage() {
+        if (FileName is not { Length: > 0 } filename || IsDisposed || Disposing) { return; }
+        var version = ++_loadVersion;
+        _ = this.LoadBitmapAsync(filename, () => version == _loadVersion, SetBitmap);
     }
 
-    private void SaveNewPicToDisc() {
-        if (!HasFileName() || _bitmap is null || !Editable) { return; }
+    private void InvalidateAndCheckButtons() {
+        if (EditPanelFrame.Visible && _panelMover is not null) {
+            _panelMoveDirection = -1;
+            _panelMover.Interval = 15;
+            _panelMover.Start();
+        }
+        CheckButtons();
+        Invalidate();
+    }
 
+    private void Lade_Click(object sender, System.EventArgs e) {
+        if (!Editable || !HasFileName()) { return; }
+        var filename = FileName;
+        if (OpenDia.ShowDialog() != System.Windows.Forms.DialogResult.OK || IsDisposed || filename != FileName) { return; }
+
+        var version = ++_loadVersion;
+        btnLoad.Enabled = false;
+        _ = this.LoadBitmapAsync(OpenDia.FileName, () => version == _loadVersion, bmp => {
+            CheckButtons();
+            if (bmp is null) {
+                MessageBox.Show("Das ausgewählte Bild konnte nicht geladen werden.");
+            } else {
+                SaveNewPicToDisc(filename, bmp);
+            }
+            if (_bitmap is null && version == _loadVersion) { LoadImage(); }
+        });
+    }
+
+    private void PanelMover_Tick(object? sender, System.EventArgs e) {
+        if (_panelMover is not null) { MoveEditPanel(EditPanelFrame, ref _panelMoveDirection, _panelMover); }
+    }
+
+    private void SaveNewPicToDisc(string filename, Bitmap bmp) {
         try {
-            using var bmp = new Bitmap(_bitmap);
+            if (IsDisposed || !Editable || Develop.AllReadOnly || filename != FileName || !HasFileName()) { return; }
+            var overwrite = FileExists(filename);
+            if (overwrite && MessageBox.Show("Vorhandenes Bild ersetzen?", ImageCode.Warnung, "Ersetzen", "Abbruch") != 0) { return; }
+            if (IsDisposed || filename != FileName) { return; }
+
             using var memory = new System.IO.MemoryStream();
             bmp.Save(memory, ImageFormat.Png);
-            WriteAllBytes(FileName, memory.ToArray());
+            var result = WriteAllBytes(filename, memory.ToArray(), false, overwrite);
+            if (result.IsFailed) {
+                MessageBox.Show($"Fehler beim Speichern des Bildes: {result.FailedReason}");
+                return;
+            }
+
+            if (!IsDisposed && filename == FileName) { SetBitmap(bmp); }
         } catch (Exception ex) {
             MessageBox.Show($"Fehler beim Speichern des Bildes: {ex.Message}");
+        } finally {
+            if (bmp != _bitmap) { bmp.Dispose(); }
         }
     }
 

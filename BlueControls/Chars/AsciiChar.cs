@@ -9,7 +9,7 @@ public class AsciiChar : Char {
     private readonly char _char;
     private int _charInt;
     private string _charString = string.Empty;
-    private string _htmlText = string.Empty;
+    private string? _htmlText;
     private bool _isLineBreak;
     private bool _isPossibleLineBreak;
     private bool _isSpace;
@@ -42,7 +42,7 @@ public class AsciiChar : Char {
         } catch { }
     }
 
-    public override string HtmlText() => _htmlText;
+    public override string HtmlText() => _htmlText ??= _charString.CreateHtmlCodes();
 
     public override bool IsLineBreak() => _isLineBreak;
 
@@ -61,12 +61,11 @@ public class AsciiChar : Char {
         } catch { }
     }
 
-    protected override SizeF CalculateSizeCanvas() => Font is null ? new SizeF(0, 16) : _char < 0 ? Font.CharSize(0f) : Font.CharSize(_char);
+    protected override SizeF CalculateSizeCanvas() => Font?.CharSize(_char) ?? new SizeF(0, 16);
 
     private void InitValues() {
         _charInt = _char;
         _charString = _char.ToString();
-        _htmlText = _charString.CreateHtmlCodes();
         _isLineBreak = _charInt is 11 or 13;
         _isPossibleLineBreak = PossibleLineBreaks.Contains(_char);
         _isSpace = _charInt is 32 or 0 or 9;

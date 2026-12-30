@@ -169,7 +169,7 @@ public static class FileInventory {
         using var ms = new MemoryStream(payload);
         var start = ms.Position;
 
-        while (FragmentRecord.TryReadNext(ms) is { } record) {
+        while (FragmentRecord.TryReadNext(ms, null) is { } record) {
             if (!record.IsFileTag) { break; }
 
             start = ms.Position;

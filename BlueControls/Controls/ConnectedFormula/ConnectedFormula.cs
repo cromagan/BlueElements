@@ -39,7 +39,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
     private static readonly object _lock = new();
 
-    private static List<string>? _visibleFor_AllUsed;
+    private static volatile List<string>? _visibleFor_AllUsed;
 
     /// <summary>
     /// true: Legacy-Dateien (.cfo/.bcr) werden beim Laden ohne Rückfrage automatisch konvertiert.
@@ -54,13 +54,10 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     #region Constructors
 
     /// <summary>
-    /// Erstellt eine neue ConnectedFormula-Instanz für den angegebenen Dateipfad
-    /// und registriert sie im Live-Register. Das Laden geschieht über die Factory
-    /// Create im Schutz des Per-Key-Locks.
+    /// Bereitet die Seiten vor. Das Register erhält das Formular erst nach dem Laden.
     /// </summary>
     internal ConnectedFormula(string filename) {
         Filename = filename.NormalizeFile();
-        LiveInstances[Filename] = this;
 
         _pages = new(this);
         this.Register(_pages);
@@ -190,8 +187,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     public void ChildFragmentChanged(object? sender, FragmentChangedEventArgs e) {
         if (IsDisposed) { return; }
 
-        // Nur _pages ist als Fragment-Kind verdrahtet; den Item-Nav-Satz
-        // mit dem Seiten-Schlüssel stellt die Sammlung selbst.
+        // Die Sammlung stellt den Item-Nav-Satz mit dem Seiten-Schlüssel.
+        if (e.TypeSelector is (byte)FragmentTagType.ItemAdd or (byte)FragmentTagType.ItemRemove) { Invalidate_VisibleFor_AllUsed(); }
         OnFragmentChanged(e.WithNavigation(ConnectedFormulaFragmentType.Pages, string.Empty));
     }
 
@@ -216,7 +213,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Schreibt den eigenen Block: Kopf-Angaben und die Seiten-Sammlung als Segmenteintrag.
     /// </summary>
     public bool SerializeCore(Stream stream, int depth) {
-        if (IsDisposed) { return true; }
+        if (IsDisposed) { return false; }
 
         var allok = true;
         allok &= FragmentRecord.Append(stream, depth, ConnectedFormulaFragmentType.ContentCreateDate, CreateDate);
@@ -289,7 +286,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     public static ConnectedFormula? Get(string filename) {
         if (filename is not { Length: > 0 }) { return null; }
 
-        return GetOrCreate(filename, Create) is { IsDisposed: false } cf ? cf : null;
+        var path = filename.NormalizeFile();
+        return GetOrCreate(path, Create, true) is { IsDisposed: false } cf && string.Equals(cf.Filename, path, StringComparison.OrdinalIgnoreCase) ? cf : null;
     }
 
     /// <summary>
@@ -297,10 +295,17 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// das Laden läuft damit im Per-Key-Lock und ist gegen parallele Aufrufe
     /// gesichert.
     /// </summary>
-    public static ConnectedFormula Create(string key) {
+    public static ConnectedFormula? Create(string key) {
         var cf = new ConnectedFormula(key);
-        cf.EnsureLoaded();
-        return cf;
+        try {
+            cf.EnsureLoaded();
+        } catch {
+            cf.Dispose();
+            throw;
+        }
+        if (cf.IsParsed) { return cf; }
+        cf.Dispose();
+        return null;
     }
 
     /// <summary>
@@ -310,7 +315,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// </summary>
     public static void SaveAll() {
         foreach (var cf in AllInstances()) {
-            _ = cf.Save();
+            if (cf.SaveRequired) { _ = cf.Save(); }
         }
     }
 
@@ -348,6 +353,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         if (IsDisposed) { return OperationResult.Failed("Objekt bereits verworfen."); }
 
         if (Saveable is not { } s) { return OperationResult.Failed("Datei im Legacy-Format — bitte konvertieren."); }
+        if (s.ReadOnly) { return OperationResult.Failed("Das Formular ist schreibgeschützt."); }
 
         EnsureCreateStamps();
 
@@ -372,26 +378,30 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
 
         if (Saveable is { } s && string.Equals(s.Filename, target, StringComparison.OrdinalIgnoreCase)) { return Save(); }
 
-        if (FileExists(target)) { return OperationResult.Failed("Zieldatei existiert bereits: " + target); }
+        if (Saveable is { DeleteAllowed: false } || IsFreezed) { return OperationResult.Failed("Das Formular konnte nicht vollständig geladen werden."); }
+        var reserved = SaveableFile.ReserveNewDataFolder(target);
+        if (reserved.IsFailed) { return reserved; }
 
-        // Alte Verwaltung schließen; die Seiten bleiben vollständig im Speicher.
-        Saveable?.Dispose();
-        Saveable = null;
+        // Die bisherige Verwaltung bleibt bis zum erfolgreichen Speichern erhalten.
+        Saveable?.WaitDiskOperationFinished();
+        EnsureCreateStamps();
+        Repair();
+        var previous = Saveable;
+        var lastChange = previous?.ChangeCount;
+        var newSaveable = new SaveableFile(target);
+        newSaveable.Bind(this);
+        var r = newSaveable.Save();
+        newSaveable.WaitDiskOperationFinished();
+        if (r.IsFailed || newSaveable.SaveRequired || newSaveable.ReadOnly || IsDisposed ||
+            previous != Saveable || lastChange != previous?.ChangeCount || previous is { DeleteAllowed: false } || !LiveInstances.TryAdd(target, this)) {
+            newSaveable.Dispose();
+            return r.IsFailed ? r : OperationResult.Failed("Speichern nicht abgeschlossen: " + target);
+        }
 
         LiveInstances.TryRemove(new KeyValuePair<string, ConnectedFormula>(Filename, this));
-
         Filename = target;
-        LiveInstances[Filename] = this;
-
-        var newSaveable = CreateSaveable();
-
-        newSaveable.WriteHeadFile();
-        newSaveable.SaveRequired = true;
-
-        var r = Save();
-
-        newSaveable.WaitDiskOperationFinished();
-
+        CreateSaveable(newSaveable);
+        previous?.Dispose();
         return r;
     }
 
@@ -408,7 +418,9 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         var cf = new ConnectedFormula(legacyFilename);
 
         try {
-            _ = cf.LoadLegacyContent();
+            if (ReadAllBytes(legacyFilename, 10).Value is not byte[] bytes || !cf.LoadLegacyContent(bytes)) {
+                return OperationResult.Failed("Formular konnte nicht geladen werden: " + legacyFilename);
+            }
 
             var r = cf.SaveAs(targetFilename);
 
@@ -427,27 +439,32 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     }
 
     public static List<string> VisibleFor_AllUsed() {
-        // Erster Check ohne Lock für die Performance (Double-Check Locking Prinzip)
-        if (_visibleFor_AllUsed is not null) { return _visibleFor_AllUsed; }
+        // Der Cache wird erst mit der vollständigen Liste veröffentlicht.
+        if (_visibleFor_AllUsed is { } cached) { return cached; }
 
         lock (_lock) {
-            // Zweiter Check innerhalb des Locks, falls ein anderer Thread gerade fertig geworden ist
-            if (_visibleFor_AllUsed is not null) { return _visibleFor_AllUsed; }
+            if (_visibleFor_AllUsed is { } current) { return current; }
 
-            List<string> tempResult = []; // Lokale Liste, um den Cache erst am Ende zu füllen
-
+            var tempResult = new HashSet<string>(StringComparer.Ordinal);
+            var hasPages = false;
             foreach (var cf in LiveInstances.Values) {
-                if (cf is not { IsDisposed: false } thisCf) { continue; }
-
-                foreach (var icp in thisCf._pages) {
+                if (cf.IsDisposed) { continue; }
+                foreach (var icp in cf._pages) {
                     if (icp is CollectionPadItem { IsDisposed: false } page) {
-                        tempResult.AddRange(page.VisibleFor_AllUsed());
+                        hasPages = true;
+                        page.VisibleFor_AllUsed(tempResult);
                     }
                 }
             }
 
-            _visibleFor_AllUsed = tempResult.SortedDistinctList();
-            return _visibleFor_AllUsed;
+            if (hasPages) {
+                tempResult.Add(Administrator);
+                tempResult.Add(Everybody);
+                tempResult.Add("#User: " + UserName);
+                tempResult.UnionWith(TableView.Permission_AllUsed(false));
+            }
+
+            return _visibleFor_AllUsed = Table.RepairUserGroups(tempResult);
         }
     }
 
@@ -487,6 +504,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Löst das Editing-Ereignis aus und liefert, ob die Datei gerade bearbeitet wird.
     /// </summary>
     public bool IsEditing() {
+        if (Editing is null) { return false; }
         var e = new EditingEventArgs();
 
         OnEditing(e);
@@ -661,33 +679,30 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     private void EnsureLoaded() {
         if (IsParsed || IsDisposed) { return; }
 
-        if (!FileExists(Filename)) {
-            // Neue Datei: die Verwaltung legt Kopf und Arbeitsordner an, der Stand
-            // entsteht aus den Reparaturen (Loaded-Behandlung) und wird sofort gesichert.
-            var s = LoadSaveable(false);
-
-            if (s is null) { return; }
-
-            // Die Erstanlage behält ihren Konstruktor-Impuls; der Snapshot schreibt
-            // den reparierten Stand als Basis für spätere Journale.
-            _ = Save();
+        var read = ReadAllBytes(Filename, 5);
+        if (read.FailedReason == FileMissing) {
+            // Der erste Snapshot enthält die reparierten Seiten.
+            if (SaveableFile.ReserveNewDataFolder(Filename).IsFailed) { return; }
+            var s = new SaveableFile(Filename);
+            s.Bind(this);
+            CreateSaveable(s);
+            if (s.WriteHeadFile(false) is null) { return; }
+            var result = Save();
             s.WaitDiskOperationFinished();
+            if (result.IsFailed || s.SaveRequired || s.ReadOnly) { IsParsed = false; }
             return;
         }
 
-        if (SaveableFile.HasValidHead(Filename)) {
-            _ = LoadSaveable(false);
+        if (read.Value is not byte[] bytes || bytes.Length == 0) { return; }
+        if (SaveableFile.HasValidHead(bytes)) {
+            LoadSaveable(bytes);
             return;
         }
 
-        // Legacy-Format: konvertieren (automatisch oder nach Rückfrage); sonst nur lesen.
-        if (ConvertLegacyAutomatically) {
-            _ = LoadLegacyContent();
-            ConvertLegacyToNewFormat();
-            return;
+        // Nur lesbare Legacy-Dateien dürfen konvertiert werden.
+        if (bytes[0] != FragmentRecord.StandardStorageType && LoadLegacyContent(bytes) && ConvertLegacyAutomatically) {
+            ConvertLegacyToNewFormat(bytes);
         }
-
-        _ = LoadLegacyContent();
     }
 
 
@@ -696,8 +711,8 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Liest den Legacy-Text der Datei in die Objektstruktur (ohne Datei-Verwaltung).
     /// Ältere Layout-Dateien mit einem einzelnen ITEMCOLLECTION-Root (.bcr) werden als eine Seite übernommen.
     /// </summary>
-    private bool LoadLegacyContent() {
-        var c = ReadAllText(Filename, Win1252);
+    private bool LoadLegacyContent(byte[] bytes) {
+        var c = DecodeText(bytes, Win1252);
 
         // Ältere Layout-Dateien: Der Root ist direkt eine Seite (ITEMCOLLECTION) statt eines Formulars.
         if (ParseableItem.NewByParsing<CollectionPadItem>(c) is { IsDisposed: false } page) {
@@ -706,46 +721,45 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
             return true;
         }
 
-        if (!this.Parse(c)) {
-            // Leer oder nicht parsebar: die Reparaturen erzeugen einen brauchbaren Stand.
-            Repair();
-        }
+        // Bei nicht lesbarem Inhalt kein leeres Ersatzformular erzeugen.
+        if (c.GetAllTags() is not { Count: > 0 } tags ||
+            !tags.Exists(static t => t.Key is "page" or "paditemdata" ||
+                t.Key == "type" && string.Equals(t.Value, Type, StringComparison.OrdinalIgnoreCase)) ||
+            !this.Parse(tags)) { return false; }
 
         IsParsed = true;
         return true;
     }
 
     /// <summary>
-    /// Konvertiert den im Speicher befindlichen Legacy-Stand in das Fragment-Format:
-    /// Nach einer Sicherungskopie wird die Kopf-Datei neu geschrieben und der
-    /// komplette Stand als erster Snapshot gesichert.
+    /// Sichert ein Legacy-Formular vor der Konvertierung und veröffentlicht den Kopf zuletzt.
     /// </summary>
-    private void ConvertLegacyToNewFormat() {
-        _ = FileCopy(Filename, Filename + ".bak", true);
+    private void ConvertLegacyToNewFormat(byte[] bytes) {
+        if (Develop.AllReadOnly || DirectoryExists(Path.ChangeExtension(Filename, null))) { return; }
+        var backup = Filename + ".bak";
+        if (WriteAllBytes(backup, bytes, false, false).IsFailed &&
+            (ReadAllBytes(backup, 5).Value is not byte[] saved || !bytes.AsSpan().SequenceEqual(saved))) { return; }
 
-        var s = CreateSaveable();
+        EnsureCreateStamps();
+        Repair();
+        var s = new SaveableFile(Filename);
+        s.Bind(this);
+        // Bei einem Fehler bleibt die ursprüngliche Datei die Ladegrundlage.
+        if (s.RenewBaseSnapshot().Length > 0 || ReadAllBytes(Filename, 5).Value is not byte[] current ||
+            !bytes.AsSpan().SequenceEqual(current) || s.WriteHeadFile(true) is null) {
+            s.Dispose();
+            return;
+        }
 
-        s.WriteHeadFile();
-
-        s.SaveRequired = true;
-
+        CreateSaveable(s);
         _ = Save();
-
         s.WaitDiskOperationFinished();
-
-        // Fehlgeschlagene Erstanlagen übernehmen den Kopf-Stand regulär; im
-        // Regelfall ist der Aufruf ein No-Op (Erstanlage setzt MainLoadDone).
-        _ = LoadSaveable(false);
     }
 
     /// <summary>
-    /// Erstellt und verdrahtet die Datei-Verwaltung; ein bereits vorhandene wird zurückgegeben.
+    /// Verbindet die Datei-Verwaltung mit dem Formular.
     /// </summary>
-    private SaveableFile CreateSaveable() {
-        if (Saveable is { } s) { return s; }
-
-        var newSaveable = new SaveableFile(Filename);
-        newSaveable.Bind(this);
+    private void CreateSaveable(SaveableFile newSaveable) {
 
         newSaveable.Loading += Saveable_Loading;
         newSaveable.Loaded += Saveable_Loaded;
@@ -753,7 +767,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         newSaveable.Freeze += Saveable_Freeze;
 
         Saveable = newSaveable;
-        return newSaveable;
     }
 
     /// <summary>
@@ -761,12 +774,14 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// schalten sich beim Parsen selbst stumm (ISupportInitialize), die Aufnahme
     /// läuft ohne Journal (ChangeFlags.None).
     /// </summary>
-    private SaveableFile? LoadSaveable(bool setreadonly) {
-        var s = CreateSaveable();
-
-        s.LoadFromFile(Filename, setreadonly);
-
-        return s;
+    private void LoadSaveable(byte[] head) {
+        var s = Saveable ?? new SaveableFile(Filename);
+        if (Saveable is null) {
+            s.Bind(this);
+            CreateSaveable(s);
+        }
+        s.LoadFromFile(Filename, false, head);
+        if (!s.MainLoadDone) { IsParsed = false; }
     }
 
     /// <summary>
@@ -778,8 +793,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     }
 
     /// <summary>
-    /// Stellt die Konsistenz des Formulars her: Default-Head sicherstellen, die
-    /// Seiten samt Elemente per Kette reparieren und die Receiver neu verdrahten.
+    /// Stellt die Head-Seite sicher und repariert die Seiten samt Elementen.
     /// </summary>
     public void Repair() {
         IsParsed = true;
@@ -789,8 +803,6 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         }
 
         _pages.Repair();
-
-        RepairRecivers();
     }
 
     /// <summary>
@@ -804,6 +816,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     private void Saveable_Loaded(object? sender, SaveableFileLoadedEventArgs e) {
         if (IsDisposed) { return; }
 
+        Invalidate_VisibleFor_AllUsed();
         Repair();
         EnsureCreateStamps();
     }
@@ -834,32 +847,12 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// Räumt die Seiten ab: Verdrahtung lösen, Seiten verwerfen, Sammlung verwerfen.
     /// </summary>
     private void ClearPages() {
-        foreach (var page in _pages.ToList()) {
-            _ = _pages.Remove(page.KeyName);
+        foreach (var page in _pages) {
+            _ = _pages.Remove(page, ChangeFlags.None);
             page.Dispose();
         }
 
         _pages.Dispose();
-    }
-
-    private void RepairReciver(CollectionPadItem icpi) {
-        foreach (var thisIt in icpi) {
-            if (thisIt is CollectionPadItem { IsDisposed: false } icp2) {
-                RepairReciver(icp2);
-            }
-
-            if (thisIt is ReciverPadItem itcf) {
-                itcf.ParentFormula = this;
-            }
-        }
-    }
-
-    private void RepairRecivers() {
-        foreach (var page in _pages) {
-            if (page is CollectionPadItem { IsDisposed: false } cpi) {
-                RepairReciver(cpi);
-            }
-        }
     }
 
     #endregion
@@ -879,7 +872,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
     /// </summary>
     private void Dispose(bool disposing) {
         if (IsDisposed) { return; }
-
+        if (disposing) { Saveable?.WaitDiskOperationFinished(); }
         IsDisposed = true;
 
         if (!disposing) { return; }
@@ -897,6 +890,7 @@ public sealed class ConnectedFormula : LiveInstanceCache<ConnectedFormula>, ICre
         ClearPages();
 
         LiveInstances.TryRemove(new KeyValuePair<string, ConnectedFormula>(Filename, this));
+        Invalidate_VisibleFor_AllUsed();
 
         OnDisposed();
     }

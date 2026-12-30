@@ -165,15 +165,15 @@ public class FlexiControlForProperty<T> : FlexiControl {
     }
 
     protected override void OnHandleDestroyed(System.EventArgs e) {
-        FillPropertyNow();
+        if (_accessor is not Accessor<Table?>) { FillPropertyNow(); }
         base.OnHandleDestroyed(e);
     }
 
     protected override void OnValueChanged() {
         if (IsDisposed) { return; }
+        GenFehlerText();
         FillPropertyNow();
         if (IsDisposed) { return; }
-        GenFehlerText();
         base.OnValueChanged();
     }
 
@@ -279,10 +279,14 @@ public class FlexiControlForProperty<T> : FlexiControl {
                     break;
 
                 case Accessor<Table?> adb:
-                    var tb = Table.Get(Value);
-
-                    if (adb.Get() != tb) {
-                        adb.Set(tb);
+                    if (!Enabled || Disposing) { return; }
+                    var previous = adb.Get();
+                    if (Value is { Length: > 0 } path && Table.Get(path) is { IsDisposed: false } tb) {
+                        if (!IsDisposed && !Disposing && Enabled && Value == path && previous != tb && adb.Get() == previous) { adb.Set(tb); }
+                    } else if (!IsDisposed && !Disposing) {
+                        _isUpdating = false;
+                        SetValueFromProperty();
+                        InfoText = "Die Tabelle konnte nicht geöffnet werden. Die Zuordnung bleibt unverändert.";
                     }
                     break;
 
@@ -418,7 +422,7 @@ public class FlexiControlForProperty<T> : FlexiControl {
                     break;
 
                 case Table tb:
-                    Value = tb.KeyName;
+                Value = ListItems?.GetByKey(tb.Filename, StringComparison.OrdinalIgnoreCase)?.KeyName ?? tb.KeyName;
                     break;
 
                 case IEditable:

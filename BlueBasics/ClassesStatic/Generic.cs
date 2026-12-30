@@ -26,7 +26,6 @@ public static class Generic {
     private static readonly ConcurrentDictionary<Type, (int Generation, Dictionary<string, Type> Map)> _classIdByTargetType = new();
 
     private static readonly List<Action> _trimActions = new();
-    private static readonly string[] HexTable = Enumerable.Range(0, 256).Select(v => v.ToString("x2", CultureInfo.InvariantCulture)).ToArray();
     private static readonly DocXmlReader Reader = new();
 
     private static readonly object _allTypesLock = new();
@@ -146,10 +145,11 @@ public static class Generic {
     public static string GetMD5Hash(this string input) {
         if (string.IsNullOrEmpty(input)) { return string.Empty; }
 
-        using var md5 = MD5.Create();
-        var utf8Bytes = Encoding.UTF8.GetBytes(input);
-        var hashBytes = md5.ComputeHash(utf8Bytes);
-        return ToHex(hashBytes);
+        Span<byte> utf8Bytes = input.Length <= 128 ? stackalloc byte[Encoding.UTF8.GetMaxByteCount(input.Length)] : new byte[Encoding.UTF8.GetByteCount(input)];
+        var length = Encoding.UTF8.GetBytes(input, utf8Bytes);
+        Span<byte> hash = stackalloc byte[MD5.HashSizeInBytes];
+        MD5.HashData(utf8Bytes[..length], hash);
+        return Convert.ToHexStringLower(hash);
     }
 
     public static IEnumerable<MethodInfo> GetMethodWithAttribute<TAttribute>() where TAttribute : Attribute {
@@ -172,18 +172,18 @@ public static class Generic {
     public static string GetSHA256HashString(this string? inputString) {
         if (string.IsNullOrEmpty(inputString)) { return string.Empty; }
 
-        using var sha256 = SHA256.Create();
-        var utf8Bytes = Encoding.UTF8.GetBytes(inputString);
-        var hashBytes = sha256.ComputeHash(utf8Bytes);
-        return ToHex(hashBytes);
+        return GetSHA256HashString(Encoding.UTF8.GetBytes(inputString));
     }
 
     public static string GetSHA256HashString(this byte[]? input) {
-        if (input is null || input.Length == 0) { return string.Empty; }
+        return GetSHA256HashString(input.AsSpan());
+    }
 
-        using var sha256 = SHA256.Create();
-        var hashBytes = sha256.ComputeHash(input);
-        return ToHex(hashBytes);
+    internal static string GetSHA256HashString(ReadOnlySpan<byte> input) {
+        if (input.IsEmpty) { return string.Empty; }
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(input, hash);
+        return Convert.ToHexStringLower(hash);
     }
 
     /// <summary>
@@ -234,7 +234,7 @@ public static class Generic {
     public static string GetUniqueKey() {
         // Hashtag: UniqueInternal
         lock (_uniqueKeyLock) {
-            var neueZeit = DateTime.UtcNow.ToString7().ReduceToChars(Char_Numerals);
+            var neueZeit = DateTime.UtcNow.ToString("ddMMyyyyHHmmssfff", CultureInfo.InvariantCulture);
             if (neueZeit == _getUniqueKeyLastTime) {
                 _getUniqueKeyCount++;
             } else {
@@ -415,14 +415,7 @@ public static class Generic {
         return null;
     }
 
-    private static string ToHex(this byte[] bytes) {
-        // Kapazität automatisch berechnen: Anzahl Bytes * 2
-        var sb = new StringBuilder(bytes.Length * 2);
-        for (var i = 0; i < bytes.Length; i++) {
-            sb.Append(HexTable[bytes[i]]);
-        }
-        return sb.ToString();
-    }
+
 
     private static bool TryCreateInstance<T>(Type thist, object?[] constructorArgs, out T? instance) where T : class {
         try {

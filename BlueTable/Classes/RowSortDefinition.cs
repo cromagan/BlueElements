@@ -163,7 +163,7 @@ public sealed class RowSortDefinition : KeyedItemCollection<ColumnViewItem>, IHa
         lock (_orderLock) { eigene = [.. _order.Select(x => x.ColumnName ?? string.Empty)]; }
         lock (other._orderLock) { fremde = [.. other._order.Select(x => x.ColumnName ?? string.Empty)]; }
 
-        return Reverse == other.Reverse && eigene.SequenceEqual(fremde);
+        return Reverse == other.Reverse && !eigene.IsDifferentTo(fremde);
     }
 
     public override bool Equals(object? obj) => Equals(obj as RowSortDefinition);
@@ -216,9 +216,11 @@ public sealed class RowSortDefinition : KeyedItemCollection<ColumnViewItem>, IHa
     }
 
     public List<RowItem> SortedRows(IEnumerable<RowItem> rows) {
-        var sortedList = rows.OrderBy(item => item.CompareKey(Order)).ToList();
+        var order = Order;
+        var reverse = Reverse;
+        var sortedList = rows.OrderBy(item => item.CompareKey(order)).ToList();
 
-        if (Reverse) { sortedList.Reverse(); }
+        if (reverse) { sortedList.Reverse(); }
         return sortedList;
     }
 

@@ -27,7 +27,9 @@ internal class VarScriptCommand : ScriptCommand {
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
         if (string.IsNullOrEmpty(infos.AttributText)) { return new DoItFeedback("Kein Text angekommen.", true); }
 
-        return VariablenBerechnung(varCol, scp, infos.AttributText + ";", true);
+        var pos = infos.AttributText.IndexOf('=');
+        if (pos < 1) { return new DoItFeedback("Fehler mit = - Zeichen", true); }
+        return VariablenBerechnung(varCol, scp, infos.AttributText[..pos], infos.AttributText[(pos + 1)..], true);
     }
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {

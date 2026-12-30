@@ -1,5 +1,6 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 
 namespace BlueTable.Classes;
@@ -9,14 +10,12 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     #region Fields
 
     /// <summary>
-    /// Reihenfolge-Träger der Definitionsspalten (Save-Order); die Schlüssel-Ablage
-    /// liegt parallel in der Basis. Alle Zugriffe laufen über _spaltenLock, weil
-    /// verwiesene Spalten aus Parallel-Threads heraus verworfen werden können.
+    /// Reihenfolge der Spalten beim Speichern. Die Schlüssel verwaltet die Basisklasse.
     /// </summary>
     private readonly List<ColumnItem> _columns = [];
 
     /// <summary>
-    /// Schützt _columns; Spalten-Dispose feuert aus Parallel-Threads der Tabellen-Spalten.
+    /// Schützt die Reihenfolge beim parallelen Verwerfen von Spalten.
     /// </summary>
     private readonly object _spaltenLock = new();
 
@@ -48,10 +47,13 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
 
     public string CaptionForEditor => "Unique-Wert-Definition";
 
+    [AllowNull]
     public IReadOnlyList<ColumnItem> KeyColumns {
         get {
-            lock (_spaltenLock) { return [.. _columns]; }
+            lock (_spaltenLock) { return field ??= Array.AsReadOnly(_columns.ToArray()); }
         }
+
+        private set;
     }
 
     /// <summary>
@@ -93,9 +95,7 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     public string ErrorReason() {
         if (Table is not { IsDisposed: false }) { return "Tabelle verworfen"; }
 
-        List<ColumnItem> spalten;
-
-        lock (_spaltenLock) { spalten = [.. _columns]; }
+        var spalten = KeyColumns;
 
         if (spalten.Count == 0) { return "Mindestens eine Spalte muss ausgewählt sein."; }
 
@@ -125,9 +125,7 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
         if (Table is not { IsDisposed: false } tb) { return; }
         if (!string.IsNullOrEmpty(tb.IsValueEditable(string.Empty))) { return; }
 
-        List<ColumnItem> spalten;
-
-        lock (_spaltenLock) { spalten = [.. _columns]; }
+        var spalten = KeyColumns;
         if (spalten.Count == 0) { return; }
 
         foreach (var thisColumn in spalten) {
@@ -140,10 +138,8 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
             if (GetByKey(thisColumn.KeyName) is null) { _ = Add(thisColumn, ChangeFlags.None, string.Empty); }
         }
 
-        // Muss hier gemacht werden!
-        // Bei den Spaltenprüfungen hat man nur noch die Möglichkeit, die Verlinkung zu löschen.
-        lock (_spaltenLock) { spalten = [.. _columns]; }
-        foreach (var thisColumn in spalten) {
+        // Verlinkte Spalten aus der Definition nehmen, die Verlinkung bleibt erhalten.
+        foreach (var thisColumn in KeyColumns) {
             if (thisColumn is not { IsDisposed: false } || thisColumn.RelationType != RelationType.None) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
         }
     }
@@ -165,12 +161,13 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     /// (FIRST, Unique, Überschrift, Farbe; Systemspalten zuletzt). Siehe ColumnCollection.ViewZeroOrder.
     /// </summary>
     private void SortColumnsBySaveOrder() {
-        if (Table is not { IsDisposed: false }) { return; }
+        if (_columns.Count < 2 || Table is not { IsDisposed: false }) { return; }
 
         List<ColumnItem> saveOrder = [.. Table.Column.ViewZeroOrder];
         if (saveOrder.Count == 0) { return; }
 
-        _columns.Sort((a, b) => saveOrder.IndexOf(a).CompareTo(saveOrder.IndexOf(b)));
+        int CompareOrder(ColumnItem a, ColumnItem b) => saveOrder.IndexOf(a).CompareTo(saveOrder.IndexOf(b));
+        _columns.Sort(CompareOrder);
     }
 
     #endregion
@@ -189,6 +186,7 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     protected override void RegisterItem(ColumnItem item, ChangeFlags reason) {
         lock (_spaltenLock) {
             if (!_columns.Contains(item)) { _columns.Add(item); }
+            KeyColumns = null;
             SortColumnsBySaveOrder();
         }
     }
@@ -197,7 +195,9 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     /// Nimmt die Spalte aus der Reihenfolge; die Basis meldet den Journal-Block.
     /// </summary>
     protected override void UnregisterItem(ColumnItem item) {
-        lock (_spaltenLock) { _ = _columns.Remove(item); }
+        lock (_spaltenLock) {
+            if (_columns.Remove(item)) { KeyColumns = null; }
+        }
     }
 
     /// <summary>
@@ -205,7 +205,7 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     /// </summary>
     protected override void OnItemDisposed(ColumnItem item) {
         base.OnItemDisposed(item);
-        lock (_spaltenLock) { _ = _columns.Remove(item); }
+        UnregisterItem(item);
     }
 
     /// <summary>
@@ -274,11 +274,7 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
             case UniqueFragmentType.Columns:
                 // Erst leeren: Ein wiederverwendetes Objekt bleibt damit beim
                 // Wieder-Einspielen des Blocks idempotent.
-                List<ColumnItem> bestand;
-
-                lock (_spaltenLock) { bestand = [.. _columns]; }
-
-                foreach (var thisColumn in bestand) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
+                foreach (var thisColumn in KeyColumns) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
 
                 foreach (var thisc in record.ListContent) {
                     if (Table.Column[thisc] is { IsDisposed: false } c) { _ = Add(c, ChangeFlags.None, string.Empty); }
@@ -300,17 +296,15 @@ public sealed class UniqueValueDefinition : KeyedItemCollection<ColumnItem>, IHa
     public override string Update(IFragmentStoreable source, string comment) {
         if (source is not UniqueValueDefinition sourceDefinition) { return "Quelltyp ungültig"; }
 
-        List<string> neueKeys = sourceDefinition.KeyColumns.Select(c => c.KeyName).ToList();
+        var spalten = sourceDefinition.KeyColumns;
+        var neueKeys = new List<string>(spalten.Count);
+        for (var i = 0; i < spalten.Count; i++) { neueKeys.Add(spalten[i].KeyName); }
 
         if (!neueKeys.IsDifferentTo(ColumnKeys())) { return string.Empty; }
 
-        List<ColumnItem> bestand;
+        foreach (var thisColumn in KeyColumns) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
 
-        lock (_spaltenLock) { bestand = [.. _columns]; }
-
-        foreach (var thisColumn in bestand) { _ = Remove(thisColumn.KeyName, ChangeFlags.None, string.Empty); }
-
-        foreach (var thisColumn in sourceDefinition.KeyColumns) {
+        foreach (var thisColumn in spalten) {
             if (Table.Column[thisColumn.KeyName] is { IsDisposed: false } c) { _ = Add(c, ChangeFlags.None, string.Empty); }
         }
 

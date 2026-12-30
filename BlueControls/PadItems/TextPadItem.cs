@@ -221,12 +221,12 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
         return base.ParseThis(key, value);
     }
 
-    /// <summary>
-    /// Baut den angezeigten Text bei geänderten Punkten neu auf.
-    /// </summary>
-    protected override void OnPointChanged(PointM point) {
-        base.OnPointChanged(point);
-        InvalidateText();
+    protected override void Dispose(bool disposing) {
+        if (disposing) {
+            _txt?.Dispose();
+            _txt = null;
+        }
+        base.Dispose(disposing);
     }
 
     public override string ReadableText() => "Text";
@@ -256,58 +256,48 @@ public class TextPadItem : SizeableRectanglePadItem, ICanHaveVariables, IStyleab
 
     public override QuickImage SymbolForReadableText() => QuickImage.Get(ImageCode.Textfeld2, 16);
 
-    //public override void CalculateSlavePoints() {
-    //    base.CalculateSlavePoints();
-    //    InvalidateText();
-    //}
+    // Beim Verschieben bleibt der Text erhalten. Nur eine andere Breite ändert den Umbruch.
     protected override void DrawExplicit(Graphics gr, Rectangle visibleAreaControl, RectangleF positionControl, float zoom, float offsetX, float offsetY, bool forPrinting) {
-        if (Style != PadStyles.Undefined) {
-            gr.SetClip(positionControl);
+        if (Style == PadStyles.Undefined || forPrinting && _textReplaced.Length == 0 || !gr.IsVisible(positionControl)) { return; }
+        if (_txt is null || _txtOfSheetStyle != SheetStyle) { MakeNewETxt(); }
+        if (_txt is null || ParentPage is null) { return; }
+
+        var state = gr.Save();
+        try {
+            gr.IntersectClip(positionControl);
             var trp = positionControl.PointOf(Alignment.Horizontal_Vertical_Center);
             gr.TranslateTransform(trp.X, trp.Y);
             gr.RotateTransform(-Drehwinkel);
 
-            if (_txt is null || _txtOfSheetStyle != SheetStyle) { MakeNewETxt(); }
-
-            if (_txt is not null && ParentPage is not null) {
-                var offsetX2 = (int)(positionControl.Left - trp.X);
-                var offsetY2 = (int)(positionControl.Top - trp.Y);
-
-                _txt.AreaControl = Rectangle.Empty; // new Rectangle(drawingCoordinates.Left, drawingCoordinates.Top, drawingCoordinates.Width, drawingCoordinates.Height);
-                if (!string.IsNullOrEmpty(_textReplaced) || !forPrinting) {
-                    _txt.Draw(gr, zoom * TextScale * ISupportsTextScale.LegacyScale, offsetX2, offsetY2);
-                }
-            }
-            gr.TranslateTransform(-trp.X, -trp.Y);
-            gr.ResetTransform();
-            gr.ResetClip();
+            // Die Schrift wird bei 1:1 berechnet, die Ausgabe ist skaliert.
+            var scale = TextScale * ISupportsTextScale.LegacyScale;
+            _txt.TextDimensions = new Size((int)(CanvasUsedArea.Width / scale), -1);
+            _txt.AreaControl = Rectangle.Empty;
+            _txt.Draw(gr, zoom * scale, (int)(positionControl.Left - trp.X), (int)(positionControl.Top - trp.Y));
+        } finally {
+            gr.Restore(state);
         }
     }
 
     private void InvalidateText() {
         this.InvalidateFont();
+        _txt?.Dispose();
         _txt = null;
     }
 
     private void MakeNewETxt() {
+        _txt?.Dispose();
         _txt = null;
-        if (Style != PadStyles.Undefined) {
-            if (ParentPage is null) {
-                Develop.DebugError("ParentPage is null, wurde das Objekt zu einer Collection hinzugefügt?");
-                return;
-            }
-
-            _txt = new ExtText(SheetStyle, Style) {
-                HtmlText = !string.IsNullOrEmpty(_textReplaced) ? _textReplaced : "{Text}",
-                //// da die Font 1:1 berechnet wird, aber bei der Ausgabe evtl. skaliert,
-                //// muss etxt vorgegaukelt werden, daß der Drawberehich xxx% größer ist
-                //etxt.DrawingArea = new Rectangle((int)CanvasUsedArea().Left, (int)CanvasUsedArea().Top, (int)(CanvasUsedArea().Width / AdditionalScale / SheetStyleScale), -1);
-                //etxt.LineBreakWidth = etxt.DrawingArea.Width;
-                TextDimensions = new Size((int)(CanvasUsedArea.Width / (TextScale * ISupportsTextScale.LegacyScale)), -1),
-                Ausrichtung = Ausrichtung
-            };
-            _txtOfSheetStyle = SheetStyle;
+        if (ParentPage is null) {
+            Develop.DebugError("ParentPage ist null. Wurde das Objekt zu einer Collection hinzugefügt?");
+            return;
         }
+
+        _txtOfSheetStyle = SheetStyle;
+        _txt = new ExtText(_txtOfSheetStyle, Style) {
+            HtmlText = !string.IsNullOrEmpty(_textReplaced) ? _textReplaced : "{Text}",
+            Ausrichtung = Ausrichtung
+        };
     }
 
     #endregion

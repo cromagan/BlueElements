@@ -32,8 +32,6 @@ public static class ListItemExtension {
             var hall = 0;
             var sameh = -1;
             var or = Orientation.Senkrecht;
-            item.PreComputeSize(itemDesign);
-
             foreach (var thisItem in item) {
                 if (thisItem is not null) {
                     var s = thisItem.UntrimmedCanvasSize(itemDesign);
@@ -51,13 +49,12 @@ public static class ListItemExtension {
             }
 
             return (w, h, hall, or);
-        } catch {
-            Develop.AbortAppIfStackOverflow();
-            return item.CanvasItemData(itemDesign);
+        } catch (InvalidOperationException) {
+            return (16, 0, 0, Orientation.Waagerecht);
         }
     }
 
-    public static void DrawItems(this IEnumerable<ListItem>? list, Graphics gr, Rectangle visControlArea, ListItem? _mouseOverItem, int offsetX, int offsetY, States controlState, Design _itemDesign, Design checkboxDesign, List<string>? _checked, float zoom) {
+    public static void DrawItems(this IEnumerable<ListItem>? list, Graphics gr, Rectangle visControlArea, ListItem? _mouseOverItem, int offsetX, int offsetY, States controlState, Design _itemDesign, Design checkboxDesign, ICollection<string>? _checked, float zoom) {
         if (list is null) { return; }
 
         try {
@@ -238,7 +235,8 @@ public static class ListItemExtension {
                 return [];
             }
 
-            if (result.Value is not FilterCollection { } fc) {
+            using var fc = result.Value as FilterCollection;
+            if (fc is null) {
                 QuickNote.Show(NoteSymbols.Warning, "Kein Filter definiert");
                 return [];
             }
@@ -330,6 +328,15 @@ public static class ListItemExtension {
         return l;
     }
 
+    internal static Dictionary<string, int> LastIndexByKey(this List<ListItem> items) {
+        var indices = new Dictionary<string, int>(items.Count, StringComparer.Ordinal);
+        for (var i = 0; i < items.Count; i++) {
+            indices[items[i].KeyName] = i;
+        }
+        return indices;
+    }
+
+    // TODO: Unused
     public static void PreComputeSize(this IEnumerable<ListItem> item, Design itemDesign) {
         try {
             foreach (var thisItem in item) {

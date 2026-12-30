@@ -61,9 +61,21 @@ public static partial class Extensions {
         return -1;
     }
 
-    public static bool IsDifferentTo<T>(this IEnumerable<T>? list1, IEnumerable<T>? list2) =>
-                    // https://docs.microsoft.com/en-us/dotnet/api/system.linq.enumerable.sequenceequal?redirectedfrom=MSDN&view=netcore-3.1#System_Linq_Enumerable_SequenceEqual__1_System_Collections_Generic_IEnumerable___0__System_Collections_Generic_IEnumerable___0__
-                    list1 != list2 && (list1 is null || list2 is null || !list1.SequenceEqual(list2));
+    public static bool IsDifferentTo<T>(this IEnumerable<T>? list1, IEnumerable<T>? list2) {
+        if (ReferenceEquals(list1, list2)) { return false; }
+        if (list1 is null || list2 is null) { return true; }
+
+        if (!typeof(T).IsValueType && list1 is List<T> a && list2 is List<T> b) {
+            if (a.Count != b.Count) { return true; }
+            for (var i = 0; i < a.Count; i++) {
+                if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) { return true; }
+            }
+            return false;
+        }
+
+        // SequenceEqual nutzt für geeignete Werttypen einen vektorisierten Vergleich.
+        return !list1.SequenceEqual(list2);
+    }
 
     public static void Load(this List<string> l, string filename, Encoding code) {
         var t = ReadAllText(filename, code);

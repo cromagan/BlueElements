@@ -198,7 +198,7 @@ public class NeustartKomplettierungTests {
         var count = 0;
         using var ms = new MemoryStream(content);
 
-        while (FragmentRecord.TryReadNext(ms) is { } record) {
+        while (FragmentRecord.TryReadNext(ms, null) is { } record) {
             if (record.TagType == FragmentTagType.UndoHistory) { count++; }
         }
 

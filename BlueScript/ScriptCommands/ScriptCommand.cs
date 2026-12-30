@@ -1,5 +1,9 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Text;
+
 namespace BlueScript.ScriptCommands;
 
 public abstract class ScriptCommand : IReadableTextWithKey {
@@ -7,30 +11,25 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     #region Fields
 
     public static readonly AssemblyAwareCache<ScriptCommand> AllMethods = new();
+    internal static readonly ConditionalWeakTable<IReadOnlyCollection<ScriptCommand>, Dictionary<string, List<ScriptCommand>>> CommandLookups = new();
+    internal static readonly SearchValues<char> Separators = SearchValues.Create(NextTextSeparators.ToArray());
+    private static readonly SearchValues<char> EndChars = SearchValues.Create(";\"()[]{}");
+    private static readonly SearchValues<char> BracketChars = SearchValues.Create("\"()[]{}");
+    private static readonly SearchValues<char> GroupChars = SearchValues.Create("()[]{}");
+    private static readonly SearchValues<char> OperatorChars = SearchValues.Create("=<>!|&");
+    private static readonly List<List<string>> VariableArgs = [[ScriptVariable.Any_Plain]];
 
     #endregion
 
     #region Properties
 
-    public static Dictionary<string, List<ScriptCommand>> AllMethodByCommand {
-        get {
-            if (field is not null) { return field; }
-
-            var lookup = new Dictionary<string, List<ScriptCommand>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in AllMethods.Instances) {
-                if (!lookup.TryGetValue(m.Command, out var list)) {
-                    list = [];
-                    lookup[m.Command] = list;
-                }
-                list.Add(m);
-            }
-            field = lookup;
-            return field;
-        }
-    }
+    public static Dictionary<string, List<ScriptCommand>> AllMethodByCommand =>
+        CommandLookups.GetValue(AllMethods.Instances, ScriptProperties.BuildScriptCommandLookup);
 
     public virtual List<List<string>> Args => [];
+    protected List<List<string>> ArgumentTypes => field ??= Args;
     public abstract string Command { get; }
+    internal string CommandStart => field ??= Command + StartSequence;
     public virtual List<string> Constants => [];
 
     public string EndSequence {
@@ -88,7 +87,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     /// eines Fehlers über AllMethods anhand des Befehlsnamens ermittelt.
     /// </remarks>
     public static string? CheckArgumentCount(string command, List<string>? attributes, int argCount, LastArgMinCountTypeScriptCommand lastArgMinCount) {
-        string GetSyntax() => AllMethods.Instances.FirstOrDefault(m => string.Equals(m.Command, command, StringComparison.OrdinalIgnoreCase))?.Syntax ?? string.Empty;
+        string GetSyntax() => AllMethodByCommand.TryGetValue(command, out var methods) && methods.Count > 0 ? methods[0].Syntax : string.Empty;
 
         if (argCount == 0) {
             return attributes is { Count: > 0 }
@@ -128,7 +127,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     /// Deklaration der übergebenen Methode.
     /// </summary>
     public static string? CheckArgumentCount(ScriptCommand thisC, string attributText) =>
-        CheckArgumentCount(thisC.Command, SplitAttributeToString(attributText), thisC.Args.Count, thisC.LastArgMinCount);
+        CheckArgumentCount(thisC.Command, SplitAttributeToString(attributText), thisC.ArgumentTypes.Count, thisC.LastArgMinCount);
 
     /// <summary>
     /// Gibt den Text des Codeblocks zurück. Dabei werden die Zeilenumbrüche vor der { nicht entfernt, aber die Brackets {} selbst schon.
@@ -169,8 +168,26 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             return new GetEndFeedback(startpos, string.Empty);
         }
 
+        if (startpos < 0 || startpos > scriptText.Length || lengthStartSequence < 0 || lengthStartSequence > scriptText.Length - startpos) {
+            return new GetEndFeedback("Ungültige Startposition.", true);
+        }
+
+        if (endSequence == ";" && (lengthStartSequence == 0 || lengthStartSequence == 1 && startpos < scriptText.Length && scriptText[startpos] == '=')) {
+            var start = startpos + lengthStartSequence;
+            var end = scriptText.AsSpan(start).IndexOfAny(EndChars);
+            if (end >= 0 && scriptText[start + end] == ';') {
+                return new GetEndFeedback(start + end + 1, scriptText[start..(start + end)]);
+            }
+        } else if (lengthStartSequence == 1 && scriptText[startpos] == '(' && endSequence is ")" or ");") {
+            var start = startpos + 1;
+            var end = scriptText.AsSpan(start).IndexOfAny(BracketChars);
+            if (end >= 0 && scriptText.AsSpan(start + end).StartsWith(endSequence, StringComparison.Ordinal)) {
+                return new GetEndFeedback(start + end + endSequence.Length, scriptText[start..(start + end)]);
+            }
+        }
+
         var (pos, which) = NextText(scriptText, startpos, [endSequence], false, false, Brackets);
-        if (pos < startpos) {
+        if (pos < startpos + lengthStartSequence) {
             return new GetEndFeedback("Endpunkt '" + endSequence + "' nicht gefunden.", true);
         }
 
@@ -179,9 +196,10 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     }
 
     public static List<ScriptCommand> GetMethods(ScriptCommandType maxLevel) {
-        var m = new List<ScriptCommand>();
+        var instances = AllMethods.Instances;
+        var m = new List<ScriptCommand>(instances.Count);
 
-        foreach (var thism in AllMethods.Instances) {
+        foreach (var thism in instances) {
             if (thism.ScriptCommandLevel <= maxLevel) {
                 m.Add(thism);
             }
@@ -192,6 +210,10 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
     public static DoItFeedback GetVariableByParsing(string txt, VariableCollection varCol, ScriptProperties scp) {
         if (string.IsNullOrEmpty(txt)) { return new DoItFeedback("Kein Wert zum Parsen angekommen.", true); }
+
+        if (txt.Length >= 2 && txt[0] == '"' && txt[^1] == '"' && !txt.AsSpan(1, txt.Length - 2).Contains('"')) {
+            return ParseLiteral(txt, scp);
+        }
 
         if (txt.StartsWith('(')) {
             var (pose, _) = NextText(txt, 0, BracketRoundClose, false, false, Brackets);
@@ -206,7 +228,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
                     scx.ChangeFailedReason("Allgemeiner Befehls-Berechnungsfehler", true);
                     return scx;
                 }
-                return GetVariableByParsing(scx.ReturnValue.ValueForReplace + txt[(pose + 1)..], varCol, scp);
+                return GetVariableByParsing(string.Concat(scx.ReturnValue.ValueForReplace, txt.AsSpan(pose + 1)), varCol, scp);
             }
         }
 
@@ -227,7 +249,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
         txt = txt.Trim(BracketRound);
 
-        var (uu, _) = NextText(txt, 0, IfScriptCommand.UndUnd, false, false, Brackets);
+        var uu = txt.Contains("&&", StringComparison.Ordinal) ? NextText(txt, 0, IfScriptCommand.UndUnd, false, false, Brackets).pos : -1;
         if (uu > 0) {
             var scx = GetVariableByParsing(txt[..uu], varCol, scp);
             if (scx.Failed || scx.ReturnValue is null) {
@@ -244,7 +266,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             return GetVariableByParsing(txt[(uu + 2)..], varCol, scp);
         }
 
-        var (oo, _) = NextText(txt, 0, IfScriptCommand.OderOder, false, false, Brackets);
+        var oo = txt.Contains("||", StringComparison.Ordinal) ? NextText(txt, 0, IfScriptCommand.OderOder, false, false, Brackets).pos : -1;
         if (oo > 0) {
             var txt1 = GetVariableByParsing(txt[..oo], varCol, scp);
             if (txt1.Failed || txt1.ReturnValue is null) {
@@ -261,25 +283,30 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
         // Ein einzelnes '=' ist eine Zuweisung und in einem Ausdruck nicht erlaubt.
         // Hier prüfen, damit der Ausdruck (z.B. 'b=8' in 'Exists(x) && b=8') und nicht ein Teilausdruck bemängelt wird.
-        var (poseq, _) = NextText(txt, 0, EqualsSign, false, false, Brackets);
+        var poseq = txt.Contains('=') ? NextText(txt, 0, EqualsSign, false, false, Brackets).pos : -1;
         if (poseq > -1 && !IstVergleichsGleichzeichen(txt, poseq)) {
             return new DoItFeedback("Ungültige Zuweisung '" + txt + "'. Zum Vergleichen '==' verwenden.", true);
         }
 
         // Index-Zugriffe auf Listen-Variablen ersetzen (z.B. MeineListe[1]).
         // Muss vor ReplaceVariable geschehen, da der Variablenname sonst durch den kompletten Listenwert ersetzt würde.
-        var ti = ReplaceIndexedAccess(txt, varCol, scp);
-        if (ti.Failed) { return new DoItFeedback(ti.FailedReason, ti.NeedsScriptFix); }
-        if (txt != ti.NormalizedText) { return GetVariableByParsing(ti.NormalizedText, varCol, scp); }
+        if (txt.Contains('[')) {
+            var ti = ReplaceIndexedAccess(txt, varCol, scp);
+            if (ti.Failed) { return new DoItFeedback(ti.FailedReason, ti.NeedsScriptFix); }
+            if (txt != ti.NormalizedText) { return GetVariableByParsing(ti.NormalizedText, varCol, scp); }
+        }
 
         // Klare Meldung, wenn eine Variable wie ein Befehl mit runden Klammern aufgerufen wird (z.B. Name(5) statt Name[5]).
         // Muss vor ReplaceVariable geschehen, da dort der Variablenname durch den Wert ersetzt würde.
-        var (posr, _) = NextText(txt, 0, ["("], false, false, Brackets);
+        var posr = txt.IndexOf('(');
+        if (posr > 0 && txt.AsSpan(0, posr).ContainsAny(BracketChars)) {
+            posr = NextText(txt, 0, ["("], false, false, Brackets).pos;
+        }
         if (posr > 0) {
             var nameEnd = posr;
             while (nameEnd > 0 && AllowedCharsVariableName.Contains(txt[nameEnd - 1])) { nameEnd--; }
 
-            if (nameEnd < posr && varCol.GetByKey(txt[nameEnd..posr]) is { } vFalsch) {
+            if (nameEnd < posr && varCol.GetByKey(txt.AsSpan(nameEnd, posr - nameEnd)) is { } vFalsch) {
                 return new DoItFeedback("'" + vFalsch.KeyName + "' ist eine Variable und kann nicht wie ein Befehl mit ( ) aufgerufen werden. Für den Index-Zugriff eckige Klammern verwenden: " + vFalsch.KeyName + "[...]", true);
             }
         }
@@ -291,17 +318,18 @@ public abstract class ScriptCommand : IReadableTextWithKey {
         if (t.ReturnValue is not null) { return new DoItFeedback(t.ReturnValue); }
         if (txt != t.NormalizedText) { return GetVariableByParsing(t.NormalizedText, varCol, scp); }
 
-        var t2 = ReplaceCommandsAndVars(txt, varCol, scp);
-        if (t2.Failed) { return new DoItFeedback(t2.FailedReason, t2.NeedsScriptFix); }
-        if (t2.ReturnValue is not null) { return new DoItFeedback(t2.ReturnValue); }
-        if (txt != t2.NormalizedText) { return GetVariableByParsing(t2.NormalizedText, varCol, scp); }
+        if (posr >= 0 || scp.HasReturnWithoutParentheses) {
+            var t2 = ReplaceCommandsAndVars(txt, varCol, scp);
+            if (t2.Failed) { return new DoItFeedback(t2.FailedReason, t2.NeedsScriptFix); }
+            if (t2.ReturnValue is not null) { return new DoItFeedback(t2.ReturnValue); }
+            if (txt != t2.NormalizedText) { return GetVariableByParsing(t2.NormalizedText, varCol, scp); }
+        }
 
-        var (posa, _) = NextText(txt, 0, ["("], false, false, Brackets);
-        if (posa > -1) {
-            var (pose, _) = NextText(txt, posa, BracketRoundClose, false, false, Brackets);
-            if (pose <= posa) { return new DoItFeedback("Klammer-Fehler", true); }
+        if (posr > -1) {
+            var (pose, _) = NextText(txt, posr, BracketRoundClose, false, false, Brackets);
+            if (pose <= posr) { return new DoItFeedback("Klammer-Fehler", true); }
 
-            var tmptxt = txt[(posa + 1)..pose];
+            var tmptxt = txt[(posr + 1)..pose];
             if (!string.IsNullOrEmpty(tmptxt)) {
                 var scx = GetVariableByParsing(tmptxt, varCol, scp);
                 if (scx.Failed) {
@@ -313,19 +341,18 @@ public abstract class ScriptCommand : IReadableTextWithKey {
                     return scx;
                 }
                 // WICHTIG: Hier muss der neue String wieder von vorne geparsed werden
-                return GetVariableByParsing(txt[..posa] + scx.ReturnValue.ValueForReplace + txt[(pose + 1)..], varCol, scp);
+                return GetVariableByParsing(string.Concat(txt.AsSpan(0, posr), scx.ReturnValue.ValueForReplace, txt.AsSpan(pose + 1)), varCol, scp);
             }
         }
 
         if (ParseOperators(txt, varCol, scp) is { } b) { return new DoItFeedback(b); }
 
-        // Nach CheckOrder sortiert prüfen: Der Catch-all UnknownScriptVariable (CheckOrder 100)
-        // darf nicht vor den echten Typen greifen. VarTypes.Instances hat keine feste Reihenfolge,
-        // sie folgt der zufälligen Assembly-Ladereihenfolge.
-        List<ScriptVariable> varTypes = [.. ScriptVariable.VarTypes.Instances];
-        varTypes.Sort();
+        return ParseLiteral(txt, scp);
+    }
 
-        foreach (var thisVt in varTypes) {
+    private static DoItFeedback ParseLiteral(string txt, ScriptProperties scp) {
+        // CheckOrder stellt den Auffangtyp UnknownScriptVariable ans Ende.
+        foreach (var thisVt in scp.SortedVarTypes) {
             if (thisVt.TryParse(txt, out var v) && v is not null) {
                 return new DoItFeedback(v);
             }
@@ -336,20 +363,27 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
     public static GetEndFeedback ReplaceCommandsAndVars(string txt, VariableCollection varCol, ScriptProperties scp) {
 
-        #region Suchbegriffe zusammenstellen
-
-        var toSearch = new List<string>(scp.MethodsWithReturnSearch);
-
-        foreach (var thisv in varCol) {
-            toSearch.Add(thisv.KeyName + "=");
-        }
-
-        #endregion
-
+        // Zuweisungen sind in Ausdrücken bereits ausgeschlossen.
+        List<string>? toSearch = null;
         var posc = 0;
         do {
-            var (pos, _) = NextText(txt, posc, toSearch, true, false, Brackets);
-            if (pos < 0) { return new GetEndFeedback(0, txt); }
+            var pos = -1;
+            if (toSearch is null && !scp.HasReturnWithoutParentheses) {
+                var open = txt.IndexOf('(', posc);
+                if (open < 0) { return new GetEndFeedback(0, txt); }
+                if (open > posc && (posc == 0 || Separators.Contains(txt[posc - 1])) &&
+                    scp.MethodLookup.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(txt.AsSpan(posc, open - posc), out var methods)) {
+                    foreach (var method in methods) {
+                        if (method.StartSequence == "(" && method.Returns.Length > 0) { pos = posc; break; }
+                    }
+                }
+            }
+
+            if (pos < 0) {
+                toSearch ??= scp.MethodsWithReturnSearch;
+                (pos, _) = NextText(txt, posc, toSearch, true, false, Brackets);
+                if (pos < 0) { return new GetEndFeedback(0, txt); }
+            }
 
             // Befehle ohne Rückgabewert (z.B. if/do) scheitern hier bereits an CanDo,
             // daher werden Subname/Line des Feedbacks in diesem Pfad nie benötigt.
@@ -381,7 +415,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             var nameStart = posb;
             while (nameStart > 0 && AllowedCharsVariableName.Contains(txt[nameStart - 1])) { nameStart--; }
 
-            var thisV = nameStart < posb ? varCol.GetByKey(txt[nameStart..posb]) : null;
+            var thisV = nameStart < posb ? varCol.GetByKey(txt.AsSpan(nameStart, posb - nameStart)) : null;
 
             if (thisV is null) {
                 posc = posb + 1;
@@ -395,15 +429,14 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             if (f.Failed) { return new GetEndFeedback(f.FailedReason, f.NeedsScriptFix); }
             if (f.ReturnValue is null) { return new GetEndFeedback("Interner Fehler bei Index-Zugriff.", true); }
 
-            txt = string.Concat(txt.AsSpan(0, nameStart), f.ReturnValue.ValueForReplace, txt.AsSpan(pose + 1));
-            posc = nameStart + f.ReturnValue.ValueForReplace.Length;
+            var replacement = f.ReturnValue.ValueForReplace;
+            txt = string.Concat(txt.AsSpan(0, nameStart), replacement, txt.AsSpan(pose + 1));
+            posc = nameStart + replacement.Length;
         } while (true);
     }
 
     /// <summary>
-    /// Ersetzt eine Variable an Stelle 0, falls dort eine ist.
-    /// Gibt dann den ersetzten Text zurück.
-    /// Achtung: nur Stringable Variablen werden berücksichtigt.
+    /// Ersetzt vollständige Variablennamen außerhalb von Zeichenketten und Klammern.
     /// </summary>
     /// <param name="txt"></param>
     /// <param name="varCol"></param>
@@ -412,20 +445,42 @@ public abstract class ScriptCommand : IReadableTextWithKey {
         if (varCol is null) { return new GetEndFeedback("Interner Variablen-Fehler", true); }
 
         var posc = 0;
-        var allVarNames = varCol.AllStringableNames();
 
         do {
-            var (pos, which) = NextText(txt, posc, allVarNames, true, true, Brackets);
+            int pos;
+            int endz;
+            ScriptVariable? thisV = null;
+            if (!varCol.HasNamesWithSeparators && !txt.AsSpan(posc).ContainsAny(GroupChars)) {
+                // Einfache Ausdrücke direkt über die Variablennamen nachschlagen.
+                endz = posc;
+                do {
+                    while (endz < txt.Length && Separators.Contains(txt[endz])) {
+                        if (txt[endz] == '"') {
+                            endz = txt.IndexOf('"', endz + 1);
+                            if (endz < 0) { return new GetEndFeedback(0, txt); }
+                        }
+                        endz++;
+                    }
+                    if (endz == txt.Length) { return new GetEndFeedback(0, txt); }
+                    pos = endz;
+                    while (endz < txt.Length && !Separators.Contains(txt[endz])) { endz++; }
+                    thisV = varCol.GetByKey(txt.AsSpan(pos, endz - pos));
+                } while (thisV is null);
+            } else {
+                var found = NextText(txt, posc, varCol.AllStringableNames(), true, true, Brackets);
+                if (found.pos < 0) { return new GetEndFeedback(0, txt); }
+                pos = found.pos;
+                endz = pos + found.which.Length;
+                thisV = varCol.GetByKey(found.which);
+                if (thisV is null) { return new GetEndFeedback("Variablen-Fehler " + found.which, true); }
+            }
 
-            if (pos < 0) { return new GetEndFeedback(0, txt); }
-
-            var thisV = varCol.GetByKey(which);
-            var endz = pos + which.Length;
-
-            if (thisV is null) { return new GetEndFeedback("Variablen-Fehler " + which, true); }
-
-            txt = string.Concat(txt.AsSpan(0, pos), thisV.ValueForReplace, txt.AsSpan(endz));
-            posc = pos;
+            var replacement = thisV.ValueForReplace;
+            if (txt.AsSpan(pos, endz - pos).Equals(replacement, StringComparison.OrdinalIgnoreCase)) {
+                return new GetEndFeedback("Selbstbezug der Variable " + thisV.KeyName, true);
+            }
+            txt = string.Concat(txt.AsSpan(0, pos), replacement, txt.AsSpan(endz));
+            posc = thisV.GetType() == typeof(StringScriptVariable) ? pos + replacement.Length : pos;
         } while (true);
     }
 
@@ -435,6 +490,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     public static List<string>? SplitAttributeToString(string attributtext) {
         if (string.IsNullOrWhiteSpace(attributtext)) { return null; }
 
+        if (!attributtext.Contains(',')) { return [attributtext.Trim(BracketRound)]; }
         List<string> attributes = [];
 
         var posc = 0;
@@ -473,54 +529,17 @@ public abstract class ScriptCommand : IReadableTextWithKey {
         if (attributes is null) { return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, "Keine Attribute trotz geforderter Argumente.", true); }
 
         //  Variablen und Routinen ersetzen
-        List<ScriptVariable> feedbackVariables = [];
+        var feedbackVariables = new List<ScriptVariable>(attributes.Count);
         for (var n = 0; n < attributes.Count; n++) {
-            //var lb = attributes[n].Count(c => c == '¶'); // Zeilenzähler weitersetzen
-            attributes[n] = attributes[n].RemoveChars("¶"); // Zeilenzähler entfernen
+            var (v, error, needsScriptFix) = ResolveArgument(command, varcol, attributes[n], scp);
+            if (v is null) { return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, error, needsScriptFix); }
 
-            var exceptetType = n < types.Count ? types[n] : types[types.Count - 1]; // Bei Endlessargs den letzten nehmen
-
-            // Variable ermitteln oder eine Dummy-Variable als Rückgabe ermitteln
-            ScriptVariable? v;
-
-            if (varcol is not null && ScriptVariable.IsValidName(attributes[n]) && varcol.GetByKey(attributes[n]) is { } vorhandene) {
-                // Vorhandene Variable direkt als Instanz übergeben, ohne Serialisierungs-Roundtrip.
-                v = vorhandene;
-            } else {
-                if (varcol is null || scp is null) {
-                    return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, "Interner Fehler: Null-Parameter", true);
-                }
-                var tmp2 = GetVariableByParsing(attributes[n], varcol, scp);
-                if (tmp2.Failed) { return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, tmp2.FailedReason, tmp2.NeedsScriptFix); }
-                if (tmp2.ReturnValue is null) { return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, $"Interner Fehler", true); }
-
-                if (tmp2.ReturnValue is UnknownScriptVariable vukn) {
-                    foreach (var thisC in AllMethods.Instances) {
-                        // Subname/Line werden hier nicht benötigt, das Feedback dient nur der Prüfung auf mögliche Befehle.
-                        // true, damit auch Befehle mit MustUseReturnValue erkannt werden.
-                        var f = thisC.CanDo(attributes[n], 0, true, string.Empty, 0);
-
-                        // Nur wenn der Befehl den gesamten Ausdruck abdeckt, kann er der Verursacher sein.
-                        // Andernfalls stammt das Problem aus einem Teilausdruck (z.B. 'Exists(x) && b=8').
-                        if (string.IsNullOrEmpty(f.FailedReason) && f.ContinueOrErrorPosition >= attributes[n].Length) {
-                            if (string.Equals(command, VarScriptCommand.CommandText, StringComparison.OrdinalIgnoreCase)) {
-                                return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, $"Die Variable konnte nicht berechnet werden, dafür verwendte Befehle sind in diesem Skript nicht erlaubt: '{vukn.Value}'", true);
-                            }
-
-                            return new SplittedAttributesFeedback(ScriptIssueType.BerechnungFehlgeschlagen, $"Der Befehl '{thisC.Syntax}' ist in diesem Skript nicht erlaubt.", true);
-                        }
-                    }
-                }
-
-                v = tmp2.ReturnValue;
-            }
-
-            // Den Typ der Variable checken
+            // Für wiederholte Argumente gilt der letzte Typ.
+            var exceptetType = n < types.Count ? types[n] : types[^1];
             var ok = false;
 
             foreach (var thisAt in exceptetType) {
-                if (thisAt == v.MyClassId) { ok = true; break; }
-                if (thisAt == ScriptVariable.Any_Plain) { ok = true; break; }
+                if (thisAt == ScriptVariable.Any_Plain || thisAt == v.MyClassId) { ok = true; break; }
             }
 
             if (!ok) {
@@ -532,26 +551,43 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             }
 
             feedbackVariables.Add(v);
-
-            //if (s is not null) { line += lb; }
         }
         return new SplittedAttributesFeedback(feedbackVariables);
     }
 
+    private static (ScriptVariable? Variable, string Error, bool NeedsScriptFix) ResolveArgument(string command, VariableCollection? varcol, string attribute, ScriptProperties? scp) {
+        // Zeilenzähler entfernen und vorhandene Variablen direkt übergeben.
+        if (attribute.Contains('¶')) { attribute = attribute.RemoveChars("¶"); }
+        if (varcol?.GetByKey(attribute) is { } vorhandene && ScriptVariable.IsValidName(attribute)) {
+            return (vorhandene, string.Empty, false);
+        }
+        if (varcol is null || scp is null) { return (null, "Interner Fehler: Null-Parameter", true); }
+
+        var tmp2 = GetVariableByParsing(attribute, varcol, scp);
+        if (tmp2.Failed) { return (null, tmp2.FailedReason, tmp2.NeedsScriptFix); }
+        if (tmp2.ReturnValue is null) { return (null, "Interner Fehler", true); }
+
+        if (tmp2.ReturnValue is UnknownScriptVariable vukn) {
+            foreach (var thisC in AllMethods.Instances) {
+                if (!attribute.StartsWith(thisC.Command, StringComparison.OrdinalIgnoreCase)) { continue; }
+                // Auch Befehle mit vorgeschriebenem Rückgabewert prüfen.
+                var f = thisC.CanDo(attribute, 0, true, string.Empty, 0);
+                // Nur Befehle melden, die den gesamten Ausdruck abdecken.
+                if (string.IsNullOrEmpty(f.FailedReason) && f.ContinueOrErrorPosition >= attribute.Length) {
+                    if (string.Equals(command, VarScriptCommand.CommandText, StringComparison.OrdinalIgnoreCase)) {
+                        return (null, $"Die Variable konnte nicht berechnet werden, dafür verwendete Befehle sind in diesem Skript nicht erlaubt: '{vukn.Value}'", true);
+                    }
+                    return (null, $"Der Befehl '{thisC.Syntax}' ist in diesem Skript nicht erlaubt.", true);
+                }
+            }
+        }
+        return (tmp2.ReturnValue, string.Empty, false);
+    }
+
     /// <summary>
-    ///
+    /// Berechnet den Wert einer neuen oder vorhandenen Variable.
     /// </summary>
-    /// <param name="varCol"></param>
-    /// <param name="scp"></param>
-    /// <param name="newcommand">Erwartet wird: X=5;</param>
-    /// <param name="generateVariable"></param>
-    /// <returns></returns>
-    public static DoItFeedback VariablenBerechnung(VariableCollection varCol, ScriptProperties scp, string newcommand, bool generateVariable) {
-        var (pos, _) = NextText(newcommand, 0, EqualsSign, false, false, null);
-
-        if (pos < 1 || pos > newcommand.Length - 2) { return new DoItFeedback("Fehler mit = - Zeichen", true); }
-
-        var varnam = newcommand[..pos];
+    public static DoItFeedback VariablenBerechnung(VariableCollection varCol, ScriptProperties scp, string varnam, string value, bool generateVariable) {
 
         #region Index-Zuweisung NAME[INDEX] = WERT erkennen
 
@@ -580,27 +616,28 @@ public abstract class ScriptCommand : IReadableTextWithKey {
             return new DoItFeedback("Variable " + varnam + " nicht vorhanden.", true);
         }
 
-        var value = newcommand[(pos + 1)..^1];
+        ScriptVariable vQuelle;
+        if (!string.IsNullOrWhiteSpace(value) && !value.Contains(',')) {
+            var (quelle, error, needsScriptFix) = ResolveArgument("var", varCol, value.Trim(BracketRound), scp);
+            if (quelle is null) { return new DoItFeedback(error, needsScriptFix); }
+            vQuelle = quelle;
+        } else {
+            var attvar = SplitAttributeToVars("var", varCol, value, VariableArgs, LastArgMinCountTypeScriptCommand.Optional, scp);
+            if (attvar.Failed) { return new DoItFeedback(attvar.FailedReason, attvar.NeedsScriptFix); }
+            vQuelle = attvar.Attributes[0];
+        }
 
-        List<List<string>> sargs = [[ScriptVariable.Any_Plain]];
-
-        var attvar = SplitAttributeToVars("var", varCol, value, sargs, 0, scp);
-
-        if (attvar.Failed) { return new DoItFeedback(attvar.FailedReason, attvar.NeedsScriptFix); }
-
-        if (attvar.Attributes[0] is UnknownScriptVariable) {
+        if (vQuelle is UnknownScriptVariable) {
             return new DoItFeedback("Der Wert '" + value + "' für Variable '" + varnam + "' konnte nicht aufgelöst werden (unbekannte Methode oder Variable im Ausdruck).", true);
         }
 
-        if (attvar.Attributes[0] is not { } vQuelle) {
-            // attvar.Attributes[0] müsste immer eine Variable sein...
-            return DoItFeedback.InternerFehler();
-        }
-
         ScriptVariable v;
-        if (varCol.GetByKey(vQuelle.KeyName) == vQuelle) {
-            // Der Wert ist die Instanz einer vorhandenen Variable: Serialisieren und neu parsen (Deserialize),
-            // damit Ziel und Quelle nicht aliasen.
+        if (!generateVariable && indexTxt.Length == 0 &&
+            (vari is StringScriptVariable && vQuelle.GetType() == typeof(StringScriptVariable) ||
+             vari is BoolScriptVariable && vQuelle.GetType() == typeof(BoolScriptVariable))) {
+            v = vQuelle;
+        } else if (varCol.GetByKey(vQuelle.KeyName) == vQuelle) {
+            // Neue Variablen und veränderliche Inhalte brauchen eine unabhängige Kopie.
             var kopie = GetVariableByParsing(vQuelle.ValueForReplace, varCol, scp);
             if (kopie.Failed || kopie.ReturnValue is not { } kopieVar) {
                 return new DoItFeedback($"Der Wert der Variable '{vQuelle.KeyName}' konnte nicht kopiert werden: {kopie.FailedReason}", kopie.NeedsScriptFix);
@@ -647,7 +684,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
         }
         var maxl = scriptText.Length;
 
-        var commandtext = Command + StartSequence;
+        var commandtext = CommandStart;
         var l = commandtext.Length;
         if (pos + l < maxl) {
             if (scriptText.AsSpan(pos, l).Equals(commandtext.AsSpan(), StringComparison.OrdinalIgnoreCase)) {
@@ -655,7 +692,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
                 // Präfix eines Variablennamens erkannt werden (z.B. 'do' in 'doit' oder 'stop' in 'stoppbandgeschwindigkeit').
                 // Befehle mit Attributen (z.B. var, return) sind ausgenommen, da die Normalisierung
                 // Leerzeichen entfernt ('var t="x"' → 'vart="x"').
-                if (StartSequence.Length == 0 && Args.Count == 0 && AllowedCharsVariableName.Contains(scriptText[pos + l])) {
+                if (StartSequence.Length == 0 && ArgumentTypes.Count == 0 && AllowedCharsVariableName.Contains(scriptText[pos + l])) {
                     return new CanDoFeedback(pos, "Kann nicht geparst werden", false, subname, line);
                 }
 
@@ -685,7 +722,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
     public virtual DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
         try {
-            var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+            var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
             return attvar.Failed
                 ? DoItFeedback.AttributFehler(attvar)
                 : DoIt(varCol, attvar, scp);
@@ -698,75 +735,51 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
     //        feedbackVariables.Add(v);
     public string HintText(bool mitVerwendung) {
-        var co = "Syntax:\r\n";
-        co += "~~~~~~\r\n";
-        co = co + Syntax + "\r\n";
-        co += "\r\n";
-        co += "Argumente:\r\n";
-        co += "~~~~~~~~~~\r\n";
-        for (var z = 0; z < Args.Count; z++) {
-            var a = string.Join(", ", Args[z]);
-
-            co = co + "  - Argument " + (z + 1) + ": " + a;
-
-            if (z == Args.Count - 1) {
+        var co = new StringBuilder("Syntax:\r\n~~~~~~\r\n");
+        co.Append(Syntax).Append("\r\n\r\nArgumente:\r\n~~~~~~~~~~\r\n");
+        var args = Args;
+        for (var z = 0; z < args.Count; z++) {
+            co.Append("  - Argument ").Append(z + 1).Append(": ").AppendJoin(", ", args[z]);
+            if (z == args.Count - 1) {
                 switch (LastArgMinCount) {
                     case LastArgMinCountTypeScriptCommand.ExactlyOnce:
                         break;
 
                     case LastArgMinCountTypeScriptCommand.Optional:
-                        co += " (darf fehlen; darf mehrfach wiederholt werden)";
+                        co.Append(" (darf fehlen; darf mehrfach wiederholt werden)");
                         break;
 
                     case LastArgMinCountTypeScriptCommand.MinOnce:
-                        co += " (muss angegeben werden; darf mehrfach wiederholt werden)";
+                        co.Append(" (muss angegeben werden; darf mehrfach wiederholt werden)");
                         break;
 
                     case LastArgMinCountTypeScriptCommand.MinTwice:
-                        co += " (muss mindestens 2x wiederholt werden)";
+                        co.Append(" (muss mindestens 2x wiederholt werden)");
                         break;
                 }
             }
-            co += "\r\n";
+            co.Append("\r\n");
         }
-        co += "\r\n";
-        co += "Rückgabe:\r\n";
-        co += "~~~~~~~~\r\n";
-        if (string.IsNullOrEmpty(Returns)) {
-            co += "  - Rückgabetyp: -\r\n";
+
+        co.Append("\r\nRückgabe:\r\n~~~~~~~~\r\n  - Rückgabetyp: ");
+        if (Returns is { Length: > 0 } returns) {
+            co.Append(returns).Append(MustUseReturnValue ? "(muss verwendet werden)\r\n" : " (darf verworfen werden)\r\n");
         } else {
-            co = MustUseReturnValue
-                ? co + "  - Rückgabetyp: " + Returns + "(muss verwendet werden)\r\n"
-                : co + "  - Rückgabetyp: " + Returns + " (darf verworfen werden)\r\n";
+            co.Append("-\r\n");
+        }
+        co.Append("\r\nBeschreibung:\r\n~~~~~~~~~~~\r\n").Append(Summary(GetType())).Append("\r\n");
+
+        if (Constants is { Count: > 0 } constants) {
+            co.Append("\r\nKonstanten:\r\n~~~~~~~~~~~~\r\n").AppendJoin('\r', constants).Append("\r\n");
         }
 
-        co += "\r\n";
-        co += "Beschreibung:\r\n";
-        co += "~~~~~~~~~~~\r\n";
-        co = co + Summary(GetType()) + "\r\n";
-
-        if (Constants.Count > 0) {
-            co += "\r\n";
-            co += "Konstanten:\r\n";
-            co += "~~~~~~~~~~~~\r\n";
-            co += string.Join('\r', Constants) + "\r\n";
-        }
-
-        //if (this is IUseableForButton) {
-        //    co += "\r\n";
-        //    co += "Hinweis:\r\n";
-        //    co += "~~~~~~~~~~~~\r\n";
-        //    co += "Diese Methode kann auch im Formular durch einen Knopfdruck ausgelöst werden.\r\n";
-        //}
-
+        // Der Hinweis für per Knopfdruck ausführbare Methoden bleibt ausgeblendet.
         if (mitVerwendung && UsesInDB.Count > 0) {
-            co += "\r\n";
-            co += "Aktuelle Verwendung in TABELLEN-Skripten:\r\n";
-            co += "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n";
-            co += string.Join('\r', UsesInDB);
+            co.Append("\r\nAktuelle Verwendung in TABELLEN-Skripten:\r\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\n");
+            co.AppendJoin('\r', UsesInDB);
         }
 
-        return co;
+        return co.ToString();
     }
 
     public string ReadableText() => Syntax;
@@ -787,7 +800,7 @@ public abstract class ScriptCommand : IReadableTextWithKey {
     }
 
     /// <summary>
-    /// Liefert true, wenn das '=' an der Position Teil eines Vergleichsoperators ist (==, !=, >=, <=).
+    /// Prüft, ob das Gleichheitszeichen Teil eines Vergleichsoperators ist.
     /// </summary>
     private static bool IstVergleichsGleichzeichen(string txt, int poseq) =>
         (poseq > 0 && txt[poseq - 1] is '=' or '!' or '>' or '<') || (poseq + 1 < txt.Length && txt[poseq + 1] == '=');
@@ -797,7 +810,8 @@ public abstract class ScriptCommand : IReadableTextWithKey {
 
         #region Auf Restliche Boolsche Operationen testen
 
-        //foreach (var check in If.VergleichsOperatoren) {
+        // Vergleichsoperatoren nur außerhalb von Zeichenketten und Klammern suchen.
+        if (!txt.AsSpan().ContainsAny(OperatorChars)) { return null; }
         var (i, check) = NextText(txt, 0, IfScriptCommand.VergleichsOperatoren, false, false, Brackets);
         if (i > -1) {
             if (i < 1 && check != "!") { return null; } // <1, weil ja mindestens ein Zeichen vorher sein MUSS!

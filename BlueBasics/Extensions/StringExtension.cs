@@ -33,14 +33,11 @@ public static partial class Extensions {
     }
 
     public static string CompareKey(this string isValue, SortierTyp sortType) {
-        var compareKeySOk = $"{SecondSortChar}X";
-        var compareKeySNok = $"{SecondSortChar}A";
-
         switch (sortType) {
             case SortierTyp.ZahlenwertInt:
-                if (string.IsNullOrEmpty(isValue)) { return $"{compareKeySNok}A0000000000"; }
+                if (string.IsNullOrEmpty(isValue)) { return $"{SecondSortChar}AA0000000000"; }
                 if (int.TryParse(isValue, out var w)) {
-                    if (w >= 0) { return $"{compareKeySOk}A{w.ToString10()}"; }
+                    if (w >= 0) { return $"{SecondSortChar}XA{w.ToString10()}"; }
 
                     // Negative Werte: Ziffern 9-komplementieren, damit der Textvergleich aufsteigend bleibt.
                     var t = w.ToString10();
@@ -49,10 +46,10 @@ public static partial class Extensions {
                         chars[i] = (char)('0' + ('9' - t[i + 1]));
                     }
 
-                    return $"{compareKeySOk}-{chars}";
+                    return $"{SecondSortChar}X-{chars}";
                 }
 
-                return compareKeySNok + isValue;
+                return $"{SecondSortChar}A{isValue}";
 
             case SortierTyp.Original_String:
                 return $"{SecondSortChar}{isValue}";
@@ -87,13 +84,13 @@ public static partial class Extensions {
                     }
 
                     t = t.PadRight(15, '0');
-                    return compareKeySOk + t;
+                    return $"{SecondSortChar}X{t}";
                 }
 
-                return compareKeySNok + isValue;
+                return $"{SecondSortChar}A{isValue}";
 
             case SortierTyp.Datum_Uhrzeit:
-                return DateTimeTryParse(isValue, out var d) ? $"{compareKeySNok}{d.ToString1()}" : $"{compareKeySNok}{isValue}";
+                return DateTimeTryParse(isValue, out var d) ? $"{SecondSortChar}A{d.ToString1()}" : $"{SecondSortChar}A{isValue}";
 
             default:
                 Develop.DebugPrint(sortType);
@@ -116,7 +113,9 @@ public static partial class Extensions {
     public static string ConvertFromHtmlToRich(this string txt) {
         if (string.IsNullOrEmpty(txt)) { return string.Empty; }
 
-        // Vorallokierung mit geschätzter Größe (+10% für mögliche Ersetzungen)
+        if (!txt.AsSpan().ContainsAny('<', '\r')) { return txt; }
+
+        // Platz für mögliche Ersetzungen.
         var sb = new StringBuilder(txt.Length + (txt.Length / 10));
 
         // Einmaliger Durchlauf durch den String
@@ -149,14 +148,7 @@ public static partial class Extensions {
             return 0;
         }
 
-        var count = 0;
-        for (var i = 0; i < endPos; i++) {
-            if (text[i] == character) {
-                count++;
-            }
-        }
-
-        return count;
+        return text.AsSpan(0, endPos).Count(character);
     }
 
     /// <summary>
@@ -529,6 +521,20 @@ public static partial class Extensions {
     public static int IndexOfWord(this string input, string value, int startIndex, RegexOptions options) {
         if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(value)) { return -1; }
 
+        // Im Latin-1-Bereich gibt es keine kombinierenden Zeichen. Die Wortgrenzen sind dort direkt prüfbar.
+        if (options is RegexOptions.None or RegexOptions.IgnoreCase &&
+            !input.AsSpan().ContainsAnyExceptInRange('\0', '\u00ff') && !value.AsSpan().ContainsAnyExceptInRange('\0', '\u00ff')) {
+            var comparison = options == RegexOptions.None ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var index = startIndex;
+            while ((index = input.IndexOf(value, index, comparison)) >= 0) {
+                var end = index + value.Length;
+                if ((index == 0 || !char.IsLetter(input[index - 1]) && !char.IsNumber(input[index - 1])) &&
+                    (end == input.Length || !char.IsLetter(input[end]) && !char.IsNumber(input[end]))) { return index; }
+                index++;
+            }
+            return -1;
+        }
+
         // Unicode-Wortgrenzen definieren: Buchstaben und Zahlen gelten als Wortzeichen
         // \p{L} - alle Buchstaben (Letter)
         // \p{N} - alle Ziffern (Number)
@@ -607,11 +613,12 @@ public static partial class Extensions {
         var pos = startpos;
         var maxl = txt.Length;
 
-        // Klammer-Lookup vorbereiten. Für den häufigsten Fall (Brackets) statische Tabellen nutzen.
+        // Die üblichen Klammern verwenden die vorbereiteten Tabellen.
+        var standard = ReferenceEquals(brackets, Brackets);
         Dictionary<char, char>? closeToOpen = null;
         HashSet<char>? openChars = null;
         if (brackets is not null) {
-            if (ReferenceEquals(brackets, Brackets)) {
+            if (standard) {
                 closeToOpen = BracketsCloseToOpen;
                 openChars = BracketsOpen;
             } else {
@@ -624,7 +631,9 @@ public static partial class Extensions {
             }
         }
 
-        var historie = new Stack<char>(4);
+        Span<char> historie = stackalloc char[16];
+        var tiefe = 0;
+        var einzelzeichen = searchfor.Count == 1 && searchfor[0].Length == 1 && char.IsAscii(searchfor[0][0]) && !char.IsAsciiLetter(searchfor[0][0]);
 
         do {
             if (pos >= maxl) { return (-1, string.Empty); }
@@ -636,14 +645,18 @@ public static partial class Extensions {
             #region Gänsefüßchen und Klammern zu machen
 
             if (gans) {
-                // Wenn ein Gänsefüßchen offen ist, NUR auf weitere Gänsefüßchen reagieren - in einem String darf alles sein.
-                if (ch == '"') { gans = false; machtezu = true; }
-            } else if (closeToOpen is not null && closeToOpen.TryGetValue(ch, out var openChar)) {
-                if (historie.Count == 0 || historie.Peek() != openChar) {
+                // Innerhalb eines Texts zählen nur die Anführungszeichen.
+                pos = txt.IndexOf('"', pos);
+                if (pos < 0) { return (-1, string.Empty); }
+                ch = '"';
+                gans = false;
+                machtezu = true;
+            } else if (closeToOpen is not null && (!standard || ch is ')' or ']' or '}') && closeToOpen.TryGetValue(ch, out var openChar)) {
+                if (tiefe == 0 || historie[tiefe - 1] != openChar) {
                     return (-1, string.Empty);
                 }
 
-                historie.Pop();
+                tiefe--;
                 machtezu = true;
             }
 
@@ -651,7 +664,7 @@ public static partial class Extensions {
 
             #region Den Text suchen
 
-            if (!gans && historie.Count == 0) {
+            if (!gans && tiefe == 0 && (!einzelzeichen || ch == searchfor[0][0])) {
                 if (!checkforSeparatorbefore || pos == 0 || NextTextSeparators.Contains(txt[pos - 1])) {
                     foreach (var thisEnd in searchfor) {
                         if (pos + thisEnd.Length > maxl) { continue; }
@@ -671,9 +684,14 @@ public static partial class Extensions {
 
             if (!gans && !machtezu) {
                 if (ch == '"') {
-                    gans = true;  // Ab hier fogt ein String
-                } else if (openChars is not null && openChars.Contains(ch)) {
-                    historie.Push(ch);
+                    gans = true;  // Ab hier folgt ein String
+                } else if (openChars is not null && (!standard || ch is '(' or '[' or '{') && openChars.Contains(ch)) {
+                    if (tiefe == historie.Length) {
+                        var mehr = new char[tiefe * 2];
+                        historie.CopyTo(mehr);
+                        historie = mehr;
+                    }
+                    historie[tiefe++] = ch;
                 }
             }
 
@@ -693,7 +711,7 @@ public static partial class Extensions {
     public static OperationResult NormalizedText(this string txt, bool convertToUpperCase, bool supportDoubleQuotes, bool supportSingleQuotes, bool removesallpace, char lineBreakReplacement) {
         if (string.IsNullOrEmpty(txt)) { return new OperationResult(string.Empty); }
 
-        var result = new StringBuilder();
+        var result = new StringBuilder(txt.Length);
         var inQuotes = false;
         var quoteChar = '\0';
         var comment = false;
@@ -938,13 +956,17 @@ public static partial class Extensions {
     public static string[] SplitAndCutByCr(this string textToSplit) {
         if (string.IsNullOrEmpty(textToSplit)) { return []; }
 
-        // Wir definieren alle möglichen Zeilenumbruch-Varianten
-        string[] separators = { "\r\n", "\r", "\n" };
+        var first = textToSplit.AsSpan().IndexOfAny('\r', '\n');
+        if (first < 0) { return [textToSplit]; }
 
-        // Wir splitten direkt mit allen Trennzeichen
-        var parts = textToSplit.Split(separators, StringSplitOptions.None);
+        // Gemischte Umbrüche trennen, CRLF zählt als ein Zeilenumbruch.
+        var separator = textToSplit[first];
+        var other = separator == '\r' ? '\n' : '\r';
+        var parts = textToSplit.AsSpan(first + 1).Contains(other)
+            ? textToSplit.Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
+            : textToSplit.Split(separator);
 
-        // Deine bewährte Logik zum Abschneiden leerer Einträge am Ende
+        // Leere Einträge am Ende abschneiden.
         var lastNonEmpty = parts.Length - 1;
         while (lastNonEmpty >= 0 && string.IsNullOrEmpty(parts[lastNonEmpty])) {
             lastNonEmpty--;
@@ -1111,7 +1133,7 @@ public static partial class Extensions {
         List<T> geordnet = [];
         if (items is null) { return geordnet; }
 
-        List<T> verbleibend = [.. items];
+        var verbleibend = items.OfType<T>().ToList();
 
         foreach (var thisKey in order) {
             if (thisKey is not { Length: > 0 } || verbleibend.Find(thisItem => string.Equals(thisItem.KeyName, thisKey, StringComparison.OrdinalIgnoreCase)) is not { } item) { continue; }

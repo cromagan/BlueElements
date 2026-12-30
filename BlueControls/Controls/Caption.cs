@@ -66,21 +66,21 @@ public partial class Caption : GenericControl, IContextMenu, IBackgroundNone, IT
     #region Methods
 
     public static Size RequiredTextSize(string text, Design design, bool translate, int maxwidth) {
-        if (QuickModePossible(text, design, maxwidth)) {
-            var s = Skin.GetBlueFont(design, States.Standard).MeasureString(text);
+        if (QuickModePossible(text, design, maxwidth, out var s)) {
             return new Size((int)(s.Width + 1), (int)(s.Height + 1));
         }
-        var eText = GetEText(text, design, States.Standard, translate, maxwidth);
-        return eText.LastSize();
+        var translated = LanguageTool.DoTranslate(text, translate);
+        if (maxwidth < 0 && !translated.AsSpan().ContainsAny('<', '&') && !translated.AsSpan().ContainsAnyInRange('\0', '\u001f')) {
+            return ExtText.SingleLineSize(translated, Skin.GetBlueFont(design, States.Standard));
+        }
+        return GetEText(translated, design, States.Standard, maxwidth).LastSize();
     }
 
     public List<ListItem>? GetContextMenuItems(object? hotItem) => null;
 
     internal void FitSize(int maxwidth) {
         if (_design == Design.Undefined) { GetDesign(); }
-        var s = RequiredTextSize(Text, _design, Translate, maxwidth);
-        Width = s.Width;
-        Height = s.Height;
+        Size = RequiredTextSize(Text, _design, Translate, maxwidth);
     }
 
     protected override void Dispose(bool disposing) {
@@ -113,12 +113,12 @@ public partial class Caption : GenericControl, IContextMenu, IBackgroundNone, IT
             if (state is not States.Standard and not States.Standard_Disabled) { return; }
 
             if (!string.IsNullOrEmpty(Text)) {
-                _quickModePossible ??= QuickModePossible(Text, _design, Width);
+                _quickModePossible ??= QuickModePossible(Text, _design, Width, out _);
                 if (_quickModePossible.Value) {
                     Skin.Draw_FormatedText(gr, Text, null, Alignment.Top_Left, new Rectangle(), _design, state, null, false, Translate);
                 } else {
                     UseBackgroundBitmap = true;
-                    _eText ??= GetEText(Text, _design, state, Translate, Width);
+                    _eText ??= GetEText(LanguageTool.DoTranslate(Text, Translate), _design, state, Width);
                     _eText.AreaControl = ClientRectangle;
                     _eText.Draw(gr, 1, 0, 0);
                 }
@@ -132,10 +132,9 @@ public partial class Caption : GenericControl, IContextMenu, IBackgroundNone, IT
     }
 
     protected override void OnSizeChanged(System.EventArgs e) {
-        base.OnSizeChanged(e);
         _quickModePossible = null;
         _eText = null;
-        Invalidate();
+        base.OnSizeChanged(e);
     }
 
     protected override void OnTextChanged(System.EventArgs e) {
@@ -145,17 +144,19 @@ public partial class Caption : GenericControl, IContextMenu, IBackgroundNone, IT
         Invalidate();
     }
 
-    private static ExtText GetEText(string text, Design design, States state, bool translate, int maxwidth) => new ExtText(design, state) {
-        HtmlText = LanguageTool.DoTranslate(text, translate),
+    private static ExtText GetEText(string text, Design design, States state, int maxwidth) => new ExtText(design, state) {
+        HtmlText = text,
         TextDimensions = new Size(maxwidth, -1),
     };
 
     /// <summary>
     /// QuickMode nur für einfache Texte ohne Steuerzeichen, die in die verfügbare Breite passen. Längere Texte umbrechen.
     /// </summary>
-    private static bool QuickModePossible(string text, Design design, int maxwidth) {
-        if (text.Contains('<') || text.Contains('\r') || text.Contains('&')) { return false; }
-        return Skin.GetBlueFont(design, States.Standard).MeasureString(text).Width <= maxwidth;
+    private static bool QuickModePossible(string text, Design design, int maxwidth, out SizeF size) {
+        size = default;
+        if (maxwidth < 0 || text.AsSpan().ContainsAny('<', '\r', '&')) { return false; }
+        size = Skin.GetBlueFont(design, States.Standard).MeasureString(text);
+        return size.Width <= maxwidth;
     }
 
     private void GetDesign() {

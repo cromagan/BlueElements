@@ -1,9 +1,11 @@
 ﻿// Licensed under MIT; see License.md for disclaimer, details, and extended user conditions.
 
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace BlueBasics.Classes;
 
+[SupportedOSPlatform("windows6.1")]
 public class WindowsThumbnailProvider {
 
     #region Fields
@@ -81,43 +83,55 @@ public class WindowsThumbnailProvider {
     #region Methods
 
     public static Bitmap CreateAlphaBitmap(Bitmap srcBitmap, PixelFormat targetPixelFormat) {
-        var result = new Bitmap(srcBitmap.Width, srcBitmap.Height, targetPixelFormat);
+        if (Image.GetPixelFormatSize(srcBitmap.PixelFormat) != 32) { return srcBitmap; }
 
         var bmpBounds = new Rectangle(0, 0, srcBitmap.Width, srcBitmap.Height);
-
+        var row = new byte[bmpBounds.Width * 4];
         var srcData = srcBitmap.LockBits(bmpBounds, ImageLockMode.ReadOnly, srcBitmap.PixelFormat);
-
-        var isAlplaBitmap = false;
-
         try {
-            for (var y = 0; y <= srcData.Height - 1; y++) {
-                for (var x = 0; x <= srcData.Width - 1; x++) {
-                    var pixelColor = Color.FromArgb(
-                        Marshal.ReadInt32(srcData.Scan0, srcData.Stride * y + 4 * x));
-
-                    if (pixelColor.A is > 0 and < 255) {
-                        isAlplaBitmap = true;
+            var isAlphaBitmap = false;
+            for (var y = 0; y < srcData.Height && !isAlphaBitmap; y++) {
+                Marshal.Copy(srcData.Scan0 + srcData.Stride * y, row, 0, row.Length);
+                for (var x = 3; x < row.Length; x += 4) {
+                    if (row[x] is > 0 and < 255) {
+                        isAlphaBitmap = true;
+                        break;
                     }
-
-                    result.SetPixel(x, y, pixelColor);
                 }
+            }
+            if (!isAlphaBitmap) { return srcBitmap; }
+
+            var result = new Bitmap(bmpBounds.Width, bmpBounds.Height, targetPixelFormat);
+            try {
+                var dest = result.LockBits(bmpBounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try {
+                    for (var y = 0; y < srcData.Height; y++) {
+                        Marshal.Copy(srcData.Scan0 + srcData.Stride * y, row, 0, row.Length);
+                        Marshal.Copy(row, 0, dest.Scan0 + dest.Stride * y, row.Length);
+                    }
+                } finally {
+                    result.UnlockBits(dest);
+                }
+                return result;
+            } catch {
+                result.Dispose();
+                throw;
             }
         } finally {
             srcBitmap.UnlockBits(srcData);
         }
-
-        if (!isAlplaBitmap) {
-            result.Dispose();
-            return srcBitmap;
-        }
-
-        return result;
     }
 
     public static Bitmap GetBitmapFromHBitmap(IntPtr nativeHBitmap) {
         var bmp = Image.FromHbitmap(nativeHBitmap);
-
-        return Image.GetPixelFormatSize(bmp.PixelFormat) < 32 ? bmp : CreateAlphaBitmap(bmp, PixelFormat.Format32bppArgb);
+        try {
+            var result = CreateAlphaBitmap(bmp, PixelFormat.Format32bppArgb);
+            if (!ReferenceEquals(bmp, result)) { bmp.Dispose(); }
+            return result;
+        } catch {
+            bmp.Dispose();
+            throw;
+        }
     }
 
     public static Bitmap? GetThumbnail(string fileName, int width, int height, ThumbnailOptions options) {
@@ -163,11 +177,12 @@ public class WindowsThumbnailProvider {
             Height = height
         };
 
-        var hr = ((IShellItemImageFactory)nativeShellItem).GetImage(nativeSize, options, out var hBitmap);
-
-        Marshal.ReleaseComObject(nativeShellItem);
-
-        return hr == HResult.Ok ? hBitmap : null;
+        try {
+            var hr = ((IShellItemImageFactory)nativeShellItem).GetImage(nativeSize, options, out var hBitmap);
+            return hr == HResult.Ok ? hBitmap : null;
+        } finally {
+            Marshal.ReleaseComObject(nativeShellItem);
+        }
         //throw Marshal.GetExceptionForHR((int)hr);
     }
 

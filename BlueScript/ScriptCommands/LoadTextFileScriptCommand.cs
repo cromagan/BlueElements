@@ -32,19 +32,22 @@ internal class LoadTextFileScriptCommand : ScriptCommand {
             return new DoItFeedback("Datei ist kein Textformat: " + filen, true);
         }
 
-        if (!IO.FileExists(filen)) {
-            return new DoItFeedback("Datei nicht gefunden: " + filen, true);
+        var read = IO.ReadAllBytes(filen, 10);
+        if (read.IsFailed || read.Value is not byte[] bytes) {
+            return new DoItFeedback(read.FailedReason == IO.FileMissing
+                ? "Datei nicht gefunden: " + filen
+                : $"Datei konnte nicht geladen werden: {filen} ({read.FailedReason})", true);
         }
 
         try {
             string importText;
             switch (attvar.ValueStringGet(1).ToUpperInvariant()) {
                 case "UTF8":
-                    importText = IO.ReadAllText(filen, Encoding.UTF8);
+                    importText = IO.DecodeText(bytes, Encoding.UTF8);
                     break;
 
                 case "WIN1252":
-                    importText = IO.ReadAllText(filen, Win1252);
+                    importText = IO.DecodeText(bytes, Win1252);
                     break;
 
                 default:

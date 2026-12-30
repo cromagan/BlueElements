@@ -28,7 +28,7 @@ internal class ForEachRowScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
         if (attvar.Failed) { return DoItFeedback.AttributFehler(attvar); }
 
         var varnam = "value";
@@ -37,20 +37,16 @@ internal class ForEachRowScriptCommand : TableGenericScriptCommand {
 
         if (!ScriptVariable.IsValidName(varnam)) { return new DoItFeedback(varnam + " ist kein gültiger Variablen-Name", true); }
 
-        var vari = varCol.GetByKey(varnam, StringComparison.OrdinalIgnoreCase);
+        var vari = varCol.GetByKey(varnam);
         if (vari is not null) {
             return new DoItFeedback("Variable " + varnam + " ist bereits vorhanden.", true);
         }
 
-        var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 1, MyTable(scp), scp.ScriptName, true);
-
-        if (allFi is null || !string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
-
-        var r = allFi.Rows;
-        allFi.Dispose();
+        var (r, _, error) = FilterScriptCommand.FilterRows(attvar, 1, scp);
+        if (error is not null) { return error; }
 
         ScriptEndedFeedback? scx = null;
-        var scp2 = new ScriptProperties(scp, [.. scp.AllowedMethods, BreakScriptCommand.Method], scp.Stufe + 1, scp.Chain);
+        var scp2 = new ScriptProperties(scp, scp.LoopMethods, scp.Stufe + 1, scp.Chain);
 
         for (var index = 0; index < r.Count; index++) {
             var addme = new List<ScriptVariable>() {

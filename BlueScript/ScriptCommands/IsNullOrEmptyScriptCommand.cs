@@ -21,7 +21,7 @@ internal class IsNullOrEmptyScriptCommand : ScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
 
         if (attvar.Attributes.Count == 0) {
             if (attvar.ScriptIssueType != ScriptIssueType.VariableNichtGefunden) {

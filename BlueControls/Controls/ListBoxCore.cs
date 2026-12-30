@@ -20,17 +20,21 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     private readonly List<ListItem> _item = [];
 
     private readonly object _itemLock = new();
+    private Dictionary<string, ListItem>? _itemsByKey;
+    private List<ListItem>? _filteredItems;
 
     private CheckBehavior _checkBehavior = CheckBehavior.SingleSelection;
 
     private List<ListItem> _checked = [];
+    private HashSet<string>? _checkedKeys;
 
     private Design _controlDesign = Design.Undefined;
 
     private SizeF _lastCheckedMaxSize = Size.Empty;
 
-    private Size _maxNeededItemSize = Size.Empty;
+    private Size? _maxNeededItemSize;
 
+    private bool _orderedByY;
     private bool _sorted;
 
     #endregion
@@ -243,11 +247,14 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     public ListItem? this[string @internal] {
         get {
-            try {
-                return _item.GetByKey(@internal);
-            } catch {
-                Develop.AbortAppIfStackOverflow();
-                return this[@internal];
+            if (string.IsNullOrEmpty(@internal)) { return null; }
+            lock (_itemLock) {
+                if (_item.Count < 16) { return _item.GetByKey(@internal); }
+                if (_itemsByKey is null) {
+                    _itemsByKey = new Dictionary<string, ListItem>(_item.Count, StringComparer.Ordinal);
+                    foreach (var item in _item) { _itemsByKey.TryAdd(item.KeyName, item); }
+                }
+                return _itemsByKey.GetValueOrDefault(@internal);
             }
         }
     }
@@ -279,8 +286,9 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     /// </summary>
     public void Check(IEnumerable<string> toCheck, bool uncheckOther) {
         if (uncheckOther) {
-            if (!_checked.ToListOfString().IsDifferentTo(toCheck)) { return; }
-            ValidateCheckStates([.. toCheck], toCheck.FirstOrDefault() ?? string.Empty);
+            var newItems = toCheck.ToList();
+            if (!_checked.ToListOfString().IsDifferentTo(newItems)) { return; }
+            ValidateCheckStates(newItems, newItems.FirstOrDefault() ?? string.Empty);
         } else {
             // Sammle nur die Items, die noch nicht in der checked-Liste sind
             var newItems = toCheck.Where(name => !IsChecked(name)).ToList();
@@ -345,9 +353,11 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     /// </summary>
     public void ItemAdd(ListItem? item) {
         if (item is null) { Develop.DebugError("Item ist null"); return; }
-        if (_item.Contains(item)) { Develop.DebugError("Bereits vorhanden!"); return; }
-        if (this[item.KeyName] is not null) { Develop.DebugPrint($"Name bereits vorhanden: {item.KeyName}"); return; }
         if (string.IsNullOrEmpty(item.KeyName)) { throw Develop.DebugError("Item ohne Namen!"); }
+        if (this[item.KeyName] is { } existing) {
+            if (existing == item) { Develop.DebugError("Bereits vorhanden!"); } else { Develop.DebugPrint($"Name bereits vorhanden: {item.KeyName}"); }
+            return;
+        }
 
         AddAndRegister(item);
         InvalidateItemOrder();
@@ -359,11 +369,12 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     /// </summary>
     public void ItemAddRange(List<ListItem>? items) {
         if (items is not { Count: > 0 }) { return; }
-        foreach (var thisItem in items) {
-            if (_item.GetByKey(thisItem.KeyName) is ListItem existing) {
-                Remove(existing);
-            }
-            AddAndRegister(thisItem);
+        var indices = items.LastIndexByKey();
+        if (_item.Count > 0) {
+            Remove(_item.FindAll(item => indices.ContainsKey(item.KeyName)));
+        }
+        for (var i = 0; i < items.Count; i++) {
+            if (indices[items[i].KeyName] == i) { AddAndRegister(items[i]); }
         }
         InvalidateItemOrder();
         ValidateCheckStates(_checked.ToListOfString(), items[0].KeyName);
@@ -371,17 +382,20 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     public void ItemAddRange(List<string>? list) {
         if (list is not { Count: > 0 }) { return; }
-        foreach (var s in list.Where(s => !string.IsNullOrEmpty(s) && this[s] is null)) {
-            AddAndRegister(ItemOf(s, s));
+        var keys = new HashSet<string>(_item.Count + list.Count, StringComparer.Ordinal);
+        foreach (var item in _item) { keys.Add(item.KeyName); }
+        for (var i = 0; i < list.Count; i++) {
+            if (list[i] is { Length: > 0 } s && keys.Add(s)) { AddAndRegister(ItemOf(s, s)); }
         }
         InvalidateItemOrder();
         ValidateCheckStates(_checked.ToListOfString(), list[0]);
     }
 
     public void ItemClear() {
-        if (_item.Count == 0) { return; }
-        _item.ForEach(it => it.CompareKeyChanged -= Item_CompareKeyChanged);
+        if (_item.Count == 0 && _checked.Count == 0) { return; }
+        foreach (var item in _item) { UnRegister(item); }
         _checked.Clear();
+        _checkedKeys = null;
         lock (_itemLock) { _item.Clear(); }
         InvalidateItemOrder();
         ValidateCheckStates(null, string.Empty);
@@ -395,7 +409,20 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     }
 
     public void Remove(List<ListItem> items) {
-        items.Where(i => _item.Contains(i)).ToList().ForEach(RemoveAndUnRegister);
+        if (items.Count == 0) { return; }
+        var remove = new HashSet<ListItem>(items);
+        var removedKeys = new HashSet<string>(StringComparer.Ordinal);
+        lock (_itemLock) {
+            _item.RemoveAll(item => {
+                if (!remove.Contains(item)) { return false; }
+                removedKeys.Add(item.KeyName);
+                UnRegister(item);
+                return true;
+            });
+        }
+        if (removedKeys.Count == 0) { return; }
+        if (_checked.RemoveAll(item => removedKeys.Contains(item.KeyName)) > 0) { _checkedKeys = null; }
+        InvalidateItemOrder();
         ValidateCheckStates(_checked.ToListOfString(), string.Empty);
     }
 
@@ -407,7 +434,10 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     public void Swap(int index1, int index2) {
         if (index1 == index2 || AutoSort) { return; }
-        lock (_itemLock) { (_item[index1], _item[index2]) = (_item[index2], _item[index1]); }
+        lock (_itemLock) {
+            (_item[index1], _item[index2]) = (_item[index2], _item[index1]);
+            _itemsByKey = null;
+        }
         InvalidateItemOrder();
         DoItemOrder();
         ValidateCheckStates(_item.ToListOfString(), string.Empty);
@@ -436,31 +466,26 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         var updateDict = updateItems.DistinctBy(u => u.KeyName, StringComparer.Ordinal).ToDictionary(u => u.KeyName, u => u, StringComparer.Ordinal);
 
         // 1. Ermitteln & Löschen: Alles, was nicht mehr da ist oder ersetzt werden muss
-        var toRemove = _item.OfType<ReadableListItem>()
-                            .Where(rli => !updateDict.ContainsKey(rli.KeyName) ||
-                                          !ReferenceEquals(rli.Item, updateDict[rli.KeyName]))
-                            .ToList();
+        var toRemove = _item.FindAll(item => item is ReadableListItem rli &&
+            (!updateDict.TryGetValue(rli.KeyName, out var updated) || !ReferenceEquals(rli.Item, updated)));
 
-        // 3. Ausführen
+        // Auswahl über den Austausch von Einträgen hinweg erhalten.
         var wasChecked = Checked;
+        Remove(toRemove);
 
-        foreach (var item in toRemove) {
-            Remove(item);
-        }
-
-        // 2. Ermitteln: Was muss hinzugefügt werden? (Nur das, was jetzt nicht mehr im _item existiert)
-        // Da wir toRemove bereits gelöscht haben, reicht ein einfacher Check gegen den aktuellen Zustand
-        var toAdd = updateItems.Where(u => this[u.KeyName] is null).ToList();
-
-        foreach (var updateItem in toAdd) {
-            ItemAdd(ItemOf(updateItem));
+        // 2. Nur noch fehlende Einträge hinzufügen.
+        foreach (var item in _item) { updateDict.Remove(item.KeyName); }
+        if (updateDict.Count > 0) {
+            foreach (var updateItem in updateDict.Values) { AddAndRegister(ItemOf(updateItem)); }
+            InvalidateItemOrder();
+            Invalidate();
         }
 
         Check(wasChecked, true);
     }
 
     internal void AddAndCheck(ListItem? ali) {
-        if (ali is null || _item.GetByKey(ali.KeyName) is not null) { return; }
+        if (ali is null || this[ali.KeyName] is not null) { return; }
         var tmp = _checkBehavior;
         _checkBehavior = CheckBehavior.MultiSelection;
         ItemAdd(ali);
@@ -476,54 +501,65 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         try {
             if (Math.Abs(_lastCheckedMaxSize.Width - drawAreaControl.Width) > 0.1 || Math.Abs(_lastCheckedMaxSize.Height - drawAreaControl.Height) > 0.1) {
                 _lastCheckedMaxSize = drawAreaControl;
-                _maxNeededItemSize = Size.Empty;
+                _maxNeededItemSize = null;
             }
 
-            if (!_maxNeededItemSize.IsEmpty) { return _maxNeededItemSize; }
-            if (_item.Count == 0) { return _maxNeededItemSize = Size.Empty; }
+            if (_maxNeededItemSize is { } size) { return size; }
+            if (_item.Count == 0) {
+                _maxNeededItemSize = Size.Empty;
+                return Size.Empty;
+            }
             if (ItemDesign == Design.Undefined) { GetDesigns(); }
 
-            _item.PreComputeSize(ItemDesign);
             var layoutOrientation = BreakAfterItems < 1 ? Orientation.Waagerecht : orientation;
 
             var (colWidth, colHeight) = GetColumnDimensions(drawAreaControl, biggestItemX);
 
-            var maxX = int.MinValue;
-            var maxY = int.MinValue;
+            var maxX = 0;
+            var maxY = 0;
+            var orderedByY = true;
+            var filteredItems = FilterText is { Length: > 0 } ? new List<ListItem>() : null;
             ListItem? prev = null;
             var index = -1;
             DoItemOrder();
 
-            foreach (var item in _item.Where(i => i is not null)) {
+            foreach (var item in _item) {
                 if (IsHiddenByFilter(item)) {
                     item.CanvasPosition = Rectangle.Empty;
                     continue;
                 }
 
+                filteredItems?.Add(item);
                 index++;
                 var isCaption = item is TextListItem { IsCaption: true };
                 var wi = (layoutOrientation == Orientation.Waagerecht && isCaption) ? drawAreaControl.Width : colWidth;
                 var he = item.HeightInControl(Appearance, colHeight, ItemDesign);
 
-                var (cx, cy) = CalculateItemPosition(item, prev, index, layoutOrientation, drawAreaControl, colWidth);
+                var (cx, cy) = CalculateItemPosition(item, prev, index, layoutOrientation, drawAreaControl, colWidth, maxY);
 
+                if (he < 1 || cy + he < maxY || prev is not null && cy < prev.CanvasPosition.Y) { orderedByY = false; }
                 item.CanvasPosition = new Rectangle(cx, cy, wi, he);
                 maxX = Math.Max(item.CanvasPosition.Right, maxX);
                 maxY = Math.Max(item.CanvasPosition.Bottom, maxY);
                 prev = item;
             }
 
-            return _maxNeededItemSize = new Size(maxX, maxY);
-        } catch {
-            Develop.AbortAppIfStackOverflow();
-            return ComputeAllItemPositions(drawAreaControl, biggestItemX, heightAdded, orientation, renderer);
+            _filteredItems = filteredItems;
+            _orderedByY = orderedByY;
+            _maxNeededItemSize = new Size(maxX, maxY);
+            return _maxNeededItemSize.Value;
+        } catch (InvalidOperationException) {
+            _maxNeededItemSize = null;
+            _orderedByY = false;
+            Invalidate();
+            return Size.Empty;
         }
     }
 
     internal void DoMouseMovement(int controlX, int controlY) {
         if (IsDisposed || Parent is null) { return; }
         var isInForm = controlX >= 0 && controlY >= 0;
-        var nd = _item.ElementAtPosition(controlX, controlY, Zoom, OffsetX, OffsetY);
+        var nd = isInForm ? ItemAtPosition(controlX, controlY) : null;
         if (!Enabled || !Parent.Enabled || !Visible) { nd = null; isInForm = false; }
 
         QuickInfo = nd?.QuickInfo ?? string.Empty;
@@ -537,27 +573,21 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         OnButtonUpdate(isInForm, true);
 
         DoQuickInfo();
-        Refresh();
+        Invalidate();
     }
 
     internal void Item_CompareKeyChanged(object? sender, System.EventArgs e) => InvalidateItemOrder();
 
     internal int ItemsCanvasBottom() {
         if (_item.Count == 0) { return 0; }
-        if (_maxNeededItemSize.IsEmpty) {
-            var (biggestX, _, heightAdded, orientation) = _item.CanvasItemData(ItemDesign);
-            ComputeAllItemPositions(CanvasDrawArea(), biggestX, heightAdded, orientation, Renderer);
-        }
-        var max = 0;
-        foreach (var item in _item) {
-            max = Math.Max(max, item.CanvasPosition.Bottom);
-        }
-        return max;
+        if (_maxNeededItemSize is null) { _ = CalculateCanvasMaxBounds(); }
+        return _maxNeededItemSize.GetValueOrDefault().Height;
     }
 
     internal void SetValuesTo(List<string> values) {
         var ist = _item.ToListOfString();
-        foreach (var s in ist.Except(values)) { Remove(s); }
+        var keep = new HashSet<string>(values, StringComparer.Ordinal);
+        Remove(_item.FindAll(item => !keep.Contains(item.KeyName)));
 
         foreach (var s in values.Except(ist)) {
             var it = Suggestions.GetByKey(s) ?? CreateFileItem(s) ?? ItemOf(s);
@@ -567,15 +597,22 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     }
 
     protected override RectangleF CalculateCanvasMaxBounds() {
-        var (biggestX, _, heightAdded, orientation) = _item.CanvasItemData(ItemDesign);
+        var (biggestX, _, heightAdded, orientation) = BreakAfterItems > 0
+            ? _item.CanvasItemData(ItemDesign)
+            : (0, 0, 0, Orientation.Waagerecht);
         var s = ComputeAllItemPositions(CanvasDrawArea(), biggestX, heightAdded, orientation, Renderer);
         return new RectangleF(0, 0, s.Width, s.Height + (AddAreaVisible ? 26 : 0));
     }
 
     protected override void Dispose(bool disposing) {
         try {
-            if (disposing) { }
-            _item.Clear();
+            if (disposing) {
+                foreach (var item in _item) { UnRegister(item); }
+                _item.Clear();
+                _filteredItems = null;
+                _checked.Clear();
+                _checkedKeys = null;
+            }
         } finally {
             base.Dispose(disposing);
         }
@@ -588,16 +625,22 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         var controlState = state & ~(States.Standard_MouseOver | States.Standard_MousePressed | States.Standard_HasFocus);
         var controPaintArea = AvailableControlPaintArea;
 
-        if (_maxNeededItemSize.IsEmpty) {
-            var (biggestX, _, heightAdded, orientation) = _item.CanvasItemData(ItemDesign);
-            ComputeAllItemPositions(CanvasDrawArea(), biggestX, heightAdded, orientation, Renderer);
-        }
+        if (_maxNeededItemSize is null) { _ = CalculateCanvasMaxBounds(); }
 
         Skin.Draw_Back(gr, _controlDesign, controlState, controPaintArea, this, true);
         DoItemOrder();
 
-        var checkedKeys = CheckBehavior == CheckBehavior.AllSelected ? null : _checked.ToListOfString();
-        _item.DrawItems(gr, controPaintArea, MouseOverItem, OffsetX, OffsetY, controlState, ItemDesign, checkboxDesign, checkedKeys, Zoom);
+        ICollection<string>? checkedKeys = CheckBehavior == CheckBehavior.AllSelected || _checked.Count == 0
+            ? null : (ICollection<string>?)_checkedKeys ?? _checked.ToListOfString();
+        IEnumerable<ListItem> items = _item;
+        if (_maxNeededItemSize is { IsEmpty: true }) {
+            items = [];
+        } else if (_orderedByY && _maxNeededItemSize.HasValue) {
+            var positioned = _filteredItems ?? _item;
+            var (start, end) = VisibleRange(positioned, 0, controPaintArea.Top, controPaintArea.Bottom, static item => item.CanvasPosition);
+            items = positioned.Skip(start).Take(end - start);
+        }
+        items.DrawItems(gr, controPaintArea, MouseOverItem, OffsetX, OffsetY, controlState, ItemDesign, checkboxDesign, checkedKeys, Zoom);
 
         if (_controlDesign == Design.ListBox) { Skin.Draw_Border(gr, _controlDesign, controlState, controPaintArea); }
     }
@@ -617,7 +660,7 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     protected override void OnMouseUp(CanvasMouseEventArgs e) {
         base.OnMouseUp(e);
-        var nd = _item.ElementAtPosition(e.ControlX, e.ControlY, Zoom, OffsetX, OffsetY);
+        var nd = ItemAtPosition(e.ControlX, e.ControlY);
         if (!Enabled) { return; }
         if (nd is { Enabled: false }) { return; }
 
@@ -656,7 +699,7 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     }
 
     protected override void OnZoomChanged() {
-        _maxNeededItemSize = Size.Empty;
+        _maxNeededItemSize = null;
         _lastCheckedMaxSize = SizeF.Empty;
         Invalidate_MaxBounds();
         base.OnZoomChanged();
@@ -668,7 +711,10 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
     }
 
     private void AddAndRegister(ListItem item) {
-        lock (_itemLock) { _item.Add(item); }
+        lock (_itemLock) {
+            _item.Add(item);
+            _itemsByKey?.TryAdd(item.KeyName, item);
+        }
         item.CompareKeyChanged += Item_CompareKeyChanged;
         item.PropertyChanged += Item_PropertyChanged;
     }
@@ -696,13 +742,13 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         return (w, w);
     }
 
-    private (int X, int Y) CalculateItemPosition(ListItem current, ListItem? prev, int index, Orientation layout, Size area, int colWidth) {
+    private (int X, int Y) CalculateItemPosition(ListItem current, ListItem? prev, int index, Orientation layout, Size area, int colWidth, int maxY) {
         if (prev is null) { return (0, 0); }
         var isCaption = current is TextListItem { IsCaption: true };
         var pad = ItemPadding;
 
         if (layout == Orientation.Waagerecht) {
-            if (prev.CanvasPosition.Right + colWidth + pad > area.Width || isCaption) { return (0, prev.CanvasPosition.Bottom + pad); }
+            if (prev.CanvasPosition.Right + colWidth + pad > area.Width || isCaption) { return (0, maxY + pad); }
             return (prev.CanvasPosition.Right + pad, prev.CanvasPosition.Top);
         }
 
@@ -735,7 +781,10 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     private void DoItemOrder() {
         if (!AutoSort || _sorted) { return; }
-        lock (_itemLock) { _item.Sort(); }
+        lock (_itemLock) {
+            _item.Sort();
+            _itemsByKey = null;
+        }
         _sorted = true;
     }
 
@@ -746,13 +795,31 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         _ => CalculateDefaultDimensions(area, biggestX)
     };
 
-    private void InvalidateItemOrder() { _maxNeededItemSize = Size.Empty; _sorted = false; Invalidate_MaxBounds(); }
+    private void InvalidateItemOrder() {
+        _maxNeededItemSize = null;
+        _filteredItems = null;
+        _sorted = false;
+        Invalidate_MaxBounds();
+        if (MouseOverItem is { } item && (item.IsDisposed || this[item.KeyName] != item || IsHiddenByFilter(item))) { DoMouseMovement(-1, -1); }
+    }
 
     private bool IsAppearanceClickable() => Appearance is ListBoxAppearance.Listbox or ListBoxAppearance.Listbox_Boxes or ListBoxAppearance.Autofilter or ListBoxAppearance.Gallery or ListBoxAppearance.FileSystem or ListBoxAppearance.ButtonList or ListBoxAppearance.DropdownSelectbox;
 
     private bool IsChecked(ListItem item) => IsChecked(item.KeyName);
 
-    private bool IsChecked(string name) => _checked.Exists(x => x.KeyName == name);
+    private bool IsChecked(string name) => _checkedKeys?.Contains(name) ?? _checked.Exists(x => x.KeyName == name);
+
+    private ListItem? ItemAtPosition(int x, int y) {
+        if (_maxNeededItemSize is { IsEmpty: true }) { return null; }
+        if (!_orderedByY || _maxNeededItemSize is null) { return _item.ElementAtPosition(x, y, Zoom, OffsetX, OffsetY); }
+
+        var positioned = _filteredItems ?? _item;
+        var (start, end) = VisibleRange(positioned, 0, y, y + 1, static item => item.CanvasPosition);
+        for (var i = end - 1; i >= start; i--) {
+            if (positioned[i].ControlPosition(Zoom, OffsetX, OffsetY).Contains(x, y)) { return positioned[i]; }
+        }
+        return null;
+    }
 
     private void Item_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
         // CanvasPosition ist ein Layout-ERGEBNIS und wird in ComputeAllItemPositions
@@ -760,7 +827,22 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         // Reaktion — auch nur Invalidate — koppelt den Loop zurück ins Paint
         // (Layout → PropertyChanged → Invalidate → Paint → Layout …) und ergibt
         // eine Endlosschleife. Der Durchlauf zeichnet die neuen Positionen selbst.
-        if (e.PropertyName == nameof(ListItem.CanvasPosition)) { return; }
+        if (e.PropertyName == nameof(ListItem.CanvasPosition)) {
+            _orderedByY = false;
+            return;
+        }
+        if (e.PropertyName == nameof(ListItem.KeyName)) {
+            _itemsByKey = null;
+            _checkedKeys = null;
+        }
+        if (e.PropertyName == nameof(BitmapListItem.Bitmap) && sender is BitmapListItem item &&
+            (Appearance == ListBoxAppearance.FileSystem || Appearance == ListBoxAppearance.Gallery &&
+                item.CanvasPosition.Height == item.HeightInControl(Appearance, item.CanvasPosition.Width, ItemDesign))) {
+            var area = item.ControlPosition(Zoom, OffsetX, OffsetY);
+            if (area.IntersectsWith(ClientRectangle)) { Invalidate(area); }
+            return;
+        }
+
         // Inhalt/Größe kann sich geändert haben (Text, Symbol, Fehler-Status …):
         // Item-Positionen neu berechnen lassen, damit z.B. der Hinzufügen-Button
         // des äußeren ListBox-Controls richtig nachrutscht.
@@ -769,7 +851,7 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
         // OffsetY — und jeder OffsetY-Wechsel setzt MouseOverItem zurück und
         // blendet die Hover-Buttons neu ein/aus → Flackern. Der Slider-Bereich
         // passt sich stattdessen beim nächsten Resize/ZoomFit an.
-        _maxNeededItemSize = Size.Empty;
+        _maxNeededItemSize = null;
         Invalidate();
         OnItemLayoutChanged();
     }
@@ -783,11 +865,16 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
 
     private void OnItemLayoutChanged() => ItemLayoutChanged?.Invoke(this, System.EventArgs.Empty);
 
-    private void RemoveAndUnRegister(ListItem item) {
+    private void UnRegister(ListItem item) {
+        _itemsByKey = null;
         item.CompareKeyChanged -= Item_CompareKeyChanged;
         item.PropertyChanged -= Item_PropertyChanged;
+    }
+
+    private void RemoveAndUnRegister(ListItem item) {
+        UnRegister(item);
         lock (_itemLock) { _item.Remove(item); }
-        _checked.RemoveAll(x => x.KeyName == item.KeyName);
+        if (_checked.RemoveAll(x => x.KeyName == item.KeyName) > 0) { _checkedKeys = null; }
         InvalidateItemOrder();
     }
 
@@ -813,12 +900,33 @@ public sealed partial class ListBoxCore : ZoomPad, IContextMenu, ITranslateable 
                 break;
         }
 
-        var newList = newChecked.Select(s => _item.GetByKey(s) ?? Suggestions.GetByKey(s) ?? ItemOf(s))
-                                .Where(it => it.IsClickable()).ToList();
+        if (newChecked.Count == 0 && _checked.Count == 0) {
+            Invalidate();
+            return;
+        }
+
+        var newList = new List<ListItem>(newChecked.Count);
+        Dictionary<string, ListItem>? suggestions = null;
+        var allRegistered = true;
+        foreach (var s in newChecked) {
+            var it = this[s];
+            if (it is null) {
+                allRegistered = false;
+                if (newChecked.Count > 1 && Suggestions.Count > 0 && suggestions is null) {
+                    suggestions = new Dictionary<string, ListItem>(Suggestions.Count, StringComparer.Ordinal);
+                    foreach (var item in Suggestions) { suggestions.TryAdd(item.KeyName, item); }
+                }
+                it = (suggestions is null ? Suggestions.GetByKey(s) : suggestions.GetValueOrDefault(s)) ?? ItemOf(s);
+            }
+            if (it.IsClickable()) { newList.Add(it); }
+        }
 
         if (newList.ToListOfString().IsDifferentTo(_checked.ToListOfString())) {
             if (_checkBehavior == CheckBehavior.AllSelected) { SetValuesTo(newChecked); }
             _checked = newList;
+            _checkedKeys = allRegistered && _checked.Count > 8 && _checkBehavior != CheckBehavior.AllSelected
+                ? _checked.Select(static item => item.KeyName).ToHashSet(StringComparer.Ordinal)
+                : null;
             OnItemCheckedChanged();
         }
         Invalidate();

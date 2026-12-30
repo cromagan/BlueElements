@@ -27,7 +27,7 @@ internal class ForEachScriptCommand : ScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, CanDoFeedback infos, ScriptProperties scp) {
-        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, Args, LastArgMinCount, scp);
+        var attvar = SplitAttributeToVars(Command, varCol, infos.AttributText, ArgumentTypes, LastArgMinCount, scp);
         if (attvar.Failed) { return DoItFeedback.AttributFehler(attvar); }
 
         var l = attvar.ValueListStringGet(1);
@@ -44,13 +44,13 @@ internal class ForEachScriptCommand : ScriptCommand {
         }
 
         ScriptEndedFeedback? scx = null;
-        var scp2 = new ScriptProperties(scp, [.. scp.AllowedMethods, BreakScriptCommand.Method], scp.Stufe + 1, scp.Chain);
+        var scp2 = new ScriptProperties(scp, scp.LoopMethods, scp.Stufe + 1, scp.Chain);
 
+        var addme = new List<ScriptVariable>(2);
         for (var index = 0; index < l.Count; index++) {
-            var addme = new List<ScriptVariable>() {
-                new StringScriptVariable(varnam, l[index], true, "Iterations-Variable"),
-                new DoubleScriptVariable("Index", index, true, "Iterations-Variable")
-            };
+            addme.Clear();
+            addme.Add(new StringScriptVariable(varnam, l[index], true, "Iterations-Variable"));
+            addme.Add(new DoubleScriptVariable("Index", index, true, "Iterations-Variable"));
 
             scx = CallByFilenameScriptCommand.CallSub(varCol, scp2, infos.CodeBlockAfterText, infos.Line - 1, infos.Subname, addme, null, "ForEach");
             if (scx.Failed || scx.BreakFired || scx.ReturnFired) { break; }

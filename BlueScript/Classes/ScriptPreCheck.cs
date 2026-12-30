@@ -59,9 +59,12 @@ public static class ScriptPreCheck {
 
     private static void CheckInternal(string text, Dictionary<string, List<ScriptCommand>> lookup, List<ScriptCommand> emptyStartMethods, ScriptPreCheckResult result, string context, int lineOffset) {
         var pos = 0;
+        var line = lineOffset + 1;
+        var methodsByName = lookup.GetAlternateLookup<ReadOnlySpan<char>>();
 
         while (pos < text.Length) {
             if (text[pos] == '¶') {
+                line++;
                 pos++;
                 continue;
             }
@@ -79,7 +82,7 @@ public static class ScriptPreCheck {
                 idEnd++;
             }
 
-            var line = text.CountChar('¶', pos) + 1 + lineOffset;
+            var name = text.AsSpan(pos, idEnd - pos);
 
             var needsScriptFixFromPhase2 = string.Empty;
             var matched = false;
@@ -87,7 +90,7 @@ public static class ScriptPreCheck {
 
             #region Phase 1: Methoden-Lookup über den exakten Bezeichner
 
-            if (idEnd > pos && lookup.TryGetValue(text[pos..idEnd], out var matchingMethods)) {
+            if (idEnd > pos && methodsByName.TryGetValue(name, out var matchingMethods)) {
                 foreach (var thisC in matchingMethods) {
                     var f = thisC.CanDo(text, pos, false, context, line);
 
@@ -99,7 +102,7 @@ public static class ScriptPreCheck {
 
                     if (!string.IsNullOrEmpty(f.FailedReason)) { continue; }
 
-                    ProcessMatchedMethod(thisC, f, result, lookup, emptyStartMethods, context, line, text, lineOffset);
+                    ProcessMatchedMethod(thisC, f, result, lookup, emptyStartMethods, context, line, text, pos);
                     newPos = f.ContinueOrErrorPosition;
                     matched = true;
                     break;
@@ -113,7 +116,7 @@ public static class ScriptPreCheck {
             if (!matched) {
                 foreach (var thisC in emptyStartMethods) {
                     // Bereits in Phase 1 geprüft → überspringen
-                    if (idEnd > pos && string.Equals(text[pos..idEnd], thisC.Command, StringComparison.OrdinalIgnoreCase)) { continue; }
+                    if (idEnd > pos && name.Equals(thisC.Command, StringComparison.OrdinalIgnoreCase)) { continue; }
 
                     var f = thisC.CanDo(text, pos, false, context, line);
 
@@ -127,7 +130,7 @@ public static class ScriptPreCheck {
 
                     if (!string.IsNullOrEmpty(f.FailedReason)) { continue; }
 
-                    ProcessMatchedMethod(thisC, f, result, lookup, emptyStartMethods, context, line, text, lineOffset);
+                    ProcessMatchedMethod(thisC, f, result, lookup, emptyStartMethods, context, line, text, pos);
                     newPos = f.ContinueOrErrorPosition;
                     matched = true;
                     break;
@@ -153,7 +156,7 @@ public static class ScriptPreCheck {
                     }
                 }
 
-                if (assignPos > 0 && !lookup.ContainsKey(text[pos..idEnd])) {
+                if (assignPos > 0 && !methodsByName.ContainsKey(name)) {
                     var f = ScriptCommand.GetEnd(text, assignPos, 1, ";");
                     if (!f.Failed) {
                         newPos = f.ContinuePosition;
@@ -181,6 +184,7 @@ public static class ScriptPreCheck {
                 return;
             }
 
+            line += text.AsSpan(pos, newPos - pos).Count('¶');
             pos = newPos;
 
             if (result.HasSyntaxErrors) { return; }
@@ -201,7 +205,7 @@ public static class ScriptPreCheck {
         return attributText[..eqPos];
     }
 
-    private static void ProcessMatchedMethod(ScriptCommand thisC, CanDoFeedback f, ScriptPreCheckResult result, Dictionary<string, List<ScriptCommand>> lookup, List<ScriptCommand> emptyStartScriptCommand, string context, int line, string text, int lineOffset) {
+    private static void ProcessMatchedMethod(ScriptCommand thisC, CanDoFeedback f, ScriptPreCheckResult result, Dictionary<string, List<ScriptCommand>> lookup, List<ScriptCommand> emptyStartScriptCommand, string context, int line, string text, int pos) {
         // var-Deklaration: Variablennamen sammeln — KEINE Attribut-Prüfung,
         // da var VariablenBerechnung nutzt, nicht SplitAttributeToVars.
         if (string.Equals(thisC.Command, VarScriptCommand.CommandText, StringComparison.OrdinalIgnoreCase)) {
@@ -235,7 +239,8 @@ public static class ScriptPreCheck {
             // '{' liegt exakt Blocktext-Länge + 2 vor der Position nach '}'.
             // Damit ist die echte Zeile des Blockbeginns berechenbar - unabhängig
             // von Umbrüchen zwischen ')' und '{' sowie hinter '{'.
-            var blockStartLine = text.CountChar('¶', f.ContinueOrErrorPosition - blockText.Length - 2) + 1 + lineOffset;
+            var blockStart = f.ContinueOrErrorPosition - blockText.Length - 2;
+            var blockStartLine = line + text.AsSpan(pos, blockStart - pos).Count('¶');
             CheckInternal(blockText, lookup, emptyStartScriptCommand, result, context + "/" + thisC.Command, blockStartLine - 1);
         }
     }
@@ -277,7 +282,7 @@ public static class ScriptPreCheck {
             }
 
             // Nur Bezeichner gefolgt von "(" sind Methodenaufrufe
-            if (idEnd < text.Length && text[idEnd] == '(' && lookup.TryGetValue(text[pos..idEnd], out var methods)) {
+            if (idEnd < text.Length && text[idEnd] == '(' && lookup.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text.AsSpan(pos, idEnd - pos), out var methods)) {
                 foreach (var m in methods) {
                     if (m.StartSequence != "(") { continue; }
 

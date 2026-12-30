@@ -49,13 +49,13 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         get {
             if (_list.Count == 0) { return "[ ]"; }
 
-            var s = string.Empty;
-
+            var s = new System.Text.StringBuilder("[");
             foreach (var thiss in _list) {
-                s = s + "\"" + thiss.RemoveCriticalVariableChars() + "\", ";
+                if (s.Length > 1) { s.Append(", "); }
+                s.Append('"').Append(thiss.RemoveCriticalVariableChars()).Append('"');
             }
 
-            return "[" + s.TrimEnd(", ") + "]";
+            return s.Append(']').ToString();
         }
     }
 
@@ -70,10 +70,11 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         get => _list;
         set {
             if (ReadOnly) { return; }
+            if (!IsEventsSuppressed) { ValueAssigned = true; }
             if (!value.IsDifferentTo(_list)) { return; }
 
-            _list = value;
-            //if (value is not null) { _list.AddRange(value); }
+            // Eine Skriptliste darf keine Tabellenwerte über eine gemeinsame Referenz ändern.
+            _list = [.. value];
             OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));
         }
     }
@@ -106,6 +107,7 @@ public class ListOfStringsScriptVariable : ScriptVariable {
         if (ReadOnly) { return Schreibgschützt(); }
         if (value is not StringScriptVariable s) { return VerschiedeneTypen(value); }
 
+        if (!IsEventsSuppressed) { ValueAssigned = true; }
         if (_list[i] == s.ValueString) { return string.Empty; }
         _list[i] = s.ValueString;
         OnFragmentChanged(new FragmentChangedEventArgs(this, VariableFragmentType.Value, ValueForReplace, "Änderung über Skript"));

@@ -162,11 +162,8 @@ public class EditFieldPadItem : ReciverPadItem, IItemToControl, IAutosizable {
     public Control CreateControl(ConnectedFormulaView parent, string mode) {
         //var ff = parent.SearchOrGenerate(rfw2);
 
-        var con = new FlexiControlForCell {
-            ColumnKey = ColumnKey,
-            ControlStrategy = ControlStrategy,
+        var con = new FlexiControlForCell(ColumnKey, CaptionPosition, ControlStrategy) {
             ControlStrategyParameter = ControlStrategyParameter,
-            CaptionPosition = CaptionPosition,
             AutoNext = AutoNext
         };
 

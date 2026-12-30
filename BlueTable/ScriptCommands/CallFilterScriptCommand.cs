@@ -28,11 +28,8 @@ public class CallFilterScriptCommand : TableGenericScriptCommand {
     #region Methods
 
     public override DoItFeedback DoIt(VariableCollection varCol, SplittedAttributesFeedback attvar, ScriptProperties scp) {
-        var (allFi, failedReason, needsScriptFix) = FilterScriptCommand.ObjectToFilter(attvar.Attributes, 2, MyTable(scp), scp.ScriptName, true);
-        if (allFi is null || !string.IsNullOrEmpty(failedReason)) { return new DoItFeedback($"Filter-Fehler: {failedReason}", needsScriptFix); }
-
-        var r = allFi.Rows;
-        allFi.Dispose();
+        var (r, _, error) = FilterScriptCommand.FilterRows(attvar, 2, scp);
+        if (error is not null) { return error; }
         if (r.Count == 0) { return DoItFeedback.Null(); }
 
         List<string> a = [attvar.ValueStringGet(1)];
